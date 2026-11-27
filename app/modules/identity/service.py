@@ -52,6 +52,7 @@ from app.modules.identity.models import (
 from app.modules.identity.repository import (
     CompanyLocationRepository,
     CompanyRepository,
+    CompanySettingsRepository,
     RefreshTokenRepository,
     UserRepository,
 )
@@ -59,6 +60,7 @@ from app.modules.identity.schemas import (
     ActivateAccountRequest,
     AdminCompanyUpdateRequest,
     ChangePasswordRequest,
+    CompanyAttendanceSettingsUpdateRequest,
     CompanyLocationCreate,
     CompanyLocationUpdate,
     CompanyProfileUpdateRequest,
@@ -881,6 +883,7 @@ class CompanyService:
         self.leave_type_repo = LeaveTypeRepository(db)
         self.industry_preset_repo = IndustryPresetRepository(db)
         self.token_repo = RefreshTokenRepository(db)
+        self.settings_repo = CompanySettingsRepository(db)
 
     def register_company(self, data: CompanyRegisterRequest) -> Company:
         """Route 12: company self-registration with status = pending."""
@@ -1257,6 +1260,89 @@ class CompanyService:
         )
         self.db.commit()
         return cleaned
+
+    def get_attendance_settings(self, company_id: uuid.UUID) -> CompanySettings:
+        company = self.company_repo.get_by_id(company_id)
+        if company is None:
+            raise NotFoundError("Company not found.")
+        settings_row = self.settings_repo.get_by_company(company_id)
+        if settings_row is None:
+            settings_row = CompanySettings(company_id=company_id)
+            self.db.add(settings_row)
+            self.db.commit()
+            self.db.refresh(settings_row)
+        return settings_row
+
+    def update_attendance_settings(
+        self,
+        company_id: uuid.UUID,
+        data: CompanyAttendanceSettingsUpdateRequest,
+        actor: User,
+    ) -> CompanySettings:
+        company = self.company_repo.get_by_id(company_id)
+        if company is None:
+            raise NotFoundError("Company not found.")
+        settings_row = self.settings_repo.get_by_company(company_id)
+        if settings_row is None:
+            settings_row = CompanySettings(company_id=company_id)
+            self.db.add(settings_row)
+            self.db.flush()
+
+        updates = data.model_dump(exclude_unset=True)
+        # Validate if only one of threshold or full_day_hours is provided against current row
+        eff_full_day = updates.get("full_day_hours", settings_row.full_day_hours)
+        eff_threshold = updates.get(
+            "half_day_hours_threshold", settings_row.half_day_hours_threshold
+        )
+        if eff_threshold > eff_full_day:
+            raise ValidationError("half_day_hours_threshold cannot exceed full_day_hours.")
+
+        old_values = {
+            "weekend_days": list(settings_row.weekend_days),
+            "full_day_hours": str(settings_row.full_day_hours),
+            "half_day_hours_threshold": str(settings_row.half_day_hours_threshold),
+            "attendance_pay_mode": (
+                settings_row.attendance_pay_mode.value
+                if hasattr(settings_row.attendance_pay_mode, "value")
+                else str(settings_row.attendance_pay_mode)
+            ),
+            "worked_hours_basis": (
+                settings_row.worked_hours_basis.value
+                if hasattr(settings_row.worked_hours_basis, "value")
+                else str(settings_row.worked_hours_basis)
+            ),
+        }
+
+        for k, v in updates.items():
+            setattr(settings_row, k, v)
+
+        new_values = {
+            "weekend_days": list(settings_row.weekend_days),
+            "full_day_hours": str(settings_row.full_day_hours),
+            "half_day_hours_threshold": str(settings_row.half_day_hours_threshold),
+            "attendance_pay_mode": (
+                settings_row.attendance_pay_mode.value
+                if hasattr(settings_row.attendance_pay_mode, "value")
+                else str(settings_row.attendance_pay_mode)
+            ),
+            "worked_hours_basis": (
+                settings_row.worked_hours_basis.value
+                if hasattr(settings_row.worked_hours_basis, "value")
+                else str(settings_row.worked_hours_basis)
+            ),
+        }
+
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=actor,
+            action="ATTENDANCE_SETTINGS_UPDATED",
+            entity_type="company_settings",
+            entity_id=settings_row.id,
+            details={"old": old_values, "new": new_values},
+        )
+        self.db.commit()
+        self.db.refresh(settings_row)
+        return settings_row
 
     def update_company_by_admin(
         self, company_id: uuid.UUID, data: AdminCompanyUpdateRequest

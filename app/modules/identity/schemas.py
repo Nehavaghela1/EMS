@@ -1,6 +1,7 @@
 import re
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -17,7 +18,12 @@ from app.core.config import settings
 from app.core.masking import mask_tax_id
 from app.core.regions import allowed_country_codes, canonical_country
 from app.core.validators import clean_hex_color, clean_logo_url, clean_phone, clean_pincode
-from app.modules.identity.models import CompanyStatus, UserRole
+from app.modules.identity.models import (
+    AttendancePayMode,
+    CompanyStatus,
+    UserRole,
+    WorkedHoursBasis,
+)
 
 
 def _validate_password_policy(value: str) -> str:
@@ -822,8 +828,61 @@ class CompanyLocationUpdate(BaseModel):
         return v
 
 
+class CompanyAttendanceSettingsResponse(BaseModel):
+    weekend_days: list[int]
+    full_day_hours: Decimal
+    half_day_hours_threshold: Decimal
+    attendance_pay_mode: AttendancePayMode
+    worked_hours_basis: WorkedHoursBasis
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CompanyAttendanceSettingsUpdateRequest(BaseModel):
+    weekend_days: list[int] | None = None
+    full_day_hours: Decimal | None = None
+    half_day_hours_threshold: Decimal | None = None
+    attendance_pay_mode: AttendancePayMode | None = None
+    worked_hours_basis: WorkedHoursBasis | None = None
+
+    @field_validator("weekend_days")
+    @classmethod
+    def validate_weekend_days(cls, v: list[int] | None) -> list[int] | None:
+        if v is not None:
+            if not v:
+                raise ValueError("weekend_days cannot be empty.")
+            for day in v:
+                if day < 1 or day > 7:
+                    raise ValueError(
+                        "weekend_days must contain ISO weekday numbers between 1 and 7."
+                    )
+            # Ensure unique sorted
+            return sorted(list(set(v)))
+        return v
+
+    @field_validator("full_day_hours")
+    @classmethod
+    def validate_full_day_hours(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v <= Decimal("0"):
+            raise ValueError("full_day_hours must be greater than 0.")
+        return v
+
+    @field_validator("half_day_hours_threshold")
+    @classmethod
+    def validate_half_day_hours_threshold(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v <= Decimal("0"):
+            raise ValueError("half_day_hours_threshold must be greater than 0.")
+        return v
+
+    @model_validator(mode="after")
+    def validate_threshold_vs_full_day(self) -> "CompanyAttendanceSettingsUpdateRequest":
+        if self.half_day_hours_threshold is not None and self.full_day_hours is not None:
+            if self.half_day_hours_threshold > self.full_day_hours:
+                raise ValueError("half_day_hours_threshold cannot exceed full_day_hours.")
+        return self
+
+
 class CompanyLocationResponse(BaseModel):
-    id: uuid.UUID
     company_id: uuid.UUID
     name: str
     code: str

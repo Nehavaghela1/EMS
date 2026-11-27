@@ -183,6 +183,7 @@ class EmployeeUpdateRequest(BaseModel):
     hire_date: date | None = None
     probation_end_date: date | None = None
     notice_period_days: int | None = Field(default=None, ge=0, le=365)
+    attendance_pay_mode: Literal["fixed", "hourly_prorata"] | None = None
     is_attendance_exempt: bool | None = None
     pan: str | None = None
 
@@ -307,6 +308,7 @@ class EmployeeResponse(BaseModel):
     probation_end_date: date | None
     probation_status: str = "pending"
     notice_period_days: int
+    attendance_pay_mode: str | None = None
     is_active: bool
     is_attendance_exempt: bool = False
     invitation_status: InvitationStatus

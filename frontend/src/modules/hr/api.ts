@@ -49,6 +49,7 @@ export interface Employee {
   hire_date: string;
   probation_end_date: string | null;
   notice_period_days?: number;
+  attendance_pay_mode?: string | null;
   is_active: boolean;
   is_attendance_exempt?: boolean;
   invitation_status: InvitationStatus;
@@ -120,6 +121,7 @@ export interface EmployeeUpdateInput {
   employment_type?: EmploymentType;
   probation_end_date?: string | null;
   notice_period_days?: number;
+  attendance_pay_mode?: string | null;
   is_attendance_exempt?: boolean;
   pan?: string | null;
 }
