@@ -11,7 +11,12 @@ from sqlalchemy.exc import IntegrityError
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
 from app.modules.identity.models import User, UserRole
-from app.modules.time_leave.models import Attendance, AttendanceSource, AttendanceStatus
+from app.modules.time_leave.models import (
+    Attendance,
+    AttendanceSource,
+    AttendanceStatus,
+    PunchDirection,
+)
 
 
 def _create_employee(client, headers, **overrides) -> dict:
@@ -113,10 +118,17 @@ def test_check_out_computes_hours_and_marks_half_day_below_threshold(client, com
 
     client.post("/api/v1/attendance/check-in", headers=own_headers)
 
-    # Backdate check_in so check-out (right now) produces a short, sub-
-    # threshold duration deterministically, rather than depending on how
+    # Backdate the check-in so check-out (right now) produces a short,
+    # sub-threshold duration deterministically, rather than depending on how
     # fast this test happens to run.
+    #
+    # Multi-punch support made the punch trail the source of truth: check-out
+    # recomputes check_in, check_out and hours_worked from the punch rows, so
+    # the punch is backdated alongside the attendance row. Moving only the
+    # attendance row would be overwritten on recompute and is not a state the
+    # application can produce.
     from app.modules.hr.models import Employee
+    from app.modules.time_leave.models import AttendancePunch
 
     emp_row = db.get(Employee, uuid.UUID(employee["id"]))
     record = (
@@ -124,7 +136,18 @@ def test_check_out_computes_hours_and_marks_half_day_below_threshold(client, com
         .filter(Attendance.company_id == company_a.company_id, Attendance.employee_id == emp_row.id)
         .one()
     )
-    record.check_in = utcnow() - timedelta(hours=2)
+    backdated = utcnow() - timedelta(hours=2)
+    record.check_in = backdated
+    punch_in = (
+        db.query(AttendancePunch)
+        .filter(
+            AttendancePunch.company_id == company_a.company_id,
+            AttendancePunch.attendance_id == record.id,
+            AttendancePunch.direction == PunchDirection.in_,
+        )
+        .one()
+    )
+    punch_in.punched_at = backdated
     db.flush()
 
     resp = client.post("/api/v1/attendance/check-out", headers=own_headers)

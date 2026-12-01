@@ -45,6 +45,20 @@ def _create_employee_with_user(
     return employee, {"Authorization": f"Bearer {token}"}
 
 
+def _approve_goals(client: TestClient, goal_ids: list[str], approver_headers: dict) -> None:
+    """Goals now need approval before a self-review is accepted.
+
+    The Option A approval flow made a goal start as pending_approval, and
+    submit_self_review refuses with a 409 while any of the employee's goals are
+    still waiting. These tests were written before that flow existed and went
+    straight from creating a goal to reviewing it, so they approve here instead
+    of encoding the older behaviour.
+    """
+    for goal_id in goal_ids:
+        resp = client.post(f"/api/v1/performance/goals/{goal_id}/approve", headers=approver_headers)
+        assert resp.status_code == 200, resp.text
+
+
 def test_performance_cycle_lifecycle(client: TestClient, company_a: TenantContext):
     # 1. HR creates performance cycle (draft)
     create_res = client.post(
@@ -140,6 +154,9 @@ def test_goals_weightage_sum_gate_and_review_workflow(
     created_goals = goals_res.json()
     goal1_id = created_goals[0]["id"]
     goal2_id = created_goals[1]["id"]
+    # Approval only enforces the 100% cap, so goals summing to 80 approve
+    # cleanly and the weightage-sum gate below is still the thing being tested.
+    _approve_goals(client, [goal1_id, goal2_id], company_a.hr_headers)
 
     # 3. GATE ASSERTION: Self-review MUST fail because weightages sum to 80, not 100
     fail_self_res = client.post(
@@ -273,6 +290,7 @@ def test_tier_1_performance_module_invariants(
     assert goals_res.status_code == 201
     goal_a_id = goals_res.json()[0]["id"]
     goal_b_id = goals_res.json()[1]["id"]
+    _approve_goals(client, [goal_a_id, goal_b_id], company_a.hr_headers)
 
     # Part A Test: self_review_status is null before any review
     listed = client.get(f"/api/v1/performance/goals/{emp.id}", headers=emp_headers).json()
@@ -450,6 +468,7 @@ def test_deadline_extension_and_recovery(client: TestClient, db: Session):
         headers=emp_headers,
     ).json()
     goal_id = goals[0]["id"]
+    _approve_goals(client, [goal_id], company.hr_headers)
 
     # 1. Attempt self-review past deadline -> fails with 409 Conflict
     sub_fail = client.post(
@@ -521,6 +540,7 @@ def test_tier_2_performance_reopen_and_guard(
         headers=emp_headers,
     ).json()
     goal_id = goals[0]["id"]
+    _approve_goals(client, [goal_id], company_a.hr_headers)
 
     # Update progress and check history (F)
     client.put(
