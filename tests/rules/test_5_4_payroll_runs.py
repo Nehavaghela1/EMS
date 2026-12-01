@@ -88,6 +88,10 @@ def _month_back(back: int = 1) -> tuple[int, int]:
     return year, month
 
 
+# EPF wage ceiling 15,000 -> 25,000, effective 2026-09-17 (app/db/seed/statutory_rates.py).
+_EPF_CEILING_RAISED_ON = date(2026, 9, 17)
+
+
 def _month_with_days(days: int) -> tuple[int, int]:
     for back in range(1, 14):
         year, month = _month_back(back)
@@ -1140,10 +1144,24 @@ def test_R7_an_attendance_exempt_employee_is_not_deducted_for_missing_rows(
 
 def test_R8_pay_is_scaled_by_days_payable_with_half_up_rounding(client, db, world) -> None:
     """Worked example. Annual CTC 600000.12 -> monthly 50000.01. Basic 50% = 25000.005 -> 25000.01
-    (half up). With 15 of 30 days lost the ratio is 0.5: gross 48200.01 * 0.5 = 24100.005 ->
-    24100.01, basic 25000.01 * 0.5 = 12500.005 -> 12500.01. Half-even or truncating gives .00."""
+    (half up). With 15 of 30 days lost the ratio is 0.5, so basic 25000.01 * 0.5 = 12500.005 ->
+    12500.01. Half-even or truncating gives .00.
+
+    Gross is CTC less the employer contribution, so it moves with the EPF wage ceiling, which rose
+    from 15,000 to 25,000 on 2026-09-17 (app/db/seed/statutory_rates.py). The month here is chosen
+    relative to today, so it can fall on either side of that change:
+
+      ceiling 15,000 -> employer PF 1,800 -> gross 48200.01 * 0.5 = 24100.005 -> 24100.01
+      ceiling 25,000 -> employer PF 3,000 -> gross 47000.01 * 0.5 = 23500.005 -> 23500.01
+
+    Both land on .005 and must round up, so either way this still proves half-up rather than
+    half-even. Basic and HRA are below the ceiling and so are the same in both cases."""
     ctx = world["ctx"]
     y, m = _month_with_days(30)
+    if date(y, m, 1) >= _EPF_CEILING_RAISED_ON:
+        expected_gross, expected_special = "23500.01", "6000.00"
+    else:
+        expected_gross, expected_special = "24100.01", "6600.00"
     joiner = _staff(
         client, db, ctx, world["structure_id"], ctc="600000.12", hire=date(y, m, 16).isoformat()
     )
@@ -1153,10 +1171,10 @@ def test_R8_pay_is_scaled_by_days_payable_with_half_up_rounding(client, db, worl
     run = _make_run(client, world["hr1"], y, m)
     item = _item_for(client, world["hr1"], run["id"], joiner["id"])
     assert Decimal(item["lop_days"]) == Decimal("15")
-    assert item["gross_salary"] == "24100.01", f"R8: gross must round half up, got {item}"
+    assert item["gross_salary"] == expected_gross, f"R8: gross must round half up, got {item}"
     earnings = {e["code"]: e["amount"] for e in item["earnings_json"]}
     assert earnings["BASIC"] == "12500.01", f"R8: basic must round half up: {earnings}"
-    assert earnings["HRA"] == "5000.00" and earnings["SPECIAL"] == "6600.00", earnings
+    assert earnings["HRA"] == "5000.00" and earnings["SPECIAL"] == expected_special, earnings
     assert sum(Decimal(v) for v in earnings.values()) == Decimal(item["gross_salary"])
 
 
