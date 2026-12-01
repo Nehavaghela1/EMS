@@ -29,7 +29,7 @@ from app.db.seed.pt_slabs import seed_pt_slabs
 from app.db.seed.statutory_rates import seed_statutory_rates
 from app.db.seed.tax_slabs import seed_tax_slabs
 from app.modules.identity.models import User, UserRole
-from app.modules.platform.models import AuditLog, Notification
+from app.modules.platform.models import AuditLog, Notification, RateSource
 from tests.conftest import REPO_ROOT, TenantContext
 from tests.rules.test_5_2_statutory_rates import _first_of, _pt_body, _rate_body, _tax_body
 from tests.rules.test_5_4_payroll_runs import (
@@ -209,6 +209,22 @@ def _verified_draft(client: TestClient, sa: dict[str, str], **over: Any) -> dict
     resp = _verify(client, sa, draft["id"])
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def _only_due(db: Session, keep_id: str) -> None:
+    """Defer every rate source except `keep_id`, so the daily check touches only this test's.
+
+    The check task walks every source that is due, and the test database is shared across the
+    whole suite, so sources left behind by earlier tests can come due as well and add their own
+    notifications. Assertions about "the notifications this failure produced" then pick those up
+    too. Deferring the others keeps the task's work, and so the assertions, deterministic.
+    """
+    _platform(db)
+    db.query(RateSource).filter(RateSource.id != uuid.UUID(keep_id)).update(
+        {RateSource.next_check_on: _today() + timedelta(days=365)},
+        synchronize_session=False,
+    )
+    db.commit()
 
 
 def _platform(db: Session) -> None:
@@ -1061,6 +1077,7 @@ def test_R9_a_failed_fetch_is_retried_in_7_days_and_tells_every_super_admin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = _due_source(client, super_admin_headers)
+    _only_due(db, source["id"])
     fetcher = FakeFetcher(default=_fetch_error()("The page could not be read."))
     known = _note_ids(db, "rate_check_failed")
     _run_check(monkeypatch, db, fetcher)
