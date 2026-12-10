@@ -556,6 +556,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
+    "time_leave.work_calendars": (
+        "Work calendars per location",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
     "time_leave.holidays": (
         "Holidays",
         {

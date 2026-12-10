@@ -164,6 +164,9 @@ class Shift(TenantBase):
         Numeric(14, 2), nullable=False, default=Decimal("0")
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Phase 7 (7.2): the shift's own weekly offs (ISO weekdays). NULL: the employee's
+    # location calendar, or the company setting, decides.
+    weekend_days: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
 
 class EmployeeShift(TenantBase):
@@ -453,3 +456,30 @@ class AttendancePenalty(TenantBase):
     )
     leave_days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False, default=Decimal("0"))
     lop_days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False, default=Decimal("0"))
+
+
+class WorkCalendar(TenantBase):
+    """RLS: Yes. The working week of one company location (phase 7, package 7.2).
+    ``weekend_days`` are ISO weekdays (1 = Monday) off every week; ``saturday_off_weeks``
+    names which Saturdays of the month are also off (1 to 5, e.g. [2, 4]);
+    ``half_day_weekdays`` are working days that count as half a day in a leave.
+    A shift with its own ``weekend_days`` overrides its employees' location calendar;
+    an employee with neither follows the company setting ``attendance.weekend_days``."""
+
+    __tablename__ = "work_calendars"
+    __table_args__ = (
+        Index(
+            "uq_work_calendars_location",
+            "location_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    location_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("company_locations.id"), nullable=False
+    )
+    weekend_days: Mapped[list] = mapped_column(JSONB, nullable=False)
+    saturday_off_weeks: Mapped[list] = mapped_column(JSONB, nullable=False)
+    half_day_weekdays: Mapped[list] = mapped_column(JSONB, nullable=False)

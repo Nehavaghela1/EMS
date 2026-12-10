@@ -1815,6 +1815,26 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | POST | `/attendance-policies/settle` | operate |
 | GET | `/attendance-policies/penalties?year&month&employee_id` | view |
 
+### 10.2j Work calendars — 4 routes (added in phase 7, package 7.2)
+
+**Days off for one employee on one date**, decided in this order:
+1. The shift the employee is on that day, when the shift has its own `weekend_days` (new nullable JSON column on `shifts`, ISO weekdays). It is set through the shift create and update routes; null clears it.
+2. Otherwise the work calendar of the employee's location.
+3. Otherwise the company setting `attendance.weekend_days`, as before.
+
+**Table `work_calendars` (RLS).** One per company location, with:
+- `weekend_days`: weekdays off every week.
+- `saturday_off_weeks`: which Saturdays of the month are also off, 1 to 5. Week n is days 7n−6 to 7n.
+- `half_day_weekdays`: working days that count 0.5 in a leave.
+
+Rules: at least one working weekday; a day cannot be both a weekend day and a half day (422); one calendar per location (409); an unknown location is 422.
+
+**Where this applies.** Leave day counting, the leave approval and on-leave attendance rows, the regularization weekly-off check, the monthly attendance calendar, and payroll's working days (`LeaveService.working_dates(..., employee)`) all use `WorkCalendarResolver`.
+
+**Holidays.** These stay as before: company-wide or per department.
+
+**Permission key:** `time_leave.work_calendars` (owner and HR admin `configure`). Routes: `GET`/`POST /work-calendars`, `PUT`/`DELETE /work-calendars/{id}`.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

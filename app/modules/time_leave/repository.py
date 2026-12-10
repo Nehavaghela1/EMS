@@ -27,6 +27,7 @@ from app.modules.time_leave.models import (
     PunchSource,
     RegularizationStatus,
     Shift,
+    WorkCalendar,
 )
 
 
@@ -537,6 +538,23 @@ class EmployeeShiftRepository:
         if result:
             return result[0], result[1]
         return None
+
+    def all_for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[tuple[EmployeeShift, Shift]]:
+        """Every live assignment of an employee with its shift (7.2 work calendar)."""
+        rows = self.db.execute(
+            select(EmployeeShift, Shift)
+            .join(Shift, EmployeeShift.shift_id == Shift.id)
+            .where(
+                EmployeeShift.company_id == company_id,
+                EmployeeShift.employee_id == employee_id,
+                EmployeeShift.deleted_at.is_(None),
+                Shift.deleted_at.is_(None),
+            )
+            .order_by(EmployeeShift.effective_from.desc())
+        ).all()
+        return [(a, s) for a, s in rows]
 
     def create(self, **kwargs) -> EmployeeShift:
         employee_shift = EmployeeShift(**kwargs)
@@ -1068,3 +1086,41 @@ class AttendancePolicyRepository:
             )
         )
         return Decimal(total or 0)
+
+
+class WorkCalendarRepository:
+    """Location work calendars (phase 7, package 7.2). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_calendars(self, company_id: uuid.UUID) -> list[WorkCalendar]:
+        return list(
+            self.db.scalars(
+                select(WorkCalendar)
+                .where(WorkCalendar.company_id == company_id, WorkCalendar.deleted_at.is_(None))
+                .order_by(func.lower(WorkCalendar.name))
+            ).all()
+        )
+
+    def get(self, company_id: uuid.UUID, calendar_id: uuid.UUID) -> WorkCalendar | None:
+        return self.db.scalar(
+            select(WorkCalendar).where(
+                WorkCalendar.id == calendar_id,
+                WorkCalendar.company_id == company_id,
+                WorkCalendar.deleted_at.is_(None),
+            )
+        )
+
+    def for_location(self, company_id: uuid.UUID, location_id: uuid.UUID) -> WorkCalendar | None:
+        return self.db.scalar(
+            select(WorkCalendar).where(
+                WorkCalendar.company_id == company_id,
+                WorkCalendar.location_id == location_id,
+                WorkCalendar.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: WorkCalendar) -> None:
+        self.db.add(row)
+        self.db.flush()
