@@ -173,6 +173,9 @@ class ShiftCreateRequest(BaseModel):
     night_allowance: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("99999.99"))
     # 7.2: the shift's own weekly offs; None follows the location calendar or company.
     weekend_days: list[int] | None = None
+    margin_before_minutes: int | None = Field(default=None, ge=0, le=720)
+    margin_after_minutes: int | None = Field(default=None, ge=0, le=720)
+    auto_checkout_after_minutes: int | None = Field(default=None, ge=0, le=720)
 
     @field_validator("weekend_days")
     @classmethod
@@ -209,6 +212,9 @@ class ShiftUpdateRequest(BaseModel):
     night_allowance: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("99999.99"))
     is_active: bool | None = None
     weekend_days: list[int] | None = None
+    margin_before_minutes: int | None = Field(default=None, ge=0, le=720)
+    margin_after_minutes: int | None = Field(default=None, ge=0, le=720)
+    auto_checkout_after_minutes: int | None = Field(default=None, ge=0, le=720)
 
     @field_validator("weekend_days")
     @classmethod
@@ -229,7 +235,13 @@ class ShiftUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _no_nulls_on_required_fields(self) -> "ShiftUpdateRequest":
-        for field in self.model_fields_set - {"weekend_days"}:  # null weekend_days clears it
+        clearable = {
+            "weekend_days",
+            "margin_before_minutes",
+            "margin_after_minutes",
+            "auto_checkout_after_minutes",
+        }
+        for field in self.model_fields_set - clearable:  # these clear with null
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         if self.start_time is not None and self.end_time is not None:
@@ -248,6 +260,9 @@ class ShiftResponse(BaseModel):
     night_allowance: Decimal | None
     is_active: bool
     weekend_days: list[int] | None = None
+    margin_before_minutes: int | None = None
+    margin_after_minutes: int | None = None
+    auto_checkout_after_minutes: int | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -693,3 +708,24 @@ class LeaveYearChangePreview(BaseModel):
     next_year_starts: date | None = None
     possible_from: date | None = None
     closing: list[LeaveYearClosingRow]
+
+
+class ShiftDepartmentAssignRequest(BaseModel):
+    """Phase 7: assign a shift to every active employee of a department at once."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: uuid.UUID
+    effective_from: date
+    effective_to: date | None = None
+
+    @model_validator(mode="after")
+    def _order(self) -> "ShiftDepartmentAssignRequest":
+        if self.effective_to is not None and self.effective_to < self.effective_from:
+            raise ValueError("effective_to must be on or after effective_from")
+        return self
+
+
+class ShiftDepartmentAssignResult(BaseModel):
+    assigned: list[uuid.UUID]
+    skipped: list[dict[str, str]]

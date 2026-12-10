@@ -874,4 +874,7 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/leave-year/change"): RouteRequirement(
         "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
     ),
+    ("POST", "/api/v1/shifts/{shift_id}/assign-department"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+    ),
 }

@@ -255,6 +255,40 @@ class InsufficientLeaveBalanceError(ConflictError):
         )
 
 
+def shift_window(shift: Shift, on_date: date, tz: Any) -> tuple[datetime, datetime]:
+    """Start and end of a shift on a date in the company time zone (an end at or before
+    the start is the next day)."""
+    start = datetime.combine(on_date, shift.start_time, tzinfo=tz)
+    end = datetime.combine(on_date, shift.end_time, tzinfo=tz)
+    if end <= start:
+        end += timedelta(days=1)
+    return start, end
+
+
+def payable_hours(
+    shift: Shift, on_date: date, tz: Any, check_in: datetime, check_out: datetime
+) -> Decimal | None:
+    """Phase 7 shift margin: hours worked inside [start - before, end + after]. None when
+    the shift has no margin, so every worked hour counts as before."""
+    if shift.margin_before_minutes is None and shift.margin_after_minutes is None:
+        return None
+    start, end = shift_window(shift, on_date, tz)
+    opens = start - timedelta(minutes=shift.margin_before_minutes or 0)
+    closes = end + timedelta(minutes=shift.margin_after_minutes or 0)
+    seconds = (min(check_out, closes) - max(check_in, opens)).total_seconds()
+    return (Decimal(str(max(seconds, 0))) / Decimal(3600)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
+def _status_for(hours: Decimal, half_threshold: Decimal) -> AttendanceStatus:
+    if hours < Decimal("1.0"):
+        return AttendanceStatus.absent
+    if hours < half_threshold:
+        return AttendanceStatus.half_day
+    return AttendanceStatus.present
+
+
 class WorkCalendarResolver:
     """Which days are off for one employee (phase 7, package 7.2). In order: the shift
     the employee is on that day, when it has its own weekly offs; else the calendar of
@@ -626,9 +660,93 @@ class AttendanceService:
             else:
                 status = AttendanceStatus.present
             record.status = status
+        self._apply_shift_margin(company_id, record, half_thresh)
         self.db.commit()
         DashboardService.invalidate_company_dashboards(company_id)
         return record
+
+    def _apply_shift_margin(
+        self, company_id: uuid.UUID, record: Attendance, half_threshold: Decimal
+    ) -> None:
+        """Phase 7: with a shift margin, only the hours inside the margined shift are
+        payable; the day's hours and status follow them."""
+        from zoneinfo import ZoneInfo
+
+        from app.modules.identity.service import SettingsService
+
+        if record.check_in is None or record.check_out is None:
+            return
+        assigned = EmployeeShiftRepository(self.db).get_assigned_shift(
+            company_id=company_id, employee_id=record.employee_id, as_of_date=record.date
+        )
+        if assigned is None:
+            return
+        tz = ZoneInfo(SettingsService(self.db).value(company_id, "locale.timezone"))
+        payable = payable_hours(assigned[1], record.date, tz, record.check_in, record.check_out)
+        if payable is None:
+            return
+        record.hours_worked = payable
+        if record.worked_hours is None or record.worked_hours > payable:
+            record.worked_hours = payable
+        record.status = _status_for(payable, half_threshold)
+
+    def companies_with_open_records(self) -> list[uuid.UUID]:
+        return self.repo.companies_with_open_records()
+
+    def auto_check_out(self, company_id: uuid.UUID, now: datetime) -> int:
+        """Phase 7, hourly for each company (bound as that tenant): a check-in still open
+        `auto_checkout_after_minutes` after its shift ended is checked out at the shift
+        end, with a system punch and a note. Returns how many were closed."""
+        from zoneinfo import ZoneInfo
+
+        from app.modules.identity.service import SettingsService
+
+        settings_service = SettingsService(self.db)
+        shifts = EmployeeShiftRepository(self.db)
+        closed = 0
+        zones: dict[uuid.UUID, Any] = {}
+        for record in self.repo.list_open_records(company_id):
+            assigned = shifts.get_assigned_shift(
+                company_id=record.company_id, employee_id=record.employee_id, as_of_date=record.date
+            )
+            if assigned is None or assigned[1].auto_checkout_after_minutes is None:
+                continue
+            shift = assigned[1]
+            if record.company_id not in zones:
+                zones[record.company_id] = ZoneInfo(
+                    settings_service.value(record.company_id, "locale.timezone")
+                )
+            _, end = shift_window(shift, record.date, zones[record.company_id])
+            assert record.check_in is not None
+            wait = timedelta(minutes=shift.auto_checkout_after_minutes or 0)
+            if now < end + wait or end <= record.check_in:
+                continue
+            hours = (
+                Decimal(str((end - record.check_in).total_seconds())) / Decimal(3600)
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            settings_row = self.settings_repo.get_by_company(record.company_id)
+            half = settings_row.half_day_hours_threshold if settings_row else Decimal("4")
+            self.repo.add_punch(
+                company_id=record.company_id,
+                employee_id=record.employee_id,
+                attendance_id=record.id,
+                punched_at=end,
+                direction=PunchDirection.out,
+                source=PunchSource.system,
+                created_by=None,
+            )
+            self.recompute_attendance_from_punches(
+                record, self.repo.list_punches_for_attendance(record.company_id, record.id)
+            )
+            record.check_out = end
+            if record.hours_worked is None or record.hours_worked == 0:
+                record.hours_worked = hours
+            record.status = _status_for(record.worked_hours or hours, half)
+            note = "Automatic check-out at the shift end."
+            record.notes = f"{record.notes} {note}".strip() if record.notes else note
+            self._apply_shift_margin(record.company_id, record, half)
+            closed += 1
+        return closed
 
     def list_attendance(
         self,
@@ -1695,6 +1813,53 @@ class ShiftService:
             )
         self.db.commit()
         return assignment
+
+    def assign_department(
+        self, company_id: uuid.UUID, shift_id: uuid.UUID, data: Any, actor: User
+    ) -> dict[str, Any]:
+        """Phase 7: assign the shift to every active employee of a department. An employee
+        who already has a shift on those dates is skipped and listed, not changed."""
+        shift = self._get_or_404(company_id, shift_id)
+        if not shift.is_active:
+            raise ConflictError("A deactivated shift cannot be newly assigned.")
+        if DepartmentRepository(self.db).get_by_id(data.department_id, company_id) is None:
+            raise NotFoundError("Department not found.")
+        assigned: list[uuid.UUID] = []
+        skipped: list[dict[str, str]] = []
+        for employee in self.employee_shift_repo.active_in_department(
+            company_id, data.department_id
+        ):
+            overlapping = self.employee_shift_repo.get_overlapping(
+                company_id=company_id,
+                employee_id=employee.id,
+                effective_from=data.effective_from,
+                effective_to=data.effective_to,
+            )
+            if overlapping:
+                skipped.append({"employee_id": str(employee.id), "reason": "has_a_shift"})
+                continue
+            self.employee_shift_repo.create(
+                company_id=company_id,
+                employee_id=employee.id,
+                shift_id=shift_id,
+                effective_from=data.effective_from,
+                effective_to=data.effective_to,
+            )
+            assigned.append(employee.id)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="SHIFT_ASSIGNED_TO_DEPARTMENT",
+            entity_type="shift",
+            entity_id=shift.id,
+            details={
+                "department_id": str(data.department_id),
+                "assigned": len(assigned),
+                "skipped": len(skipped),
+            },
+        )
+        self.db.commit()
+        return {"assigned": assigned, "skipped": skipped}
 
     def update_assignment(
         self,

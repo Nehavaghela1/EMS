@@ -123,6 +123,33 @@ class AttendanceRepository:
         self.db.flush()
         return punch
 
+    def companies_with_open_records(self) -> list[uuid.UUID]:
+        """Companies with a row checked in and not out (read as platform admin)."""
+        return list(
+            self.db.scalars(
+                select(Attendance.company_id)
+                .where(
+                    Attendance.check_in.is_not(None),
+                    Attendance.check_out.is_(None),
+                    Attendance.deleted_at.is_(None),
+                )
+                .distinct()
+            ).all()
+        )
+
+    def list_open_records(self, company_id: uuid.UUID) -> list[Attendance]:
+        """The company's rows checked in and not out (phase 7 automatic check-out)."""
+        return list(
+            self.db.scalars(
+                select(Attendance).where(
+                    Attendance.company_id == company_id,
+                    Attendance.check_in.is_not(None),
+                    Attendance.check_out.is_(None),
+                    Attendance.deleted_at.is_(None),
+                )
+            ).all()
+        )
+
     def get_open_for_employee(
         self, company_id: uuid.UUID, employee_id: uuid.UUID
     ) -> Attendance | None:
@@ -538,6 +565,20 @@ class EmployeeShiftRepository:
         if result:
             return result[0], result[1]
         return None
+
+    def active_in_department(
+        self, company_id: uuid.UUID, department_id: uuid.UUID
+    ) -> list[Employee]:
+        return list(
+            self.db.scalars(
+                select(Employee).where(
+                    Employee.company_id == company_id,
+                    Employee.department_id == department_id,
+                    Employee.deleted_at.is_(None),
+                    Employee.is_active.is_(True),
+                )
+            ).all()
+        )
 
     def all_for_employee(
         self, company_id: uuid.UUID, employee_id: uuid.UUID

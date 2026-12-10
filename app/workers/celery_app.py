@@ -83,4 +83,9 @@ celery_app.conf.beat_schedule = {
         "task": "app.workers.tasks.platform.run_approval_turnaround_task",
         "schedule": crontab(hour=4, minute=45),
     },
+    # Phase 7: close check-ins left open past the shift's automatic check-out time.
+    "auto-check-out-hourly": {
+        "task": "app.workers.tasks.attendance.auto_check_out_task",
+        "schedule": crontab(minute=40),
+    },
 }
