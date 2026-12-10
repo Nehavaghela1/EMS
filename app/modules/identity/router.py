@@ -42,7 +42,11 @@ from app.modules.identity.schemas import (
     LoginRequest,
     MeResponse,
     NoticePeriodDefaults,
+    PermissionMatrixResponse,
+    PermissionMatrixUpdateRequest,
     ResetPasswordRequest,
+    SettingsResponse,
+    SettingsUpdateRequest,
     SwitchWorkspaceRequest,
     TokenResponse,
     UnmaskedCompanyDetailResponse,
@@ -55,7 +59,9 @@ from app.modules.identity.service import (
     AuthService,
     CompanyService,
     LocationService,
+    PermissionMatrixService,
     RoleChangeService,
+    SettingsService,
 )
 from app.modules.platform.service import AuditService
 from app.workers.tasks.identity import process_password_reset_request
@@ -378,6 +384,56 @@ def deactivate_my_company(
         reason=data.reason,
         password=data.password,
     )
+
+
+@companies_router.get("/me/permissions", response_model=PermissionMatrixResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def get_permission_matrix(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("company.permissions", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PermissionMatrixService(db).get_matrix(user)
+
+
+@companies_router.put("/me/permissions", response_model=PermissionMatrixResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_permission_matrix(
+    request: Request,
+    data: PermissionMatrixUpdateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "company.permissions", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    return PermissionMatrixService(db).update_matrix(user, data)
+
+
+@companies_router.get("/me/settings", response_model=SettingsResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_company_settings(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """Every setting the caller may see (each setting asks the matrix itself)."""
+    return SettingsService(db).list_settings(user)
+
+
+@companies_router.put("/me/settings", response_model=SettingsResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_company_settings(
+    request: Request,
+    data: SettingsUpdateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """All-or-nothing; each setting's own permission is checked in the service."""
+    return SettingsService(db).update_settings(user, data)
 
 
 @companies_router.get("/notice-period-defaults", response_model=NoticePeriodDefaults)

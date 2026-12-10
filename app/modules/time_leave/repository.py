@@ -888,6 +888,21 @@ class LeaveRepository:
         return leave
 
 
+class LeaveHistoryRepository:
+    """Whether a company has used leave at all (package 2.3: the leave year may only
+    change before any leave balance or request exists)."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def company_has_leave_history(self, company_id: uuid.UUID) -> bool:
+        for model in (Leave, LeaveBalance):
+            found = self.db.scalar(select(model.id).where(model.company_id == company_id).limit(1))
+            if found is not None:
+                return True
+        return False
+
+
 class LeaveBalanceRepository:
     def __init__(self, db: Session):
         self.db = db

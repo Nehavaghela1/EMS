@@ -317,9 +317,7 @@ class CompanySettings(TenantBase):
     )
 
 
-def resolve_attendance_pay_mode(
-    employee: object, settings: CompanySettings | None
-) -> AttendancePayMode:
+def resolve_attendance_pay_mode(employee: object, settings: object | None) -> AttendancePayMode:
     """Resolve the effective attendance pay mode for an employee.
 
     Returns the employee's override if set, otherwise the company setting,
@@ -329,8 +327,9 @@ def resolve_attendance_pay_mode(
     emp_mode = getattr(employee, "attendance_pay_mode", None)
     if emp_mode is not None:
         return AttendancePayMode(emp_mode)
-    if settings is not None and settings.attendance_pay_mode is not None:
-        return AttendancePayMode(settings.attendance_pay_mode)
+    company_mode = getattr(settings, "attendance_pay_mode", None)
+    if company_mode is not None:
+        return AttendancePayMode(company_mode)
     return AttendancePayMode.fixed
 
 
@@ -400,3 +399,18 @@ class RolePermission(TenantBase):
         nullable=False,
         server_default=text("'direct'"),
     )
+
+
+class CompanySettingValue(TenantBase):
+    """RLS: Yes. The settings registry (phase 2): one row per company and setting key
+    the company has changed. No row means the catalogue default
+    (``app/core/settings_catalogue.py``) applies. The value is JSONB in the setting's
+    canonical form; decimals are stored as strings so no digit is lost."""
+
+    __tablename__ = "company_setting_values"
+    __table_args__ = (
+        Index("uq_company_setting_values_company_key", "company_id", "key", unique=True),
+    )
+
+    key: Mapped[str] = mapped_column(String(100), nullable=False)
+    value: Mapped[object] = mapped_column(JSONB, nullable=False)

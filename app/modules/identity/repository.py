@@ -2,7 +2,8 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.pagination import PageParams, paginate, resolve_sort
@@ -11,8 +12,13 @@ from app.modules.identity.models import (
     Company,
     CompanyLocation,
     CompanySettings,
+    CompanySettingValue,
     CompanyStatus,
+    PermissionLevel,
+    PermissionMode,
+    PermissionScope,
     RefreshToken,
+    RolePermission,
     User,
     UserRole,
 )
@@ -29,6 +35,88 @@ class CompanySettingsRepository:
     def get_by_company(self, company_id: uuid.UUID) -> CompanySettings | None:
         return self.db.scalar(
             select(CompanySettings).where(CompanySettings.company_id == company_id)
+        )
+
+
+class CompanySettingValueRepository:
+    """Registry rows (phase 2): a row is a company's override of a setting's default."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_for_company(self, company_id: uuid.UUID) -> Sequence[CompanySettingValue]:
+        return self.db.scalars(
+            select(CompanySettingValue).where(CompanySettingValue.company_id == company_id)
+        ).all()
+
+    def upsert(self, company_id: uuid.UUID, key: str, value: object) -> None:
+        stmt = pg_insert(CompanySettingValue).values(
+            id=uuid.uuid4(), company_id=company_id, key=key, value=value
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["company_id", "key"],
+            set_={"value": value, "updated_at": utcnow()},
+        )
+        self.db.execute(stmt)
+
+    def delete_key(self, company_id: uuid.UUID, key: str) -> None:
+        self.db.execute(
+            delete(CompanySettingValue).where(
+                CompanySettingValue.company_id == company_id,
+                CompanySettingValue.key == key,
+            )
+        )
+
+
+class RolePermissionRepository:
+    """The company's stored permission rows. A row is an override of the catalogue
+    default; no row means the default applies (package 1.9)."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_for_company(self, company_id: uuid.UUID) -> Sequence[RolePermission]:
+        return self.db.scalars(
+            select(RolePermission).where(RolePermission.company_id == company_id)
+        ).all()
+
+    def upsert(
+        self,
+        company_id: uuid.UUID,
+        role: UserRole,
+        key: str,
+        level: PermissionLevel,
+        scope: PermissionScope,
+    ) -> None:
+        """Insert or overwrite one cell. Two saves racing on the same cell end with
+        the last one written, never a unique-index error."""
+        stmt = pg_insert(RolePermission).values(
+            id=uuid.uuid4(),
+            company_id=company_id,
+            role=role,
+            permission_key=key,
+            level=level,
+            scope=scope,
+            mode=PermissionMode.direct,
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["company_id", "role", "permission_key"],
+            set_={
+                "level": level,
+                "scope": scope,
+                "mode": PermissionMode.direct,
+                "updated_at": utcnow(),
+            },
+        )
+        self.db.execute(stmt)
+
+    def delete_cell(self, company_id: uuid.UUID, role: UserRole, key: str) -> None:
+        self.db.execute(
+            delete(RolePermission).where(
+                RolePermission.company_id == company_id,
+                RolePermission.role == role,
+                RolePermission.permission_key == key,
+            )
         )
 
 

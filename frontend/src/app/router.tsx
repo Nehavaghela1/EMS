@@ -36,6 +36,8 @@ import { ProjectDetailPage } from "../modules/projects/pages/ProjectDetailPage";
 import { TimesheetsPage } from "../modules/projects/pages/TimesheetsPage";
 import { LocationListPage } from "../modules/settings/pages/LocationListPage";
 import { LocationFormPage } from "../modules/settings/pages/LocationFormPage";
+import { RolesPermissionsPage } from "../modules/settings/pages/RolesPermissionsPage";
+import { CompanyLocalePage } from "../modules/settings/pages/CompanyLocalePage";
 import { RequireAuth } from "../shared/components/RequireAuth";
 import { RoleGuard } from "../shared/components/RoleGuard";
 import { PublicOnly } from "../shared/components/PublicOnly";
@@ -372,6 +374,22 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <LocationListPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/company"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <CompanyLocalePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/permissions"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <RolesPermissionsPage />
           </Protected>
         }
       />

@@ -60,10 +60,10 @@ class ProjectService:
         self.repo = ProjectRepository(db)
         self.audit = AuditService(db)
         self.notifications = NotificationService(db)
-        from app.modules.identity.repository import CompanySettingsRepository
+        from app.modules.identity.service import CompanySettingsReader
         from app.modules.time_leave.service import LeaveService
 
-        self.settings_repo = CompanySettingsRepository(db)
+        self.settings_repo = CompanySettingsReader(db)
         self.leave_service = LeaveService(db)
 
     def get_standard_monthly_hours(self, company_id: UUID, on_date: date) -> Decimal:

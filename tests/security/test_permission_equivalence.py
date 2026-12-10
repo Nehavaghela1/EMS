@@ -7,8 +7,13 @@ access. If it fails after a route is switched, fix the matrix, never the test.
 The old answer comes from ``POLICY`` (tests/security/route_policy.py), which
 ``test_route_policy_roles_match_code`` keeps equal to the guards in the code, read
 with the guard's own rule: no roles listed admits every company user, and listing
-hr_admin admits owner too. ``test_policy_reading_matches_the_live_guard`` proves
-that reading against the guard itself while it still exists.
+hr_admin admits owner too. Until package 1.9 a test proved that reading against
+the old guard function itself; 1.9 deleted the guard, and
+``test_the_old_guard_is_gone`` keeps it deleted.
+
+Company routes added after phase 1 are recorded in ``ADDED_ROUTE_PERMISSIONS``.
+They have no old answer, so they are outside the 876 cells; the closed-catalogue,
+one-requirement and super_admin tests still cover them.
 
 Five routes are deliberately narrower in the matrix than at the guard: the guard
 admits every role, but the service already refuses manager and employee by role
@@ -18,14 +23,12 @@ HTTP, so narrowing them changes no response.
 
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ForbiddenError
 from app.core.permissions import CATALOGUE, COMPANY_ROLES, RouteRequirement, has_permission
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
@@ -34,7 +37,7 @@ from app.main import app
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
 from tests.conftest import TenantContext
-from tests.security.route_permissions import ROUTE_PERMISSIONS
+from tests.security.route_permissions import ADDED_ROUTE_PERMISSIONS, ROUTE_PERMISSIONS
 from tests.security.route_policy import AUTHENTICATED, POLICY, extract_guards_from_route
 from tests.security.test_route_access_matrix import _discover_app_routes
 
@@ -54,7 +57,10 @@ NARROWED: dict[tuple[str, str], frozenset[UserRole]] = {
 }
 
 
-COMPANY_GUARDS = frozenset({"require_company_role", "require_permission"})
+COMPANY_GUARDS = frozenset({"require_permission"})
+
+#: Every company route: the frozen 219 and the ones added since.
+ALL_ROUTE_PERMISSIONS = {**ROUTE_PERMISSIONS, **ADDED_ROUTE_PERMISSIONS}
 
 
 def _company_routes() -> list[tuple[str, str, Any]]:
@@ -78,9 +84,8 @@ def _route_requirement(dependant: Any) -> RouteRequirement | None:
 
 
 def _requirement(method: str, path: str, route: Any) -> RouteRequirement:
-    """A converted route's own requirement; the recorded one for the rest. The two are
-    asserted equal for every converted route, so this never picks between them."""
-    return _route_requirement(route.dependant) or ROUTE_PERMISSIONS[(method, path)]
+    """The route's own requirement, which is asserted equal to the recorded one."""
+    return _route_requirement(route.dependant) or ALL_ROUTE_PERMISSIONS[(method, path)]
 
 
 def _old_guard_admits(policy: Any, role: UserRole) -> bool:
@@ -92,26 +97,20 @@ def _old_guard_admits(policy: Any, role: UserRole) -> bool:
     return role in policy or (role is UserRole.owner and UserRole.hr_admin in policy)
 
 
-def _guard_callables(dependant: Any) -> list[Any]:
-    found: list[Any] = []
-    if getattr(dependant.call, "_guard", None) == "require_company_role":
-        found.append(dependant.call)
-    for sub in dependant.dependencies:
-        found.extend(_guard_callables(sub))
-    return found
-
-
 def test_every_company_route_has_exactly_one_requirement():
     """The map records every company route and nothing else, and a route switched to
     require_permission carries exactly the requirement the map records for it."""
     routes = _company_routes()
     discovered = {(m, p) for m, p, _ in routes}
-    assert discovered - set(ROUTE_PERMISSIONS) == set(), "company routes with no requirement"
-    assert set(ROUTE_PERMISSIONS) - discovered == set(), "requirements for routes that are gone"
+    assert set(ROUTE_PERMISSIONS) & set(ADDED_ROUTE_PERMISSIONS) == set()
+    assert len(ROUTE_PERMISSIONS) == 219
+    assert discovered - set(ALL_ROUTE_PERMISSIONS) == set(), "company routes with no requirement"
+    assert set(ALL_ROUTE_PERMISSIONS) - discovered == set(), "requirements for routes that are gone"
     drift = [
-        f"{m} {p}: route says {own}, map says {ROUTE_PERMISSIONS[(m, p)]}"
+        f"{m} {p}: route says {_route_requirement(r.dependant)}, "
+        f"map says {ALL_ROUTE_PERMISSIONS[(m, p)]}"
         for m, p, r in routes
-        if (own := _route_requirement(r.dependant)) is not None and own != ROUTE_PERMISSIONS[(m, p)]
+        if _route_requirement(r.dependant) != ALL_ROUTE_PERMISSIONS[(m, p)]
     ]
     assert drift == []
 
@@ -123,23 +122,19 @@ def test_the_catalogue_is_closed_in_both_directions():
     assert set(CATALOGUE) - used == set(), "catalogue keys no route uses"
 
 
-def test_policy_reading_matches_the_live_guard():
-    """The old answer read from POLICY equals what the guard function itself decides."""
-    mismatches: list[str] = []
-    for m, p, route in _company_routes():
-        guards = _guard_callables(route.dependant)
-        if not guards:  # converted: the old guard is gone from this route
-            continue
-        for role in COMPANY_ROLES:
-            admitted = True
-            for guard in guards:
-                try:
-                    guard(user=SimpleNamespace(role=role))
-                except ForbiddenError:
-                    admitted = False
-            if admitted != _old_guard_admits(POLICY[(m, p)], role):
-                mismatches.append(f"{m} {p} {role.value}: guard says {admitted}")
-    assert mismatches == []
+def test_the_old_guard_is_gone():
+    """Package 1.9: the hand-written role guards are deleted, so nothing can use them
+    again, and no route carries a guard by that name."""
+    import app.core.dependencies as dependencies
+
+    assert not hasattr(dependencies, "require_company_role")
+    assert not hasattr(dependencies, "get_company_user")
+    leftovers = [
+        f"{m} {p}"
+        for m, p, r in _discover_app_routes(app)
+        if "require_company_role" in extract_guards_from_route(r)
+    ]
+    assert leftovers == []
 
 
 def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
@@ -152,6 +147,8 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
     cells = 0
     narrowed_seen: set[tuple[str, str, UserRole]] = set()
     for m, p, route in _company_routes():
+        if (m, p) not in ROUTE_PERMISSIONS:  # added after phase 1: no old answer
+            continue
         need = _requirement(m, p, route)
         for role in COMPANY_ROLES:
             cells += 1

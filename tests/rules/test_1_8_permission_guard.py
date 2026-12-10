@@ -1,7 +1,7 @@
 """Packages 1.3 to 1.8 — routes ask the permission matrix, not a hard-coded role list.
 
-G1  Every company route in a converted module uses ``require_permission`` and no
-    longer uses ``require_company_role``.
+G1  Every company route in a converted module uses ``require_permission`` and
+    nothing else (the old ``require_company_role`` was deleted in 1.9).
 G2  A stored row narrows a route: the route reads the company's matrix, so taking
     configure away from hr_admin on locations closes the create route for HR.
 G3  A stored row widens a route: granting an employee configure on locations
@@ -38,6 +38,8 @@ CONVERTED_MODULES = (
     "app.modules.platform.router",
     "app.modules.time_leave.router",
     "app.modules.payroll.router",
+    "app.modules.performance.router",
+    "app.modules.projects.router",
 )
 
 LOCATIONS = "/api/v1/companies/locations"
@@ -64,8 +66,7 @@ def test_G1_converted_modules_use_only_the_permission_guard(module: str):
     company_routes = [
         (m, p, extract_guards_from_route(r))
         for m, p, r in _discover_app_routes(app)
-        if r.endpoint.__module__ == module
-        and extract_guards_from_route(r) & {"require_company_role", "require_permission"}
+        if r.endpoint.__module__ == module and "require_permission" in extract_guards_from_route(r)
     ]
     assert company_routes, f"no company routes found in {module}"
     unconverted = [f"{m} {p} {g}" for m, p, g in company_routes if g != {"require_permission"}]

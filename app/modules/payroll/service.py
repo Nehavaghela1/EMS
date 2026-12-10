@@ -52,6 +52,7 @@ from app.modules.identity.repository import (
     CompanySettingsRepository,
     UserRepository,
 )
+from app.modules.identity.service import CompanySettingsReader
 from app.modules.payroll.models import (
     CalculationType,
     EmployeeBankAccount,
@@ -1458,7 +1459,7 @@ class PayrollRunService:
         self.project_repo = ProjectRepository(db)
         self.payment_repo = PayrollRunPaymentRepository(db)
         self.bank_repo = EmployeeBankAccountRepository(db)
-        self.settings_repo = CompanySettingsRepository(db)
+        self.settings_repo = CompanySettingsReader(db)
         self.company_repo = CompanyRepository(db)
         self.notification_service = NotificationService(db)
         self.audit = AuditService(db)

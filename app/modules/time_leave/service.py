@@ -22,8 +22,8 @@ from app.core.time import utcnow
 from app.core.upload_validation import validate_document_upload
 from app.modules.hr.models import Employee, ResignationStatus
 from app.modules.hr.repository import DepartmentRepository, EmployeeRepository
-from app.modules.identity.models import CompanySettings, LeaveYearType, User, UserRole
-from app.modules.identity.repository import CompanySettingsRepository
+from app.modules.identity.models import LeaveYearType, User, UserRole
+from app.modules.identity.service import CompanySettingsReader, CompanySettingsView
 from app.modules.platform.service import (
     AuditService,
     DashboardService,
@@ -194,7 +194,7 @@ class AttendanceService:
         self.db = db
         self.repo = AttendanceRepository(db)
         self.employee_repo = EmployeeRepository(db)
-        self.settings_repo = CompanySettingsRepository(db)
+        self.settings_repo = CompanySettingsReader(db)
         self.audit = AuditService(db)
         self.notify = NotificationService(db)
         # Imported lazily to avoid circular imports at module level
@@ -228,7 +228,7 @@ class AttendanceService:
                 f"for period {run.month:02d}/{run.year}."
             )
 
-    def _weekend_days(self, settings_row: CompanySettings | None) -> set[int]:
+    def _weekend_days(self, settings_row: CompanySettingsView | None) -> set[int]:
         return set(settings_row.weekend_days) if settings_row else {6, 7}
 
     def _resolve_scope(self, company_id: uuid.UUID, current_user: User) -> list[uuid.UUID] | None:
@@ -1867,23 +1867,23 @@ class LeaveService:
         self.holiday_repo = HolidayRepository(db)
         self.employee_repo = EmployeeRepository(db)
         self.attendance_repo = AttendanceRepository(db)
-        self.settings_repo = CompanySettingsRepository(db)
+        self.settings_repo = CompanySettingsReader(db)
         self.audit = AuditService(db)
         self.notify = NotificationService(db)
 
-    def _leave_year(self, settings_row: CompanySettings | None, on_date: date) -> int:
+    def _leave_year(self, settings_row: CompanySettingsView | None, on_date: date) -> int:
         if settings_row is None or settings_row.leave_year_type == LeaveYearType.calendar:
             return on_date.year
         start_month = settings_row.leave_year_start_month
         return on_date.year if on_date.month >= start_month else on_date.year - 1
 
-    def _weekend_days(self, settings_row: CompanySettings | None) -> set[int]:
+    def _weekend_days(self, settings_row: CompanySettingsView | None) -> set[int]:
         return set(settings_row.weekend_days) if settings_row else {6, 7}
 
     def _total_days(
         self,
         company_id: uuid.UUID,
-        settings_row: CompanySettings | None,
+        settings_row: CompanySettingsView | None,
         department_id: uuid.UUID | None,
         start_date: date,
         end_date: date,
@@ -1905,7 +1905,7 @@ class LeaveService:
     def _working_dates(
         self,
         company_id: uuid.UUID,
-        settings_row: CompanySettings | None,
+        settings_row: CompanySettingsView | None,
         department_id: uuid.UUID | None,
         start_date: date,
         end_date: date,
@@ -1938,7 +1938,9 @@ class LeaveService:
         return self._working_dates(company_id, settings_row, department_id, start_date, end_date)
 
     @staticmethod
-    def _leave_year_bounds(settings_row: CompanySettings | None, year: int) -> tuple[date, date]:
+    def _leave_year_bounds(
+        settings_row: CompanySettingsView | None, year: int
+    ) -> tuple[date, date]:
         """First and last day of leave year `year`, following the company settings."""
         if settings_row is None or settings_row.leave_year_type == LeaveYearType.calendar:
             return date(year, 1, 1), date(year, 12, 31)
@@ -2262,7 +2264,7 @@ class LeaveService:
         leave: Leave,
         employee: Employee,
         leave_type: LeaveType,
-        settings_row: CompanySettings | None,
+        settings_row: CompanySettingsView | None,
         actor: User,
         *,
         auto: bool,
@@ -2379,7 +2381,7 @@ class LeaveService:
     def _write_attendance_for_leave(
         self,
         company_id: uuid.UUID,
-        settings_row: CompanySettings | None,
+        settings_row: CompanySettingsView | None,
         employee,
         leave: Leave,
     ) -> None:

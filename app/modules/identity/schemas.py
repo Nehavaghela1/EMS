@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -21,6 +21,8 @@ from app.core.validators import clean_hex_color, clean_logo_url, clean_phone, cl
 from app.modules.identity.models import (
     AttendancePayMode,
     CompanyStatus,
+    PermissionLevel,
+    PermissionScope,
     UserRole,
     WorkedHoursBasis,
 )
@@ -900,3 +902,81 @@ class CompanyLocationResponse(BaseModel):
     is_remote_exempt: bool
     created_at: datetime
     updated_at: datetime
+
+
+# --- Roles and permissions (package 1.9) ---
+
+
+class PermissionCell(BaseModel):
+    """One role's grant on one feature: what applies now, and the shipped default."""
+
+    role: UserRole
+    level: PermissionLevel
+    scope: PermissionScope
+    default_level: PermissionLevel
+    default_scope: PermissionScope
+    is_custom: bool
+    editable: bool
+
+
+class PermissionRow(BaseModel):
+    key: str
+    area: str
+    description: str
+    cells: list[PermissionCell]
+
+
+class PermissionMatrixResponse(BaseModel):
+    roles: list[UserRole]
+    scopes: list[PermissionScope]
+    can_edit: bool
+    rows: list[PermissionRow]
+
+
+class PermissionChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=100)
+    role: UserRole
+    level: PermissionLevel
+    scope: PermissionScope
+
+
+class PermissionMatrixUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    changes: list[PermissionChange] = Field(min_length=1, max_length=500)
+
+
+# --- Settings registry (phase 2) ---
+
+
+class SettingResponse(BaseModel):
+    """One company setting: its definition, the value that applies now and the
+    system default. Decimals travel as strings."""
+
+    key: str
+    section: str
+    label: str
+    description: str
+    type: str
+    choices: list[str]
+    minimum: str | None
+    maximum: str | None
+    value: Any
+    default: Any
+    is_overridden: bool
+    editable: bool
+
+
+class SettingsResponse(BaseModel):
+    settings: list[SettingResponse]
+
+
+class SettingsUpdateRequest(BaseModel):
+    """``{"values": {key: value}}``; a value of null puts the setting back to its
+    default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, Any] = Field(min_length=1, max_length=100)

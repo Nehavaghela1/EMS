@@ -324,3 +324,82 @@ export async function updateUserRole(
   const { data } = await apiClient.patch<{ message: string }>(`/users/${userId}/role`, { role });
   return data;
 }
+
+// ── Roles and permissions (Spec 10.2a, phase 1 package 1.9) ─────────────────
+
+export type PermissionLevel = "none" | "view" | "operate" | "configure";
+export type PermissionScope = "own" | "team" | "department" | "location" | "company";
+export type CompanyRole = "owner" | "hr_admin" | "manager" | "employee";
+
+export interface PermissionCell {
+  role: CompanyRole;
+  level: PermissionLevel;
+  scope: PermissionScope;
+  default_level: PermissionLevel;
+  default_scope: PermissionScope;
+  is_custom: boolean;
+  editable: boolean;
+}
+
+export interface PermissionRow {
+  key: string;
+  area: string;
+  description: string;
+  cells: PermissionCell[];
+}
+
+export interface PermissionMatrix {
+  roles: CompanyRole[];
+  scopes: PermissionScope[];
+  can_edit: boolean;
+  rows: PermissionRow[];
+}
+
+export interface PermissionChange {
+  key: string;
+  role: CompanyRole;
+  level: PermissionLevel;
+  scope: PermissionScope;
+}
+
+export async function getPermissionMatrix(): Promise<PermissionMatrix> {
+  const { data } = await apiClient.get<PermissionMatrix>("/companies/me/permissions");
+  return data;
+}
+
+export async function updatePermissionMatrix(changes: PermissionChange[]): Promise<PermissionMatrix> {
+  const { data } = await apiClient.put<PermissionMatrix>("/companies/me/permissions", { changes });
+  return data;
+}
+
+// ── Settings registry (Spec 10.2b, phase 2) ─────────────────────────────────
+
+export type SettingValue = string | number | boolean | number[];
+
+export interface CompanySetting {
+  key: string;
+  section: string;
+  label: string;
+  description: string;
+  type: "decimal" | "integer" | "boolean" | "text" | "choice" | "timezone" | "weekdays";
+  choices: string[];
+  minimum: string | null;
+  maximum: string | null;
+  value: SettingValue;
+  default: SettingValue;
+  is_overridden: boolean;
+  editable: boolean;
+}
+
+export async function getCompanySettings(): Promise<CompanySetting[]> {
+  const { data } = await apiClient.get<{ settings: CompanySetting[] }>("/companies/me/settings");
+  return data.settings;
+}
+
+/** `null` puts a setting back to its default. */
+export async function updateCompanySettings(
+  values: Record<string, SettingValue | null>,
+): Promise<CompanySetting[]> {
+  const { data } = await apiClient.put<{ settings: CompanySetting[] }>("/companies/me/settings", { values });
+  return data.settings;
+}

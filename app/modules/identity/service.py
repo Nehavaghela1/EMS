@@ -1,8 +1,11 @@
+import enum
 import logging
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import jwt
 from sqlalchemy import func, select
@@ -26,6 +29,13 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.pagination import PageParams
+from app.core.permissions import (
+    CATALOGUE,
+    COMPANY_ROLES,
+    PermissionGrant,
+    catalogue_default,
+    has_permission,
+)
 from app.core.security import (
     DUMMY_HASH,
     create_access_token,
@@ -36,24 +46,40 @@ from app.core.security import (
     needs_rehash,
     verify_password,
 )
+from app.core.settings_catalogue import (
+    SETTINGS,
+    InvalidSettingValue,
+    SettingSpec,
+    from_json,
+    parse_value,
+    to_json,
+)
 from app.core.time import utcnow
 from app.core.token_denylist import revoke_access_token
 from app.db.rls import bind_tenant_to_session, set_tenant_context
 from app.modules.hr.models import Employee, InvitationStatus
 from app.modules.hr.repository import DepartmentRepository, EmployeeRepository
 from app.modules.identity.models import (
+    AttendancePayMode,
     Company,
     CompanyLocation,
     CompanySettings,
     CompanyStatus,
+    LeaveYearType,
+    PayrollWorkingDaysBasis,
+    PermissionLevel,
+    PermissionScope,
     User,
     UserRole,
+    WorkedHoursBasis,
 )
 from app.modules.identity.repository import (
     CompanyLocationRepository,
     CompanyRepository,
     CompanySettingsRepository,
+    CompanySettingValueRepository,
     RefreshTokenRepository,
+    RolePermissionRepository,
     UserRepository,
 )
 from app.modules.identity.schemas import (
@@ -69,14 +95,21 @@ from app.modules.identity.schemas import (
     EmployeeSummary,
     LoginRequest,
     MeResponse,
+    PermissionCell,
+    PermissionMatrixResponse,
+    PermissionMatrixUpdateRequest,
+    PermissionRow,
     ResetPasswordRequest,
+    SettingResponse,
+    SettingsResponse,
+    SettingsUpdateRequest,
     TokenResponse,
     UserRoleUpdateRequest,
     UserRoleUpdateResponse,
 )
 from app.modules.platform.repository import IndustryPresetRepository
 from app.modules.platform.service import AuditService, jsonable
-from app.modules.time_leave.repository import LeaveTypeRepository
+from app.modules.time_leave.repository import LeaveHistoryRepository, LeaveTypeRepository
 from app.workers.tasks.email import send_email_task
 
 logger = logging.getLogger("app")
@@ -1226,30 +1259,22 @@ class CompanyService:
         return company
 
     def get_notice_period_defaults(self, company_id: uuid.UUID) -> dict[str, int]:
-        company = self.company_repo.get_by_id(company_id)
-        if company is None:
+        if self.company_repo.get_by_id(company_id) is None:
             raise NotFoundError("Company not found.")
-        defaults = company.notice_period_defaults or {}
-        return {
-            "L1": int(defaults.get("L1", 30)),
-            "L2": int(defaults.get("L2", 30)),
-            "L3": int(defaults.get("L3", 30)),
-        }
+        values = SettingsService(self.db).values(company_id)
+        return {level: int(values[key]) for level, key in NOTICE_PERIOD_KEYS.items()}
 
     def update_notice_period_defaults(
         self, company_id: uuid.UUID, data: dict[str, int], actor: User
     ) -> dict[str, int]:
+        """Stored in the settings registry since package 2.2."""
         company = self.company_repo.get_by_id(company_id)
         if company is None:
             raise NotFoundError("Company not found.")
-        cleaned = {
-            "L1": int(data.get("L1", 30)),
-            "L2": int(data.get("L2", 30)),
-            "L3": int(data.get("L3", 30)),
-        }
-        self.company_repo.update(company, notice_period_defaults=cleaned)
-        from app.modules.platform.service import AuditService
-
+        cleaned = {level: int(data.get(level, 30)) for level in NOTICE_PERIOD_KEYS}
+        SettingsService(self.db).store(
+            company_id, {NOTICE_PERIOD_KEYS[level]: days for level, days in cleaned.items()}
+        )
         AuditService(self.db).record(
             company_id=company_id,
             actor=actor,
@@ -1261,76 +1286,58 @@ class CompanyService:
         self.db.commit()
         return cleaned
 
-    def get_attendance_settings(self, company_id: uuid.UUID) -> CompanySettings:
-        company = self.company_repo.get_by_id(company_id)
-        if company is None:
-            raise NotFoundError("Company not found.")
+    def _ensure_settings_row(self, company_id: uuid.UUID) -> CompanySettings:
         settings_row = self.settings_repo.get_by_company(company_id)
         if settings_row is None:
             settings_row = CompanySettings(company_id=company_id)
             self.db.add(settings_row)
-            self.db.commit()
-            self.db.refresh(settings_row)
+            self.db.flush()
         return settings_row
+
+    def get_attendance_settings(self, company_id: uuid.UUID) -> "CompanySettingsView":
+        """Read through the settings registry since package 2.2. A company with no
+        settings row still gets one created, as before."""
+        if self.company_repo.get_by_id(company_id) is None:
+            raise NotFoundError("Company not found.")
+        if self.settings_repo.get_by_company(company_id) is None:
+            self._ensure_settings_row(company_id)
+            self.db.commit()
+        return SettingsService(self.db).snapshot(company_id)
 
     def update_attendance_settings(
         self,
         company_id: uuid.UUID,
         data: CompanyAttendanceSettingsUpdateRequest,
         actor: User,
-    ) -> CompanySettings:
-        company = self.company_repo.get_by_id(company_id)
-        if company is None:
+    ) -> "CompanySettingsView":
+        if self.company_repo.get_by_id(company_id) is None:
             raise NotFoundError("Company not found.")
-        settings_row = self.settings_repo.get_by_company(company_id)
-        if settings_row is None:
-            settings_row = CompanySettings(company_id=company_id)
-            self.db.add(settings_row)
-            self.db.flush()
+        settings_row = self._ensure_settings_row(company_id)
+        registry = SettingsService(self.db)
 
+        def _shown(view: CompanySettingsView) -> dict[str, Any]:
+            return {
+                "weekend_days": list(view.weekend_days),
+                "full_day_hours": str(view.full_day_hours),
+                "half_day_hours_threshold": str(view.half_day_hours_threshold),
+                "attendance_pay_mode": view.attendance_pay_mode.value,
+                "worked_hours_basis": view.worked_hours_basis.value,
+            }
+
+        old_values = _shown(registry.snapshot(company_id))
         updates = data.model_dump(exclude_unset=True)
-        # Validate if only one of threshold or full_day_hours is provided against current row
-        eff_full_day = updates.get("full_day_hours", settings_row.full_day_hours)
-        eff_threshold = updates.get(
-            "half_day_hours_threshold", settings_row.half_day_hours_threshold
-        )
-        if eff_threshold > eff_full_day:
-            raise ValidationError("half_day_hours_threshold cannot exceed full_day_hours.")
-
-        old_values = {
-            "weekend_days": list(settings_row.weekend_days),
-            "full_day_hours": str(settings_row.full_day_hours),
-            "half_day_hours_threshold": str(settings_row.half_day_hours_threshold),
-            "attendance_pay_mode": (
-                settings_row.attendance_pay_mode.value
-                if hasattr(settings_row.attendance_pay_mode, "value")
-                else str(settings_row.attendance_pay_mode)
-            ),
-            "worked_hours_basis": (
-                settings_row.worked_hours_basis.value
-                if hasattr(settings_row.worked_hours_basis, "value")
-                else str(settings_row.worked_hours_basis)
-            ),
-        }
-
-        for k, v in updates.items():
-            setattr(settings_row, k, v)
-
-        new_values = {
-            "weekend_days": list(settings_row.weekend_days),
-            "full_day_hours": str(settings_row.full_day_hours),
-            "half_day_hours_threshold": str(settings_row.half_day_hours_threshold),
-            "attendance_pay_mode": (
-                settings_row.attendance_pay_mode.value
-                if hasattr(settings_row.attendance_pay_mode, "value")
-                else str(settings_row.attendance_pay_mode)
-            ),
-            "worked_hours_basis": (
-                settings_row.worked_hours_basis.value
-                if hasattr(settings_row.worked_hours_basis, "value")
-                else str(settings_row.worked_hours_basis)
-            ),
-        }
+        parsed: dict[str, Any] = {}
+        for field, key in ATTENDANCE_FIELD_KEYS.items():
+            if field in updates and updates[field] is not None:
+                raw = updates[field]
+                raw = raw.value if isinstance(raw, enum.Enum) else raw
+                try:
+                    parsed[key] = parse_value(SETTINGS[key], raw)
+                except InvalidSettingValue as exc:
+                    raise ValidationError(str(exc)) from exc
+        registry._check_combinations(company_id, parsed)
+        registry.store(company_id, parsed)
+        new_values = _shown(registry.snapshot(company_id))
 
         AuditService(self.db).record(
             company_id=company_id,
@@ -1341,8 +1348,7 @@ class CompanyService:
             details={"old": old_values, "new": new_values},
         )
         self.db.commit()
-        self.db.refresh(settings_row)
-        return settings_row
+        return registry.snapshot(company_id)
 
     def update_company_by_admin(
         self, company_id: uuid.UUID, data: AdminCompanyUpdateRequest
@@ -2118,3 +2124,386 @@ class RoleChangeService:
             previous_role=previous_role,
             changed=True,
         )
+
+
+#: Scopes a company may set on the screen. department and location exist in the enum
+#: but no service filters records by them yet, so offering them would promise a
+#: narrowing that does not happen.
+SETTABLE_SCOPES: tuple[PermissionScope, ...] = (
+    PermissionScope.own,
+    PermissionScope.team,
+    PermissionScope.company,
+)
+
+PERMISSIONS_KEY = "company.permissions"
+
+
+def _same_grant(
+    a: tuple[PermissionLevel, PermissionScope], b: tuple[PermissionLevel, PermissionScope]
+) -> bool:
+    """Two grants are the same when the level matches and, unless that level is none,
+    the scope matches too (a scope on no access means nothing)."""
+    if a[0] != b[0]:
+        return False
+    return a[0] is PermissionLevel.none or a[1] == b[1]
+
+
+def _label(grant: tuple[PermissionLevel, PermissionScope]) -> str:
+    return f"{grant[0].value}/{grant[1].value}"
+
+
+class PermissionMatrixService:
+    """Roles and permissions screen (package 1.9): read and change the company's
+    matrix. A stored row is an override; saving a cell back to its default removes
+    the row, so the company follows the catalogue again.
+
+    Two rules keep the matrix from locking anyone out or escalating itself: the
+    owner column is fixed (always the catalogue default), and nobody changes the
+    cells of their own role."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = RolePermissionRepository(db)
+
+    def _can_edit(self, actor: User) -> bool:
+        return has_permission(
+            self.db,
+            company_id=actor.company_id,
+            role=actor.role,
+            key=PERMISSIONS_KEY,
+            required=PermissionLevel.configure,
+            scope=PermissionScope.company,
+        )
+
+    def _stored(self, company_id: uuid.UUID) -> dict[tuple[UserRole, str], PermissionGrant]:
+        return {
+            (row.role, row.permission_key): PermissionGrant(row.level, row.scope, row.mode)
+            for row in self.repo.list_for_company(company_id)
+        }
+
+    def get_matrix(self, actor: User) -> PermissionMatrixResponse:
+        stored = self._stored(actor.company_id)
+        can_edit = self._can_edit(actor)
+        rows: list[PermissionRow] = []
+        for key in sorted(CATALOGUE):
+            spec = CATALOGUE[key]
+            cells: list[PermissionCell] = []
+            for role in COMPANY_ROLES:
+                default = spec.default_for(role)
+                current = stored.get((role, key), default)
+                cells.append(
+                    PermissionCell(
+                        role=role,
+                        level=current.level,
+                        scope=current.scope,
+                        default_level=default.level,
+                        default_scope=default.scope,
+                        is_custom=not _same_grant(
+                            (current.level, current.scope), (default.level, default.scope)
+                        ),
+                        editable=can_edit and role not in (UserRole.owner, actor.role),
+                    )
+                )
+            rows.append(
+                PermissionRow(
+                    key=key,
+                    area=key.split(".", 1)[0],
+                    description=spec.description,
+                    cells=cells,
+                )
+            )
+        return PermissionMatrixResponse(
+            roles=list(COMPANY_ROLES),
+            scopes=list(SETTABLE_SCOPES),
+            can_edit=can_edit,
+            rows=rows,
+        )
+
+    def update_matrix(
+        self, actor: User, data: PermissionMatrixUpdateRequest
+    ) -> PermissionMatrixResponse:
+        seen: set[tuple[str, UserRole]] = set()
+        for change in data.changes:
+            if change.key not in CATALOGUE:
+                raise ValidationError(f"Unknown permission: {change.key}.")
+            if change.role not in COMPANY_ROLES:
+                raise ValidationError("Permissions can only be set for company roles.")
+            if change.role is UserRole.owner:
+                raise ValidationError("The owner role's permissions are fixed.")
+            if change.role == actor.role:
+                raise ValidationError("You cannot change your own role's permissions.")
+            if change.scope not in SETTABLE_SCOPES:
+                raise ValidationError("Scope must be own, team or company.")
+            if (change.key, change.role) in seen:
+                raise ValidationError("Each feature and role may appear only once.")
+            seen.add((change.key, change.role))
+
+        stored = self._stored(actor.company_id)
+        changed: list[dict[str, str]] = []
+        for change in data.changes:
+            default = catalogue_default(change.key, change.role)
+            current = stored.get((change.role, change.key), default)
+            new = (change.level, change.scope)
+            before = (current.level, current.scope)
+            if _same_grant(before, new):
+                continue
+            if _same_grant(new, (default.level, default.scope)):
+                self.repo.delete_cell(actor.company_id, change.role, change.key)
+            else:
+                self.repo.upsert(
+                    actor.company_id, change.role, change.key, change.level, change.scope
+                )
+            changed.append(
+                {
+                    "key": change.key,
+                    "role": change.role.value,
+                    "from": _label(before),
+                    "to": _label(new),
+                }
+            )
+
+        if changed:
+            AuditService(self.db).record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="PERMISSIONS_UPDATED",
+                entity_type="company",
+                entity_id=actor.company_id,
+                details={"changes": changed},
+            )
+        self.db.commit()
+        return self.get_matrix(actor)
+
+
+LEAVE_YEAR_KEY = "leave.year_start_month"
+FULL_DAY_KEY = "attendance.full_day_hours"
+HALF_DAY_KEY = "attendance.half_day_hours_threshold"
+#: The attendance-settings route's fields and the registry keys they are stored under.
+ATTENDANCE_FIELD_KEYS = {
+    "weekend_days": "attendance.weekend_days",
+    "full_day_hours": "attendance.full_day_hours",
+    "half_day_hours_threshold": "attendance.half_day_hours_threshold",
+    "attendance_pay_mode": "attendance.pay_mode",
+    "worked_hours_basis": "attendance.worked_hours_basis",
+}
+NOTICE_PERIOD_KEYS = {
+    level: f"hr.notice_period_days_{level.lower()}" for level in ("L1", "L2", "L3")
+}
+
+
+@dataclass(frozen=True)
+class CompanySettingsView:
+    """A company's effective settings, read through the registry (package 2.2). Same
+    attribute names as the ``company_settings`` columns the callers used to read."""
+
+    weekend_days: list[int]
+    full_day_hours: Decimal
+    half_day_hours_threshold: Decimal
+    attendance_pay_mode: AttendancePayMode
+    worked_hours_basis: WorkedHoursBasis
+    leave_year_type: LeaveYearType
+    leave_year_start_month: int
+    payroll_working_days_basis: PayrollWorkingDaysBasis
+
+
+class SettingsService:
+    """The settings registry (phase 2): system default, company override, and the
+    permission matrix deciding who may see and change each setting.
+
+    A registry setting's override is a ``company_setting_values`` row; setting it back
+    to the default deletes the row. A typed setting (``spec.column``) lives on the
+    company's ``company_settings`` row instead. Every save is all-or-nothing and
+    writes one ``SETTINGS_UPDATED`` audit row listing each change's from and to."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = CompanySettingValueRepository(db)
+        self.settings_repo = CompanySettingsRepository(db)
+
+    # -- reading ----------------------------------------------------------
+
+    def _settings_row(self, company_id: uuid.UUID) -> CompanySettings | None:
+        return self.settings_repo.get_by_company(company_id)
+
+    def _column_value(self, spec: SettingSpec, row: CompanySettings | None) -> Any:
+        assert spec.column is not None
+        if spec.key == LEAVE_YEAR_KEY and (
+            row is None or row.leave_year_type == LeaveYearType.calendar
+        ):
+            # No row has always meant a calendar year to the leave code; keep it.
+            return 1
+        if row is None:
+            return spec.default
+        raw = getattr(row, spec.column)
+        if isinstance(raw, enum.Enum):
+            raw = raw.value
+        return from_json(spec, to_json(spec, raw))
+
+    def values(self, company_id: uuid.UUID) -> dict[str, Any]:
+        """Every setting's effective value for the company, in canonical form."""
+        stored = {r.key: r.value for r in self.repo.list_for_company(company_id)}
+        row = self._settings_row(company_id)
+        result: dict[str, Any] = {}
+        for key, spec in SETTINGS.items():
+            if spec.column is not None:
+                result[key] = self._column_value(spec, row)
+            elif key in stored:
+                result[key] = from_json(spec, stored[key])
+            else:
+                result[key] = spec.default
+        return result
+
+    def value(self, company_id: uuid.UUID, key: str) -> Any:
+        return self.values(company_id)[key]
+
+    def _allowed(self, actor: User, spec: SettingSpec, level: PermissionLevel) -> bool:
+        return has_permission(
+            self.db,
+            company_id=actor.company_id,
+            role=actor.role,
+            key=spec.permission,
+            required=level,
+            scope=(
+                PermissionScope.own if level is PermissionLevel.view else PermissionScope.company
+            ),
+        )
+
+    def list_settings(self, actor: User) -> SettingsResponse:
+        current = self.values(actor.company_id)
+        items: list[SettingResponse] = []
+        for key, spec in SETTINGS.items():
+            if not self._allowed(actor, spec, PermissionLevel.view):
+                continue
+            items.append(
+                SettingResponse(
+                    key=key,
+                    section=spec.section,
+                    label=spec.label,
+                    description=spec.description,
+                    type=spec.type.value,
+                    choices=list(spec.choices),
+                    minimum=str(spec.minimum) if spec.minimum is not None else None,
+                    maximum=str(spec.maximum) if spec.maximum is not None else None,
+                    value=to_json(spec, current[key]),
+                    default=to_json(spec, spec.default),
+                    is_overridden=current[key] != spec.default,
+                    editable=self._allowed(actor, spec, spec.change_level),
+                )
+            )
+        return SettingsResponse(settings=items)
+
+    # -- writing ----------------------------------------------------------
+
+    def _validate(self, actor: User, data: SettingsUpdateRequest) -> dict[str, Any]:
+        """Every key known, permitted and valid, or nothing is written. A key the caller
+        may not even see answers like an unknown key, so the reply reveals nothing."""
+        parsed: dict[str, Any] = {}
+        for key, raw in data.values.items():
+            spec = SETTINGS.get(key)
+            if spec is None or not self._allowed(actor, spec, PermissionLevel.view):
+                raise ValidationError(f"Unknown setting: {key}.")
+            if not self._allowed(actor, spec, spec.change_level):
+                raise ForbiddenError(f"You may not change {spec.label}.")
+            if raw is None:
+                parsed[key] = spec.default
+                continue
+            try:
+                parsed[key] = parse_value(spec, raw)
+            except InvalidSettingValue as exc:
+                raise ValidationError(str(exc)) from exc
+        self._check_combinations(actor.company_id, parsed)
+        return parsed
+
+    def _check_combinations(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> None:
+        """Rules that span more than one setting, checked on the values after the save."""
+        before = self.values(company_id)
+        after = {**before, **parsed}
+        if after[HALF_DAY_KEY] > after[FULL_DAY_KEY]:
+            raise ValidationError("half_day_hours_threshold cannot exceed full_day_hours.")
+        if after[LEAVE_YEAR_KEY] != before[LEAVE_YEAR_KEY] and LeaveHistoryRepository(
+            self.db
+        ).company_has_leave_history(company_id):
+            # Moving the leave year would shift every balance window already in use.
+            raise ConflictError(
+                "The leave year cannot change once leave balances or requests exist."
+            )
+
+    def _write_column(self, company_id: uuid.UUID, spec: SettingSpec, value: Any) -> None:
+        assert spec.column is not None
+        row = self._settings_row(company_id)
+        if row is None:
+            row = CompanySettings(company_id=company_id)
+            self.db.add(row)
+            self.db.flush()
+        enum_class = getattr(CompanySettings.__table__.c[spec.column].type, "enum_class", None)
+        setattr(row, spec.column, enum_class(value) if enum_class else value)
+        if spec.key == LEAVE_YEAR_KEY:
+            # The two leave-year columns stay one consistent fact: January is a calendar
+            # year, any other month a financial-style year starting that month.
+            row.leave_year_type = LeaveYearType.calendar if value == 1 else LeaveYearType.financial
+
+    def store(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> list[dict[str, Any]]:
+        """Write already-validated values; no commit, no audit. Returns what changed,
+        as ``{"key", "from", "to"}`` in stored form."""
+        current = self.values(company_id)
+        changes: list[dict[str, Any]] = []
+        for key, new in parsed.items():
+            spec = SETTINGS[key]
+            if new == current[key]:
+                continue
+            if spec.column is not None:
+                self._write_column(company_id, spec, new)
+            elif new == spec.default:
+                self.repo.delete_key(company_id, key)
+            else:
+                self.repo.upsert(company_id, key, to_json(spec, new))
+            changes.append(
+                {"key": key, "from": to_json(spec, current[key]), "to": to_json(spec, new)}
+            )
+        return changes
+
+    def snapshot(self, company_id: uuid.UUID) -> "CompanySettingsView":
+        """Every setting the attendance, leave, payroll and projects code reads, in one
+        read-only object with the old column names. Always present: defaults fill in."""
+        v = self.values(company_id)
+        row = self._settings_row(company_id)
+        return CompanySettingsView(
+            weekend_days=list(v["attendance.weekend_days"]),
+            full_day_hours=v[FULL_DAY_KEY],
+            half_day_hours_threshold=v[HALF_DAY_KEY],
+            attendance_pay_mode=AttendancePayMode(v["attendance.pay_mode"]),
+            worked_hours_basis=WorkedHoursBasis(v["attendance.worked_hours_basis"]),
+            leave_year_type=row.leave_year_type if row is not None else LeaveYearType.calendar,
+            leave_year_start_month=row.leave_year_start_month if row is not None else 1,
+            payroll_working_days_basis=PayrollWorkingDaysBasis(v["payroll.working_days_basis"]),
+        )
+
+    def update_settings(self, actor: User, data: SettingsUpdateRequest) -> SettingsResponse:
+        parsed = self._validate(actor, data)
+        changes = self.store(actor.company_id, parsed)
+        if changes:
+            AuditService(self.db).record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="SETTINGS_UPDATED",
+                entity_type="company",
+                entity_id=actor.company_id,
+                details={"changes": changes},
+            )
+        self.db.commit()
+        return self.list_settings(actor)
+
+
+class CompanySettingsReader:
+    """What attendance, leave, payroll and projects read instead of the
+    ``company_settings`` row (package 2.2): the same ``get_by_company`` call, now
+    answered through the settings registry. ``None`` when the company has no settings
+    row, exactly as before, so every caller's existing fallback still applies."""
+
+    def __init__(self, db: Session):
+        self.settings = SettingsService(db)
+
+    def get_by_company(self, company_id: uuid.UUID) -> CompanySettingsView | None:
+        if self.settings.settings_repo.get_by_company(company_id) is None:
+            return None
+        return self.settings.snapshot(company_id)
