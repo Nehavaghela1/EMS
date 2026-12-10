@@ -1810,6 +1810,22 @@ class ApprovalEngine:
         self._move_to_next(request, requester, 0)
         return request
 
+    def reopen(self, request: ApprovalRequest, requester: Any) -> None:
+        """The record a request decides is pending again although the request was settled
+        (it was put back by hand). The record is the source of truth: the request starts
+        over under the company's flows of the day."""
+        from app.modules.platform.models import ApprovalStatus
+
+        flow = self._flow_for(request.company_id, request.form, requester)
+        request.flow_id = flow["flow_id"]
+        request.levels = flow["levels"]
+        request.hr_can_always_decide = flow["hr_can_always_decide"]
+        request.turnaround_days = flow["turnaround_days"]
+        request.escalate_after_days = flow["escalate_after_days"]
+        request.status = ApprovalStatus.pending
+        request.decided_at = None
+        self._move_to_next(request, requester, 0)
+
     def _requester(self, request: ApprovalRequest) -> Any:
         requester = self.employees.get_by_id_any_status(
             request.requester_employee_id, request.company_id
@@ -1824,6 +1840,12 @@ class ApprovalEngine:
 
         if request.status != ApprovalStatus.pending:
             return False
+        return self.may_act(user, request)
+
+    def may_act(self, user: User, request: ApprovalRequest) -> bool:
+        """``can_decide`` without the status check: whether ``user`` is an approver of
+        this request at its current level. Lets a caller answer an approver who acts on a
+        settled request with 409, and anyone else with 403, as before the engine."""
         if user.role == UserRole.super_admin or user.company_id != request.company_id:
             return False
         requester = self._requester(request)
@@ -1838,6 +1860,11 @@ class ApprovalEngine:
         if level["kind"] == "role":
             role = level.get("role")
             return user.role.value == role or (role == "hr_admin" and user.role == UserRole.owner)
+        if level["kind"] != "employee" and user.role == UserRole.employee:
+            # Reporting-line levels need a manager or HR role, as before the engine: a
+            # manager demoted to employee stops deciding at once. Only a person named on
+            # a level may decide while holding the employee role.
+            return False
         actor = self.employees.get_by_user_id(user.company_id, user.id)
         if actor is None or not actor.is_active:
             return False
@@ -1870,8 +1897,15 @@ class ApprovalEngine:
             user.role in HR_LEVEL_ROLES and request.hr_can_always_decide
         ) or request.current_level >= len(request.levels)
         if not settles:
-            self._move_to_next(request, self._requester(request), request.current_level + 1)
-            settles = request.current_level >= len(request.levels)
+            requester = self._requester(request)
+            following = range(request.current_level + 1, len(request.levels))
+            if any(self._resolves(requester, request.levels[i]) for i in following):
+                self._move_to_next(request, requester, request.current_level + 1)
+            else:
+                # The last level that resolves has approved. The request stays at the
+                # level that settled it, so its approvers still answer to it (409 on a
+                # second decision, not 403).
+                settles = True
         if settles:
             request.status = ApprovalStatus.approved
             request.decided_at = utcnow()

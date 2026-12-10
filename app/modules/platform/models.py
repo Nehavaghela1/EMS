@@ -322,7 +322,7 @@ class ApprovalFlowLevel(TenantBase):
     )
     role: Mapped[str | None] = mapped_column(String(30), nullable=True)
     employee_id: Mapped[uuid.UUID | None] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=True
     )
 
 
@@ -342,7 +342,7 @@ class ApprovalRequest(TenantBase):
     form: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
     requester_employee_id: Mapped[uuid.UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
     )
     flow_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("approval_flows.id", ondelete="SET NULL"), nullable=True
