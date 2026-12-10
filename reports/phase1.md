@@ -54,3 +54,13 @@ Decided:
 - The router's own `user.role in HR_LEVEL_ROLES` checks (audit/doc filtering at lines ~515 and ~666) are record filtering, not access; left as they are.
 Tests: `test_G1` gains the platform router; red before the switch, green after. Mutations: M1 delete employee document lowered to own scope → `test_wrong_role_returns_403` FAILED (manager and employee got past the guard); M2 create announcement lowered to own scope → route-vs-map drift FAILED (no yes/no answer changes, since employees hold only view, so the drift check is the safety net). All restored.
 Open for Neha: none.
+
+## Package 1.6 — time and leave routes switched to the matrix
+PR: #116   Branch: pkg/1.6-time-leave (stacked on pkg/1.5-platform)
+Gate: PASSED (full suite 2464 passed, 1 skipped, TZ=UTC)
+
+Built: all 36 time and leave router company routes (attendance 13, shifts 7, leaves 7, holidays 6, leave types 3) use `require_permission`, each with exactly its recorded requirement.
+Decided:
+- Leave decide (`PUT /leaves/{id}`) and regularization approve stay at operate/own at the guard: every role reached them through the bare guard, and the reporting-chain rule that decides who may approve stays in the service. The manager's team scope on these keys describes that rule for the screen.
+Tests: `test_G1` gains the time and leave router; red before the switch, green after. Mutations: M1 regularization approve raised to company scope → equivalence + 4 existing `test_4_3_regularization` rules FAILED (managers lost approval); M2 HR attendance edit lowered to own scope → existing `test_attack_surface::test_employee_cannot_regularize_attendance` + equivalence + `test_route_policy_roles_match_code` + `test_wrong_role_returns_403` FAILED. All restored.
+Open for Neha: none.
