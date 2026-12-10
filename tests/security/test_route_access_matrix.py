@@ -120,11 +120,10 @@ def test_route_policy_roles_match_code(discovered_routes):
         code_roles = extract_roles_from_route(r)
 
         if isinstance(policy, tuple):
-            if code_roles is None:
-                mismatches.append(
-                    f"{m} {p}: declared ROLES {policy} in policy, but no require_role found in code"
-                )
-            elif _admitted(code_roles) != _admitted(policy):
+            # A guard that reports no roles admits every company role, so None
+            # compares as all four. That a company guard is present at all is
+            # enforced by test_route_policy_central_guards.
+            if _admitted(code_roles) != _admitted(policy):
                 mismatches.append(
                     f"{m} {p}: policy declared roles {policy} != code extracted roles {code_roles}"
                 )
