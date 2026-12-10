@@ -32,7 +32,7 @@ from tests.security.route_policy import extract_guards_from_route
 from tests.security.test_route_access_matrix import _discover_app_routes
 
 #: Modules whose company routes have been switched. Grows by one per package.
-CONVERTED_MODULES = ("app.modules.identity.router",)
+CONVERTED_MODULES = ("app.modules.identity.router", "app.modules.hr.router")
 
 LOCATIONS = "/api/v1/companies/locations"
 

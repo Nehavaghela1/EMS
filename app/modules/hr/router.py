@@ -9,7 +9,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_tenant_db, require_company_role
+from app.core.dependencies import get_tenant_db, require_permission
 from app.core.exceptions import NotFoundError
 from app.core.jobs import authorize_export_job, register_job
 from app.core.pagination import Page, PageParams, page_params
@@ -62,7 +62,7 @@ from app.modules.hr.service import (
     EmployeeSectionService,
     EmployeeService,
 )
-from app.modules.identity.models import Company, User, UserRole
+from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User, UserRole
 from app.modules.platform.service import AuditService
 from app.workers.celery_app import celery_app
 
@@ -88,7 +88,7 @@ def list_departments(
     sort: str | None = None,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.departments", PermissionLevel.view)),
 ):
     items, total, pages, counts = DepartmentService(db).list_departments(
         user.company_id, q=q, sort=sort, page_params=params
@@ -109,7 +109,9 @@ def create_department(
     request: Request,
     data: DepartmentCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("hr.departments", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     department, count = DepartmentService(db).create_department(user.company_id, data, actor=user)
     return _to_department_response(department, count)
@@ -119,7 +121,7 @@ def create_department(
 def get_department(
     department_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.departments", PermissionLevel.view)),
 ):
     department, count = DepartmentService(db).get_department(user.company_id, department_id)
     return _to_department_response(department, count)
@@ -132,7 +134,9 @@ def update_department(
     department_id: uuid.UUID,
     data: DepartmentUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("hr.departments", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     department, count = DepartmentService(db).update_department(
         user.company_id, department_id, data, actor=user
@@ -146,7 +150,9 @@ def delete_department(
     request: Request,
     department_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("hr.departments", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     DepartmentService(db).delete_department(user.company_id, department_id, actor=user)
 
@@ -207,7 +213,9 @@ def search_managers(
     exclude_id: uuid.UUID | None = None,
     limit: int = 15,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.team)
+    ),
 ):
     """Debounced search for candidate reporting managers."""
     return EmployeeService(db).search_managers(
@@ -233,7 +241,9 @@ def list_employees(
     sort: str | None = None,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.team)
+    ),
 ):
     target_company_id = user.company_id
     effective_role = role or system_role
@@ -296,7 +306,9 @@ def create_employee(
     request: Request,
     data: EmployeeCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     employee, sent_to = EmployeeService(db).create_employee(user.company_id, data, user)
     return _to_employee_create_response(employee, sent_to)
@@ -305,7 +317,7 @@ def create_employee(
 @employees_router.get("/me", response_model=EmployeeResponse)
 def get_my_employee(
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.employees", PermissionLevel.view)),
 ):
     employee = EmployeeService(db).get_my_employee_record(user.company_id, user)
     system_role = user.role.value if hasattr(user.role, "value") else str(user.role)
@@ -322,7 +334,7 @@ def reveal_my_pan(
     request: Request,
     response: Response,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.pan", PermissionLevel.operate)),
 ):
     """Return decrypted PAN for caller's own employee record.
     Rate-limited 5/minute. Audited with pan_last3. Cache-Control: private, no-store.
@@ -335,7 +347,9 @@ def reveal_my_pan(
 @employees_router.get("/resignations", response_model=list[EmployeeResponse])
 def list_resignations(
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("hr.resignations", PermissionLevel.view, PermissionScope.team)
+    ),
 ):
     items, total, pages = EmployeeService(db).list_employees(
         user.company_id,
@@ -388,7 +402,9 @@ def bulk_deactivate_employees(
     request: Request,
     data: BulkActionRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     return EmployeeService(db).bulk_deactivate(user.company_id, data.employee_ids, actor=user)
 
@@ -399,7 +415,9 @@ def bulk_reactivate_employees(
     request: Request,
     data: BulkActionRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     return EmployeeService(db).bulk_reactivate(user.company_id, data.employee_ids, actor=user)
 
@@ -410,7 +428,9 @@ def bulk_resend_invite_employees(
     request: Request,
     data: BulkActionRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     return EmployeeService(db).bulk_resend_invite(user.company_id, data.employee_ids, actor=user)
 
@@ -421,7 +441,9 @@ def export_employees(
     request: Request,
     data: EmployeeExportRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner, UserRole.manager)),
+    user: User = Depends(
+        require_permission("hr.employee_export", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     # Record EMPLOYEES_EXPORT_REQUESTED audit row
     AuditService(db).record(
@@ -464,7 +486,9 @@ def export_employees(
 def download_employee_export(
     job_id: str,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner, UserRole.manager)),
+    user: User = Depends(
+        require_permission("hr.employee_export", PermissionLevel.view, PermissionScope.team)
+    ),
 ):
     authorize_export_job(job_id, user, not_found_message="Export not found.")
 
@@ -532,7 +556,9 @@ def get_clearance_queue(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=50, ge=1, le=100),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.clearance", PermissionLevel.view, PermissionScope.team)
+    ),
 ):
     items, total = EmployeeService(db).list_clearance_queue(
         user.company_id, user, page=page, limit=limit
@@ -554,7 +580,9 @@ def reactivate_employee(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     employee = EmployeeService(db).reactivate_employee(user.company_id, employee_id, actor=user)
     return _build_full_employee_response(db, employee, viewer_user=user)
@@ -564,7 +592,7 @@ def reactivate_employee(
 def get_employee(
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.employee_edit", PermissionLevel.view)),
 ):
     employee = EmployeeService(db).get_employee(user.company_id, employee_id, user)
     return _build_full_employee_response(db, employee, viewer_user=user)
@@ -577,7 +605,7 @@ def update_employee(
     employee_id: uuid.UUID,
     data: EmployeeUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.employee_edit", PermissionLevel.operate)),
 ):
     employee = EmployeeService(db).update_employee(user.company_id, employee_id, data, user)
     return _build_full_employee_response(db, employee, viewer_user=user)
@@ -594,7 +622,7 @@ def reveal_employee_pan(
     response: Response,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.pan", PermissionLevel.operate)),
 ):
     """Return decrypted PAN for specific employee record.
     Allowed for owner, hr_admin, or employee themselves on their own record.
@@ -612,7 +640,9 @@ def deactivate_employee(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employee_edit", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     EmployeeService(db).deactivate_employee(user.company_id, employee_id, user)
 
@@ -627,7 +657,9 @@ def toggle_active_employee(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     employee = EmployeeService(db).reactivate_employee(user.company_id, employee_id, actor=user)
     return _build_full_employee_response(db, employee, viewer_user=user)
@@ -639,7 +671,9 @@ def resend_invite(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     employee, sent_to = EmployeeService(db).resend_invite(user.company_id, employee_id, actor=user)
     return _to_employee_create_response(employee, sent_to)
@@ -655,7 +689,7 @@ def submit_resignation(
     employee_id: uuid.UUID,
     data: ResignationSubmitRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.resignation_submit", PermissionLevel.operate)),
 ):
     employee = EmployeeService(db).submit_resignation(user.company_id, employee_id, data, user)
     return _to_employee_response(employee)
@@ -667,7 +701,7 @@ def withdraw_resignation(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.resignation_submit", PermissionLevel.operate)),
 ):
     employee = EmployeeService(db).withdraw_resignation(user.company_id, employee_id, user)
     return _to_employee_response(employee)
@@ -680,7 +714,9 @@ def approve_resignation(
     employee_id: uuid.UUID,
     data: ResignationApproveRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.resignations", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     employee = EmployeeService(db).approve_resignation(user.company_id, employee_id, data, user)
     return _to_employee_response(employee)
@@ -693,7 +729,9 @@ def terminate_employee(
     employee_id: uuid.UUID,
     data: TerminationRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     employee = EmployeeService(db).terminate_employee(user.company_id, employee_id, data, user)
     return _to_employee_response(employee)
@@ -708,7 +746,9 @@ def decide_probation(
     employee_id: uuid.UUID,
     data: ProbationDecisionRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     decision = EmployeeService(db).decide_probation(user.company_id, employee_id, data, user)
     return ProbationDecisionResponse.model_validate(decision)
@@ -728,7 +768,9 @@ def get_fnf_settlement(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(
+        require_permission("hr.fnf", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     return EmployeeService(db).calculate_fnf(user.company_id, employee_id, user)
 
@@ -740,7 +782,9 @@ def update_fnf_clearance(
     employee_id: uuid.UUID,
     data: FnFClearanceUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager, UserRole.owner)),
+    user: User = Depends(
+        require_permission("hr.clearance", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     return EmployeeService(db).update_fnf_clearance(user.company_id, employee_id, data, user)
 
@@ -779,7 +823,7 @@ def list_employee_section_entries(
     employee_id: uuid.UUID,
     section: str,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.profile_sections", PermissionLevel.view)),
 ):
     entries = EmployeeSectionService(db).list_entries(user.company_id, employee_id, section, user)
     resp_cls = SECTION_RESPONSE_SCHEMAS.get(section)
@@ -795,7 +839,7 @@ async def create_employee_section_entry(
     employee_id: uuid.UUID,
     section: str,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.profile_sections", PermissionLevel.operate)),
 ):
     schema_cls = SECTION_CREATE_SCHEMAS.get(section)
     if not schema_cls:
@@ -823,7 +867,7 @@ async def update_employee_section_entry(
     section: str,
     entry_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.profile_sections", PermissionLevel.operate)),
 ):
     schema_cls = SECTION_UPDATE_SCHEMAS.get(section)
     if not schema_cls:
@@ -853,7 +897,7 @@ def delete_employee_section_entry(
     section: str,
     entry_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.profile_sections", PermissionLevel.operate)),
 ):
     EmployeeSectionService(db).delete_entry(user.company_id, employee_id, section, entry_id, user)
     return None
@@ -866,7 +910,11 @@ def verify_education_entry(
     employee_id: uuid.UUID,
     entry_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(
+        require_permission(
+            "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     entry = EmployeeSectionService(db).set_verification(
         user.company_id, employee_id, "education", entry_id, verified=True, actor=user
@@ -881,7 +929,11 @@ def unverify_education_entry(
     employee_id: uuid.UUID,
     entry_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(
+        require_permission(
+            "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     entry = EmployeeSectionService(db).set_verification(
         user.company_id, employee_id, "education", entry_id, verified=False, actor=user
@@ -896,7 +948,11 @@ def verify_experience_entry(
     employee_id: uuid.UUID,
     entry_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(
+        require_permission(
+            "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     entry = EmployeeSectionService(db).set_verification(
         user.company_id, employee_id, "experience", entry_id, verified=True, actor=user
@@ -911,7 +967,11 @@ def unverify_experience_entry(
     employee_id: uuid.UUID,
     entry_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(
+        require_permission(
+            "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     entry = EmployeeSectionService(db).set_verification(
         user.company_id, employee_id, "experience", entry_id, verified=False, actor=user

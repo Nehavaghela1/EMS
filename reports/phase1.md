@@ -31,3 +31,15 @@ Decided:
 - One extra query per request on converted routes (the `role_permissions` lookup, on the request's existing tenant session).
 Tests: `tests/rules/test_1_8_permission_guard.py` (5: identity fully converted, a stored row closes POST locations for HR, a stored row opens it for an employee, super_admin refused, unknown key fails at import). Real red before the switch: G1, G2, G3 FAILED on assertions. Mutations: M1 guard ignores the matrix → G2 + wrong-role 403 FAILED; M2 create-location needs only view → equivalence (manager, employee old=False new=True) + wrong-role FAILED; M3 deactivate pointed at company.profile → equivalence + test_gap6 FAILED; M4 administrators list raised to operate (same yes/no for every role) → route-vs-map drift FAILED. All restored. Existing identity tests unchanged.
 Open for Neha: none.
+
+## Package 1.4 — HR routes switched to the matrix
+PR: #114   Branch: pkg/1.4-hr (stacked on pkg/1.3-identity)
+Gate: GATE_RESULT
+
+Built: all 39 HR router company routes (34 `employees`, 5 `departments`) now use `require_permission`, each with exactly its recorded requirement. Includes the five deliberately narrowed routes (F&F view, verify/unverify education and experience), now refused at the guard for manager and employee.
+Decided:
+- `POLICY` records the narrowed guard for those 5 (`AUTHENTICATED` → `ROLES(hr_admin, owner)`), so `test_wrong_role_returns_403` now checks manager, employee and super_admin get 403 on them. The equivalence test keeps "old guard admitted" pinned for the 10 narrowed cells and asserts the matrix says no; they stay inside the 876.
+- Edge response change, judged acceptable: a manager or employee asking for F&F on a nonexistent or other-company employee id used to get 404 (service looked the employee up first) and now gets 403 from the guard, the same as every role-gated route. Nothing about the record's existence is revealed either way; for real records the answer is unchanged (403). No existing test asserted the old 404.
+- Employee documents (`/documents/...`, key `hr.employee_documents`) live in the platform router, so they switch in 1.5.
+Tests: `test_G1` gains the HR router; red before the switch (HR routes still on `require_company_role`), green after. Mutations: M1 employee edit raised to company scope → equivalence + existing `test_own_employee_may_only_update_contact_fields` FAILED; M2 F&F pointed at `hr.employee_edit` view → equivalence (3) + `test_route_policy_roles_match_code` + `test_wrong_role_returns_403` FAILED. All restored.
+Open for Neha: none.
