@@ -415,3 +415,18 @@ def test_E11_models_and_migration_agree_on_approval_tables():
     finally:
         engine.dispose()
     assert [d for d in diffs if "approval" in str(d)] == []
+
+
+def test_E12_the_daily_task_runs_turnaround(db, company_a, chain, monkeypatch):
+    """The scheduled task (beat entry run-approval-turnaround-daily) reminds approvers of a
+    request older than its turnaround."""
+    from app.workers import celery_app as celery_module
+    from app.workers.tasks import platform as platform_tasks
+
+    assert "run-approval-turnaround-daily" in celery_module.celery_app.conf.beat_schedule
+    _flow(db, company_a, [{"kind": ApprovalLevelKind.reporting_manager}], turnaround_days=1)
+    request = _start(db, company_a, chain["worker"][0])
+    request.level_started_at = utcnow() - timedelta(days=2)
+    db.commit()
+    monkeypatch.setattr(platform_tasks, "get_task_db_session", lambda: db)
+    assert platform_tasks.run_approval_turnaround_task() == {"reminded": 1, "escalated": 0}
