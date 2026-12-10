@@ -370,3 +370,65 @@ export async function fetchPlatformHealth(): Promise<PlatformHealth> {
   const { data } = await apiClient.get<PlatformHealth>("/platform/stats/platform-health");
   return data;
 }
+
+// ── Approvals (Spec 10.2d, phase 4) ──────────────────────────────────────────
+
+export type ApprovalLevelKind = "reporting_manager" | "reporting_chain" | "department_head" | "role" | "employee";
+
+export interface ApprovalLevel {
+  kind: ApprovalLevelKind;
+  role: "hr_admin" | "owner" | "manager" | null;
+  employee_id: string | null;
+  employee_name?: string | null;
+}
+
+export interface ApprovalFlow {
+  id: string;
+  form: string;
+  name: string;
+  group_id: string | null;
+  group_name: string | null;
+  position: number;
+  turnaround_days: number | null;
+  escalate_after_days: number | null;
+  hr_can_always_decide: boolean;
+  levels: ApprovalLevel[];
+}
+
+export interface ApprovalForm {
+  key: string;
+  label: string;
+  description: string;
+  default_levels: ApprovalLevel[];
+  flows: ApprovalFlow[];
+}
+
+export interface ApprovalFlowInput {
+  form: string;
+  name: string;
+  group_id: string | null;
+  position: number;
+  turnaround_days: number | null;
+  escalate_after_days: number | null;
+  hr_can_always_decide: boolean;
+  levels: { kind: ApprovalLevelKind; role?: string | null; employee_id?: string | null }[];
+}
+
+export async function listApprovalForms(): Promise<ApprovalForm[]> {
+  const { data } = await apiClient.get<ApprovalForm[]>("/approval-forms");
+  return data;
+}
+
+export async function createApprovalFlow(input: ApprovalFlowInput): Promise<ApprovalFlow> {
+  const { data } = await apiClient.post<ApprovalFlow>("/approval-flows", input);
+  return data;
+}
+
+export async function updateApprovalFlow(id: string, input: ApprovalFlowInput): Promise<ApprovalFlow> {
+  const { data } = await apiClient.put<ApprovalFlow>(`/approval-flows/${id}`, input);
+  return data;
+}
+
+export async function deleteApprovalFlow(id: string): Promise<void> {
+  await apiClient.delete(`/approval-flows/${id}`);
+}
