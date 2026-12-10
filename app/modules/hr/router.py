@@ -413,9 +413,19 @@ def _build_full_employee_response(
     system_role = None
     if employee.user_id:
         system_role = db.scalar(select(User.role).where(User.id == employee.user_id))
-    return _to_employee_response(
+    resp = _to_employee_response(
         employee, company_map, manager, system_role, viewer_user=viewer_user
     )
+    if employee.second_reporting_manager_id:
+        second = db.scalar(
+            select(Employee).where(
+                Employee.id == employee.second_reporting_manager_id,
+                Employee.deleted_at.is_(None),
+            )
+        )
+        if second:
+            resp.second_manager_name = f"{second.first_name} {second.last_name or ''}".strip()
+    return resp
 
 
 # ── Bulk Actions & Export (Spec 2.4) ──────────────────────────

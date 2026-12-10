@@ -429,32 +429,41 @@ class EmployeeService:
         manager_id: uuid.UUID | None,
         *,
         self_id: uuid.UUID | None = None,
+        field: str = "reporting_manager_id",
     ) -> None:
         if manager_id is None:
             return
         if self_id is not None and manager_id == self_id:
             raise InvalidReferenceError(
                 "An employee cannot be their own reporting manager.",
-                details={"field": "reporting_manager_id"},
+                details={"field": field},
             )
         mgr = self.repo.get_by_id_any_status(manager_id, company_id)
         if mgr is None or not mgr.is_active or mgr.deleted_at is not None:
             raise InvalidReferenceError(
                 "The specified reporting manager does not exist or is inactive.",
-                details={"field": "reporting_manager_id"},
+                details={"field": field},
             )
-        # Anti-cycle check: traverse candidate manager's reporting hierarchy upwards
+        # Anti-cycle check (6.3: over both manager links): nobody above the candidate,
+        # through either their manager or their second manager, may be this employee.
         if self_id is not None:
-            curr: Employee | None = mgr
-            visited = {self_id}
-            while curr and curr.reporting_manager_id:
-                if curr.reporting_manager_id in visited:
-                    raise InvalidReferenceError(
-                        "Setting this manager would create a circular reporting hierarchy.",
-                        details={"field": "reporting_manager_id"},
-                    )
-                visited.add(curr.reporting_manager_id)
-                curr = self.repo.get_by_id_any_status(curr.reporting_manager_id, company_id)
+            frontier = [mgr]
+            seen: set[uuid.UUID] = {mgr.id}
+            while frontier and len(seen) < 500:
+                curr = frontier.pop()
+                for up in (curr.reporting_manager_id, curr.second_reporting_manager_id):
+                    if up is None:
+                        continue
+                    if up == self_id:
+                        raise InvalidReferenceError(
+                            "Setting this manager would create a circular reporting hierarchy.",
+                            details={"field": field},
+                        )
+                    if up not in seen:
+                        seen.add(up)
+                        nxt = self.repo.get_by_id_any_status(up, company_id)
+                        if nxt is not None:
+                            frontier.append(nxt)
 
     def search_managers(
         self,
@@ -591,6 +600,17 @@ class EmployeeService:
         self._validate_department(company_id, data.department_id)
         self._validate_location(company_id, data.location_id)
         self._validate_manager(company_id, data.reporting_manager_id)
+        self._validate_manager(
+            company_id, data.second_reporting_manager_id, field="second_reporting_manager_id"
+        )
+        if (
+            data.second_reporting_manager_id is not None
+            and data.second_reporting_manager_id == data.reporting_manager_id
+        ):
+            raise InvalidReferenceError(
+                "The second reporting manager must be someone other than the first.",
+                details={"field": "second_reporting_manager_id"},
+            )
 
         employee_code = self._next_employee_code(company_id)
 
@@ -613,6 +633,7 @@ class EmployeeService:
             position=data.position,
             level=data.level,
             reporting_manager_id=data.reporting_manager_id,
+            second_reporting_manager_id=data.second_reporting_manager_id,
             employment_type=data.employment_type,
             hire_date=data.hire_date,
             probation_end_date=data.probation_end_date,
@@ -763,6 +784,20 @@ class EmployeeService:
             and updates["reporting_manager_id"] != employee.reporting_manager_id
         ):
             self._validate_manager(company_id, updates["reporting_manager_id"], self_id=employee.id)
+        if "second_reporting_manager_id" in updates:
+            self._validate_manager(
+                company_id,
+                updates["second_reporting_manager_id"],
+                self_id=employee.id,
+                field="second_reporting_manager_id",
+            )
+        first = updates.get("reporting_manager_id", employee.reporting_manager_id)
+        second = updates.get("second_reporting_manager_id", employee.second_reporting_manager_id)
+        if second is not None and second == first:
+            raise InvalidReferenceError(
+                "The second reporting manager must be someone other than the first.",
+                details={"field": "second_reporting_manager_id"},
+            )
 
         # Compute real changes only
         diff: dict[str, dict[str, Any]] = {}

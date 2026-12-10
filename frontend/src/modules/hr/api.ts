@@ -51,6 +51,7 @@ export interface Employee {
   position: string | null;
   level: string | null;
   reporting_manager_id: string | null;
+  second_reporting_manager_id?: string | null;
   employment_type: EmploymentType;
   hire_date: string;
   probation_end_date: string | null;
@@ -80,6 +81,7 @@ export interface Employee {
   manager_name?: string | null;
   manager_email?: string | null;
   manager_position?: string | null;
+  second_manager_name?: string | null;
   pan_last3?: string | null;
   created_at: string;
 }
@@ -100,6 +102,7 @@ export interface EmployeeCreateInput {
   position?: string | null;
   level?: string | null;
   reporting_manager_id?: string | null;
+  second_reporting_manager_id?: string | null;
   employment_type?: EmploymentType;
   hire_date: string;
   probation_end_date?: string | null;
@@ -124,6 +127,7 @@ export interface EmployeeUpdateInput {
   position?: string | null;
   level?: string | null;
   reporting_manager_id?: string | null;
+  second_reporting_manager_id?: string | null;
   employment_type?: EmploymentType;
   probation_end_date?: string | null;
   notice_period_days?: number;

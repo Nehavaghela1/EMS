@@ -159,6 +159,12 @@ class Employee(TenantBase):
     reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=True
     )
+    # Phase 6 (6.3): an optional second (dotted-line) reporting manager.
+    second_reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("employees.id", name="fk_employees_second_reporting_manager_id_employees"),
+        nullable=True,
+    )
     employment_type: Mapped[EmploymentType] = mapped_column(
         Enum(EmploymentType, name="employment_type"),
         nullable=False,

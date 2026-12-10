@@ -781,6 +781,7 @@ Delete is **blocked** when any active employee references the department — ret
 | position | VARCHAR(150) NULL | Job title |
 | level | VARCHAR(10) NULL | `L1`..`L5`, drives default salary structure |
 | reporting_manager_id | UUID NULL FK employees(id) | Self-reference; must be same company |
+| second_reporting_manager_id | UUID NULL FK employees(id) | Dotted-line manager (package 6.3). Same company, active, not the employee, not the first manager. The loop check covers both links. Leave and attendance approvals still follow the first manager only. |
 | employment_type | ENUM(`full_time`,`part_time`,`contract`,`intern`) DEFAULT `full_time` | |
 | hire_date | DATE NOT NULL | |
 | probation_end_date | DATE NULL | |

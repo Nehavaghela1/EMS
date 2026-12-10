@@ -101,6 +101,7 @@ class EmployeeCreateRequest(BaseModel):
     position: str | None = Field(default=None, max_length=150)
     level: Literal["L1", "L2", "L3"] | None = None
     reporting_manager_id: uuid.UUID | None = None
+    second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType = EmploymentType.full_time
     hire_date: date
     probation_end_date: date | None = None
@@ -191,6 +192,7 @@ class EmployeeUpdateRequest(BaseModel):
     position: str | None = Field(default=None, max_length=150)
     level: Literal["L1", "L2", "L3"] | None = None
     reporting_manager_id: uuid.UUID | None = None
+    second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType | None = None
     hire_date: date | None = None
     probation_end_date: date | None = None
@@ -315,6 +317,7 @@ class EmployeeResponse(BaseModel):
     position: str | None
     level: str | None
     reporting_manager_id: uuid.UUID | None
+    second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType
     hire_date: date
     probation_end_date: date | None
@@ -347,6 +350,7 @@ class EmployeeResponse(BaseModel):
     manager_name: str | None = None
     manager_email: str | None = None
     manager_position: str | None = None
+    second_manager_name: str | None = None
     pan_last3: str | None = None
     created_at: datetime
 

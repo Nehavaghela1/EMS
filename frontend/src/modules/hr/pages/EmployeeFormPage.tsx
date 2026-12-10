@@ -37,6 +37,7 @@ interface FormState {
   department_id: string;
   location_id: string;
   reporting_manager_id: string;
+  second_reporting_manager_id: string;
   position: string;
   level: string;
   employment_type: EmploymentType;
@@ -54,6 +55,7 @@ const EMPTY: FormState = {
   department_id: "",
   location_id: "",
   reporting_manager_id: "",
+  second_reporting_manager_id: "",
   position: "",
   level: "L1",
   employment_type: "full_time",
@@ -128,6 +130,7 @@ export function EmployeeFormPage() {
         department_id: e.department_id ?? "",
         location_id: e.location_id ?? "",
         reporting_manager_id: e.reporting_manager_id ?? "",
+        second_reporting_manager_id: e.second_reporting_manager_id ?? "",
         position: e.position ?? "",
         level: e.level ?? "L1",
         employment_type: e.employment_type,
@@ -210,6 +213,7 @@ export function EmployeeFormPage() {
       department_id: form.department_id,
       location_id: form.location_id || undefined,
       reporting_manager_id: form.reporting_manager_id || undefined,
+      second_reporting_manager_id: form.second_reporting_manager_id || undefined,
       position: finalPosition || undefined,
       level: form.level || undefined,
       employment_type: form.employment_type,
@@ -242,6 +246,7 @@ export function EmployeeFormPage() {
       department_id: form.department_id, // Strictly required
       location_id: form.location_id || undefined,
       reporting_manager_id: form.reporting_manager_id || undefined,
+      second_reporting_manager_id: form.second_reporting_manager_id || undefined,
       position: finalPosition || undefined,
       level: form.level.trim() || undefined,
       employment_type: form.employment_type,
@@ -270,6 +275,7 @@ export function EmployeeFormPage() {
           // came back 422 (clearing a work location was impossible).
           if ((payload.location_id ?? "") !== (existing?.location_id ?? "")) diffPayload.location_id = payload.location_id ?? null;
           if ((payload.reporting_manager_id ?? "") !== (existing?.reporting_manager_id ?? "")) diffPayload.reporting_manager_id = payload.reporting_manager_id ?? null;
+          if ((payload.second_reporting_manager_id ?? "") !== (existing?.second_reporting_manager_id ?? "")) diffPayload.second_reporting_manager_id = payload.second_reporting_manager_id ?? null;
           if (payload.position !== undefined && payload.position !== (existing?.position ?? "")) diffPayload.position = payload.position;
           if ((payload.level ?? "") !== (existing?.level ?? "")) diffPayload.level = payload.level ?? null;
           if (payload.employment_type !== existing?.employment_type) diffPayload.employment_type = payload.employment_type;
@@ -656,6 +662,23 @@ export function EmployeeFormPage() {
               )}
               <span className="field-hint">
                 Direct supervisor who approves leaves and attendance regularizations.
+              </span>
+            </div>
+
+            <div className={"field" + (fieldErrors.second_reporting_manager_id ? " has-error" : "")}>
+              <label>Second Reporting Manager (optional)</label>
+              <ManagerCombobox
+                value={form.second_reporting_manager_id}
+                onChange={(mgrId) => setField("second_reporting_manager_id", mgrId)}
+                excludeId={id}
+                initialManagerName={existingQuery.data?.second_manager_name ?? undefined}
+                disabled={isEdit && !isHRAdminOrOwner}
+              />
+              {fieldErrors.second_reporting_manager_id && (
+                <span className="field-error">{fieldErrors.second_reporting_manager_id}</span>
+              )}
+              <span className="field-hint">
+                Dotted-line manager. Must be someone other than the reporting manager.
               </span>
             </div>
 
