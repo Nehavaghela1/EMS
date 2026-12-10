@@ -43,6 +43,7 @@ import { ApprovalsPage } from "../modules/settings/pages/ApprovalsPage";
 import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
 import { TemplatesPage } from "../modules/settings/pages/TemplatesPage";
 import { ImportExportPage } from "../modules/settings/pages/ImportExportPage";
+import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
@@ -441,6 +442,14 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <ClearanceChecklistPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/policies"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <PoliciesPage />
           </Protected>
         }
       />

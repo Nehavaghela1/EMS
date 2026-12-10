@@ -337,7 +337,16 @@ export interface LeaveType {
   is_paid: boolean;
   is_encashable: boolean;
   is_active: boolean;
+  // Leave policy (phase 7, package 7.3)
+  accrual?: "yearly" | "monthly";
+  year_end_action?: YearEndAction;
+  carry_expiry_months?: number | null;
+  negative_balance_limit?: string;
+  sandwich_rule?: boolean;
+  group_id?: string | null;
 }
+
+export type YearEndAction = "carry_forward_cap" | "carry_forward" | "lapse" | "encash";
 
 export async function listLeaveTypes(): Promise<LeaveType[]> {
   const { data } = await apiClient.get<LeaveType[]>("/leave-types");
@@ -433,5 +442,133 @@ export async function seedLeaveBalances(employeeId: string, year?: number): Prom
     employee_id: employeeId,
     year,
   });
+  return data;
+}
+
+// --- Policies (phase 7) ------------------------------------------------------
+
+export async function updateLeaveType(id: string, input: Partial<LeaveType>): Promise<LeaveType> {
+  const { data } = await apiClient.put<LeaveType>(`/leave-types/${id}`, input);
+  return data;
+}
+
+export interface AttendancePolicy {
+  id: string;
+  name: string;
+  group_id: string | null;
+  priority: number;
+  late_grace_minutes: number;
+  late_marks_per_penalty: number;
+  late_penalty_days: string;
+  short_marks_per_penalty: number;
+  short_penalty_days: string;
+  missed_punch_penalty_days: string;
+  deduct_leave_type_id: string | null;
+}
+
+export type AttendancePolicyInput = Omit<AttendancePolicy, "id">;
+
+export async function listAttendancePolicies(): Promise<AttendancePolicy[]> {
+  const { data } = await apiClient.get<AttendancePolicy[]>("/attendance-policies");
+  return data;
+}
+
+export async function createAttendancePolicy(input: AttendancePolicyInput): Promise<AttendancePolicy> {
+  const { data } = await apiClient.post<AttendancePolicy>("/attendance-policies", input);
+  return data;
+}
+
+export async function updateAttendancePolicy(id: string, input: AttendancePolicyInput): Promise<AttendancePolicy> {
+  const { data } = await apiClient.put<AttendancePolicy>(`/attendance-policies/${id}`, input);
+  return data;
+}
+
+export async function deleteAttendancePolicy(id: string): Promise<void> {
+  await apiClient.delete(`/attendance-policies/${id}`);
+}
+
+export interface AttendancePenalty {
+  employee_id: string;
+  policy_id: string | null;
+  kind: "late" | "short_hours" | "missed_punch";
+  marks: number;
+  dates: string[];
+  days: string;
+  leave_type_id: string | null;
+  leave_days: string;
+  lop_days: string;
+}
+
+export interface SettleResult {
+  month: number;
+  year: number;
+  employees: number;
+  penalties: AttendancePenalty[];
+}
+
+export async function settleAttendanceMonth(year: number, month: number): Promise<SettleResult> {
+  const { data } = await apiClient.post<SettleResult>("/attendance-policies/settle", { year, month });
+  return data;
+}
+
+export interface WorkCalendar {
+  id: string;
+  name: string;
+  location_id: string;
+  weekend_days: number[];
+  saturday_off_weeks: number[];
+  half_day_weekdays: number[];
+}
+
+export type WorkCalendarInput = Omit<WorkCalendar, "id">;
+
+export async function listWorkCalendars(): Promise<WorkCalendar[]> {
+  const { data } = await apiClient.get<WorkCalendar[]>("/work-calendars");
+  return data;
+}
+
+export async function createWorkCalendar(input: WorkCalendarInput): Promise<WorkCalendar> {
+  const { data } = await apiClient.post<WorkCalendar>("/work-calendars", input);
+  return data;
+}
+
+export async function updateWorkCalendar(id: string, input: WorkCalendarInput): Promise<WorkCalendar> {
+  const { data } = await apiClient.put<WorkCalendar>(`/work-calendars/${id}`, input);
+  return data;
+}
+
+export async function deleteWorkCalendar(id: string): Promise<void> {
+  await apiClient.delete(`/work-calendars/${id}`);
+}
+
+export interface LeaveYearPreview {
+  current_start_month: number;
+  start_month: number;
+  current_year: number;
+  effect: "unchanged" | "continues" | "closes_now" | "refused";
+  current_year_ends: string | null;
+  next_year_starts: string | null;
+  possible_from: string | null;
+  closing: {
+    employee_id: string;
+    employee_name: string;
+    leave_type: string;
+    unused: string;
+    action: YearEndAction;
+    carried: string;
+    encashed: string;
+    lapsed: string;
+  }[];
+}
+
+export async function previewLeaveYearChange(startMonth: number): Promise<LeaveYearPreview> {
+  const { data } = await apiClient.get<LeaveYearPreview>("/leave-year/change-preview", {
+    params: { start_month: startMonth },
+  });
+  return data;
+}
+
+export async function changeLeaveYear(startMonth: number): Promise<LeaveYearPreview> {
+  const { data } = await apiClient.post<LeaveYearPreview>("/leave-year/change", { start_month: startMonth });
   return data;
 }
