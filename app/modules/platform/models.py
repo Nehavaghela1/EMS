@@ -102,6 +102,7 @@ class Announcement(TenantBase):
     __table_args__ = (
         Index("ix_announcements_company_id_expires_at", "company_id", "expires_at"),
         Index("ix_announcements_department_id", "department_id"),
+        Index("ix_announcements_group_id", "group_id"),
     )
 
     title: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -115,6 +116,11 @@ class Announcement(TenantBase):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     department_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    # Phase 3: the audience. A department post points at that department's
+    # product-kept group; any other targeted post at the group HR chose.
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id", ondelete="RESTRICT"), nullable=True
     )
 
 

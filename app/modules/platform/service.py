@@ -529,7 +529,16 @@ class AnnouncementService:
         self.repo = AnnouncementRepository(db)
 
     def create(self, company_id: uuid.UUID, user: User, data: AnnouncementCreate) -> Announcement:
+        """The audience is one of: everyone (optionally one role), a department, or a group
+        (phase 3). A department post is stored with that department's product-kept group,
+        so every targeted post is answered by the group engine. HR level may post to any
+        group; a manager only to their own department or one they head (directly, or
+        through that department's group)."""
         from app.modules.hr.models import Department, Employee
+        from app.modules.hr.service import GroupService
+
+        if data.department_id is not None and data.group_id is not None:
+            raise ValidationError("Choose a department or a group, not both.")
 
         is_hr_level = user.role in HR_LEVEL_ROLES
         caller_emp = (
@@ -541,20 +550,33 @@ class AnnouncementService:
             )
             .first()
         )
+        groups = GroupService(self.db)
+
+        department_id = data.department_id
+        group = None
+        if data.group_id is not None:
+            group = groups.get_active(company_id, data.group_id)
+            key = group.system_key or ""
+            if key.startswith("department:"):
+                department_id = uuid.UUID(key.split(":", 1)[1])
+            elif not is_hr_level:
+                raise ForbiddenError(
+                    "Managers can only post to their own department or a department they head."
+                )
 
         if not is_hr_level:
             if user.role != UserRole.manager:
                 raise ForbiddenError("Only HR-level roles and managers can create announcements.")
-            if data.department_id is None:
+            if department_id is None:
                 raise ForbiddenError("Managers must specify a department for announcements.")
             if caller_emp is None:
                 raise ForbiddenError("Manager must have an active employee record.")
 
-        if data.department_id is not None:
+        if department_id is not None:
             dept = (
                 self.db.query(Department)
                 .filter(
-                    Department.id == data.department_id,
+                    Department.id == department_id,
                     Department.company_id == company_id,
                     Department.deleted_at.is_(None),
                 )
@@ -571,6 +593,7 @@ class AnnouncementService:
                     raise ForbiddenError(
                         "Managers can only post to their own department or a department they head."
                     )
+            group = groups.department_group(company_id, dept)
 
         announcement = self.repo.create(
             company_id=company_id,
@@ -579,12 +602,15 @@ class AnnouncementService:
             content=data.content,
             target_role=data.target_role,
             expires_at=data.expires_at,
-            department_id=data.department_id,
+            department_id=department_id,
+            group_id=group.id if group is not None else None,
         )
 
         audience_kind = (
             "department"
-            if data.department_id is not None
+            if department_id is not None
+            else "group"
+            if group is not None
             else ("role" if data.target_role != "all" else "company")
         )
         AuditService(self.db).record(
@@ -596,7 +622,8 @@ class AnnouncementService:
             details={
                 "announcement_id": str(announcement.id),
                 "audience_kind": audience_kind,
-                "department_id": str(data.department_id) if data.department_id else None,
+                "department_id": str(department_id) if department_id else None,
+                "group_id": str(group.id) if group is not None else None,
             },
         )
         self.db.commit()
@@ -604,39 +631,44 @@ class AnnouncementService:
         return announcement
 
     def list_active(self, company_id: uuid.UUID, user: User) -> list[Announcement]:
+        """HR level sees every post. Everyone else sees posts for everyone (or their role),
+        and targeted posts whose group they are in right now. A post to a deleted
+        department stays hidden, as before groups."""
         from app.modules.hr.models import Employee
+        from app.modules.hr.service import GroupService
 
-        caller_dept_id = None
-        if user.role not in HR_LEVEL_ROLES:
-            caller_emp = (
-                self.db.query(Employee)
-                .filter(
-                    Employee.company_id == company_id,
-                    Employee.user_id == user.id,
-                    Employee.deleted_at.is_(None),
-                )
-                .first()
+        candidates = self.repo.list_active(company_id=company_id, user=user)
+        if user.role in HR_LEVEL_ROLES:
+            return candidates[:100]
+
+        caller_emp = (
+            self.db.query(Employee)
+            .filter(
+                Employee.company_id == company_id,
+                Employee.user_id == user.id,
+                Employee.deleted_at.is_(None),
             )
-            if caller_emp and caller_emp.department_id:
-                from app.modules.hr.models import Department
-
-                active_dept = (
-                    self.db.query(Department)
-                    .filter(
-                        Department.id == caller_emp.department_id,
-                        Department.company_id == company_id,
-                        Department.deleted_at.is_(None),
-                    )
-                    .first()
-                )
-                if active_dept:
-                    caller_dept_id = active_dept.id
-
-        return self.repo.list_active(
-            company_id=company_id,
-            user=user,
-            caller_department_id=caller_dept_id,
+            .first()
         )
+        groups = GroupService(self.db)
+        membership: dict[uuid.UUID, bool] = {}
+        visible: list[Announcement] = []
+        for a in candidates:
+            if a.group_id is None and a.department_id is None:
+                visible.append(a)
+                continue
+            if caller_emp is None:
+                continue
+            if a.group_id is None:
+                # A department post the backfill did not reach: the rule before groups.
+                if caller_emp.department_id == a.department_id:
+                    visible.append(a)
+                continue
+            if a.group_id not in membership:
+                membership[a.group_id] = caller_emp.id in groups.member_ids(company_id, a.group_id)
+            if membership[a.group_id]:
+                visible.append(a)
+        return visible[:100]
 
     def delete(self, company_id: uuid.UUID, announcement_id: uuid.UUID, user: User) -> None:
         announcement = self.repo.get_by_id(company_id, announcement_id)

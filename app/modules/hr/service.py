@@ -29,6 +29,7 @@ from app.modules.hr.models import (
     Employee,
     EmployeeGroup,
     EmploymentType,
+    GroupMatch,
     GroupMemberMode,
     InvitationStatus,
     ProbationDecision,
@@ -2859,8 +2860,33 @@ class GroupService:
         return self._response(group)
 
     def _in_use(self, group: EmployeeGroup) -> str | None:
-        """What still uses the group, if anything. Filled in as consumers arrive."""
+        """What still uses the group, if anything (announcements since 3.3)."""
+        count = self.repo.announcements_using(group.company_id, group.id)
+        if count:
+            return f"{count} announcement{'s' if count != 1 else ''}"
         return None
+
+    def department_group(self, company_id: uuid.UUID, department: Department) -> EmployeeGroup:
+        """The product-kept group for one department (system_key ``department:<id>``,
+        one condition: department in [id]). Created the first time it is needed; the
+        caller commits."""
+        key = f"department:{department.id}"
+        group = self.repo.get_by_system_key(company_id, key)
+        if group is not None:
+            return group
+        name = f"Department: {department.name}"[:140]
+        if self.repo.name_taken(company_id, name):
+            name = f"{name} ({str(department.id)[:8]})"
+        group = self.repo.add(
+            EmployeeGroup(company_id=company_id, name=name, match=GroupMatch.all, system_key=key)
+        )
+        self.repo.replace_definition(group, [("department", "in", [str(department.id)])], [])
+        return group
+
+    def get_active(self, company_id: uuid.UUID, group_id: uuid.UUID) -> EmployeeGroup:
+        """A group a caller names (for example as an announcement's audience); 404 when
+        it is not this company's."""
+        return self._get(company_id, group_id)
 
     def delete_group(self, actor: User, group_id: uuid.UUID) -> None:
         group = self._get(actor.company_id, group_id)

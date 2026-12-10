@@ -769,3 +769,19 @@ class GroupRepository:
                 select(Employee).where(Employee.company_id == company_id, Employee.id.in_(ids))
             )
         )
+
+    def announcements_using(self, company_id: uuid.UUID, group_id: uuid.UUID) -> int:
+        from app.modules.platform.models import Announcement
+
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(Announcement)
+                .where(
+                    Announcement.company_id == company_id,
+                    Announcement.group_id == group_id,
+                    Announcement.deleted_at.is_(None),
+                )
+            )
+            or 0
+        )

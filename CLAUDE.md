@@ -178,7 +178,7 @@ Modules: `identity · hr · time_leave · performance · payroll · projects · 
 - Files: upload through `validate_document_upload` and `read_upload_file_capped` (pdf, jpg, jpeg, png, docx; 25 MB; 413/422);
   stored `{UPLOAD_DIR}/{company_id}/{uuid}.{ext}`; signed link 600 s; link only for uploader, HR-level, or someone who can see the attached project;
   employee-document files never open through the generic link. `build_signed_url` signs without audit; `generate_signed_url(user)` is audited and checked.
-- Announcements: company-wide posts HR-level only; manager posts only to own or headed department (role must be `all`); soft-deleted department hides its posts.
+- Announcements: company-wide posts HR-level only; manager posts only to own or headed department (role must be `all`); soft-deleted department hides its posts. Since phase 3 the audience is a group (`announcements.group_id`): a department post uses that department's product-kept group, HR may post to any group, visibility is live group membership, and a group in use cannot be deleted. Groups engine: `GroupService.member_ids/is_member` (`app/modules/hr/service.py`).
 - Notifications: own only; `action_url` must be a relative app path (no `//`, backslash, scheme, spaces, control characters); daily cleanup of read ones older than 90 days at 02:30 UTC.
 - Search: 2 to 100 chars, escaped `% _ \`, limit 10 per kind in SQL; HR-level sees all with email/code, manager sees team with email/code, others see name + department only.
 

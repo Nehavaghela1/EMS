@@ -1635,6 +1635,12 @@ Tables: `employee_groups`, `employee_group_conditions`, `employee_group_members`
 | 6 | DELETE | `/groups/{id}` | `hr.groups` configure | Soft delete. Returns 409 for a product-kept group, or for a group still in use. Audited. 30/min. |
 | 7 | GET | `/groups/{id}/members` | `hr.groups` view | Current members, paginated. 60/min. |
 
+**Announcements use groups (package 3.3).** `announcements.group_id` points at the audience group.
+- `POST /announcements` accepts `department_id` or `group_id`, not both (422). A department post is stored with that department's product-kept group (`system_key` `department:<id>`, created on first use; a migration backfills existing posts).
+- HR level may post to any group. A manager may post only to their own department or one they head, either directly or through that department's group (403 otherwise). An unknown group, or another company's group, returns 404.
+- Visibility: HR level sees every post. Anyone else sees untargeted posts for everyone or for their role, plus targeted posts whose group they are in at the moment of reading. A post to a deleted department stays hidden.
+- A group that announcements still use cannot be deleted (409).
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |
