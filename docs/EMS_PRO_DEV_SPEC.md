@@ -1804,6 +1804,31 @@ Routes:
 - `GET /employees/exit-reasons` (`hr.employee_edit` view) lists the reasons offered.
 - `GET /employees/reports/attrition?date_from&date_to` (`hr.attrition_report`; owner and HR admin) counts approved exits whose last working day is in the range, by reason. Exits without a reason are counted under `code: null`.
 
+**Exit clearance checklists (phase 6, offboarding).**
+
+Two new tables, both RLS:
+- `clearance_checklist_items`: a company's items per clearance function (`it`, `finance`, `hr`).
+- `employee_clearance_ticks`: the items ticked for one leaving employee, with who ticked them and when.
+
+Rules:
+- With items for a function, `PUT /employees/{id}/fnf/clearance` setting that clearance to true returns 409 until every item is ticked. `details.missing` lists the labels still unticked.
+- With no items, the sign-off works exactly as before.
+- Who may tick an item: whoever may sign that clearance, which means HR level, or a manager of a department whose `clearance_function` matches.
+- Nobody ticks their own checklist (403).
+- Ticks apply only to an approved exit that is not settled (409).
+- An item cannot be unticked once its clearance is signed off (409).
+- Audited as `CLEARANCE_ITEM_ADDED`, `CLEARANCE_ITEM_REMOVED`, `CLEARANCE_ITEM_TICKED` and `CLEARANCE_ITEM_UNTICKED`.
+
+Routes:
+
+| Method | Path | Access |
+|---|---|---|
+| GET | `/clearance-checklist` | `hr.clearance_checklist` view (owner and HR admin) |
+| POST | `/clearance-checklist` | `hr.clearance_checklist` configure. Body `{function, label}`. |
+| DELETE | `/clearance-checklist/{item_id}` | `hr.clearance_checklist` configure. A soft delete. |
+| GET | `/employees/{id}/clearance-checklist` | `hr.clearance` view. Returns only the items of the functions the viewer may sign. |
+| PUT | `/employees/{id}/clearance-checklist/{item_id}` | `hr.clearance` operate. Body `{ticked}`. |
+
 **Career history (phase 6, package 6.5).**
 
 The table `employee_career_events` (RLS) gets one row each time an employee's position, level, department or work location changes, plus one per field set when they join (dated the hire date).

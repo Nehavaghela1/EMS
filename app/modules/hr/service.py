@@ -25,9 +25,11 @@ from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
 from app.core.time import utcnow
 from app.modules.hr.models import (
+    ClearanceChecklistItem,
     Department,
     Employee,
     EmployeeCareerEvent,
+    EmployeeClearanceTick,
     EmployeeGroup,
     EmploymentType,
     GroupMatch,
@@ -41,6 +43,7 @@ from app.modules.hr.models import (
 )
 from app.modules.hr.repository import (
     CareerRepository,
+    ClearanceChecklistRepository,
     DepartmentRepository,
     EmployeeRepository,
     EmployeeSectionRepository,
@@ -52,9 +55,12 @@ from app.modules.hr.schemas import (
     AttritionReport,
     AttritionRow,
     CareerEventOut,
+    ChecklistItemCreate,
+    ChecklistItemOut,
     DepartmentCreateRequest,
     DepartmentTreeNode,
     DepartmentUpdateRequest,
+    EmployeeChecklistItemOut,
     EmployeeCreateRequest,
     EmployeeUpdateRequest,
     ExitReasonOut,
@@ -2476,6 +2482,8 @@ class EmployeeService:
                 raise ForbiddenError(
                     "Only IT Department Managers or HR Admin/Owner can sign off IT asset clearance."
                 )
+            if data.it_clearance:
+                ClearanceChecklistService(self.db).require_complete(company_id, employee.id, "it")
             updates["it_clearance"] = data.it_clearance
             signoffs["it"] = {
                 "by": str(actor.id),
@@ -2491,6 +2499,8 @@ class EmployeeService:
                     "Only HR Department Managers or HR Admin/Owner can sign off HR policy "
                     "clearance."
                 )
+            if data.hr_clearance:
+                ClearanceChecklistService(self.db).require_complete(company_id, employee.id, "hr")
             updates["hr_clearance"] = data.hr_clearance
             signoffs["hr"] = {
                 "by": str(actor.id),
@@ -2505,6 +2515,10 @@ class EmployeeService:
                 raise ForbiddenError(
                     "Only Finance & Accounts Managers or HR Admin/Owner can sign off Finance "
                     "clearance."
+                )
+            if data.finance_clearance:
+                ClearanceChecklistService(self.db).require_complete(
+                    company_id, employee.id, "finance"
                 )
             updates["finance_clearance"] = data.finance_clearance
             signoffs["finance"] = {
@@ -3776,3 +3790,163 @@ class LetterService:
         )
         self.db.commit()
         return self._out(row, employee)
+
+
+# --- Exit clearance checklists (phase 6, offboarding) ---
+
+_CLEARANCE_LABELS = {"it": "IT", "finance": "Finance", "hr": "HR"}
+
+
+class ClearanceChecklistService:
+    """A company's exit clearance checklist, per clearance function (it, finance, hr),
+    and the ticks for one leaving employee. With items for a function, that clearance can
+    only be signed off once every item is ticked; with none, it is a plain sign-off as
+    before. Whoever may sign a function's clearance may tick its items."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = ClearanceChecklistRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.departments = DepartmentRepository(db)
+        self.audit = AuditService(db)
+
+    def _may_sign(self, actor: User, function: str) -> bool:
+        if actor.role in HR_LEVEL_ROLES:
+            return True
+        if actor.role != UserRole.manager:
+            return False
+        own = self.employees.get_by_user_id(actor.company_id, actor.id)
+        if own is None or own.department_id is None:
+            return False
+        dept = self.departments.get_by_id(own.department_id, actor.company_id)
+        return dept is not None and dept.clearance_function == function
+
+    # --- the company's checklist ---
+
+    def list_items(self, company_id: uuid.UUID) -> list[ChecklistItemOut]:
+        return [
+            ChecklistItemOut(id=i.id, function=i.function, label=i.label)  # type: ignore[arg-type]
+            for i in self.repo.items(company_id)
+        ]
+
+    def add_item(self, actor: User, data: ChecklistItemCreate) -> ChecklistItemOut:
+        position = len(self.repo.items(actor.company_id, data.function))
+        item = ClearanceChecklistItem(
+            company_id=actor.company_id, function=data.function, label=data.label, position=position
+        )
+        self.repo.add(item)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="CLEARANCE_ITEM_ADDED",
+            entity_type="clearance_checklist_item",
+            entity_id=item.id,
+            details={"function": data.function, "label": data.label},
+        )
+        self.db.commit()
+        return ChecklistItemOut(id=item.id, function=data.function, label=data.label)
+
+    def remove_item(self, actor: User, item_id: uuid.UUID) -> None:
+        item = self.repo.get_item(actor.company_id, item_id)
+        if item is None:
+            raise NotFoundError("Checklist item not found.")
+        item.deleted_at = utcnow()
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="CLEARANCE_ITEM_REMOVED",
+            entity_type="clearance_checklist_item",
+            entity_id=item.id,
+            details={"function": item.function, "label": item.label},
+        )
+        self.db.commit()
+
+    # --- one employee ---
+
+    def _leaving_employee(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> Employee:
+        employee = self.employees.get_by_id_any_status(employee_id, company_id)
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        return employee
+
+    def for_employee(self, actor: User, employee_id: uuid.UUID) -> list[EmployeeChecklistItemOut]:
+        employee = self._leaving_employee(actor.company_id, employee_id)
+        functions = [f for f in _CLEARANCE_LABELS if self._may_sign(actor, f)]
+        if not functions:
+            raise ForbiddenError("Only those who sign off a clearance can see its checklist.")
+        ticks = {t.item_id: t for t in self.repo.ticks(actor.company_id, employee.id)}
+        return [
+            EmployeeChecklistItemOut(
+                item_id=i.id,
+                function=i.function,  # type: ignore[arg-type]
+                label=i.label,
+                ticked=i.id in ticks,
+                ticked_at=ticks[i.id].ticked_at if i.id in ticks else None,
+            )
+            for i in self.repo.items(actor.company_id)
+            if i.function in functions
+        ]
+
+    def set_tick(
+        self, actor: User, employee_id: uuid.UUID, item_id: uuid.UUID, ticked: bool
+    ) -> list[EmployeeChecklistItemOut]:
+        employee = self.employees.get_by_id_for_update(
+            employee_id, actor.company_id, allow_inactive=True
+        )
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        item = self.repo.get_item(actor.company_id, item_id)
+        if item is None:
+            raise NotFoundError("Checklist item not found.")
+        if not self._may_sign(actor, item.function):
+            raise ForbiddenError(
+                f"Only those who sign off {_CLEARANCE_LABELS[item.function]} clearance can "
+                "tick its checklist."
+            )
+        own = self.employees.get_by_user_id(actor.company_id, actor.id)
+        if own is not None and own.id == employee.id:
+            raise ForbiddenError("You cannot tick your own clearance checklist.")
+        if employee.fnf_settled_at is not None:
+            raise ConflictError("Full-and-final settlement is already settled; changes are frozen.")
+        if employee.resignation_status != ResignationStatus.approved:
+            raise ConflictError("The checklist applies to employees with an approved exit.")
+        if not ticked and getattr(employee, f"{item.function}_clearance"):
+            raise ConflictError(
+                f"{_CLEARANCE_LABELS[item.function]} clearance is already signed off. Undo the "
+                "sign-off first."
+            )
+        tick = self.repo.get_tick(actor.company_id, employee.id, item.id)
+        if ticked and tick is None:
+            self.repo.add(
+                EmployeeClearanceTick(
+                    company_id=actor.company_id,
+                    employee_id=employee.id,
+                    item_id=item.id,
+                    ticked_by=actor.id,
+                    ticked_at=utcnow(),
+                )
+            )
+        elif not ticked and tick is not None:
+            self.repo.delete_tick(tick)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="CLEARANCE_ITEM_TICKED" if ticked else "CLEARANCE_ITEM_UNTICKED",
+            entity_type="employee",
+            entity_id=employee.id,
+            details={"item_id": str(item.id), "function": item.function},
+        )
+        self.db.commit()
+        return self.for_employee(actor, employee.id)
+
+    def require_complete(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, function: str
+    ) -> None:
+        """Called before a clearance is signed off: every item of that function ticked."""
+        ticked = {t.item_id for t in self.repo.ticks(company_id, employee_id)}
+        missing = [i.label for i in self.repo.items(company_id, function) if i.id not in ticked]
+        if missing:
+            raise ConflictError(
+                f"Tick every {_CLEARANCE_LABELS[function]} checklist item first.",
+                details={"missing": missing},
+            )

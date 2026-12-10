@@ -7,10 +7,12 @@ from sqlalchemy.orm import Session
 from app.core.pagination import PageParams, paginate, resolve_sort
 from app.core.time import utcnow
 from app.modules.hr.models import (
+    ClearanceChecklistItem,
     Department,
     Employee,
     EmployeeAddress,
     EmployeeCareerEvent,
+    EmployeeClearanceTick,
     EmployeeEducation,
     EmployeeEmergencyContact,
     EmployeeExperience,
@@ -1016,3 +1018,69 @@ class CareerRepository:
                 )
             ).all()
         )
+
+
+class ClearanceChecklistRepository:
+    """Exit clearance checklists (phase 6, offboarding). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def items(
+        self, company_id: uuid.UUID, function: str | None = None
+    ) -> list[ClearanceChecklistItem]:
+        stmt = select(ClearanceChecklistItem).where(
+            ClearanceChecklistItem.company_id == company_id,
+            ClearanceChecklistItem.deleted_at.is_(None),
+        )
+        if function is not None:
+            stmt = stmt.where(ClearanceChecklistItem.function == function)
+        return list(
+            self.db.scalars(
+                stmt.order_by(
+                    ClearanceChecklistItem.function,
+                    ClearanceChecklistItem.position,
+                    ClearanceChecklistItem.created_at,
+                )
+            ).all()
+        )
+
+    def get_item(self, company_id: uuid.UUID, item_id: uuid.UUID) -> ClearanceChecklistItem | None:
+        return self.db.scalar(
+            select(ClearanceChecklistItem).where(
+                ClearanceChecklistItem.id == item_id,
+                ClearanceChecklistItem.company_id == company_id,
+                ClearanceChecklistItem.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: Any) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def ticks(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[EmployeeClearanceTick]:
+        return list(
+            self.db.scalars(
+                select(EmployeeClearanceTick).where(
+                    EmployeeClearanceTick.company_id == company_id,
+                    EmployeeClearanceTick.employee_id == employee_id,
+                    EmployeeClearanceTick.deleted_at.is_(None),
+                )
+            ).all()
+        )
+
+    def get_tick(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, item_id: uuid.UUID
+    ) -> EmployeeClearanceTick | None:
+        return self.db.scalar(
+            select(EmployeeClearanceTick).where(
+                EmployeeClearanceTick.company_id == company_id,
+                EmployeeClearanceTick.employee_id == employee_id,
+                EmployeeClearanceTick.item_id == item_id,
+                EmployeeClearanceTick.deleted_at.is_(None),
+            )
+        )
+
+    def delete_tick(self, tick: EmployeeClearanceTick) -> None:
+        self.db.delete(tick)
+        self.db.flush()

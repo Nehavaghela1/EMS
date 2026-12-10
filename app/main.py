@@ -16,6 +16,7 @@ from app.core.rate_limit import limiter
 from app.core.sentry import init_sentry
 from app.db.session import SessionLocal
 from app.modules.hr.router import (
+    clearance_checklist_router,
     departments_router,
     employees_router,
     groups_router,
@@ -123,6 +124,7 @@ app.include_router(imports_router, prefix=settings.API_V1_PREFIX)
 app.include_router(notification_events_router, prefix=settings.API_V1_PREFIX)
 app.include_router(profile_changes_router, prefix=settings.API_V1_PREFIX)
 app.include_router(letters_router, prefix=settings.API_V1_PREFIX)
+app.include_router(clearance_checklist_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)
 app.include_router(shifts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(holidays_router, prefix=settings.API_V1_PREFIX)

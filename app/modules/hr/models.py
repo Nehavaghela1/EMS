@@ -604,3 +604,51 @@ class EmployeeCareerEvent(TenantBase):
     changed_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class ClearanceChecklistItem(TenantBase):
+    """RLS: Yes. One item on a company's exit clearance checklist (phase 6, offboarding),
+    for one clearance function (it, finance or hr). With no items for a function, its
+    clearance is a plain sign-off as before; with items, every item must be ticked for
+    the employee before that clearance can be signed off."""
+
+    __tablename__ = "clearance_checklist_items"
+    __table_args__ = (
+        CheckConstraint(
+            "function IN ('it', 'finance', 'hr')", name="ck_clearance_checklist_items_function"
+        ),
+        Index("ix_clearance_checklist_items_company_function", "company_id", "function"),
+    )
+
+    function: Mapped[str] = mapped_column(String(20), nullable=False)
+    label: Mapped[str] = mapped_column(String(200), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class EmployeeClearanceTick(TenantBase):
+    """RLS: Yes. A checklist item ticked for one leaving employee, by whom and when."""
+
+    __tablename__ = "employee_clearance_ticks"
+    __table_args__ = (
+        Index(
+            "uq_employee_clearance_ticks_employee_item",
+            "employee_id",
+            "item_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index("ix_employee_clearance_ticks_company_employee", "company_id", "employee_id"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("clearance_checklist_items.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ticked_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    ticked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

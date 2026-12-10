@@ -196,6 +196,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
         },
     ),
+    "hr.clearance_checklist": (
+        "The exit clearance checklist",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
     "hr.letters": (
         "Ask for and download your own letters",
         {

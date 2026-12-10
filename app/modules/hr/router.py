@@ -20,6 +20,9 @@ from app.modules.hr.schemas import (
     BulkActionRequest,
     BulkActionResponse,
     CareerEventOut,
+    ChecklistItemCreate,
+    ChecklistItemOut,
+    ChecklistTick,
     ClearanceQueueItemResponse,
     DepartmentCreateRequest,
     DepartmentResponse,
@@ -28,6 +31,7 @@ from app.modules.hr.schemas import (
     EmployeeAddressCreate,
     EmployeeAddressResponse,
     EmployeeAddressUpdate,
+    EmployeeChecklistItemOut,
     EmployeeCreateRequest,
     EmployeeCreateResponse,
     EmployeeEducationCreate,
@@ -74,6 +78,7 @@ from app.modules.hr.schemas import (
     TerminationRequest,
 )
 from app.modules.hr.service import (
+    ClearanceChecklistService,
     DepartmentService,
     EmployeeSectionService,
     EmployeeService,
@@ -90,6 +95,7 @@ employees_router = APIRouter(prefix="/employees", tags=["Employees"])
 groups_router = APIRouter(prefix="/groups", tags=["Groups"])
 profile_changes_router = APIRouter(prefix="/profile-changes", tags=["Profile changes"])
 letters_router = APIRouter(prefix="/letters", tags=["Letters"])
+clearance_checklist_router = APIRouter(prefix="/clearance-checklist", tags=["Exit"])
 
 
 def _to_department_response(department: Department, employee_count: int) -> DepartmentResponse:
@@ -655,6 +661,39 @@ def attrition_report(
     ),
 ):
     return EmployeeService(db).attrition(user.company_id, date_from, date_to)
+
+
+@employees_router.get(
+    "/{employee_id}/clearance-checklist", response_model=list[EmployeeChecklistItemOut]
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_employee_clearance_checklist(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.clearance", PermissionLevel.view, PermissionScope.team)
+    ),
+):
+    return ClearanceChecklistService(db).for_employee(user, employee_id)
+
+
+@employees_router.put(
+    "/{employee_id}/clearance-checklist/{item_id}",
+    response_model=list[EmployeeChecklistItemOut],
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def tick_clearance_item(
+    request: Request,
+    employee_id: uuid.UUID,
+    item_id: uuid.UUID,
+    data: ChecklistTick,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.clearance", PermissionLevel.operate, PermissionScope.team)
+    ),
+):
+    return ClearanceChecklistService(db).set_tick(user, employee_id, item_id, data.ticked)
 
 
 @employees_router.get("/{employee_id}", response_model=EmployeeResponse)
@@ -1305,3 +1344,49 @@ def issue_letter_directly(
     ),
 ):
     return LetterService(db).issue_direct(user, data)
+
+
+# --- Exit clearance checklist (phase 6, offboarding) ---
+
+
+@clearance_checklist_router.get("", response_model=list[ChecklistItemOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_clearance_items(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.clearance_checklist", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return ClearanceChecklistService(db).list_items(user.company_id)
+
+
+@clearance_checklist_router.post("", response_model=ChecklistItemOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def add_clearance_item(
+    request: Request,
+    data: ChecklistItemCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    return ClearanceChecklistService(db).add_item(user, data)
+
+
+@clearance_checklist_router.delete("/{item_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def remove_clearance_item(
+    request: Request,
+    item_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    ClearanceChecklistService(db).remove_item(user, item_id)
+    return Response(status_code=204)

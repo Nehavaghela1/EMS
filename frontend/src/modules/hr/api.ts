@@ -674,3 +674,52 @@ export async function listExitReasons(): Promise<ExitReason[]> {
   const { data } = await apiClient.get<ExitReason[]>("/employees/exit-reasons");
   return data;
 }
+
+// --- Exit clearance checklists (phase 6, offboarding) ---
+
+export type ClearanceFunction = "it" | "finance" | "hr";
+
+export interface ChecklistItem {
+  id: string;
+  function: ClearanceFunction;
+  label: string;
+}
+
+export interface EmployeeChecklistItem {
+  item_id: string;
+  function: ClearanceFunction;
+  label: string;
+  ticked: boolean;
+  ticked_at: string | null;
+}
+
+export async function listChecklistItems(): Promise<ChecklistItem[]> {
+  const { data } = await apiClient.get<ChecklistItem[]>("/clearance-checklist");
+  return data;
+}
+
+export async function addChecklistItem(fn: ClearanceFunction, label: string): Promise<ChecklistItem> {
+  const { data } = await apiClient.post<ChecklistItem>("/clearance-checklist", { function: fn, label });
+  return data;
+}
+
+export async function removeChecklistItem(id: string): Promise<void> {
+  await apiClient.delete(`/clearance-checklist/${id}`);
+}
+
+export async function getEmployeeChecklist(employeeId: string): Promise<EmployeeChecklistItem[]> {
+  const { data } = await apiClient.get<EmployeeChecklistItem[]>(`/employees/${employeeId}/clearance-checklist`);
+  return data;
+}
+
+export async function tickChecklistItem(
+  employeeId: string,
+  itemId: string,
+  ticked: boolean,
+): Promise<EmployeeChecklistItem[]> {
+  const { data } = await apiClient.put<EmployeeChecklistItem[]>(
+    `/employees/${employeeId}/clearance-checklist/${itemId}`,
+    { ticked },
+  );
+  return data;
+}

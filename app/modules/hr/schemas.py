@@ -1305,3 +1305,43 @@ class AttritionReport(BaseModel):
     date_to: date
     total: int
     by_reason: list[AttritionRow]
+
+
+# --- Exit clearance checklists (phase 6, offboarding) ---
+
+ClearanceFunction = Literal["it", "finance", "hr"]
+
+
+class ChecklistItemCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    function: ClearanceFunction
+    label: str = Field(min_length=1, max_length=200)
+
+    @field_validator("label")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A label is required.")
+        return v
+
+
+class ChecklistItemOut(BaseModel):
+    id: uuid.UUID
+    function: ClearanceFunction
+    label: str
+
+
+class EmployeeChecklistItemOut(BaseModel):
+    item_id: uuid.UUID
+    function: ClearanceFunction
+    label: str
+    ticked: bool
+    ticked_at: datetime | None
+
+
+class ChecklistTick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticked: bool

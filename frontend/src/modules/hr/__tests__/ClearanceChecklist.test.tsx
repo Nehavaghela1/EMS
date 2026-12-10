@@ -1,0 +1,52 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { ClearanceChecklistCard } from "../components/ClearanceChecklistCard";
+import { ClearanceChecklistPage } from "../../settings/pages/ClearanceChecklistPage";
+import * as hrApi from "../api";
+
+describe("Phase 6 offboarding: clearance checklists", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("HR adds an item to one clearance and removes another", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(hrApi, "listChecklistItems").mockResolvedValue([{ id: "i1", function: "it", label: "Laptop returned" }]);
+    const add = vi.spyOn(hrApi, "addChecklistItem").mockResolvedValue({ id: "i2", function: "finance", label: "Loan cleared" });
+    const remove = vi.spyOn(hrApi, "removeChecklistItem").mockResolvedValue();
+    render(
+      <MemoryRouter>
+        <ClearanceChecklistPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Laptop returned")).toBeInTheDocument();
+    expect(screen.getAllByText(/no items: a plain sign-off/i)).toHaveLength(2);
+    await user.type(screen.getByLabelText("New Finance item"), "  Loan cleared ");
+    await user.click(screen.getByRole("button", { name: "Add to Finance" }));
+    expect(add).toHaveBeenCalledWith("finance", "Loan cleared");
+    await user.click(screen.getByRole("button", { name: "Remove Laptop returned" }));
+    expect(remove).toHaveBeenCalledWith("i1");
+  });
+
+  it("a signer ticks an item", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(hrApi, "getEmployeeChecklist").mockResolvedValue([
+      { item_id: "i1", function: "it", label: "Laptop returned", ticked: false, ticked_at: null },
+    ]);
+    const tick = vi.spyOn(hrApi, "tickChecklistItem").mockResolvedValue([
+      { item_id: "i1", function: "it", label: "Laptop returned", ticked: true, ticked_at: "2026-12-10T00:00:00Z" },
+    ]);
+    render(<ClearanceChecklistCard employeeId="e1" />);
+    const box = await screen.findByRole("checkbox", { name: /IT: Laptop returned/ });
+    await user.click(box);
+    expect(tick).toHaveBeenCalledWith("e1", "i1", true);
+    expect(await screen.findByRole("checkbox", { name: /IT: Laptop returned/ })).toBeChecked();
+  });
+
+  it("shows nothing when the viewer has no checklist", async () => {
+    vi.spyOn(hrApi, "getEmployeeChecklist").mockRejectedValue(new Error("403"));
+    const { container } = render(<ClearanceChecklistCard employeeId="e1" />);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(container).toBeEmptyDOMElement();
+  });
+});

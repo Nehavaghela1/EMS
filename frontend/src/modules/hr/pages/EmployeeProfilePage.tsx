@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CareerHistoryCard } from "../components/CareerHistoryCard";
+import { ClearanceChecklistCard } from "../components/ClearanceChecklistCard";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
@@ -4288,6 +4289,7 @@ function ResignationAndFnFCard({
                 )}
               </div>
             </div>
+            <ClearanceChecklistCard employeeId={employee.id} />
           </div>
 
           {/* FNF CALCULATION BREAKDOWN */}
