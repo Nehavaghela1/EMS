@@ -1,7 +1,9 @@
 """What every company route requires from the permission matrix.
 
-Seeded by ``scripts/derive_permissions.py`` in package 1.2. Packages 1.3 to 1.8
-move each module's entries onto its routes; 1.9 deletes this file.
+Seeded by ``scripts/derive_permissions.py`` in package 1.2 and kept whole: it is
+the frozen record of all 219 company routes. A route switched to
+``require_permission`` must carry exactly the requirement recorded here, and the
+equivalence test pins the count at 219 routes x 4 roles = 876 cells.
 """
 
 from app.core.permissions import RouteRequirement
@@ -64,6 +66,48 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("GET", "/api/v1/audit-logs/export/{job_id}/download"): RouteRequirement(
         "platform.audit_logs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/attendance-settings"): RouteRequirement(
+        "company.attendance_settings", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/companies/attendance-settings"): RouteRequirement(
+        "company.attendance_settings", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/locations"): RouteRequirement(
+        "company.locations", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/companies/locations"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/companies/locations/{location_id}"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/companies/locations/{location_id}"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/locations/{location_id}/reactivate"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/locations/{location_id}/set-head-office"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/me"): RouteRequirement(
+        "company.profile", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/companies/me"): RouteRequirement(
+        "company.profile", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/me/deactivate"): RouteRequirement(
+        "company.lifecycle", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/notice-period-defaults"): RouteRequirement(
+        "company.notice_period", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/companies/notice-period-defaults"): RouteRequirement(
+        "company.notice_period", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/workspaces"): RouteRequirement(
+        "company.workspaces", PermissionLevel.operate, PermissionScope.company
     ),
     ("GET", "/api/v1/dashboard"): RouteRequirement(
         "platform.dashboard", PermissionLevel.view, PermissionScope.own
@@ -616,5 +660,11 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("POST", "/api/v1/shifts/{shift_id}/assign"): RouteRequirement(
         "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/users/administrators"): RouteRequirement(
+        "identity.users", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/users/{user_id}/role"): RouteRequirement(
+        "identity.users", PermissionLevel.operate, PermissionScope.company
     ),
 }

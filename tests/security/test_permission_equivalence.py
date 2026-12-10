@@ -78,7 +78,8 @@ def _route_requirement(dependant: Any) -> RouteRequirement | None:
 
 
 def _requirement(method: str, path: str, route: Any) -> RouteRequirement:
-    """Converted routes carry their own requirement; the rest are still in the map."""
+    """A converted route's own requirement; the recorded one for the rest. The two are
+    asserted equal for every converted route, so this never picks between them."""
     return _route_requirement(route.dependant) or ROUTE_PERMISSIONS[(method, path)]
 
 
@@ -101,15 +102,18 @@ def _guard_callables(dependant: Any) -> list[Any]:
 
 
 def test_every_company_route_has_exactly_one_requirement():
-    """A converted route carries its requirement and has left the map; every other
-    company route is in the map; nothing is mapped that is not a route."""
+    """The map records every company route and nothing else, and a route switched to
+    require_permission carries exactly the requirement the map records for it."""
     routes = _company_routes()
-    assert routes, "no company routes discovered"
-    converted = {(m, p) for m, p, r in routes if _route_requirement(r.dependant) is not None}
-    unconverted = {(m, p) for m, p, _ in routes} - converted
-    assert converted & set(ROUTE_PERMISSIONS) == set(), "converted routes still in the map"
-    assert unconverted - set(ROUTE_PERMISSIONS) == set(), "company routes with no requirement"
-    assert set(ROUTE_PERMISSIONS) - unconverted == set(), "map entries for no unconverted route"
+    discovered = {(m, p) for m, p, _ in routes}
+    assert discovered - set(ROUTE_PERMISSIONS) == set(), "company routes with no requirement"
+    assert set(ROUTE_PERMISSIONS) - discovered == set(), "requirements for routes that are gone"
+    drift = [
+        f"{m} {p}: route says {own}, map says {ROUTE_PERMISSIONS[(m, p)]}"
+        for m, p, r in routes
+        if (own := _route_requirement(r.dependant)) is not None and own != ROUTE_PERMISSIONS[(m, p)]
+    ]
+    assert drift == []
 
 
 def test_the_catalogue_is_closed_in_both_directions():
@@ -170,7 +174,7 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
     # Every cell is counted, the narrowed ones included: they are asserted (old yes,
     # matrix no), never skipped. All 10 must be found, so a renamed route cannot
     # quietly drop out of the narrowed set.
-    assert cells == len(_company_routes()) * len(COMPANY_ROLES)
+    assert cells == len(ROUTE_PERMISSIONS) * len(COMPANY_ROLES) == 876
     expected_narrowed = {(m, p, r) for (m, p), roles in NARROWED.items() for r in roles}
     assert len(expected_narrowed) == 10
     assert narrowed_seen == expected_narrowed, expected_narrowed - narrowed_seen
