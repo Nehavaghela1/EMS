@@ -293,6 +293,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
+    "payroll.adjustments": (
+        "One-off pay: bonus, arrears and recoveries",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "payroll.salary": (
         "Assigned salary and its history",
         {

@@ -360,6 +360,10 @@ class LeaveBalance(TenantBase):
     allocated: Mapped[Decimal] = mapped_column(Numeric(5, 1), nullable=False)
     used: Mapped[Decimal] = mapped_column(Numeric(5, 1), nullable=False, default=Decimal("0"))
     encashed: Mapped[Decimal] = mapped_column(Numeric(5, 1), nullable=False, default=Decimal("0"))
+    # 8.3: how many of the encashed days payroll has already paid.
+    encashed_paid: Mapped[Decimal] = mapped_column(
+        Numeric(5, 1), nullable=False, default=Decimal("0"), server_default="0"
+    )
 
 
 class RegularizationStatus(str, enum.Enum):

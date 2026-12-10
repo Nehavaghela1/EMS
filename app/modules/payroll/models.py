@@ -639,3 +639,41 @@ class Reimbursement(TenantBase):
     added_to_payroll_run_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("payroll_runs.id"), nullable=True
     )
+
+
+class PayrollAdjustment(TenantBase):
+    """RLS: Yes. A one-off line for one employee's pay in one month (phase 8, package 8.3):
+    an earning (bonus, arrears, leave encashment, other) or a deduction (recovery, other).
+    ``pending`` until a run takes it in (``included``, with the run); deleting that run
+    puts it back to pending. Leave encashment rows are made by the run itself from
+    year-end encashed leave days (``leave_balance_id``, ``days``)."""
+
+    __tablename__ = "payroll_adjustments"
+    __table_args__ = (
+        CheckConstraint("kind IN ('earning', 'deduction')", name="ck_payroll_adjustments_kind"),
+        CheckConstraint("status IN ('pending', 'included')", name="ck_payroll_adjustments_status"),
+        CheckConstraint("amount > 0", name="ck_payroll_adjustments_amount_positive"),
+        Index("ix_payroll_adjustments_company_month", "company_id", "month"),
+        Index("ix_payroll_adjustments_employee", "employee_id"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # first day of the month
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    label: Mapped[str] = mapped_column(String(100), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    taxable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="pending")
+    payroll_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    leave_balance_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("leave_balances.id"), nullable=True
+    )
+    days: Mapped[Decimal | None] = mapped_column(SANumeric(5, 1), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )

@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -11,6 +12,7 @@ from app.modules.hr.models import Employee, EmploymentType
 from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
+    PayrollAdjustment,
     PayrollItem,
     PayrollRun,
     PayrollRunPayment,
@@ -1231,3 +1233,100 @@ class PayrollReadinessRepository:
             .limit(self.LIMIT)
         ).all()
         return [(e.id, self._name(e), "no salary") for e in rows]
+
+
+class PayrollAdjustmentRepository:
+    """One-off pay lines (phase 8, package 8.3). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: PayrollAdjustment) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def get(self, company_id: uuid.UUID, adjustment_id: uuid.UUID) -> PayrollAdjustment | None:
+        return self.db.scalar(
+            select(PayrollAdjustment).where(
+                PayrollAdjustment.id == adjustment_id,
+                PayrollAdjustment.company_id == company_id,
+                PayrollAdjustment.deleted_at.is_(None),
+            )
+        )
+
+    def list_month(
+        self, company_id: uuid.UUID, month: date, employee_id: uuid.UUID | None = None
+    ) -> list[PayrollAdjustment]:
+        stmt = select(PayrollAdjustment).where(
+            PayrollAdjustment.company_id == company_id,
+            PayrollAdjustment.month == month,
+            PayrollAdjustment.deleted_at.is_(None),
+        )
+        if employee_id is not None:
+            stmt = stmt.where(PayrollAdjustment.employee_id == employee_id)
+        return list(self.db.scalars(stmt.order_by(PayrollAdjustment.created_at)).all())
+
+    def pending_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, month: date
+    ) -> list[PayrollAdjustment]:
+        return list(
+            self.db.scalars(
+                select(PayrollAdjustment)
+                .where(
+                    PayrollAdjustment.company_id == company_id,
+                    PayrollAdjustment.employee_id == employee_id,
+                    PayrollAdjustment.month == month,
+                    PayrollAdjustment.status == "pending",
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+                .order_by(PayrollAdjustment.created_at)
+                .with_for_update()
+            ).all()
+        )
+
+    def for_run(self, run_id: uuid.UUID) -> list[PayrollAdjustment]:
+        return list(
+            self.db.scalars(
+                select(PayrollAdjustment).where(
+                    PayrollAdjustment.payroll_run_id == run_id,
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+            ).all()
+        )
+
+    def delete(self, row: PayrollAdjustment) -> None:
+        self.db.delete(row)
+
+    def leave_balance(self, balance_id: uuid.UUID) -> Any:
+        from app.modules.time_leave.models import LeaveBalance
+
+        return self.db.get(LeaveBalance, balance_id, with_for_update=True)
+
+    def unpaid_encashments(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[tuple]:
+        """(balance, days still to pay): encashed year-end days not paid and not already in
+        a run that waits for approval."""
+        from app.modules.time_leave.models import LeaveBalance
+
+        balances = self.db.scalars(
+            select(LeaveBalance)
+            .where(
+                LeaveBalance.company_id == company_id,
+                LeaveBalance.employee_id == employee_id,
+                LeaveBalance.deleted_at.is_(None),
+                LeaveBalance.encashed > LeaveBalance.encashed_paid,
+            )
+            .with_for_update()
+        ).all()
+        out = []
+        for balance in balances:
+            in_runs = self.db.scalar(
+                select(func.coalesce(func.sum(PayrollAdjustment.days), 0)).where(
+                    PayrollAdjustment.leave_balance_id == balance.id,
+                    PayrollAdjustment.status == "included",
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+            )
+            days = balance.encashed - balance.encashed_paid - Decimal(in_runs or 0)
+            if days > 0:
+                out.append((balance, days))
+        return out

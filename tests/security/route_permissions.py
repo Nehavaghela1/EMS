@@ -880,4 +880,13 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/payroll/runs/readiness"): RouteRequirement(
         "payroll.runs", PermissionLevel.operate, PermissionScope.company
     ),
+    ("GET", "/api/v1/payroll/adjustments"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/adjustments"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/adjustments/{adjustment_id}"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.operate, PermissionScope.company
+    ),
 }

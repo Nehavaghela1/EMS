@@ -26,6 +26,7 @@ from app.modules.hr.router import (
 from app.modules.identity.router import companies_router, users_router
 from app.modules.identity.router import router as auth_router
 from app.modules.payroll.router import (
+    adjustments_router,
     annual_earnings_router,
     bank_accounts_router,
     employee_salary_router,
@@ -152,6 +153,7 @@ app.include_router(annual_earnings_router, prefix=settings.API_V1_PREFIX)
 app.include_router(salary_certificate_router, prefix=settings.API_V1_PREFIX)
 app.include_router(bank_accounts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payroll_runs_router, prefix=settings.API_V1_PREFIX)
+app.include_router(adjustments_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payslips_router, prefix=settings.API_V1_PREFIX)
 app.include_router(reimbursements_router, prefix=settings.API_V1_PREFIX)
 app.include_router(performance_router, prefix=settings.API_V1_PREFIX)

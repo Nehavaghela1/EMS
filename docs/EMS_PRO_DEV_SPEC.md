@@ -1894,6 +1894,27 @@ Each check's severity is a company setting, `payroll.gate_<check>`, set to `bloc
 - **Never paid twice:** a leaver whose settled full and final (`fnf_settled_at`, with `fnf_snapshot.unpaid_salary_amount` > 0) already paid the month is skipped as `paid_in_fnf`. The F&F's unpaid salary also counts a run still processing or awaiting approval as paying the month.
 - **Penalties:** the settled attendance-penalty `lop_days` of the month (7.1) are added to the item's loss of pay, capped at the days still paid, and charged on the last day employed.
 
+**One-off pay lines (phase 8, package 8.3).**
+
+**Table `payroll_adjustments` (RLS).** One row per one-off line, for one employee and one month:
+- An earning (`bonus`, `arrears`, `other_earning`, or the run's own `leave_encashment`) or a deduction (`recovery`, `other_deduction`).
+- `pending` until the month's next run takes it in (`included`, with `payroll_run_id`). Deleting the run puts it back to pending.
+
+**Engine (`OneOffLine`).**
+- One-off earnings join the gross after PF, ESI and professional tax; they are not part of those wages.
+- A taxable one enters the tax projection once, not multiplied by the months left.
+- One-off deductions come off last.
+- A run whose net pay would go below zero is refused (409).
+
+**Year-end encashed leave (7.3).** Paid by the next run: days × a full month's basic / 30, the full-and-final convention. Approving the run adds the days to `leave_balances.encashed_paid`, so they are paid once.
+
+**Routes** (permission key `payroll.adjustments`; owner and HR admin `operate`):
+- `GET /payroll/adjustments?month&year&employee_id`
+- `POST /payroll/adjustments`: returns 409 when the month's regular run is already approved.
+- `DELETE /payroll/adjustments/{id}`: only a pending line someone added.
+
+**Arrears from an earlier month** are entered as an `arrears` line. There is no automatic reversal of loss of pay; see the phase 8 report.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

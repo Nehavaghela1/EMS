@@ -80,6 +80,7 @@ from app.modules.payroll.payslip_engine import (
     ComponentSpec,
     EsiRateSpec,
     MissingRateError,
+    OneOffLine,
     PayslipInput,
     PfRateSpec,
     PTSlabSpec,
@@ -1529,6 +1530,9 @@ class PayrollRunService:
         self.penalty_repo = AttendancePolicyRepository(db)
         self.item_repo = PayrollItemRepository(db)
         self.reimbursement_repo = ReimbursementRepository(db)
+        from app.modules.payroll.repository import PayrollAdjustmentRepository
+
+        self.adjustment_repo = PayrollAdjustmentRepository(db)
         self.statutory_service = StatutoryConfigService(db)
         self.pt_repo = PtSlabRepository(db)
         self.tax_repo = TaxSlabRepository(db)
@@ -2047,6 +2051,9 @@ class PayrollRunService:
                 skipped.append({"employee_id": str(emp.id), "reason": "no_structure"})
                 continue
 
+            one_off_earnings, one_off_deductions = self._one_off_lines(
+                company_id, emp, run, month_start, salary_record, component_specs, data
+            )
             payslip_in = PayslipInput(
                 ctc_annual=salary_record.ctc,
                 components=component_specs,
@@ -2069,9 +2076,19 @@ class PayrollRunService:
                 # reimbursement_amount fed to engine so net_salary is correct.
                 # Engine formula: net = earned_gross - deductions + reimbursement_amount
                 reimbursement_amount=reimbursement_amount,
+                # 8.3: the month's one-off lines, and year-end encashed leave to pay.
+                one_off_earnings=one_off_earnings,
+                one_off_deductions=one_off_deductions,
             )
 
             payslip_out = calculate_payslip(payslip_in)
+            if payslip_out.net_salary < 0:
+                name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                raise ConflictError(
+                    f"The one-off deductions for {name} are more than the month's pay. "
+                    "Reduce them and run again.",
+                    details={"employee_id": str(emp.id)},
+                )
 
             # ── Build snapshot JSON ──────────────────────────────────────────
             # earnings_json: only salary components from the structure.
@@ -2190,6 +2207,82 @@ class PayrollRunService:
         )
         self.db.commit()
         return run
+
+    def _full_month_basic(
+        self, salary_record: EmployeeSalary, components: list[ComponentSpec], data: Any
+    ) -> Decimal:
+        """A full month's basic at this salary, as the full and final works it out: the
+        engine on a whole month with no statutory deductions; 40% of gross without BASIC."""
+        out = calculate_payslip(
+            PayslipInput(
+                ctc_annual=salary_record.ctc,
+                components=components,
+                statutory=StatutoryConfigSpec(
+                    pf_enabled=False, esi_enabled=False, pt_enabled=False, tds_enabled=False
+                ),
+                pt_slabs=[],
+                tax_slabs=[],
+                month=data.month,
+                year=data.year,
+                financial_year=f"{data.year}-{data.year + 1}",
+                working_days=Decimal("30"),
+                present_days=Decimal("30"),
+                paid_leave_days=Decimal("0"),
+                lop_days=Decimal("0"),
+            )
+        )
+        basic = next((e.amount for e in out.earnings if e.code == "BASIC"), None)
+        return basic if basic is not None else out.gross_salary * Decimal("0.40")
+
+    def _one_off_lines(
+        self,
+        company_id: uuid.UUID,
+        emp: Employee,
+        run: PayrollRun,
+        month_start: date,
+        salary_record: EmployeeSalary,
+        components: list[ComponentSpec],
+        data: Any,
+    ) -> tuple[list[OneOffLine], list[OneOffLine]]:
+        """8.3: the employee's pending one-off lines for the month, taken into this run, and
+        a leave-encashment line for year-end encashed days not paid yet (days x a full
+        month's basic / 30, the full-and-final convention)."""
+        from app.modules.payroll.models import PayrollAdjustment
+
+        rows = self.adjustment_repo.pending_for(company_id, emp.id, month_start)
+        for balance, days in self.adjustment_repo.unpaid_encashments(company_id, emp.id):
+            per_day = self._full_month_basic(salary_record, components, data) / Decimal("30")
+            amount = (days * per_day).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if amount <= 0:
+                continue
+            row = PayrollAdjustment(
+                company_id=company_id,
+                employee_id=emp.id,
+                month=month_start,
+                kind="earning",
+                category="leave_encashment",
+                label=f"Leave encashment ({days} days)",
+                amount=amount,
+                taxable=True,
+                status="pending",
+                leave_balance_id=balance.id,
+                days=days,
+            )
+            self.adjustment_repo.add(row)
+            rows.append(row)
+        earnings: list[OneOffLine] = []
+        deductions: list[OneOffLine] = []
+        for row in rows:
+            row.status = "included"
+            row.payroll_run_id = run.id
+            line = OneOffLine(
+                code=f"ADJ_{row.category.upper()}",
+                name=row.label,
+                amount=row.amount,
+                taxable=row.taxable,
+            )
+            (earnings if row.kind == "earning" else deductions).append(line)
+        return earnings, deductions
 
     def _select_employees(
         self,
@@ -2365,6 +2458,12 @@ class PayrollRunService:
 
         # The payment lines are saved in this same commit (5.8).
         self._snapshot_payments(run, company_id)
+        # 8.3: leave encashment paid by this run counts as paid on its balance.
+        for row in self.adjustment_repo.for_run(run.id):
+            if row.leave_balance_id is not None and row.days:
+                balance = self.adjustment_repo.leave_balance(row.leave_balance_id)
+                if balance is not None:
+                    balance.encashed_paid += row.days
 
         self.audit.record(
             company_id=company_id,
@@ -2825,6 +2924,15 @@ class PayrollRunService:
             )
             .values(added_to_payroll_run_id=None)
         )
+
+        # 8.3: one-off lines go back to pending; encashment lines the run made are removed.
+        for row in self.adjustment_repo.for_run(run.id):
+            if row.leave_balance_id is not None:
+                self.adjustment_repo.delete(row)
+            else:
+                row.status = "pending"
+                row.payroll_run_id = None
+        self.db.flush()
 
         # Delete the run (cascade deletes payroll items)
         self.repo.delete(run)
@@ -4664,3 +4772,79 @@ class SalaryCertificateService:
         clean_emp = cert.employee_name.replace(" ", "_")
         filename = f"Salary_Certificate_{clean_emp}.pdf"
         return pdf_bytes, filename
+
+
+# --- One-off pay lines (phase 8, package 8.3) ---
+
+
+class PayrollAdjustmentService:
+    """HR adds one-off earnings (bonus, arrears, other) and deductions (recovery, other)
+    for an employee's pay in a month; the month's next run takes them in."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import PayrollAdjustmentRepository
+
+        self.db = db
+        self.repo = PayrollAdjustmentRepository(db)
+        self.runs = PayrollRunRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def list_month(
+        self, company_id: uuid.UUID, year: int, month: int, employee_id: uuid.UUID | None
+    ) -> list[Any]:
+        return self.repo.list_month(company_id, date(year, month, 1), employee_id)
+
+    def create(self, actor: User, data: Any) -> Any:
+        from app.modules.payroll.models import PayrollAdjustment
+
+        if self.employees.get_by_id_any_status(data.employee_id, actor.company_id) is None:
+            raise NotFoundError("Employee not found.")
+        regular = self.runs.get_regular_run(actor.company_id, data.month, data.year)
+        if regular is not None and regular.status in (
+            PayrollRunStatus.approved,
+            PayrollRunStatus.paid,
+        ):
+            raise ConflictError(
+                "The regular payroll for that month is already approved; add it to a later month."
+            )
+        row = PayrollAdjustment(
+            company_id=actor.company_id,
+            employee_id=data.employee_id,
+            month=date(data.year, data.month, 1),
+            kind=data.kind,
+            category=data.category,
+            label=data.label,
+            amount=data.amount,
+            taxable=data.taxable if data.kind == "earning" else False,
+            status="pending",
+            created_by=actor.id,
+        )
+        self.repo.add(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="PAYROLL_ADJUSTMENT_ADDED",
+            entity_type="payroll_adjustment",
+            entity_id=row.id,
+            details={"kind": row.kind, "category": row.category, "month": row.month},
+        )
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, adjustment_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, adjustment_id)
+        if row is None:
+            raise NotFoundError("Adjustment not found.")
+        if row.status != "pending" or row.leave_balance_id is not None:
+            raise ConflictError("Only a pending line you added can be removed.")
+        self.repo.delete(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="PAYROLL_ADJUSTMENT_REMOVED",
+            entity_type="payroll_adjustment",
+            entity_id=row.id,
+            details={"kind": row.kind, "category": row.category},
+        )
+        self.db.commit()

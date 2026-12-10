@@ -160,6 +160,19 @@ class PayslipInput:
     # Salary rows of the month, oldest first. When given, `ctc_annual` and `components` are the
     # salary at the month end (the last segment) and `lop_days` is the month's total.
     segments: Sequence[SalarySegment] | None = None
+    # Phase 8 (8.3): one-off lines of the month (bonus, arrears, leave encashment,
+    # recoveries). Earnings are paid after PF, ESI and professional tax (they are not part
+    # of those wages) and enter the tax projection once; deductions come off last.
+    one_off_earnings: Sequence["OneOffLine"] = ()
+    one_off_deductions: Sequence["OneOffLine"] = ()
+
+
+@dataclass(frozen=True)
+class OneOffLine:
+    code: str
+    name: str
+    amount: Decimal
+    taxable: bool = True
 
 
 @dataclass(frozen=True)
@@ -444,6 +457,15 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
             )
         )
 
+    # 8.3: one-off earnings join the gross after the statutory wages are settled.
+    taxable_one_off = Decimal("0.00")
+    for line in data.one_off_earnings:
+        amount = _round(line.amount)
+        earning_lines.append(LineItem(code=line.code, name=line.name, amount=amount))
+        earned_gross += amount
+        if line.taxable:
+            taxable_one_off += amount
+
     # TDS (Income Tax) Calculation
     if data.statutory.tds_enabled and full_gross > 0:
         # Financial year is April (month 4) to March (month 3)
@@ -456,7 +478,9 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         months_remaining = max(1, months_remaining)
 
         # Fix 2: Projected annual gross incorporates actual gross earned in FY so far
-        projected_annual_gross = data.gross_earned_ytd + full_gross * Decimal(str(months_remaining))
+        projected_annual_gross = (
+            data.gross_earned_ytd + full_gross * Decimal(str(months_remaining)) + taxable_one_off
+        )
         tax_regime = data.statutory.default_tax_regime
 
         # Filter tax slabs for matching regime. Every figure below comes from the slab rows
@@ -508,6 +532,9 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
             deduction_lines.append(
                 LineItem(code="TDS", name="Income Tax (Estimated)", amount=monthly_tds)
             )
+
+    for line in data.one_off_deductions:
+        deduction_lines.append(LineItem(code=line.code, name=line.name, amount=_round(line.amount)))
 
     total_deductions = sum((d.amount for d in deduction_lines), Decimal("0.00"))
     net_salary = earned_gross - total_deductions + data.reimbursement_amount

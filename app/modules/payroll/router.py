@@ -27,6 +27,8 @@ from app.modules.payroll.models import (
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
     MIN_SALARY_DATE,
+    AdjustmentCreate,
+    AdjustmentOut,
     AnnualEarningsResponse,
     BankAccountRequest,
     BankAccountResponse,
@@ -68,6 +70,7 @@ from app.modules.payroll.service import (
     EmployeeBankAccountService,
     EmployeeSalaryService,
     PaymentFileService,
+    PayrollAdjustmentService,
     PayrollReadinessService,
     PayrollRunService,
     PayslipService,
@@ -565,6 +568,7 @@ def save_employee_bank_account(
 # --- Routes 91-94: payroll runs --------------------------------------------
 
 payroll_runs_router = APIRouter(prefix="/payroll/runs", tags=["Payroll — Payroll Runs"])
+adjustments_router = APIRouter(prefix="/payroll/adjustments", tags=["Payroll — One-off pay"])
 
 
 @payroll_runs_router.post("", response_model=PayrollRunResponse, status_code=202)
@@ -1180,3 +1184,48 @@ def download_employee_salary_certificate_pdf(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- One-off pay lines (phase 8, package 8.3) ---
+
+
+@adjustments_router.get("", response_model=list[AdjustmentOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_payroll_adjustments(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    employee_id: uuid.UUID | None = Query(None),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PayrollAdjustmentService(db).list_month(user.company_id, year, month, employee_id)
+
+
+@adjustments_router.post("", response_model=AdjustmentOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def add_payroll_adjustment(
+    request: Request,
+    data: AdjustmentCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return PayrollAdjustmentService(db).create(user, data)
+
+
+@adjustments_router.delete("/{adjustment_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def remove_payroll_adjustment(
+    request: Request,
+    adjustment_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    PayrollAdjustmentService(db).delete(user, adjustment_id)
+    return Response(status_code=204)

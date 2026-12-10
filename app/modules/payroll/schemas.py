@@ -892,3 +892,48 @@ class PayrollReadiness(BaseModel):
     year: int
     ready: bool  # nothing blocks
     checks: list[ReadinessCheck]
+
+
+# --- One-off pay lines (phase 8, package 8.3) ---
+
+EARNING_CATEGORIES = ("bonus", "arrears", "other_earning")
+DEDUCTION_CATEGORIES = ("recovery", "other_deduction")
+
+
+class AdjustmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
+    kind: Literal["earning", "deduction"]
+    category: Literal["bonus", "arrears", "other_earning", "recovery", "other_deduction"]
+    label: str = Field(min_length=1, max_length=100)
+    amount: Decimal = Field(gt=Decimal("0"), le=Decimal("99999999.99"), decimal_places=2)
+    taxable: bool = True
+
+    @model_validator(mode="after")
+    def _category_fits_kind(self) -> "AdjustmentCreate":
+        allowed = EARNING_CATEGORIES if self.kind == "earning" else DEDUCTION_CATEGORIES
+        if self.category not in allowed:
+            raise ValueError(f"A {self.kind} takes one of: {', '.join(allowed)}.")
+        self.label = self.label.strip()
+        if not self.label:
+            raise ValueError("A label is required.")
+        return self
+
+
+class AdjustmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    month: date
+    kind: str
+    category: str
+    label: str
+    amount: Decimal
+    taxable: bool
+    status: str
+    payroll_run_id: uuid.UUID | None
+    days: Decimal | None
