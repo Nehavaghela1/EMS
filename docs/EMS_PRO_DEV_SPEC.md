@@ -1850,6 +1850,23 @@ New columns on `leave_types`. Their defaults are the behaviour before 7.3, and t
 
 The balance check at apply and approval uses `LeaveService._spendable`, evaluated on the leave's start date.
 
+**Changing the leave year once leave exists (phase 7, package 7.3; replaces the 2.3 lock).**
+
+`leaves.balance_year` stores the leave year a leave is charged to when it is applied for. Existing rows are backfilled from each company's setting. A later change of `leave.year_start_month` therefore never moves a leave into another year's balance.
+
+The plain settings route still returns 409 for this key once leave exists, and points here.
+
+`GET /leave-year/change-preview?start_month=` and `POST /leave-year/change {start_month}` (`time_leave.leave_types` configure) give one of these effects:
+
+| Effect | When | What happens |
+|---|---|---|
+| `continues` | Today stays in the same leave year | The year runs until the new start month (`current_year_ends`, `next_year_starts`). |
+| `closes_now` | Today moves into the next leave year | The current year closes today. The preview's `closing` list gives each balance's unused days and its year-end outcome (carried, lapsed or encashed). That outcome applies when the new year's balance opens, as at any year end. |
+| `refused` | Today would fall in a year already closed | The change is 409, with `possible_from`. |
+| `unchanged` | The same month is chosen | Nothing changes. |
+
+Audited as `LEAVE_YEAR_CHANGED`, with the effect and counts.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

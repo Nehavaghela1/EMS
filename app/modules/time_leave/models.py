@@ -322,6 +322,9 @@ class Leave(TenantBase):
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 7.3: the leave year whose balance this leave is charged to, fixed when it is applied
+    # for, so a later change of the leave-year start month never moves it.
+    balance_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
 
 class LeaveBalance(TenantBase):

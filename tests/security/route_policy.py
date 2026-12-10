@@ -208,6 +208,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,
     # Phase 7: attendance policies. HR level.
+    ("GET", "/api/v1/leave-year/change-preview"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/leave-year/change"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/work-calendars"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/work-calendars"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/work-calendars/{calendar_id}"): ROLES(UserRole.hr_admin),

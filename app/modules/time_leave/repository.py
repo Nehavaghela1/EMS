@@ -968,6 +968,24 @@ class LeaveBalanceRepository:
                 raise
             return existing, False
 
+    def list_for_company_year(
+        self, company_id: uuid.UUID, year: int
+    ) -> list[tuple[LeaveBalance, LeaveType, Employee]]:
+        """Every balance of the company for one leave year, of live employees (7.3)."""
+        rows = self.db.execute(
+            select(LeaveBalance, LeaveType, Employee)
+            .join(LeaveType, LeaveType.id == LeaveBalance.leave_type_id)
+            .join(Employee, Employee.id == LeaveBalance.employee_id)
+            .where(
+                LeaveBalance.company_id == company_id,
+                LeaveBalance.year == year,
+                LeaveBalance.deleted_at.is_(None),
+                Employee.deleted_at.is_(None),
+            )
+            .order_by(Employee.first_name, LeaveType.name)
+        ).all()
+        return [(b, lt, e) for b, lt, e in rows]
+
     def list_for_employee_year(self, employee_id: uuid.UUID, year: int) -> list[LeaveBalance]:
         stmt = select(LeaveBalance).where(
             LeaveBalance.employee_id == employee_id, LeaveBalance.year == year

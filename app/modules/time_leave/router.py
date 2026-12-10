@@ -59,6 +59,8 @@ from app.modules.time_leave.schemas import (
     LeaveTypeCreateRequest,
     LeaveTypeResponse,
     LeaveTypeUpdateRequest,
+    LeaveYearChangePreview,
+    LeaveYearChangeRequest,
     SettleMonthRequest,
     SettleMonthResult,
     ShiftAssignmentUpdateRequest,
@@ -75,6 +77,7 @@ from app.modules.time_leave.service import (
     HolidayService,
     LeaveService,
     LeaveTypeService,
+    LeaveYearService,
     ShiftService,
     WorkCalendarService,
 )
@@ -87,6 +90,7 @@ leave_types_router = APIRouter(prefix="/leave-types", tags=["Leave Types"])
 leaves_router = APIRouter(prefix="/leaves", tags=["Leaves"])
 attendance_policies_router = APIRouter(prefix="/attendance-policies", tags=["Policies"])
 work_calendars_router = APIRouter(prefix="/work-calendars", tags=["Policies"])
+leave_year_router = APIRouter(prefix="/leave-year", tags=["Policies"])
 
 
 def get_regularizations_upload_dir() -> str:
@@ -1021,3 +1025,32 @@ def delete_work_calendar(
 
     WorkCalendarService(db).delete(user, calendar_id)
     return Response(status_code=204)
+
+
+# --- Changing the leave year (phase 7, package 7.3) ---
+
+
+@leave_year_router.get("/change-preview", response_model=LeaveYearChangePreview)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def preview_leave_year_change(
+    request: Request,
+    start_month: int = Query(..., ge=1, le=12),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.leave_types", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return LeaveYearService(db).preview(user.company_id, start_month)
+
+
+@leave_year_router.post("/change", response_model=LeaveYearChangePreview)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+def change_leave_year(
+    request: Request,
+    data: LeaveYearChangeRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.leave_types", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return LeaveYearService(db).change(user, data.start_month)
