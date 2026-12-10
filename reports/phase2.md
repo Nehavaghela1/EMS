@@ -18,14 +18,14 @@ Decided:
 - Consumers (attendance, leave, payroll, projects) call `CompanySettingsReader.get_by_company`: the same call as before, answered through the registry, and `None` when the company has no settings row, so every existing fallback (including "no row means a calendar leave year") behaves exactly as before.
 - `/companies/attendance-settings` and `/companies/notice-period-defaults` keep their request, response and audit shapes.
 - The old columns stay, no longer read or written, until the copy is checked on production. Deferred, with reason: drop them in a later migration once Neha confirms the production copy (needs a production run).
-- Spec 7.2 says `payroll_working_days_basis` defaults to `working_days`; the model has always defaulted to `calendar_days`. The catalogue follows the code. Spec not changed here; see question 2.
+- Spec 7.2 said `payroll_working_days_basis` defaults to `working_days`, while the model has always defaulted to `calendar_days`. Neha settled it: it is a per-company setting with three options and a `calendar_days` default. Spec 7.2 is amended.
 - Two existing tests set moved values on the old row (`test_4_3_regularization` R6, `test_final_gaps_s_company_settings`); they now write the registry row, where the value lives.
 Tests: `test_2_2_settings_moved.py` (M1 to M8).
 
 ## Package 2.3 — Company and locale screen
 Built: `/settings/company`: company name and address, then Locale, Work week, Leave year and Payroll sections, each with a heading and one-line description. Untouched settings show in grey; changed ones show their default and a "Use default" action. One Save, top right, sends only what changed.
 Decided:
-- The leave year cannot change once the company has any leave balance or request (409): it would shift every balance window in use. Narrow on day one; see question 3.
+- Interim: the leave year cannot change once the company has any leave balance or request (409), because it would shift every balance window in use. The real behaviour is settled for package 7.3 (configurable year-end handling: lapse, carry forward, carry forward with a cap, encash; with a preview of who changes). See question 3.
 - The page route is HR admin and owner, like the other settings pages. The server still decides per setting.
 Tests: `test_2_3_company_locale.py` (L1 to L3); `CompanyLocalePage.test.tsx` (6). Frontend mutation "always send the profile" → 2 FAILED, reverted.
 
@@ -33,4 +33,4 @@ Tests: `test_2_3_company_locale.py` (L1 to L3); `CompanyLocalePage.test.tsx` (6)
 - Tests were written alongside the code, not before it, so there is no pre-code red result; mutations show the tests are load-bearing.
 - My local runs migrated the shared `ems_pro_test` to `d7a3c5e8f1b2`, so branches without that migration cannot run locally against it. My session was not allowed to drop it. Runs now use their own `ems_pro_test_*` database and the shared one is untouched.
 
-Open for Neha: questions 2 and 3 in `reports/phase2_questions.md`.
+Open for Neha: none. Question 2 is answered; question 3 is settled for package 7.3.
