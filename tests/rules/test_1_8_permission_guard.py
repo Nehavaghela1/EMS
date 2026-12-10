@@ -38,6 +38,8 @@ CONVERTED_MODULES = (
     "app.modules.platform.router",
     "app.modules.time_leave.router",
     "app.modules.payroll.router",
+    "app.modules.performance.router",
+    "app.modules.projects.router",
 )
 
 LOCATIONS = "/api/v1/companies/locations"
