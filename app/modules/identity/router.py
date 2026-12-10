@@ -9,15 +9,14 @@ from app.core.config import settings
 from app.core.dependencies import (
     get_current_user,
     get_tenant_db,
-    require_company_role,
+    require_permission,
     require_platform_role,
 )
 from app.core.otp import check_and_increment_account_limit
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
-from app.core.roles import HR_LEVEL_ROLES
 from app.db.session import get_db
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import PermissionLevel, PermissionScope, User, UserRole
 from app.modules.identity.schemas import (
     ActivateAccountRequest,
     ActivationPreviewResponse,
@@ -305,7 +304,9 @@ def create_workspace(
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
-    user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("company.workspaces", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     company, token_response, raw_refresh = CompanyService(db).create_workspace(
         user, data, device_info=request.headers.get("user-agent")
@@ -344,7 +345,7 @@ def list_companies(
 @companies_router.get("/me", response_model=CompanyResponse)
 def get_my_company(
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
 ):
     return CompanyService(db).get_my_company(user.company_id)
 
@@ -355,7 +356,9 @@ def update_my_company(
     request: Request,
     data: CompanyProfileUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("company.profile", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     return CompanyService(db).update_my_company(user.company_id, data)
 
@@ -365,7 +368,9 @@ def update_my_company(
 def deactivate_my_company(
     request: Request,
     data: CompanyDeactivateRequest,
-    current_user: User = Depends(require_company_role(UserRole.owner)),
+    current_user: User = Depends(
+        require_permission("company.lifecycle", PermissionLevel.operate, PermissionScope.company)
+    ),
     db: Session = Depends(get_tenant_db),
 ):
     return CompanyService(db).deactivate_my_company(
@@ -380,7 +385,9 @@ def deactivate_my_company(
 def get_notice_period_defaults(
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(*HR_LEVEL_ROLES)),
+    user: User = Depends(
+        require_permission("company.notice_period", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     return CompanyService(db).get_notice_period_defaults(user.company_id)
 
@@ -391,7 +398,11 @@ def update_notice_period_defaults(
     request: Request,
     data: NoticePeriodDefaults,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission(
+            "company.notice_period", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     return CompanyService(db).update_notice_period_defaults(
         user.company_id, data.model_dump(), actor=user
@@ -403,7 +414,11 @@ def update_notice_period_defaults(
 def get_attendance_settings(
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission(
+            "company.attendance_settings", PermissionLevel.view, PermissionScope.company
+        )
+    ),
 ):
     return CompanyService(db).get_attendance_settings(user.company_id)
 
@@ -414,7 +429,11 @@ def update_attendance_settings(
     request: Request,
     data: CompanyAttendanceSettingsUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission(
+            "company.attendance_settings", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     return CompanyService(db).update_attendance_settings(user.company_id, data, actor=user)
 
@@ -424,7 +443,7 @@ def update_attendance_settings(
 def list_locations(
     is_active: bool | None = None,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("company.locations", PermissionLevel.view)),
 ):
     return LocationService(db).list_locations(user.company_id, is_active=is_active)
 
@@ -435,7 +454,9 @@ def create_location(
     request: Request,
     data: CompanyLocationCreate,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("company.locations", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     return LocationService(db).create_location(user.company_id, data, actor=user)
 
@@ -447,7 +468,9 @@ def update_location(
     location_id: uuid.UUID,
     data: CompanyLocationUpdate,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("company.locations", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     return LocationService(db).update_location(user.company_id, location_id, data, actor=user)
 
@@ -463,7 +486,9 @@ def deactivate_location(
     request: Request,
     location_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("company.locations", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     return LocationService(db).deactivate_location(user.company_id, location_id, actor=user)
 
@@ -479,7 +504,9 @@ def reactivate_location(
     request: Request,
     location_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("company.locations", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     return LocationService(db).reactivate_location(user.company_id, location_id, actor=user)
 
@@ -492,7 +519,9 @@ def set_head_office(
     request: Request,
     location_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("company.locations", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     return LocationService(db).set_head_office(user.company_id, location_id, actor=user)
 
@@ -644,7 +673,9 @@ def update_user_role(
     user_id: uuid.UUID,
     data: UserRoleUpdateRequest,
     request: Request,
-    current_user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    current_user: User = Depends(
+        require_permission("identity.users", PermissionLevel.operate, PermissionScope.company)
+    ),
     db: Session = Depends(get_tenant_db),
 ):
     return RoleChangeService(db).change_role(
@@ -656,7 +687,9 @@ def update_user_role(
 
 @users_router.get("/administrators", response_model=list[AdminUserResponse])
 def list_administrators(
-    current_user: User = Depends(require_company_role(UserRole.owner, UserRole.hr_admin)),
+    current_user: User = Depends(
+        require_permission("identity.users", PermissionLevel.view, PermissionScope.company)
+    ),
     db: Session = Depends(get_tenant_db),
 ):
     """Return all users in the tenant who hold an administrative role (owner or hr_admin).

@@ -21,6 +21,20 @@ from tests.security.route_policy import (
     extract_roles_from_route,
 )
 
+#: Guards accepted on a company route. require_permission is the permission-matrix
+#: guard (phase 1); require_company_role leaves this set in package 1.9.
+COMPANY_GUARDS = frozenset({"require_company_role", "require_permission"})
+
+
+def _admitted(roles: Any) -> set[UserRole]:
+    """The company roles a declared role list actually admits: owner wherever hr_admin."""
+    if not isinstance(roles, (tuple, list)):
+        return {UserRole.owner, UserRole.hr_admin, UserRole.manager, UserRole.employee}
+    admitted = set(roles)
+    if UserRole.hr_admin in admitted:
+        admitted.add(UserRole.owner)
+    return admitted
+
 
 def _discover_app_routes(application: Any) -> list[tuple[str, str, Any]]:
     """Walks the FastAPI application at test time to discover all endpoints."""
@@ -94,8 +108,10 @@ def test_route_policy_completeness(discovered_routes):
 def test_route_policy_roles_match_code(discovered_routes):
     """
     Test 2.b Roles:
-    - For each ROLES entry, the roles extracted from the code via require_role
-      must equal the declared roles in POLICY.
+    - For each ROLES entry, the roles the code's guard admits must equal the roles
+      POLICY admits. Both sides are read as admitted sets (owner wherever hr_admin),
+      so require_company_role(hr_admin) and require_permission(...) admitting
+      {hr_admin, owner} compare equal.
     - Fail on any difference.
     """
     mismatches = []
@@ -108,7 +124,7 @@ def test_route_policy_roles_match_code(discovered_routes):
                 mismatches.append(
                     f"{m} {p}: declared ROLES {policy} in policy, but no require_role found in code"
                 )
-            elif set(code_roles) != set(policy):
+            elif _admitted(code_roles) != _admitted(policy):
                 mismatches.append(
                     f"{m} {p}: policy declared roles {policy} != code extracted roles {code_roles}"
                 )
@@ -223,14 +239,14 @@ def test_route_policy_central_guards(discovered_routes):
         is_platform = key in PLATFORM_ROUTES or p.startswith("/api/v1/platform/stats")
 
         # 1. Route must use exactly one central guard
-        if "require_company_role" not in guards and "require_platform_role" not in guards:
+        if not guards & COMPANY_GUARDS and "require_platform_role" not in guards:
             failures.append(
-                f"{m} {p}: uses neither require_company_role nor require_platform_role "
+                f"{m} {p}: uses neither a company guard nor require_platform_role "
                 f"(guards: {guards})"
             )
             continue
-        if "require_company_role" in guards and "require_platform_role" in guards:
-            failures.append(f"{m} {p}: mixes both require_company_role and require_platform_role")
+        if guards & COMPANY_GUARDS and "require_platform_role" in guards:
+            failures.append(f"{m} {p}: mixes a company guard and require_platform_role")
             continue
 
         if is_platform:
@@ -249,9 +265,9 @@ def test_route_policy_central_guards(discovered_routes):
                 failures.append(f"PLATFORM route {m} {p} unexpected policy: {policy}")
         else:
             # 3. COMPANY route checks
-            if "require_company_role" not in guards:
+            if not guards & COMPANY_GUARDS:
                 failures.append(
-                    f"COMPANY route {m} {p} does not use require_company_role (guards: {guards})"
+                    f"COMPANY route {m} {p} does not use a company guard (guards: {guards})"
                 )
             if isinstance(policy, tuple):
                 if UserRole.super_admin in policy:

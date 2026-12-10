@@ -17,3 +17,17 @@ Decided:
 - Worked in a git worktree (`../EMS-phase1`) with a symlink to `.env`, so the main checkout stays untouched.
 Tests: `tests/security/test_permission_equivalence.py` (7 tests: 219×4 = 876 cells vs the old guard, the POLICY reading vs the live guard, the catalogue closed both ways, super_admin refused, narrowed cells 403 today). `tests/rules/test_1_8_permission_scope.py` (2). Red runs: empty catalogue (the pre-1.2 state) → 2 FAILED. Mutations: M1 scope check removed → equivalence + R10 FAILED; M2 owner=view on payroll.runs → 10 owner cells FAILED; M3 employee view/company on hr.fnf → narrowed cell FAILED; M4 guard without owner expansion → live-guard test FAILED (58 cells); M5 service stops refusing F&F → narrowed 403 test FAILED (200). M6 a narrowed route renamed out of reach → FAILED (all 10 narrowed cells must be found). All restored; `grep -rn MUTATION` empty.
 Open for Neha: none.
+
+## Package 1.3 — identity routes switched to the matrix
+PR: #113   Branch: pkg/1.3-identity (stacked on pkg/1.2-conversion)
+Gate: GATE_RESULT
+
+Built: `require_permission(key, level, scope)` in `app/core/dependencies.py`: refuses super_admin, then asks `has_permission` with the caller's company and role; a refusal is the same 403 and message as `require_company_role`. All 16 identity company routes switched; their entries left `tests/security/route_permissions.py`.
+The guard reports `_guard = "require_permission"` (Neha's call), carries its `RouteRequirement` as `_permission`, and exposes the catalogue-default admitted roles as `_allowed_roles` (empty when all four, like `require_company_role()`).
+Decided:
+- `test_route_access_matrix.py`: the accepted company guards are now `COMPANY_GUARDS = {require_company_role, require_permission}` (line 226 and the company-route check); `require_company_role` leaves the set in 1.9. `test_route_policy_roles_match_code` compares admitted sets (owner wherever hr_admin) on both sides (agreed plan point 2). No behaviour assertion changed; POLICY untouched.
+- The equivalence test reads a converted route's requirement from its guard, and the map for the rest; it asserts no route is in both.
+- `scripts/derive_permissions.py` now refuses to run once any route uses `require_permission`, so it can't regenerate a partly converted matrix.
+- One extra query per request on converted routes (the `role_permissions` lookup, on the request's existing tenant session).
+Tests: `tests/rules/test_1_8_permission_guard.py` (5: identity fully converted, a stored row closes POST locations for HR, a stored row opens it for an employee, super_admin refused, unknown key fails at import). Real red before the switch: G1, G2, G3 FAILED on assertions. Mutations: M1 guard ignores the matrix → G2 + wrong-role 403 FAILED; M2 create-location needs only view → equivalence (manager, employee old=False new=True) + wrong-role FAILED; M3 deactivate pointed at company.profile → equivalence + test_gap6 FAILED. All restored. Existing identity tests unchanged.
+Open for Neha: none.

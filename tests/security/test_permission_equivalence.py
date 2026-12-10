@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ForbiddenError
-from app.core.permissions import CATALOGUE, COMPANY_ROLES, has_permission
+from app.core.permissions import CATALOGUE, COMPANY_ROLES, RouteRequirement, has_permission
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
 from app.db.rls import bind_tenant_to_session
@@ -54,12 +54,32 @@ NARROWED: dict[tuple[str, str], frozenset[UserRole]] = {
 }
 
 
+COMPANY_GUARDS = frozenset({"require_company_role", "require_permission"})
+
+
 def _company_routes() -> list[tuple[str, str, Any]]:
     return [
         (m, p, r)
         for m, p, r in _discover_app_routes(app)
-        if "require_company_role" in extract_guards_from_route(r)
+        if extract_guards_from_route(r) & COMPANY_GUARDS
     ]
+
+
+def _route_requirement(dependant: Any) -> RouteRequirement | None:
+    """The requirement a converted route's require_permission guard carries."""
+    found = getattr(dependant.call, "_permission", None)
+    if found is not None:
+        return found
+    for sub in dependant.dependencies:
+        found = _route_requirement(sub)
+        if found is not None:
+            return found
+    return None
+
+
+def _requirement(method: str, path: str, route: Any) -> RouteRequirement:
+    """Converted routes carry their own requirement; the rest are still in the map."""
+    return _route_requirement(route.dependant) or ROUTE_PERMISSIONS[(method, path)]
 
 
 def _old_guard_admits(policy: Any, role: UserRole) -> bool:
@@ -81,16 +101,20 @@ def _guard_callables(dependant: Any) -> list[Any]:
 
 
 def test_every_company_route_has_exactly_one_requirement():
-    """Every company route is mapped, and nothing is mapped that is not a route."""
-    discovered = {(m, p) for m, p, _ in _company_routes()}
-    assert discovered, "no company routes discovered"
-    assert discovered - set(ROUTE_PERMISSIONS) == set(), "company routes with no requirement"
-    assert set(ROUTE_PERMISSIONS) - discovered == set(), "requirements for routes that are gone"
+    """A converted route carries its requirement and has left the map; every other
+    company route is in the map; nothing is mapped that is not a route."""
+    routes = _company_routes()
+    assert routes, "no company routes discovered"
+    converted = {(m, p) for m, p, r in routes if _route_requirement(r.dependant) is not None}
+    unconverted = {(m, p) for m, p, _ in routes} - converted
+    assert converted & set(ROUTE_PERMISSIONS) == set(), "converted routes still in the map"
+    assert unconverted - set(ROUTE_PERMISSIONS) == set(), "company routes with no requirement"
+    assert set(ROUTE_PERMISSIONS) - unconverted == set(), "map entries for no unconverted route"
 
 
 def test_the_catalogue_is_closed_in_both_directions():
     """A route names only catalogue keys, and every catalogue key is named by a route."""
-    used = {need.key for need in ROUTE_PERMISSIONS.values()}
+    used = {_requirement(m, p, r).key for m, p, r in _company_routes()}
     assert used - set(CATALOGUE) == set(), "routes name keys missing from the catalogue"
     assert set(CATALOGUE) - used == set(), "catalogue keys no route uses"
 
@@ -100,7 +124,7 @@ def test_policy_reading_matches_the_live_guard():
     mismatches: list[str] = []
     for m, p, route in _company_routes():
         guards = _guard_callables(route.dependant)
-        if not guards:  # pragma: no cover - route already switched to the matrix
+        if not guards:  # converted: the old guard is gone from this route
             continue
         for role in COMPANY_ROLES:
             admitted = True
@@ -123,8 +147,8 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
     mismatches: list[str] = []
     cells = 0
     narrowed_seen: set[tuple[str, str, UserRole]] = set()
-    for m, p, _ in _company_routes():
-        need = ROUTE_PERMISSIONS[(m, p)]
+    for m, p, route in _company_routes():
+        need = _requirement(m, p, route)
         for role in COMPANY_ROLES:
             cells += 1
             old = _old_guard_admits(POLICY[(m, p)], role)
@@ -156,7 +180,8 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
 def test_super_admin_is_refused_on_every_company_route(db: Session, company_a: TenantContext):
     """The old guard refuses super_admin everywhere; so does the matrix."""
     bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
-    for need in ROUTE_PERMISSIONS.values():
+    for m, p, route in _company_routes():
+        need = _requirement(m, p, route)
         assert not has_permission(
             db,
             company_id=company_a.company_id,
