@@ -1,0 +1,489 @@
+"""The permission catalogue: every key and what each company role gets by default.
+
+Seeded by ``scripts/derive_permissions.py`` in package 1.2 from the guards that
+shipped, so an untouched company behaves exactly as before. Maintained by hand
+from package 1.3 on. A role missing from a key's mapping holds no access.
+"""
+
+from app.modules.identity.models import PermissionLevel, PermissionScope, UserRole
+
+CatalogueEntry = tuple[str, dict[UserRole, tuple[PermissionLevel, PermissionScope]]]
+
+CATALOGUE_DATA: dict[str, CatalogueEntry] = {
+    "company.attendance_settings": (
+        "Attendance settings",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "company.lifecycle": (
+        "Deactivate the company",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "company.locations": (
+        "Locations and branches",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "company.notice_period": (
+        "Notice period defaults",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "company.profile": (
+        "Company profile",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "company.workspaces": (
+        "Create a workspace",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.clearance": (
+        "Exit clearance queue and sign-off",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+        },
+    ),
+    "hr.departments": (
+        "Departments and their heads",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "hr.employee_documents": (
+        "Employee documents",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "hr.employee_edit": (
+        "View, edit or remove one employee",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "hr.employee_export": (
+        "Employee export",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+        },
+    ),
+    "hr.employees": (
+        "The employee directory and employee lifecycle",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "hr.fnf": (
+        "Full-and-final settlement",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "hr.pan": (
+        "Reveal a PAN",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "hr.profile_sections": (
+        "Profile sections: skills, education, experience and the rest",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "hr.profile_verification": (
+        "Verify education and experience",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.resignation_submit": (
+        "Raise and withdraw a resignation",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "hr.resignations": (
+        "Resignation list and approval",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+        },
+    ),
+    "identity.users": (
+        "Administrators and role changes",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "payroll.bank_accounts": (
+        "Payout bank accounts",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "payroll.payslips": (
+        "Payslips",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "payroll.reimbursements": (
+        "Reimbursement claims",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "payroll.runs": (
+        "Payroll runs and their approval",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "payroll.salary": (
+        "Assigned salary and its history",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "payroll.statements": (
+        "Tax worksheet, annual earnings and salary certificate",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "payroll.statutory_config": (
+        "Statutory configuration",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "payroll.structures": (
+        "Salary structures",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "performance.cycles": (
+        "Appraisal cycles",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "performance.goals": (
+        "Goals",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "performance.pips": (
+        "Performance improvement plans",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "performance.reviews": (
+        "Self and manager reviews",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "performance.summaries": (
+        "Performance summaries",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "platform.announcements": (
+        "Announcements",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "platform.audit_logs": (
+        "Audit logs and their export",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "platform.dashboard": (
+        "Dashboard",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "platform.files": (
+        "File upload and signed links",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "platform.jobs": (
+        "Background job status",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "platform.notifications": (
+        "Notifications",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "platform.regions": (
+        "Regions",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "platform.search": (
+        "Global search",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "projects.documents": (
+        "Project documents",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "projects.members": (
+        "Project members and rates",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "projects.milestones": (
+        "Milestones",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "projects.projects": (
+        "Projects",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "projects.task_comments": (
+        "Task comments",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "projects.tasks": (
+        "Tasks and board",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "projects.time_entries": (
+        "Time entries",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "time_leave.attendance": (
+        "Attendance and punches",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "time_leave.attendance_export": (
+        "Attendance export",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "time_leave.holidays": (
+        "Holidays",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "time_leave.leave_balances": (
+        "Leave balances",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "time_leave.leave_types": (
+        "Leave types",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "time_leave.leaves": (
+        "Leave requests and approval",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "time_leave.regularization": (
+        "Attendance regularization",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "time_leave.shift_assignments": (
+        "Shift assignments",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.team),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    "time_leave.shifts": (
+        "Shifts",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+}
