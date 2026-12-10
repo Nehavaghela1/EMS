@@ -20,7 +20,7 @@ Open for Neha: none.
 
 ## Package 1.3 — identity routes switched to the matrix
 PR: #113   Branch: pkg/1.3-identity (stacked on pkg/1.2-conversion)
-Gate: GATE_RESULT
+Gate: PASSED (full suite 2461 passed, 1 skipped, TZ=UTC)
 
 Built: `require_permission(key, level, scope)` in `app/core/dependencies.py`: refuses super_admin, then asks `has_permission` with the caller's company and role; a refusal is the same 403 and message as `require_company_role`. All 16 identity company routes switched (ws §4 says "two routes"; the identity router holds 16 company routes, 14 `companies` + 2 `users`, and the package is the whole module).
 The guard reports `_guard = "require_permission"` (Neha's call), carries its `RouteRequirement` as `_permission`, and exposes the catalogue-default admitted roles as `_allowed_roles` (empty when all four, like `require_company_role()`).
