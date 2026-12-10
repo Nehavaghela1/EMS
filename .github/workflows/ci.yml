@@ -1,15 +1,19 @@
 name: CI
 
 on:
-  # `push:` with no filter fired on every branch push, and `pull_request:`
-  # fired again for the same commit — every PR commit ran CI twice, for
-  # identical work. Branch pushes are now covered by the pull_request event
-  # alone, which additionally tests the MERGE RESULT (what main would become)
-  # rather than the branch tip. Pushing a branch with no PR open runs nothing
-  # until the PR exists; that is the intended trade.
-  push:
-    branches: [main]
+  # Only pull requests, and a manual button.
+  #
+  # `push:` used to fire here too. With no branch filter that ran CI twice
+  # for every PR commit; filtered to main it still ran a second full suite
+  # after each merge, re-testing code the PR had already tested — because a
+  # pull_request run checks out the MERGE RESULT (what main becomes), not
+  # the branch tip. For a linear stack of branches, where each contains the
+  # one before it, that post-merge run proves nothing new.
+  #
+  # The trade: a commit pushed straight to main gets no CI. Open a PR for
+  # it, or start a run by hand from the Actions tab (workflow_dispatch).
   pull_request:
+  workflow_dispatch:
 
 env:
   # Bootstrap-then-migrate, matching docker-compose and production (Appendix
