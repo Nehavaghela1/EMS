@@ -1761,6 +1761,32 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 8 | POST | `/letters/requests/{id}/reject` | `hr.letters_issue` operate | `{reason}` is required. |
 | 9 | POST | `/letters/issue` | `hr.letters_issue` operate | `{employee_id, letter_type, purpose}`. Issues straight away, for example a relieving letter for someone who has left. |
 
+### 10.2h Bulk import and export — 9 routes (added in phase 6, package 6.6)
+
+**Catalogue.** `app/core/import_catalogue.py` lists each form: its CSV columns (name, label, required, hint, example), the column that must be unique inside one file, and its import and export permission keys. Today the forms are departments, holidays and employees.
+- Adding a form takes three things: one catalogue entry, `import_row` (and `export_rows`) on the service that owns the data, and its routes.
+- `import_row` reuses that service's own create rules, so an imported row passes exactly the checks of one added by hand.
+- Employees are exported by the existing directory export (2.4, `hr.employee_export`).
+
+**Import.**
+- Takes a UTF-8 CSV up to 1 MB (413) and 1,000 rows (422).
+- The header must contain every required column and no unknown one (422, with `details.missing` and `details.unknown`).
+- Each row runs in its own transaction. A failed row is reported as `{row: line number, errors: [...]}` and the others are imported.
+- Returns `{rows, imported, failed}`. Audited as `BULK_IMPORT` with counts only.
+
+**Export.** A CSV with the template's columns. Cells are passed through `csv_safe_cell`. Audited as `BULK_EXPORT`.
+
+**Permission keys** (owner and HR admin `operate`, company): `platform.import_export` (the list of forms), `hr.import_departments`, `hr.export_departments`, `hr.import_employees`, `time_leave.import_holidays` and `time_leave.export_holidays`. Import and export are separate keys per form, so the Roles and permissions grid controls them separately.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/imports/forms` | `platform.import_export` view | The forms this user may import or export, with their columns and `can_import`/`can_export`. |
+| 2–3 | GET, POST | `/imports/departments/template`, `/imports/departments` | `hr.import_departments` | Template and import. Columns: name, code, parent_code, description. Import is limited to 5/min. |
+| 4 | GET | `/imports/departments/export` | `hr.export_departments` | CSV. |
+| 5–6 | GET, POST | `/imports/holidays/template`, `/imports/holidays` | `time_leave.import_holidays` | Columns: name, date, optional (yes/no), department_code. |
+| 7 | GET | `/imports/holidays/export?year=` | `time_leave.export_holidays` | CSV for one year (default: this year). |
+| 8–9 | GET, POST | `/imports/employees/template`, `/imports/employees` | `hr.import_employees` | Columns: first_name, last_name, email, hire_date, phone, department_code, location, position, level, employment_type, reporting_manager_code. Each employee is invited as when added by hand. |
+
 **Career history (phase 6, package 6.5).**
 
 The table `employee_career_events` (RLS) gets one row each time an employee's position, level, department or work location changes, plus one per field set when they join (dated the hire date).

@@ -790,4 +790,31 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/employees/{employee_id}/career-history"): RouteRequirement(
         "hr.employee_edit", PermissionLevel.view, PermissionScope.own
     ),
+    ("GET", "/api/v1/imports/forms"): RouteRequirement(
+        "platform.import_export", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/departments/template"): RouteRequirement(
+        "hr.import_departments", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/imports/departments"): RouteRequirement(
+        "hr.import_departments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/departments/export"): RouteRequirement(
+        "hr.export_departments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/holidays/template"): RouteRequirement(
+        "time_leave.import_holidays", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/imports/holidays"): RouteRequirement(
+        "time_leave.import_holidays", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/holidays/export"): RouteRequirement(
+        "time_leave.export_holidays", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/employees/template"): RouteRequirement(
+        "hr.import_employees", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/imports/employees"): RouteRequirement(
+        "hr.import_employees", PermissionLevel.operate, PermissionScope.company
+    ),
 }

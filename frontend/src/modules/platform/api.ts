@@ -533,3 +533,64 @@ export async function saveNotificationSwitches(
   const { data } = await apiClient.put<NotificationEvent[]>("/notification-events", { changes });
   return data;
 }
+
+// --- Bulk import and export (phase 6, package 6.6) ---
+
+export interface ImportColumn {
+  name: string;
+  label: string;
+  required: boolean;
+  hint: string;
+  example: string;
+}
+
+export interface ImportForm {
+  key: string;
+  label: string;
+  note: string;
+  can_import: boolean;
+  can_export: boolean;
+  columns: ImportColumn[];
+}
+
+export interface ImportResult {
+  rows: number;
+  imported: number;
+  failed: { row: number; errors: string[] }[];
+}
+
+export async function listImportForms(): Promise<ImportForm[]> {
+  const { data } = await apiClient.get<ImportForm[]>("/imports/forms");
+  return data;
+}
+
+export async function importFile(form: string, file: File): Promise<ImportResult> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const { data } = await apiClient.post<ImportResult>(`/imports/${form}`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data;
+}
+
+async function saveCsv(path: string, fallback: string): Promise<void> {
+  const response = await apiClient.get<Blob>(path, { responseType: "blob" });
+  const disposition = String(response.headers?.["content-disposition"] ?? "");
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const url = window.URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", match?.[1] ?? fallback);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export function downloadImportTemplate(form: string): Promise<void> {
+  return saveCsv(`/imports/${form}/template`, `${form}-template.csv`);
+}
+
+export function downloadExport(form: string): Promise<void> {
+  return saveCsv(`/imports/${form}/export`, `${form}.csv`);
+}

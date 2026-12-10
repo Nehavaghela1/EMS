@@ -232,3 +232,11 @@ def test_L8_only_hr_works_the_queue_and_it_is_audited(client, db, company_a):
     assert {"LETTER_REQUESTED", "LETTER_ISSUED"} <= actions
     types = client.get(f"{URL}/types", headers=h).json()
     assert {t["key"] for t in types} == {"experience", "relieving", "bonafide", "address_proof"}
+
+
+def test_L9_asking_is_rate_limited(client, db, company_a, limits_on):
+    _, _, h = _worker(client, db, company_a)
+    codes = [
+        client.post(URL, headers=h, json={"letter_type": "bonafide"}).status_code for _ in range(12)
+    ]
+    assert 429 in codes

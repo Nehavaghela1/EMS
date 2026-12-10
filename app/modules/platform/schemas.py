@@ -627,3 +627,34 @@ class NotificationSwitchesUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     changes: list[NotificationSwitchIn] = Field(min_length=1, max_length=200)
+
+
+# --- Bulk import and export (phase 6, package 6.6) ---
+
+
+class ImportColumnOut(BaseModel):
+    name: str
+    label: str
+    required: bool
+    hint: str
+    example: str
+
+
+class ImportFormOut(BaseModel):
+    key: str
+    label: str
+    note: str
+    can_import: bool
+    can_export: bool
+    columns: list[ImportColumnOut]
+
+
+class ImportRowError(BaseModel):
+    row: int  # the line in the file; 1 is the header
+    errors: list[str]
+
+
+class ImportResultOut(BaseModel):
+    rows: int
+    imported: int
+    failed: list[ImportRowError]

@@ -42,6 +42,7 @@ import { GroupsPage } from "../modules/settings/pages/GroupsPage";
 import { ApprovalsPage } from "../modules/settings/pages/ApprovalsPage";
 import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
 import { TemplatesPage } from "../modules/settings/pages/TemplatesPage";
+import { ImportExportPage } from "../modules/settings/pages/ImportExportPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
@@ -431,6 +432,14 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <NotificationsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/import-export"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <ImportExportPage />
           </Protected>
         }
       />

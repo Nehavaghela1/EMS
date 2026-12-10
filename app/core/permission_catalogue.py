@@ -147,6 +147,48 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
         },
     ),
+    "platform.import_export": (
+        "The bulk import and export screen",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.import_departments": (
+        "Import departments",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.export_departments": (
+        "Export departments",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.import_employees": (
+        "Import employees",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "time_leave.import_holidays": (
+        "Import holidays",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "time_leave.export_holidays": (
+        "Export holidays",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "hr.letters": (
         "Ask for and download your own letters",
         {

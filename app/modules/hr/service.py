@@ -218,6 +218,38 @@ class DepartmentService:
                 roots.append(nodes[d.id])
         return roots
 
+    def import_row(
+        self, company_id: uuid.UUID, row: dict[str, str | None], actor: User
+    ) -> uuid.UUID:
+        """Bulk import (6.6): one CSV row, through the same rules as the create route."""
+        parent_id = None
+        if row.get("parent_code"):
+            parent = self.repo.get_by_code(company_id, row["parent_code"] or "")
+            if parent is None:
+                raise ValidationError(f"No department has the code {row['parent_code']}.")
+            parent_id = parent.id
+        data = DepartmentCreateRequest(
+            name=row.get("name") or "",
+            code=row.get("code"),
+            parent_id=parent_id,
+            description=row.get("description"),
+        )
+        department, _ = self.create_department(company_id, data, actor)
+        return department.id
+
+    def export_rows(self, company_id: uuid.UUID) -> list[dict[str, str | None]]:
+        departments = self.repo.all_active(company_id)
+        codes = {d.id: d.code for d in departments}
+        return [
+            {
+                "name": d.name,
+                "code": d.code,
+                "parent_code": codes.get(d.parent_id) if d.parent_id else None,
+                "description": d.description,
+            }
+            for d in departments
+        ]
+
     def create_department(
         self, company_id: uuid.UUID, data: DepartmentCreateRequest, actor: User | None = None
     ) -> tuple[Department, int]:
@@ -687,6 +719,50 @@ class EmployeeService:
         DashboardService.invalidate_company_dashboards(company_id)
         sent_to = self._send_activation_email(company_id, employee, raw_token)
         return employee, sent_to
+
+    def import_row(
+        self, company_id: uuid.UUID, row: dict[str, str | None], actor: User
+    ) -> uuid.UUID:
+        """Bulk import (6.6): one CSV row. Codes and names are turned into ids, then the
+        row goes through ``create_employee``, the same rules and invitation as by hand."""
+        refs: dict[str, Any] = {}
+        if row.get("department_code"):
+            dept = self.department_repo.get_by_code(company_id, row["department_code"] or "")
+            if dept is None:
+                raise ValidationError(f"No department has the code {row['department_code']}.")
+            refs["department_id"] = dept.id
+        if row.get("location"):
+            name = row["location"] or ""
+            loc = self.location_repo.get_by_name_lower(
+                company_id, name
+            ) or self.location_repo.get_by_code_lower(company_id, name)
+            if loc is None:
+                raise ValidationError(f"No work location is called {name}.")
+            refs["location_id"] = loc.id
+        if row.get("reporting_manager_code"):
+            manager = self.repo.get_by_code(company_id, row["reporting_manager_code"] or "")
+            if manager is None:
+                raise ValidationError(
+                    f"No active employee has the code {row['reporting_manager_code']}."
+                )
+            refs["reporting_manager_id"] = manager.id
+        fields = {
+            k: row.get(k)
+            for k in (
+                "first_name",
+                "last_name",
+                "email",
+                "hire_date",
+                "phone",
+                "position",
+                "level",
+                "employment_type",
+            )
+            if row.get(k)
+        }
+        data = EmployeeCreateRequest.model_validate({**fields, **refs})
+        employee, _ = self.create_employee(company_id, data, actor)
+        return employee.id
 
     def _career_label(self, company_id: uuid.UUID, column: str, value: Any) -> str | None:
         if value is None:

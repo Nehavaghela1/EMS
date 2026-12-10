@@ -207,6 +207,16 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/profile-changes"): AUTHENTICATED,
     ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,
+    # Phase 6: bulk import and export. HR level.
+    ("GET", "/api/v1/imports/forms"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/departments/template"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/imports/departments"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/departments/export"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/holidays/template"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/imports/holidays"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/holidays/export"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/employees/template"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/imports/employees"): ROLES(UserRole.hr_admin),
     # Phase 6: letters. Everyone asks for their own; HR level issues.
     ("GET", "/api/v1/letters/types"): AUTHENTICATED,
     ("POST", "/api/v1/letters"): AUTHENTICATED,
