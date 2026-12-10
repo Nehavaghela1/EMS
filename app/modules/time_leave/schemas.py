@@ -364,6 +364,14 @@ class LeaveTypeCreateRequest(BaseModel):
     requires_approval: bool = True
     is_paid: bool = True
     is_encashable: bool = False
+    accrual: Literal["yearly", "monthly"] = "yearly"
+    year_end_action: Literal["carry_forward_cap", "carry_forward", "lapse", "encash"] = (
+        "carry_forward_cap"
+    )
+    carry_expiry_months: int | None = Field(default=None, ge=1, le=12)
+    negative_balance_limit: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("30"))
+    sandwich_rule: bool = False
+    group_id: uuid.UUID | None = None
 
     @field_validator("code")
     @classmethod
@@ -372,7 +380,9 @@ class LeaveTypeCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_allowances(self) -> "LeaveTypeCreateRequest":
-        _check_half_steps(self.annual_allowance, self.carry_forward_limit)
+        _check_half_steps(
+            self.annual_allowance, self.carry_forward_limit, self.negative_balance_limit
+        )
         if self.carry_forward_limit > self.annual_allowance:
             raise ValueError("carry_forward_limit cannot be more than annual_allowance")
         return self
@@ -393,6 +403,12 @@ class LeaveTypeUpdateRequest(BaseModel):
     is_paid: bool | None = None
     is_encashable: bool | None = None
     is_active: bool | None = None
+    accrual: Literal["yearly", "monthly"] | None = None
+    year_end_action: Literal["carry_forward_cap", "carry_forward", "lapse", "encash"] | None = None
+    carry_expiry_months: int | None = Field(default=None, ge=1, le=12)
+    negative_balance_limit: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("30"))
+    sandwich_rule: bool | None = None
+    group_id: uuid.UUID | None = None
 
     @field_validator("code")
     @classmethod
@@ -401,10 +417,13 @@ class LeaveTypeUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _no_nulls_on_required_fields(self) -> "LeaveTypeUpdateRequest":
-        for field in self.model_fields_set - {"max_consecutive_days"}:
+        nullable = {"max_consecutive_days", "carry_expiry_months", "group_id"}
+        for field in self.model_fields_set - nullable:
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
-        _check_half_steps(self.annual_allowance, self.carry_forward_limit)
+        _check_half_steps(
+            self.annual_allowance, self.carry_forward_limit, self.negative_balance_limit
+        )
         return self
 
 
@@ -419,6 +438,12 @@ class LeaveTypeResponse(BaseModel):
     is_paid: bool
     is_encashable: bool
     is_active: bool
+    accrual: str = "yearly"
+    year_end_action: str = "carry_forward_cap"
+    carry_expiry_months: int | None = None
+    negative_balance_limit: Decimal = Decimal("0")
+    sandwich_rule: bool = False
+    group_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 

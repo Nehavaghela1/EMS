@@ -257,6 +257,32 @@ class LeaveType(TenantBase):
     is_paid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_encashable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # -- leave policy (phase 7, package 7.3). The defaults are the behaviour before it.
+    # yearly: the whole allowance at the start of the leave year; monthly: a twelfth a
+    # month, rounded to the nearest half day.
+    accrual: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="yearly", server_default="yearly"
+    )
+    # What the unused balance does when the leave year ends: carry_forward_cap (up to
+    # carry_forward_limit), carry_forward (all of it), lapse, or encash (recorded as
+    # encashed days on the closing year; paid through payroll).
+    year_end_action: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="carry_forward_cap", server_default="carry_forward_cap"
+    )
+    # Carried-forward days not used within this many months of the new year expire.
+    carry_expiry_months: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # How far below zero a balance may go.
+    negative_balance_limit: Mapped[Decimal] = mapped_column(
+        Numeric(4, 1), nullable=False, default=Decimal("0"), server_default="0"
+    )
+    # Weekends and holidays between two leave days of one request count as leave.
+    sandwich_rule: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Only this group may use the type; NULL is everyone.
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
 
 
 class LeaveStatus(str, enum.Enum):

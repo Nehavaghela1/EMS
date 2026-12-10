@@ -1970,6 +1970,12 @@ class LeaveTypeService:
                 return ConflictError("A leave type with this name already exists.")
         return None
 
+    def _check_group(self, company_id: uuid.UUID, group_id: uuid.UUID | None) -> None:
+        from app.modules.hr.repository import GroupRepository
+
+        if group_id is not None and GroupRepository(self.db).get(company_id, group_id) is None:
+            raise ValidationError("No such group.", details={"field": "group_id"})
+
     def create_leave_type(
         self, company_id: uuid.UUID, data: LeaveTypeCreateRequest, actor: User
     ) -> LeaveType:
@@ -1977,6 +1983,7 @@ class LeaveTypeService:
         if conflict is not None:
             raise conflict
         try:
+            self._check_group(company_id, data.group_id)
             leave_type = self.repo.create(company_id=company_id, **data.model_dump())
             self.audit.record(
                 company_id=company_id,
@@ -2019,6 +2026,8 @@ class LeaveTypeService:
                 "carry_forward_limit cannot be more than annual_allowance.",
                 details={"field": "carry_forward_limit"},
             )
+        if changes.get("group_id") is not None:
+            self._check_group(company_id, changes["group_id"])
         conflict = self._conflict_for(
             company_id, changes.get("name"), changes.get("code"), leave_type.id
         )
@@ -2095,6 +2104,7 @@ class LeaveService:
         end_date: date,
         is_half_day: bool,
         employee: Any | None = None,
+        leave_type: LeaveType | None = None,
     ) -> Decimal:
         """Spec 11.3: dates inclusive, minus weekends (company_settings.
         weekend_days) and the mandatory holidays applying to the employee's
@@ -2111,7 +2121,12 @@ class LeaveService:
             return Decimal("0.5")
         # 7.2: a location's half-day weekday counts half.
         resolver = WorkCalendarResolver(self.db, company_id, settings_row)
-        return sum((resolver.weight(employee, d) for d in working), Decimal("0"))
+        total = sum((resolver.weight(employee, d) for d in working), Decimal("0"))
+        if leave_type is not None and leave_type.sandwich_rule:
+            # 7.3: every day off between the first and last leave day counts too.
+            between = (working[-1] - working[0]).days + 1 - len(working)
+            total += Decimal(between)
+        return total
 
     def _working_dates(
         self,
@@ -2173,7 +2188,15 @@ class LeaveService:
         previous = self.balance_repo.get(employee_id, leave_type.id, year - 1)
         if previous is not None:
             unused = max(self._available(previous), Decimal("0"))
-            opening = min(unused, leave_type.carry_forward_limit)
+            action = leave_type.year_end_action
+            if action == "carry_forward":
+                opening = unused
+            elif action == "encash":
+                # 7.3: recorded as encashed days on the closing year; payroll pays them.
+                previous.encashed += unused
+            elif action == "carry_forward_cap":
+                opening = min(unused, leave_type.carry_forward_limit)
+            # lapse: nothing carried
         return {
             "company_id": company_id,
             "employee_id": employee_id,
@@ -2215,6 +2238,7 @@ class LeaveService:
         requested: Decimal,
         *,
         pending_days: Decimal = Decimal("0"),
+        on_date: date | None = None,
     ) -> LeaveBalance | None:
         """Locks the balance row and refuses when a paid type cannot cover
         `requested` days, so the balance never goes negative. `pending_days` are
@@ -2226,7 +2250,9 @@ class LeaveService:
         balance = self._get_or_allocate_balance(
             company_id, employee_id, leave_type, year, lock=True
         )
-        available = self._available(balance) - pending_days
+        settings_row = self.settings_repo.get_by_company(company_id)
+        on = on_date or utcnow().date()
+        available = self._spendable(balance, leave_type, settings_row, on) - pending_days
         if available < requested:
             raise InsufficientLeaveBalanceError(available=available, requested=requested)
         return balance
@@ -2237,6 +2263,41 @@ class LeaveService:
     @staticmethod
     def _available(balance: LeaveBalance) -> Decimal:
         return balance.opening_balance + balance.allocated - balance.used - balance.encashed
+
+    def _spendable(
+        self,
+        balance: LeaveBalance,
+        leave_type: LeaveType,
+        settings_row: CompanySettingsView | None,
+        on_date: date,
+    ) -> Decimal:
+        """What can still be taken on `on_date` under the type's leave policy (7.3):
+        monthly accrual counts a twelfth of the allowance for each month of the leave year
+        begun by `on_date` (nearest half day); carried-forward days past their expiry
+        count only as far as they were used; the negative-balance allowance is added.
+        With the default policy this is exactly ``_available``."""
+        year_start, _ = self._leave_year_bounds(settings_row, balance.year)
+        allocated = balance.allocated
+        if leave_type.accrual == "monthly":
+            months = (on_date.year - year_start.year) * 12 + on_date.month - year_start.month + 1
+            months = max(0, min(12, months))
+            share = (balance.allocated * months / Decimal(12) * 2).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            ) / 2
+            allocated = min(balance.allocated, share)
+        opening = balance.opening_balance
+        if leave_type.carry_expiry_months:
+            m = year_start.month - 1 + leave_type.carry_expiry_months
+            expires = date(year_start.year + m // 12, m % 12 + 1, 1)
+            if on_date >= expires:
+                opening = min(opening, balance.used)
+        return (
+            opening
+            + allocated
+            - balance.used
+            - balance.encashed
+            + leave_type.negative_balance_limit
+        )
 
     def apply_leave(
         self, company_id: uuid.UUID, data: LeaveApplyRequest, current_user: User
@@ -2318,6 +2379,16 @@ class LeaveService:
                 details={"field": "start_date"},
             )
 
+        # 5b2. 7.3: a leave type kept for a group is only for its members.
+        if leave_type.group_id is not None:
+            from app.modules.hr.service import GroupService
+
+            if not GroupService(self.db).is_member(company_id, leave_type.group_id, employee.id):
+                raise ValidationError(
+                    "This leave type is not available to you.",
+                    details={"field": "leave_type_id"},
+                )
+
         # 5c. A half day is one date; a leave stays inside one leave year.
         if data.is_half_day and data.start_date != data.end_date:
             raise ValidationError(
@@ -2360,6 +2431,7 @@ class LeaveService:
             data.end_date,
             data.is_half_day,
             employee,
+            leave_type,
         )
 
         # 6. max_consecutive_days on the leave type is not exceeded.
@@ -2408,6 +2480,7 @@ class LeaveService:
             leave_year,
             total_days,
             pending_days=pending_days,
+            on_date=data.start_date,
         )
 
         # Only an owner's own leave, or a leave type that needs no approval, is approved at once.
@@ -2521,6 +2594,7 @@ class LeaveService:
                 leave_type,
                 self._leave_year(settings_row, leave.start_date),
                 leave.total_days,
+                on_date=leave.start_date,
             )
             assert balance is not None
             self.balance_repo.update(balance, used=balance.used + leave.total_days)
