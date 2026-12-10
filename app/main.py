@@ -15,7 +15,7 @@ from app.core.middleware import (
 from app.core.rate_limit import limiter
 from app.core.sentry import init_sentry
 from app.db.session import SessionLocal
-from app.modules.hr.router import departments_router, employees_router
+from app.modules.hr.router import departments_router, employees_router, groups_router
 from app.modules.identity.router import companies_router, users_router
 from app.modules.identity.router import router as auth_router
 from app.modules.payroll.router import (
@@ -102,6 +102,7 @@ app.include_router(companies_router, prefix=settings.API_V1_PREFIX)
 app.include_router(users_router, prefix=settings.API_V1_PREFIX)
 app.include_router(departments_router, prefix=settings.API_V1_PREFIX)
 app.include_router(employees_router, prefix=settings.API_V1_PREFIX)
+app.include_router(groups_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)
 app.include_router(shifts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(holidays_router, prefix=settings.API_V1_PREFIX)

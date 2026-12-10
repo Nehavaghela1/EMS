@@ -1608,6 +1608,33 @@ Every setting is defined once in `app/core/settings_catalogue.py`. Seeing a sett
 
 `GET/PUT /companies/attendance-settings` and `/companies/notice-period-defaults` keep their shapes and audit actions; since package 2.2 they read and write the registry.
 
+### 10.2c Groups — 7 routes (added in phase 3)
+
+A group is a saved audience. Members are the company's **active** employees (not deleted, `is_active`) that match the group's conditions, either all of them or any of them (`match`), plus people named with `include`, minus people named with `exclude`. A group with no conditions matches nobody through conditions.
+
+- **Condition fields:** `department`, `location`, `employment_type`, `level`, `position`, `gender`, `reporting_manager`.
+- **Operators:** `in` and `not_in`. `not_in` also matches people with no value.
+- **Limits:** up to 20 conditions of 1 to 100 values each, and 500 named people.
+- **Validation:** id values must exist in the caller's company.
+- **Names:** unique per company, ignoring case.
+- **Product-kept groups:** a group with a `system_key` is maintained by the product and cannot be changed or deleted (409).
+
+Tables: `employee_groups`, `employee_group_conditions`, `employee_group_members`. All three use RLS, with the standard policy.
+
+**Permission key:** `hr.groups`. Owner and HR admin have `configure`, manager has `view`, employee has none.
+
+**The engine:** other modules use `GroupService.member_ids()` and `is_member()`.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/groups` | `hr.groups` view | Every group with its current `member_count`. 60/min. |
+| 2 | POST | `/groups` | `hr.groups` configure | `{name, description, match, conditions, members}`. 201. 409 on a duplicate name, 422 on a bad definition. Audited with counts only. 30/min. |
+| 3 | POST | `/groups/preview` | `hr.groups` configure | Who an unsaved definition would match (paginated). Nothing is saved. 60/min. |
+| 4 | GET | `/groups/{id}` | `hr.groups` view | The definition, the named people and the member count. Another company's group returns 404. |
+| 5 | PUT | `/groups/{id}` | `hr.groups` configure | Replaces the definition. Product-kept groups return 409. Audited. 30/min. |
+| 6 | DELETE | `/groups/{id}` | `hr.groups` configure | Soft delete. Returns 409 for a product-kept group, or for a group still in use. Audited. 30/min. |
+| 7 | GET | `/groups/{id}/members` | `hr.groups` view | Current members, paginated. 60/min. |
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |

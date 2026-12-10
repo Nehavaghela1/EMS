@@ -16,7 +16,7 @@ from pydantic import (
 
 from app.core.time import utcnow
 from app.core.validators import clean_phone
-from app.modules.hr.models import EmploymentType, InvitationStatus
+from app.modules.hr.models import EmploymentType, GroupMatch, GroupMemberMode, InvitationStatus
 
 
 class DepartmentCreateRequest(BaseModel):
@@ -1074,3 +1074,87 @@ class EmployeeExportRequest(BaseModel):
 
 class EmployeeExportJobResponse(BaseModel):
     job_id: str
+
+
+# --- Groups (phase 3) ---
+
+
+GroupField = Literal[
+    "department", "location", "employment_type", "level", "position", "gender", "reporting_manager"
+]
+GroupOperator = Literal["in", "not_in"]
+
+
+class GroupConditionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: GroupField
+    operator: GroupOperator
+    values: list[str] = Field(min_length=1, max_length=100)
+
+
+class GroupMemberIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID
+    mode: GroupMemberMode
+
+
+class GroupDefinition(BaseModel):
+    """What decides membership: conditions combined by ``match``, plus named people."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    match: GroupMatch = GroupMatch.all
+    conditions: list[GroupConditionIn] = Field(default_factory=list, max_length=20)
+    members: list[GroupMemberIn] = Field(default_factory=list, max_length=500)
+
+
+class GroupWriteRequest(GroupDefinition):
+    name: str = Field(min_length=1, max_length=150)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Group name cannot be empty.")
+        return v
+
+
+class GroupConditionOut(BaseModel):
+    field: str
+    operator: str
+    values: list[str]
+
+
+class GroupMemberOut(BaseModel):
+    employee_id: uuid.UUID
+    mode: GroupMemberMode
+    name: str
+    employee_code: str
+
+
+class GroupListItem(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    match: GroupMatch
+    is_system: bool
+    member_count: int
+
+
+class GroupResponse(GroupListItem):
+    conditions: list[GroupConditionOut]
+    members: list[GroupMemberOut]
+    created_at: datetime
+    updated_at: datetime
+
+
+class GroupMemberPreview(BaseModel):
+    id: uuid.UUID
+    employee_code: str
+    name: str
+    department_id: uuid.UUID | None
+    position: str | None

@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, Text, and_, cast, delete, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.pagination import PageParams, paginate, resolve_sort
@@ -13,8 +13,13 @@ from app.modules.hr.models import (
     EmployeeEducation,
     EmployeeEmergencyContact,
     EmployeeExperience,
+    EmployeeGroup,
+    EmployeeGroupCondition,
+    EmployeeGroupMember,
     EmployeeSkill,
     EmploymentType,
+    GroupMatch,
+    GroupMemberMode,
     InvitationStatus,
     ResignationStatus,
 )
@@ -538,3 +543,229 @@ class EmployeeSectionRepository:
     def soft_delete_entry(self, entry: Any) -> None:
         entry.deleted_at = utcnow()
         self.db.flush()
+
+
+#: Employee columns a group condition may test (phase 3). Values are compared as text.
+GROUP_FIELD_COLUMNS: dict[str, Any] = {
+    "department": Employee.department_id,
+    "location": Employee.location_id,
+    "employment_type": Employee.employment_type,
+    "level": Employee.level,
+    "position": Employee.position,
+    "gender": Employee.gender,
+    "reporting_manager": Employee.reporting_manager_id,
+}
+
+
+class GroupRepository:
+    """Saved audiences (phase 3): the groups, their conditions and named people, and
+    the one query that answers who is in a group. Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    # -- groups ----------------------------------------------------------
+
+    def list_groups(self, company_id: uuid.UUID) -> list[EmployeeGroup]:
+        return list(
+            self.db.scalars(
+                select(EmployeeGroup)
+                .where(EmployeeGroup.company_id == company_id, EmployeeGroup.deleted_at.is_(None))
+                .order_by(func.lower(EmployeeGroup.name))
+            )
+        )
+
+    def get(self, company_id: uuid.UUID, group_id: uuid.UUID) -> EmployeeGroup | None:
+        return self.db.scalar(
+            select(EmployeeGroup).where(
+                EmployeeGroup.id == group_id,
+                EmployeeGroup.company_id == company_id,
+                EmployeeGroup.deleted_at.is_(None),
+            )
+        )
+
+    def get_by_system_key(self, company_id: uuid.UUID, system_key: str) -> EmployeeGroup | None:
+        return self.db.scalar(
+            select(EmployeeGroup).where(
+                EmployeeGroup.company_id == company_id,
+                EmployeeGroup.system_key == system_key,
+                EmployeeGroup.deleted_at.is_(None),
+            )
+        )
+
+    def name_taken(
+        self, company_id: uuid.UUID, name: str, exclude_id: uuid.UUID | None = None
+    ) -> bool:
+        stmt = select(EmployeeGroup.id).where(
+            EmployeeGroup.company_id == company_id,
+            func.lower(EmployeeGroup.name) == name.lower(),
+            EmployeeGroup.deleted_at.is_(None),
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(EmployeeGroup.id != exclude_id)
+        return self.db.scalar(stmt.limit(1)) is not None
+
+    def add(self, group: EmployeeGroup) -> EmployeeGroup:
+        self.db.add(group)
+        self.db.flush()
+        return group
+
+    def soft_delete(self, group: EmployeeGroup) -> None:
+        group.deleted_at = utcnow()
+        self.db.flush()
+
+    # -- conditions and named people ---------------------------------------
+
+    def conditions(self, group_id: uuid.UUID) -> list[EmployeeGroupCondition]:
+        return list(
+            self.db.scalars(
+                select(EmployeeGroupCondition)
+                .where(EmployeeGroupCondition.group_id == group_id)
+                .order_by(EmployeeGroupCondition.position)
+            )
+        )
+
+    def members(self, group_id: uuid.UUID) -> list[EmployeeGroupMember]:
+        return list(
+            self.db.scalars(
+                select(EmployeeGroupMember).where(EmployeeGroupMember.group_id == group_id)
+            )
+        )
+
+    def replace_definition(
+        self,
+        group: EmployeeGroup,
+        conditions: list[tuple[str, str, list[str]]],
+        members: list[tuple[uuid.UUID, GroupMemberMode]],
+    ) -> None:
+        self.db.execute(
+            delete(EmployeeGroupCondition).where(EmployeeGroupCondition.group_id == group.id)
+        )
+        self.db.execute(delete(EmployeeGroupMember).where(EmployeeGroupMember.group_id == group.id))
+        for position, (field, operator, values) in enumerate(conditions):
+            self.db.add(
+                EmployeeGroupCondition(
+                    company_id=group.company_id,
+                    group_id=group.id,
+                    field=field,
+                    operator=operator,
+                    values=values,
+                    position=position,
+                )
+            )
+        for employee_id, mode in members:
+            self.db.add(
+                EmployeeGroupMember(
+                    company_id=group.company_id,
+                    group_id=group.id,
+                    employee_id=employee_id,
+                    mode=mode,
+                )
+            )
+        self.db.flush()
+
+    # -- membership --------------------------------------------------------
+
+    @staticmethod
+    def _condition_clause(field: str, operator: str, values: list[str]) -> ColumnElement[bool]:
+        column = GROUP_FIELD_COLUMNS[field]
+        matched = cast(column, Text).in_(values)
+        if operator == "in":
+            return matched
+        # not_in: someone with no value at all is also "not in" the list.
+        return or_(column.is_(None), ~matched)
+
+    def member_filter(
+        self,
+        company_id: uuid.UUID,
+        match: GroupMatch,
+        conditions: list[tuple[str, str, list[str]]],
+        members: list[tuple[uuid.UUID, GroupMemberMode]],
+    ) -> ColumnElement[bool]:
+        """The WHERE clause selecting a group's members among the company's active
+        employees: (conditions, all or any) or named include, and not named exclude."""
+        clauses = [self._condition_clause(f, o, v) for f, o, v in conditions]
+        if not clauses:
+            by_conditions: ColumnElement[bool] = false()
+        elif match is GroupMatch.all:
+            by_conditions = and_(*clauses)
+        else:
+            by_conditions = or_(*clauses)
+        include = [e for e, mode in members if mode is GroupMemberMode.include]
+        exclude = [e for e, mode in members if mode is GroupMemberMode.exclude]
+        selected = or_(by_conditions, Employee.id.in_(include)) if include else by_conditions
+        where = and_(
+            Employee.company_id == company_id,
+            Employee.deleted_at.is_(None),
+            Employee.is_active.is_(True),
+            selected,
+        )
+        if exclude:
+            where = and_(where, Employee.id.not_in(exclude))
+        return where
+
+    def member_ids(self, where: ColumnElement[bool]) -> set[uuid.UUID]:
+        return set(self.db.scalars(select(Employee.id).where(where)))
+
+    def count_members(self, where: ColumnElement[bool]) -> int:
+        return int(self.db.scalar(select(func.count()).select_from(Employee).where(where)) or 0)
+
+    def page_members(
+        self, where: ColumnElement[bool], page_params: PageParams
+    ) -> tuple[list[Employee], int, int]:
+        stmt = (
+            select(Employee)
+            .where(where)
+            .order_by(func.lower(Employee.first_name), Employee.employee_code)
+        )
+        return paginate(self.db, stmt, page_params)
+
+    def employees_exist(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        if not ids:
+            return set()
+        return set(
+            self.db.scalars(
+                select(Employee.id).where(
+                    Employee.company_id == company_id,
+                    Employee.id.in_(ids),
+                    Employee.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def departments_exist(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        if not ids:
+            return set()
+        return set(
+            self.db.scalars(
+                select(Department.id).where(
+                    Department.company_id == company_id,
+                    Department.id.in_(ids),
+                    Department.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def locations_exist(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        from app.modules.identity.models import CompanyLocation
+
+        if not ids:
+            return set()
+        return set(
+            self.db.scalars(
+                select(CompanyLocation.id).where(
+                    CompanyLocation.company_id == company_id,
+                    CompanyLocation.id.in_(ids),
+                    CompanyLocation.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def employees_by_ids(self, company_id: uuid.UUID, ids: list[uuid.UUID]) -> list[Employee]:
+        if not ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(Employee).where(Employee.company_id == company_id, Employee.id.in_(ids))
+            )
+        )
