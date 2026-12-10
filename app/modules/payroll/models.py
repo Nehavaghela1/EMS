@@ -712,3 +712,33 @@ class PayrollHold(TenantBase):
     released_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class EmployeeStatutoryOverride(TenantBase):
+    """RLS: Yes. Where one employee's statutory treatment differs from the company's
+    (phase 8, package 8.5): PF, ESI and professional tax switched on or off for them, and
+    their income-tax regime. NULL follows the company. Applies to runs made after it is
+    set; items already made never change."""
+
+    __tablename__ = "employee_statutory_overrides"
+    __table_args__ = (
+        Index(
+            "uq_employee_statutory_overrides_employee",
+            "employee_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        CheckConstraint(
+            "tax_regime IS NULL OR tax_regime IN ('old', 'new')",
+            name="ck_employee_statutory_overrides_regime",
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    pf_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    esi_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    pt_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    tax_regime: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)

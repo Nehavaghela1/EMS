@@ -1932,6 +1932,14 @@ Routes (`payroll.holds`; owner and HR admin `operate`):
 
 Audited as `SALARY_HELD` and `SALARY_HOLD_RELEASED`.
 
+**Per-employee statutory overrides (phase 8, package 8.5).**
+- `employee_statutory_overrides` (RLS) holds one row per employee: `pf_enabled`, `esi_enabled`, `pt_enabled` and `tax_regime` (`old`/`new`). Null follows the company.
+- The run applies them on top of the company's statutory config. A different regime loads that regime's tax slabs for the month; if none are in force, the run returns 409.
+- Items already made never change.
+- Routes (`payroll.statutory_overrides`; owner and HR admin `operate`): `GET /payroll/statutory-overrides`, `PUT /payroll/statutory-overrides/{employee_id}`, `DELETE /payroll/statutory-overrides/{employee_id}`.
+- Audited as `STATUTORY_OVERRIDE_SET` and `STATUTORY_OVERRIDE_CLEARED`.
+- Not covered: a different professional-tax state per employee. The company's state applies, and that is a later step.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

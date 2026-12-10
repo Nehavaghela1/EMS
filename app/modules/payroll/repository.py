@@ -12,6 +12,7 @@ from app.modules.hr.models import Employee, EmploymentType
 from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
+    EmployeeStatutoryOverride,
     PayrollAdjustment,
     PayrollHold,
     PayrollItem,
@@ -1408,3 +1409,41 @@ class PayrollHoldRepository:
             .with_for_update(of=PayrollItem)
         ).all()
         return [(i, r) for i, r in rows]
+
+
+class StatutoryOverrideRepository:
+    """Per-employee statutory overrides (phase 8, package 8.5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> EmployeeStatutoryOverride | None:
+        return self.db.scalar(
+            select(EmployeeStatutoryOverride).where(
+                EmployeeStatutoryOverride.company_id == company_id,
+                EmployeeStatutoryOverride.employee_id == employee_id,
+                EmployeeStatutoryOverride.deleted_at.is_(None),
+            )
+        )
+
+    def list_all(self, company_id: uuid.UUID) -> list[EmployeeStatutoryOverride]:
+        return list(
+            self.db.scalars(
+                select(EmployeeStatutoryOverride)
+                .where(
+                    EmployeeStatutoryOverride.company_id == company_id,
+                    EmployeeStatutoryOverride.deleted_at.is_(None),
+                )
+                .order_by(EmployeeStatutoryOverride.created_at)
+            ).all()
+        )
+
+    def add(self, row: EmployeeStatutoryOverride) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def delete(self, row: EmployeeStatutoryOverride) -> None:
+        self.db.delete(row)
+        self.db.flush()

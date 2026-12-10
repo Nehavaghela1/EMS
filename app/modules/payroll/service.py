@@ -2052,6 +2052,9 @@ class PayrollRunService:
                 skipped.append({"employee_id": str(emp.id), "reason": "no_structure"})
                 continue
 
+            emp_statutory, emp_tax_slabs = self._employee_statutory(
+                company_id, emp.id, statutory_spec, tax_spec_list, fy_str, month_start
+            )
             one_off_earnings, one_off_deductions = self._one_off_lines(
                 company_id, emp, run, month_start, salary_record, component_specs, data
             )
@@ -2060,9 +2063,9 @@ class PayrollRunService:
                 components=component_specs,
                 segments=segments or None,
                 last_working_date=self._approved_last_working_date(emp),
-                statutory=statutory_spec,
+                statutory=emp_statutory,
                 pt_slabs=pt_spec_list,
-                tax_slabs=tax_spec_list,
+                tax_slabs=emp_tax_slabs,
                 month=data.month,
                 year=data.year,
                 financial_year=fy_str,
@@ -2209,6 +2212,63 @@ class PayrollRunService:
         )
         self.db.commit()
         return run
+
+    def _employee_statutory(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        company_spec: StatutoryConfigSpec,
+        company_slabs: list[TaxSlabSpec],
+        fy_str: str,
+        month_start: date,
+    ) -> tuple[StatutoryConfigSpec, list[TaxSlabSpec]]:
+        """8.5: the company's statutory switches with this employee's overrides applied, and
+        the tax slabs of their regime (loaded when it is not the company's)."""
+        from dataclasses import replace
+
+        from app.modules.payroll.repository import StatutoryOverrideRepository
+
+        override = StatutoryOverrideRepository(self.db).for_employee(company_id, employee_id)
+        if override is None:
+            return company_spec, company_slabs
+        spec = replace(
+            company_spec,
+            pf_enabled=company_spec.pf_enabled
+            if override.pf_enabled is None
+            else override.pf_enabled,
+            esi_enabled=company_spec.esi_enabled
+            if override.esi_enabled is None
+            else override.esi_enabled,
+            pt_enabled=company_spec.pt_enabled
+            if override.pt_enabled is None
+            else override.pt_enabled,
+            default_tax_regime=override.tax_regime or company_spec.default_tax_regime,
+        )
+        slabs = company_slabs
+        if spec.tds_enabled and spec.default_tax_regime != company_spec.default_tax_regime:
+            country = self.statutory_service.company_country(company_id)
+            rows = self.tax_repo.list_in_force(
+                country, fy_str, TaxRegime(spec.default_tax_regime), month_start
+            )
+            if not rows:
+                raise MissingRateError(
+                    f"No income-tax slabs for the {spec.default_tax_regime} regime, financial "
+                    f"year {fy_str}, are in force on {month_start}."
+                )
+            slabs = [
+                TaxSlabSpec(
+                    country=s.country,
+                    financial_year=s.financial_year,
+                    regime=s.regime.value,
+                    min_income=s.min_income,
+                    max_income=s.max_income,
+                    rate_percent=s.rate_percent,
+                    cess_percent=s.cess_percent,
+                    surcharge_rules=s.surcharge_rules,
+                )
+                for s in rows
+            ]
+        return spec, slabs
 
     def _held(self, company_id: uuid.UUID, employee_id: uuid.UUID, month_start: date) -> bool:
         """8.4: an unreleased hold on this employee's salary for the month."""
@@ -4970,3 +5030,61 @@ class PayrollHoldService:
         )
         self.db.commit()
         return row
+
+
+# --- Per-employee statutory overrides (phase 8, package 8.5) ---
+
+
+class StatutoryOverrideService:
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import StatutoryOverrideRepository
+
+        self.db = db
+        self.repo = StatutoryOverrideRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def list_all(self, company_id: uuid.UUID) -> list[Any]:
+        return self.repo.list_all(company_id)
+
+    def put(self, actor: User, employee_id: uuid.UUID, data: Any) -> Any:
+        from app.modules.payroll.models import EmployeeStatutoryOverride
+
+        if self.employees.get_by_id_any_status(employee_id, actor.company_id) is None:
+            raise NotFoundError("Employee not found.")
+        row = self.repo.for_employee(actor.company_id, employee_id)
+        if row is None:
+            row = EmployeeStatutoryOverride(company_id=actor.company_id, employee_id=employee_id)
+            self.repo.add(row)
+        for field in ("pf_enabled", "esi_enabled", "pt_enabled", "tax_regime", "note"):
+            setattr(row, field, getattr(data, field))
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="STATUTORY_OVERRIDE_SET",
+            entity_type="employee",
+            entity_id=employee_id,
+            details={
+                "pf_enabled": data.pf_enabled,
+                "esi_enabled": data.esi_enabled,
+                "pt_enabled": data.pt_enabled,
+                "tax_regime": data.tax_regime,
+            },
+        )
+        self.db.commit()
+        return row
+
+    def clear(self, actor: User, employee_id: uuid.UUID) -> None:
+        row = self.repo.for_employee(actor.company_id, employee_id)
+        if row is None:
+            raise NotFoundError("No override for this employee.")
+        self.repo.delete(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="STATUTORY_OVERRIDE_CLEARED",
+            entity_type="employee",
+            entity_id=employee_id,
+            details={},
+        )
+        self.db.commit()

@@ -967,3 +967,24 @@ class HoldOut(BaseModel):
     month: date
     reason: str
     released_at: datetime | None
+
+
+# --- Per-employee statutory overrides (phase 8, package 8.5) ---
+
+
+class StatutoryOverrideWrite(BaseModel):
+    """null follows the company."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pf_enabled: bool | None = None
+    esi_enabled: bool | None = None
+    pt_enabled: bool | None = None
+    tax_regime: Literal["old", "new"] | None = None
+    note: str | None = Field(default=None, max_length=300)
+
+
+class StatutoryOverrideOut(StatutoryOverrideWrite):
+    model_config = ConfigDict(from_attributes=True)
+
+    employee_id: uuid.UUID

@@ -61,6 +61,8 @@ from app.modules.payroll.schemas import (
     SendPayslipsResponse,
     StatutoryConfigResponse,
     StatutoryConfigUpdateRequest,
+    StatutoryOverrideOut,
+    StatutoryOverrideWrite,
     StatutoryRateCreateRequest,
     StatutoryRateResponse,
     TaxSlabPostRequest,
@@ -82,6 +84,7 @@ from app.modules.payroll.service import (
     SalaryCertificateService,
     SalaryStructureService,
     StatutoryConfigService,
+    StatutoryOverrideService,
     StatutoryRateService,
     TaxSlabService,
     TaxWorksheetService,
@@ -573,6 +576,9 @@ def save_employee_bank_account(
 payroll_runs_router = APIRouter(prefix="/payroll/runs", tags=["Payroll — Payroll Runs"])
 adjustments_router = APIRouter(prefix="/payroll/adjustments", tags=["Payroll — One-off pay"])
 holds_router = APIRouter(prefix="/payroll/holds", tags=["Payroll — Salary holds"])
+overrides_router = APIRouter(
+    prefix="/payroll/statutory-overrides", tags=["Payroll — Statutory overrides"]
+)
 
 
 @payroll_runs_router.post("", response_model=PayrollRunResponse, status_code=202)
@@ -1276,3 +1282,52 @@ def release_salary_hold(
     ),
 ):
     return PayrollHoldService(db).release(user, hold_id)
+
+
+# --- Per-employee statutory overrides (phase 8, package 8.5) ---
+
+
+@overrides_router.get("", response_model=list[StatutoryOverrideOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_statutory_overrides(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_overrides", PermissionLevel.view, PermissionScope.company
+        )
+    ),
+):
+    return StatutoryOverrideService(db).list_all(user.company_id)
+
+
+@overrides_router.put("/{employee_id}", response_model=StatutoryOverrideOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def set_statutory_override(
+    request: Request,
+    employee_id: uuid.UUID,
+    data: StatutoryOverrideWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_overrides", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    return StatutoryOverrideService(db).put(user, employee_id, data)
+
+
+@overrides_router.delete("/{employee_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def clear_statutory_override(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_overrides", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    StatutoryOverrideService(db).clear(user, employee_id)
+    return Response(status_code=204)
