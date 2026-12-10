@@ -300,6 +300,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
+    "payroll.holds": (
+        "Holding and releasing an employee's salary",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "payroll.salary": (
         "Assigned salary and its history",
         {

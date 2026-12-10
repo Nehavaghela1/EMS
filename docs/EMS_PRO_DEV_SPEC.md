@@ -1915,6 +1915,23 @@ Each check's severity is a company setting, `payroll.gate_<check>`, set to `bloc
 
 **Arrears from an earlier month** are entered as an `arrears` line. There is no automatic reversal of loss of pay; see the phase 8 report.
 
+**Salary holds (phase 8, package 8.4).**
+
+`payroll_holds` (RLS) holds one employee's salary for one month. There is one hold per employee and month.
+
+How a hold works:
+- **When it applies:** a hold placed before the run marks the item `on_hold`; a hold placed after approval marks the unpaid item at once. A salary already paid cannot be held (409).
+- **Effect on payment:** a held item is calculated as usual, but its payment line is excluded as `salary_on_hold`, and marking it paid is refused (409).
+- **Release:** releasing the hold clears the flag and rebuilds the payment line.
+- **Run status:** a run becomes `paid` only once every item, held ones included, is paid.
+
+Routes (`payroll.holds`; owner and HR admin `operate`):
+- `GET /payroll/holds?month&year`
+- `POST /payroll/holds {employee_id, month, year, reason}`
+- `POST /payroll/holds/{id}/release`
+
+Audited as `SALARY_HELD` and `SALARY_HOLD_RELEASED`.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

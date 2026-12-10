@@ -498,6 +498,10 @@ class PayrollItem(TenantBase):
     reimbursement_amount: Mapped[Decimal] = mapped_column(
         SANumeric(14, 2), nullable=False, default=Decimal("0.00")
     )
+    # 8.4: held salary: left out of the payment file and not payable until released.
+    on_hold: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # The salary rows this month was paid at: [{salary_id, from_date, to_date, days, ctc}].
     # More than one when a raise started mid-month (paid by days at the old and new CTC).
     salary_segments_json: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
@@ -675,5 +679,36 @@ class PayrollAdjustment(TenantBase):
     )
     days: Mapped[Decimal | None] = mapped_column(SANumeric(5, 1), nullable=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class PayrollHold(TenantBase):
+    """RLS: Yes. One employee's salary held for one month (phase 8, package 8.4). The item
+    is still calculated but left out of the payment file, and cannot be marked paid, until
+    the hold is released."""
+
+    __tablename__ = "payroll_holds"
+    __table_args__ = (
+        Index(
+            "uq_payroll_holds_employee_month",
+            "employee_id",
+            "month",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index("ix_payroll_holds_company_month", "company_id", "month"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # first day of the month
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

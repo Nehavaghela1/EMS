@@ -208,6 +208,9 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,
     # Phase 8: the payroll run gate.
+    ("GET", "/api/v1/payroll/holds"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/holds"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/holds/{hold_id}/release"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/adjustments"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/adjustments"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/payroll/adjustments/{adjustment_id}"): ROLES(UserRole.hr_admin),

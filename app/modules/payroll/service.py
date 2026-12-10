@@ -1010,6 +1010,7 @@ BANK_PAGE_URL = "/payroll/payslip"
 PAYMENT_EXCLUDED_NO_BANK = "no_bank_details"
 PAYMENT_EXCLUDED_NET_PAY = "net_pay_not_positive"
 PAYMENT_EXCLUDED_UNREADABLE = "bank_details_unreadable"
+PAYMENT_EXCLUDED_ON_HOLD = "salary_on_hold"  # 8.4
 NO_PAYMENT_LINES_MESSAGE = (
     "This run was approved before payment files existed, so it has no saved payment details; "
     "a file cannot be built for it."
@@ -2140,6 +2141,7 @@ class PayrollRunService:
                 paid_leave_days=paid_leave_days,
                 lop_days=lop_days,
                 reimbursement_amount=reimbursement_amount,
+                on_hold=self._held(company_id, emp.id, month_start),
                 salary_segments_json=[
                     {
                         "salary_id": s.salary_id,
@@ -2207,6 +2209,13 @@ class PayrollRunService:
         )
         self.db.commit()
         return run
+
+    def _held(self, company_id: uuid.UUID, employee_id: uuid.UUID, month_start: date) -> bool:
+        """8.4: an unreleased hold on this employee's salary for the month."""
+        from app.modules.payroll.repository import PayrollHoldRepository
+
+        hold = PayrollHoldRepository(self.db).find(company_id, employee_id, month_start)
+        return hold is not None and hold.released_at is None
 
     def _full_month_basic(
         self, salary_record: EmployeeSalary, components: list[ComponentSpec], data: Any
@@ -2382,41 +2391,54 @@ class PayrollRunService:
         codes = self.payment_repo.employee_codes(company_id, employee_ids)
         banks = self.bank_repo.active_by_employee(company_id, employee_ids)
         for item in items:
-            amount = item.net_salary.quantize(_ONE_PAISA, rounding=ROUND_HALF_UP)
-            fields: dict[str, object] = {}
-            reason: str | None = None
-            bank = banks.get(item.employee_id)
-            if bank is None:
-                reason = PAYMENT_EXCLUDED_NO_BANK
-            elif amount <= 0:
-                reason = PAYMENT_EXCLUDED_NET_PAY
-            else:
-                try:
-                    number = decrypt_field(
-                        bank.account_number_enc,
-                        company_id=company_id,
-                        column=BANK_ACCOUNT_COLUMN,
-                    )
-                    fields = {
-                        "account_holder": bank.account_holder,
-                        "bank_name": bank.bank_name,
-                        "account_number_enc": encrypt_field(
-                            number, company_id=company_id, column=PAYMENT_ACCOUNT_COLUMN
-                        ),
-                        "account_last4": bank.account_last4,
-                        "ifsc_code": bank.ifsc_code,
-                    }
-                except AppError:
-                    reason = PAYMENT_EXCLUDED_UNREADABLE
-            self.payment_repo.create(
-                company_id=company_id,
-                payroll_run_id=run.id,
-                employee_id=item.employee_id,
-                employee_code=codes[item.employee_id],
-                amount=amount,
-                excluded_reason=reason,
-                **fields,
-            )
+            self._payment_line(run, company_id, item, codes, banks)
+
+    def _payment_line(
+        self,
+        run: PayrollRun,
+        company_id: uuid.UUID,
+        item: PayrollItem,
+        codes: dict[uuid.UUID, str],
+        banks: dict[uuid.UUID, Any],
+    ) -> None:
+        """One employee's payment line of an approved run (see `_snapshot_payments`)."""
+        amount = item.net_salary.quantize(_ONE_PAISA, rounding=ROUND_HALF_UP)
+        fields: dict[str, object] = {}
+        reason: str | None = None
+        bank = banks.get(item.employee_id)
+        if item.on_hold:
+            reason = PAYMENT_EXCLUDED_ON_HOLD
+        elif bank is None:
+            reason = PAYMENT_EXCLUDED_NO_BANK
+        elif amount <= 0:
+            reason = PAYMENT_EXCLUDED_NET_PAY
+        else:
+            try:
+                number = decrypt_field(
+                    bank.account_number_enc,
+                    company_id=company_id,
+                    column=BANK_ACCOUNT_COLUMN,
+                )
+                fields = {
+                    "account_holder": bank.account_holder,
+                    "bank_name": bank.bank_name,
+                    "account_number_enc": encrypt_field(
+                        number, company_id=company_id, column=PAYMENT_ACCOUNT_COLUMN
+                    ),
+                    "account_last4": bank.account_last4,
+                    "ifsc_code": bank.ifsc_code,
+                }
+            except AppError:
+                reason = PAYMENT_EXCLUDED_UNREADABLE
+        self.payment_repo.create(
+            company_id=company_id,
+            payroll_run_id=run.id,
+            employee_id=item.employee_id,
+            employee_code=codes[item.employee_id],
+            amount=amount,
+            excluded_reason=reason,
+            **fields,
+        )
 
     def approve_run(self, company_id: uuid.UUID, run_id: uuid.UUID, actor: User) -> PayrollRun:
 
@@ -2524,6 +2546,11 @@ class PayrollRunService:
                     f"Payroll item {item.id} has already been paid and cannot be modified."
                 )
 
+            if p.status == "paid" and item.on_hold:
+                raise ConflictError(
+                    "This salary is on hold; release the hold before marking it paid.",
+                    details={"payroll_item_id": str(item.id)},
+                )
             if p.status == "paid":
                 paid_on = p.paid_on or today_utc
                 if paid_on > today_utc:
@@ -4848,3 +4875,98 @@ class PayrollAdjustmentService:
             details={"kind": row.kind, "category": row.category},
         )
         self.db.commit()
+
+
+# --- Salary holds (phase 8, package 8.4) ---
+
+
+class PayrollHoldService:
+    """Hold one employee's salary for a month: before the run (the item is made on hold)
+    or after approval (until it is paid). A held item is left out of the payment file
+    and cannot be marked paid; releasing the hold puts it back."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import PayrollHoldRepository
+
+        self.db = db
+        self.repo = PayrollHoldRepository(db)
+        self.runs = PayrollRunService(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def list_month(self, company_id: uuid.UUID, year: int, month: int) -> list[Any]:
+        return self.repo.list_month(company_id, date(year, month, 1))
+
+    def _refresh_payment_lines(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, items: list[tuple]
+    ) -> None:
+        for item, run in items:
+            if run.status not in (PayrollRunStatus.approved, PayrollRunStatus.paid):
+                continue
+            line = self.runs.payment_repo.for_employee(run.id, employee_id)
+            if line is not None:
+                self.runs.payment_repo.delete(line)
+            codes = self.runs.payment_repo.employee_codes(company_id, [employee_id])
+            banks = self.runs.bank_repo.active_by_employee(company_id, [employee_id])
+            self.runs._payment_line(run, company_id, item, codes, banks)
+
+    def create(
+        self, actor: User, employee_id: uuid.UUID, year: int, month: int, reason: str
+    ) -> Any:
+        from app.modules.payroll.models import PayrollHold
+
+        company_id = actor.company_id
+        if self.employees.get_by_id_any_status(employee_id, company_id) is None:
+            raise NotFoundError("Employee not found.")
+        start = date(year, month, 1)
+        existing = self.repo.find(company_id, employee_id, start)
+        if existing is not None:
+            raise ConflictError("This salary already has a hold for that month.")
+        items = self.repo.items_for(company_id, employee_id, year, month)
+        if any(item.payment_status == "paid" for item, _ in items):
+            raise ConflictError("That month's salary is already paid; it cannot be held.")
+        row = PayrollHold(
+            company_id=company_id,
+            employee_id=employee_id,
+            month=start,
+            reason=reason,
+            created_by=actor.id,
+        )
+        self.repo.add(row)
+        for item, _ in items:
+            item.on_hold = True
+        self._refresh_payment_lines(company_id, employee_id, items)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="SALARY_HELD",
+            entity_type="payroll_hold",
+            entity_id=row.id,
+            details={"employee_id": str(employee_id), "month": start},
+        )
+        self.db.commit()
+        return row
+
+    def release(self, actor: User, hold_id: uuid.UUID) -> Any:
+        company_id = actor.company_id
+        row = self.repo.get(company_id, hold_id)
+        if row is None:
+            raise NotFoundError("Hold not found.")
+        if row.released_at is not None:
+            raise ConflictError("This hold is already released.")
+        row.released_at = utcnow()
+        row.released_by = actor.id
+        items = self.repo.items_for(company_id, row.employee_id, row.month.year, row.month.month)
+        for item, _ in items:
+            item.on_hold = False
+        self._refresh_payment_lines(company_id, row.employee_id, items)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="SALARY_HOLD_RELEASED",
+            entity_type="payroll_hold",
+            entity_id=row.id,
+            details={"employee_id": str(row.employee_id), "month": row.month},
+        )
+        self.db.commit()
+        return row

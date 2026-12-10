@@ -33,6 +33,8 @@ from app.modules.payroll.schemas import (
     BankAccountRequest,
     BankAccountResponse,
     EmployeeSalaryResponse,
+    HoldCreate,
+    HoldOut,
     PaymentExclusion,
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
@@ -71,6 +73,7 @@ from app.modules.payroll.service import (
     EmployeeSalaryService,
     PaymentFileService,
     PayrollAdjustmentService,
+    PayrollHoldService,
     PayrollReadinessService,
     PayrollRunService,
     PayslipService,
@@ -569,6 +572,7 @@ def save_employee_bank_account(
 
 payroll_runs_router = APIRouter(prefix="/payroll/runs", tags=["Payroll — Payroll Runs"])
 adjustments_router = APIRouter(prefix="/payroll/adjustments", tags=["Payroll — One-off pay"])
+holds_router = APIRouter(prefix="/payroll/holds", tags=["Payroll — Salary holds"])
 
 
 @payroll_runs_router.post("", response_model=PayrollRunResponse, status_code=202)
@@ -1229,3 +1233,46 @@ def remove_payroll_adjustment(
 ):
     PayrollAdjustmentService(db).delete(user, adjustment_id)
     return Response(status_code=204)
+
+
+# --- Salary holds (phase 8, package 8.4) ---
+
+
+@holds_router.get("", response_model=list[HoldOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_salary_holds(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.holds", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PayrollHoldService(db).list_month(user.company_id, year, month)
+
+
+@holds_router.post("", response_model=HoldOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def hold_salary(
+    request: Request,
+    data: HoldCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.holds", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return PayrollHoldService(db).create(user, data.employee_id, data.year, data.month, data.reason)
+
+
+@holds_router.post("/{hold_id}/release", response_model=HoldOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def release_salary_hold(
+    request: Request,
+    hold_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.holds", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return PayrollHoldService(db).release(user, hold_id)

@@ -13,6 +13,7 @@ from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
     PayrollAdjustment,
+    PayrollHold,
     PayrollItem,
     PayrollRun,
     PayrollRunPayment,
@@ -1081,6 +1082,19 @@ class PayrollRunPaymentRepository:
             ).all()
         )
 
+    def for_employee(self, run_id: uuid.UUID, employee_id: uuid.UUID) -> PayrollRunPayment | None:
+        return self.db.scalar(
+            select(PayrollRunPayment).where(
+                PayrollRunPayment.payroll_run_id == run_id,
+                PayrollRunPayment.employee_id == employee_id,
+                PayrollRunPayment.deleted_at.is_(None),
+            )
+        )
+
+    def delete(self, line: PayrollRunPayment) -> None:
+        self.db.delete(line)
+        self.db.flush()
+
 
 class PayrollReadinessRepository:
     """The payroll run gate's checks (phase 8, package 8.1). Queries only; each returns
@@ -1330,3 +1344,67 @@ class PayrollAdjustmentRepository:
             if days > 0:
                 out.append((balance, days))
         return out
+
+
+class PayrollHoldRepository:
+    """Salary holds (phase 8, package 8.4). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: PayrollHold) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def get(self, company_id: uuid.UUID, hold_id: uuid.UUID) -> PayrollHold | None:
+        return self.db.scalar(
+            select(PayrollHold).where(
+                PayrollHold.id == hold_id,
+                PayrollHold.company_id == company_id,
+                PayrollHold.deleted_at.is_(None),
+            )
+        )
+
+    def list_month(self, company_id: uuid.UUID, month: date) -> list[PayrollHold]:
+        return list(
+            self.db.scalars(
+                select(PayrollHold)
+                .where(
+                    PayrollHold.company_id == company_id,
+                    PayrollHold.month == month,
+                    PayrollHold.deleted_at.is_(None),
+                )
+                .order_by(PayrollHold.created_at)
+            ).all()
+        )
+
+    def find(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, month: date
+    ) -> PayrollHold | None:
+        return self.db.scalar(
+            select(PayrollHold).where(
+                PayrollHold.company_id == company_id,
+                PayrollHold.employee_id == employee_id,
+                PayrollHold.month == month,
+                PayrollHold.deleted_at.is_(None),
+            )
+        )
+
+    def items_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int
+    ) -> list[tuple[PayrollItem, PayrollRun]]:
+        """The employee's items in the month's runs (any status)."""
+        rows = self.db.execute(
+            select(PayrollItem, PayrollRun)
+            .join(PayrollRun, PayrollRun.id == PayrollItem.payroll_run_id)
+            .where(
+                PayrollItem.company_id == company_id,
+                PayrollItem.employee_id == employee_id,
+                PayrollItem.deleted_at.is_(None),
+                PayrollRun.deleted_at.is_(None),
+                PayrollRun.month == month,
+                PayrollRun.year == year,
+            )
+            .with_for_update(of=PayrollItem)
+        ).all()
+        return [(i, r) for i, r in rows]

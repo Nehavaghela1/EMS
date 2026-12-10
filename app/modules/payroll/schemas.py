@@ -937,3 +937,33 @@ class AdjustmentOut(BaseModel):
     status: str
     payroll_run_id: uuid.UUID | None
     days: Decimal | None
+
+
+# --- Salary holds (phase 8, package 8.4) ---
+
+
+class HoldCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
+    reason: str = Field(min_length=1, max_length=300)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A reason is required.")
+        return v
+
+
+class HoldOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    month: date
+    reason: str
+    released_at: datetime | None
