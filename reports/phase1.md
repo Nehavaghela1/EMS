@@ -86,3 +86,19 @@ Decided:
 - Rebased onto main (1.1 to 1.7 squash-merged) instead of merging main in, so the PR carries only the 1.8 commit, the fix and this block.
 Tests: red reproduced locally before the fix (`1 failed`). Mutation: `GET /performance/goals/{employee_id}` narrowed to team scope → `test_route_policy_roles_match_code` FAILED naming that route; reverted, `grep -rn MUTATION` empty.
 Open for Neha: none.
+
+## Package 1.9 — old guard deleted, Roles and permissions screen
+PR: see GitHub   Branch: pkg/1.9-roles-permissions (stacked on pkg/1.8-performance-projects)
+Gate: see the PR description
+
+Built: `require_company_role` and `get_company_user` are deleted; `require_permission` is the only company-route guard. `GET/PUT /companies/me/permissions` (Spec 10.2a, amended first) read and change the company's matrix; new catalogue key `company.permissions`. Screen at `/settings/permissions`: features grouped by area, the four roles across the top, a level control and scope dropdown per editable cell, defaults shown under changed cells, one Save top right.
+Decided:
+- Who edits: owner configures, HR admin views, manager and employee none (narrow by default; see question 1).
+- The owner column is fixed and nobody changes their own role's cells, so a company can neither lock itself out nor escalate itself.
+- Only own, team and company scopes are settable: no service narrows records by department or location yet. Screen cells are always `direct`; `request` waits for the approval engine (phase 4).
+- A cell set back to its default deletes the override row; unchanged cells are skipped; one `PERMISSIONS_UPDATED` audit row per save lists each changed cell's from and to. Both routes 30/min per user.
+- The 876-cell proof stays pinned to the 219 phase-1 routes in `ROUTE_PERMISSIONS`; routes added after phase 1 go in `ADDED_ROUTE_PERMISSIONS`. The live-guard reading test became `test_the_old_guard_is_gone`.
+- An earlier, unpushed 1.9 (`pkg/1.9-remove-old-guard`, `pkg/1.9b-permissions-screen`) gave HR admin configure with no own-role rule, accepted department/location scopes and audited unchanged cells. Superseded; its screen and spec section were reused and tightened.
+- The matrix decides whether a route opens. Services still apply their own role rules to which records come back, so widening a grant may not show more records until those services read the matrix too.
+Tests: `tests/rules/test_1_9_roles_permissions.py` (R1 to R10, 18 cases). Written after the code in this package, so there is no pre-code red; load-bearing shown by mutation instead. Frontend `RolesPermissionsPage.test.tsx` (7): mutation "ignore the server's editable flag" → 2 FAILED, reverted.
+Open for Neha: question 1 in `reports/phase1_questions.md`.
