@@ -231,11 +231,19 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/employees/{employee_id}/{section}"): AUTHENTICATED,
     ("PUT", "/api/v1/employees/{employee_id}/{section}/{entry_id}"): AUTHENTICATED,
     ("DELETE", "/api/v1/employees/{employee_id}/{section}/{entry_id}"): AUTHENTICATED,
-    ("POST", "/api/v1/employees/{employee_id}/education/{entry_id}/verify"): AUTHENTICATED,
-    ("POST", "/api/v1/employees/{employee_id}/education/{entry_id}/unverify"): AUTHENTICATED,
-    ("POST", "/api/v1/employees/{employee_id}/experience/{entry_id}/verify"): AUTHENTICATED,
-    ("POST", "/api/v1/employees/{employee_id}/experience/{entry_id}/unverify"): AUTHENTICATED,
-    ("GET", "/api/v1/employees/{employee_id}/fnf"): AUTHENTICATED,
+    ("POST", "/api/v1/employees/{employee_id}/education/{entry_id}/verify"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/education/{entry_id}/unverify"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/experience/{entry_id}/verify"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/experience/{entry_id}/unverify"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/employees/{employee_id}/fnf"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): ROLES(
         UserRole.hr_admin, UserRole.manager, UserRole.owner
     ),

@@ -165,9 +165,12 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
                 scope=need.scope,
             )
             if role in NARROWED.get((m, p), frozenset()):
+                # The shipped guard on these routes was bare, so it admitted this role.
+                # POLICY now records the narrowed guard (package 1.4); the old answer
+                # stays pinned here, and the matrix must say no.
                 narrowed_seen.add((m, p, role))
-                if not (old and not new):
-                    mismatches.append(f"{m} {p} {role.value}: narrowed cell old={old} new={new}")
+                if new:
+                    mismatches.append(f"{m} {p} {role.value}: narrowed cell old=True new={new}")
             elif old != new:
                 mismatches.append(f"{m} {p} {role.value} [{need.key}]: old={old} new={new}")
 
