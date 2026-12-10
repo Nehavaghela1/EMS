@@ -21,6 +21,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import Time as SATime
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -372,3 +373,83 @@ class AttendanceRegularizationRequest(TenantBase):
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     attachment_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     admin_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AttendancePolicy(TenantBase):
+    """RLS: Yes. A named attendance rule set (phase 7, package 7.1), attached to a group
+    (``group_id``) or to everyone (``group_id`` NULL). An employee gets the first policy,
+    by ``priority``, whose group they are in; the everyone-policy comes last.
+
+    Rules, each off at 0:
+    - late arrival: a check-in more than ``late_grace_minutes`` after the shift start is a
+      late mark; every ``late_marks_per_penalty`` marks cost ``late_penalty_days``;
+    - short hours: a present day under the company's full-day hours is a short mark;
+      every ``short_marks_per_penalty`` marks cost ``short_penalty_days``;
+    - missed punch: each day left without a check-out costs ``missed_punch_penalty_days``.
+    A day with no attendance at all is already loss of pay in payroll and is not
+    counted again here. Penalties come out of ``deduct_leave_type_id``'s balance first
+    (when set); whatever the balance cannot cover is loss of pay."""
+
+    __tablename__ = "attendance_policies"
+    __table_args__ = (
+        Index(
+            "uq_attendance_policies_company_lower_name",
+            "company_id",
+            func.lower(text("name")),
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    late_grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    late_marks_per_penalty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    late_penalty_days: Mapped[Decimal] = mapped_column(
+        Numeric(3, 1), nullable=False, default=Decimal("0")
+    )
+    short_marks_per_penalty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    short_penalty_days: Mapped[Decimal] = mapped_column(
+        Numeric(3, 1), nullable=False, default=Decimal("0")
+    )
+    missed_punch_penalty_days: Mapped[Decimal] = mapped_column(
+        Numeric(3, 1), nullable=False, default=Decimal("0")
+    )
+    deduct_leave_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("leave_types.id"), nullable=True
+    )
+
+
+class AttendancePenalty(TenantBase):
+    """RLS: Yes. What one policy rule cost one employee in one month, as settled
+    (phase 7, package 7.1). ``leave_days`` came out of ``leave_type_id``'s balance;
+    ``lop_days`` is loss of pay. Settling a month again first gives the leave back."""
+
+    __tablename__ = "attendance_penalties"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('late', 'short_hours', 'missed_punch')", name="ck_attendance_penalties_kind"
+        ),
+        Index("ix_attendance_penalties_company_month", "company_id", "month"),
+        Index("ix_attendance_penalties_employee_month", "employee_id", "month"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("attendance_policies.id"), nullable=True
+    )
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # first day of the month
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    marks: Mapped[int] = mapped_column(Integer, nullable=False)
+    dates: Mapped[list] = mapped_column(JSONB, nullable=False)
+    days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False)
+    leave_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("leave_types.id"), nullable=True
+    )
+    leave_days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False, default=Decimal("0"))
+    lop_days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False, default=Decimal("0"))

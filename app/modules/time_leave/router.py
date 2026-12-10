@@ -34,6 +34,9 @@ from app.modules.time_leave.models import (
 from app.modules.time_leave.schemas import (
     AssignedShiftDetailResponse,
     AttendanceExportRequest,
+    AttendancePenaltyOut,
+    AttendancePolicyOut,
+    AttendancePolicyWrite,
     AttendancePunchResponse,
     AttendanceRegularizationApprove,
     AttendanceRegularizationCreate,
@@ -56,6 +59,8 @@ from app.modules.time_leave.schemas import (
     LeaveTypeCreateRequest,
     LeaveTypeResponse,
     LeaveTypeUpdateRequest,
+    SettleMonthRequest,
+    SettleMonthResult,
     ShiftAssignmentUpdateRequest,
     ShiftAssignRequest,
     ShiftCreateRequest,
@@ -63,6 +68,7 @@ from app.modules.time_leave.schemas import (
     ShiftUpdateRequest,
 )
 from app.modules.time_leave.service import (
+    AttendancePolicyService,
     AttendanceService,
     HolidayService,
     LeaveService,
@@ -76,6 +82,7 @@ shifts_router = APIRouter(prefix="/shifts", tags=["Shifts"])
 holidays_router = APIRouter(prefix="/holidays", tags=["Holidays"])
 leave_types_router = APIRouter(prefix="/leave-types", tags=["Leave Types"])
 leaves_router = APIRouter(prefix="/leaves", tags=["Leaves"])
+attendance_policies_router = APIRouter(prefix="/attendance-policies", tags=["Policies"])
 
 
 def get_regularizations_upload_dir() -> str:
@@ -864,3 +871,91 @@ def seed_leave_balances(
         )
         for b, name in results
     ]
+
+
+# --- Attendance policies (phase 7, package 7.1; Spec 10.2i) ---
+
+_COMPANY = PermissionScope.company
+
+
+@attendance_policies_router.get("", response_model=list[AttendancePolicyOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_attendance_policies(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).list_policies(user.company_id)
+
+
+@attendance_policies_router.post("", response_model=AttendancePolicyOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_attendance_policy(
+    request: Request,
+    data: AttendancePolicyWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).create(user, data)
+
+
+@attendance_policies_router.put("/{policy_id}", response_model=AttendancePolicyOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_attendance_policy(
+    request: Request,
+    policy_id: uuid.UUID,
+    data: AttendancePolicyWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).update(user, policy_id, data)
+
+
+@attendance_policies_router.delete("/{policy_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_attendance_policy(
+    request: Request,
+    policy_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    from fastapi import Response
+
+    AttendancePolicyService(db).delete(user, policy_id)
+    return Response(status_code=204)
+
+
+@attendance_policies_router.post("/settle", response_model=SettleMonthResult)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+def settle_attendance_month(
+    request: Request,
+    data: SettleMonthRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.operate, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).settle(user, data.year, data.month)
+
+
+@attendance_policies_router.get("/penalties", response_model=list[AttendancePenaltyOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_attendance_penalties(
+    request: Request,
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    employee_id: uuid.UUID | None = Query(None),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).penalties(user.company_id, year, month, employee_id)
