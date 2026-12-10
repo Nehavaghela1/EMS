@@ -37,9 +37,12 @@ from app.modules.platform.schemas import (
     VALID_DOCUMENT_TYPES,
     AnnouncementCreate,
     AnnouncementResponse,
+    ApprovalDecisionIn,
+    ApprovalDecisionOut,
     ApprovalFlowOut,
     ApprovalFlowWrite,
     ApprovalFormOut,
+    ApprovalInboxItem,
     AuditLogExportRequest,
     AuditLogResponse,
     CompanyActivityStats,
@@ -74,6 +77,7 @@ from app.modules.platform.schemas import (
 from app.modules.platform.service import (
     AnnouncementService,
     ApprovalFlowService,
+    ApprovalInboxService,
     AuditService,
     DashboardService,
     EmployeeDocumentService,
@@ -1125,3 +1129,28 @@ def delete_approval_flow(
 ):
     ApprovalFlowService(db).delete_flow(user, flow_id)
     return Response(status_code=204)
+
+
+approvals_router = APIRouter(prefix="/approvals", tags=["Approvals"])
+
+
+@approvals_router.get("/inbox", response_model=list[ApprovalInboxItem])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def approval_inbox(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("platform.approval_inbox", PermissionLevel.view)),
+):
+    return ApprovalInboxService(db).inbox(user)
+
+
+@approvals_router.post("/{request_id}/decision", response_model=ApprovalDecisionOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def decide_approval(
+    request: Request,
+    request_id: uuid.UUID,
+    data: ApprovalDecisionIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("platform.approval_inbox", PermissionLevel.operate)),
+):
+    return ApprovalInboxService(db).decide(user, request_id, data)

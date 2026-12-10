@@ -40,6 +40,8 @@ import { RolesPermissionsPage } from "../modules/settings/pages/RolesPermissions
 import { CompanyLocalePage } from "../modules/settings/pages/CompanyLocalePage";
 import { GroupsPage } from "../modules/settings/pages/GroupsPage";
 import { ApprovalsPage } from "../modules/settings/pages/ApprovalsPage";
+import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
+import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { PostAnnouncementPage } from "../modules/platform/pages/PostAnnouncementPage";
 import { RequireAuth } from "../shared/components/RequireAuth";
 import { RoleGuard } from "../shared/components/RoleGuard";
@@ -385,6 +387,22 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner", "manager"]}>
             <PostAnnouncementPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/approvals"
+        element={
+          <Protected roles={ALL_COMPANY_ROLES}>
+            <ApprovalInboxPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/profile/changes"
+        element={
+          <Protected roles={ALL_COMPANY_ROLES}>
+            <MyProfileChangesPage />
           </Protected>
         }
       />

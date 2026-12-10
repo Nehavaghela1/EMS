@@ -38,6 +38,7 @@ class SettingType(str, enum.Enum):
     choice = "choice"
     timezone = "timezone"
     weekdays = "weekdays"
+    choices = "choices"  # several of ``choices``
 
 
 @dataclass(frozen=True)
@@ -179,6 +180,21 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="payroll.structures",
         column="payroll_working_days_basis",
     ),
+    # -- phase 4 -------------------------------------------------------------
+    SettingSpec(
+        key="hr.profile_fields_needing_approval",
+        section="profile_changes",
+        label="Profile fields that need approval",
+        description=(
+            "Changes an employee makes to these fields go to an approver instead of "
+            "applying at once."
+        ),
+        type=SettingType.choices,
+        default=[],
+        choices=("first_name", "last_name", "personal_email", "phone", "gender"),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
     *(
         SettingSpec(
             key=f"hr.notice_period_days_{level.lower()}",
@@ -231,6 +247,13 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
         if not isinstance(raw, bool):
             raise InvalidSettingValue(f"{spec.label} must be yes or no.")
         return raw
+    if t is SettingType.choices:
+        if not isinstance(raw, list) or any(not isinstance(v, str) for v in raw):
+            raise InvalidSettingValue(f"{spec.label} must be a list.")
+        unknown = sorted(set(raw) - set(spec.choices))
+        if unknown:
+            raise InvalidSettingValue(f"{spec.label} may only contain: {', '.join(spec.choices)}.")
+        return [c for c in spec.choices if c in set(raw)]
     if not isinstance(raw, str) and t is not SettingType.weekdays:
         raise InvalidSettingValue(f"{spec.label} must be text.")
     if t is SettingType.text:

@@ -475,3 +475,32 @@ class EmployeeGroupMember(TenantBase):
     mode: Mapped[GroupMemberMode] = mapped_column(
         Enum(GroupMemberMode, name="group_member_mode"), nullable=False
     )
+
+
+class ProfileChangeStatus(str, enum.Enum):
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+    cancelled = "cancelled"
+
+
+class ProfileChangeRequest(TenantBase):
+    """RLS: Yes. An employee's request to change profile fields that need approval
+    (phase 4, package 4.3; which fields is the company setting
+    ``hr.profile_fields_needing_approval``). Decided through the approval engine
+    (form ``profile_change``); applied only when finally approved. ``previous`` keeps
+    the values at request time for the approver and the audit trail."""
+
+    __tablename__ = "profile_change_requests"
+    __table_args__ = (Index("ix_profile_change_requests_employee", "company_id", "employee_id"),)
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    changes: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    previous: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[ProfileChangeStatus] = mapped_column(
+        Enum(ProfileChangeStatus, name="profile_change_status"), nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

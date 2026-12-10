@@ -15,7 +15,12 @@ from app.core.middleware import (
 from app.core.rate_limit import limiter
 from app.core.sentry import init_sentry
 from app.db.session import SessionLocal
-from app.modules.hr.router import departments_router, employees_router, groups_router
+from app.modules.hr.router import (
+    departments_router,
+    employees_router,
+    groups_router,
+    profile_changes_router,
+)
 from app.modules.identity.router import companies_router, users_router
 from app.modules.identity.router import router as auth_router
 from app.modules.payroll.router import (
@@ -38,6 +43,7 @@ from app.modules.platform.router import (
     announcements_router,
     approval_flows_router,
     approval_forms_router,
+    approvals_router,
     audit_logs_router,
     dashboard_router,
     documents_router,
@@ -107,6 +113,8 @@ app.include_router(employees_router, prefix=settings.API_V1_PREFIX)
 app.include_router(groups_router, prefix=settings.API_V1_PREFIX)
 app.include_router(approval_forms_router, prefix=settings.API_V1_PREFIX)
 app.include_router(approval_flows_router, prefix=settings.API_V1_PREFIX)
+app.include_router(approvals_router, prefix=settings.API_V1_PREFIX)
+app.include_router(profile_changes_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)
 app.include_router(shifts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(holidays_router, prefix=settings.API_V1_PREFIX)

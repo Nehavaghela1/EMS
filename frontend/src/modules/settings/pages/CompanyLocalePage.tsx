@@ -48,6 +48,12 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     description: "How a month's salary is divided when days are unpaid.",
     keys: ["payroll.working_days_basis"],
   },
+  {
+    id: "profile_changes",
+    title: "Profile changes",
+    description: "Which details employees must ask approval to change.",
+    keys: ["hr.profile_fields_needing_approval"],
+  },
 ];
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -61,6 +67,11 @@ const CHOICE_LABELS: Record<string, string> = {
   calendar_days: "Calendar days in the month",
   working_days: "Working days in the month",
   fixed_30: "Fixed 30 days",
+  first_name: "First name",
+  last_name: "Last name",
+  personal_email: "Personal email",
+  phone: "Phone",
+  gender: "Gender",
 };
 
 const PROFILE_FIELDS: { key: keyof UpdateMyCompanyInput & keyof CompanyResponse; label: string }[] = [
@@ -72,8 +83,11 @@ const PROFILE_FIELDS: { key: keyof UpdateMyCompanyInput & keyof CompanyResponse;
 ];
 
 function shown(setting: CompanySetting, value: SettingValue): string {
+  if (setting.type === "choices" && Array.isArray(value)) {
+    return value.length ? value.map((v) => CHOICE_LABELS[String(v)] ?? String(v)).join(", ") : "None";
+  }
   if (setting.type === "weekdays" && Array.isArray(value)) {
-    return value.map((d) => DAYS[d - 1]).join(", ");
+    return (value as number[]).map((d) => DAYS[d - 1]).join(", ");
   }
   if (setting.key === "leave.year_start_month" && typeof value === "number") return MONTHS[value - 1];
   return CHOICE_LABELS[String(value)] ?? String(value);
@@ -157,18 +171,41 @@ export function CompanyLocalePage() {
         </span>
       );
     }
+    if (setting.type === "choices" && Array.isArray(value)) {
+      const picked = value as string[];
+      return (
+        <fieldset className="flex flex-wrap gap-3" aria-label={setting.label}>
+          {setting.choices.map((c) => (
+            <label key={c} className={`text-sm flex items-center gap-1 ${tone}`}>
+              <input
+                type="checkbox"
+                checked={picked.includes(c)}
+                onChange={(e) =>
+                  setValue(
+                    setting,
+                    setting.choices.filter((x) => (x === c ? e.target.checked : picked.includes(x))),
+                  )
+                }
+              />
+              {CHOICE_LABELS[c] ?? c}
+            </label>
+          ))}
+        </fieldset>
+      );
+    }
     if (setting.type === "weekdays" && Array.isArray(value)) {
+      const days = value as number[];
       return (
         <fieldset className="flex flex-wrap gap-3" aria-label={setting.label}>
           {DAYS.map((day, i) => (
             <label key={day} className={`text-sm flex items-center gap-1 ${tone}`}>
               <input
                 type="checkbox"
-                checked={value.includes(i + 1)}
+                checked={days.includes(i + 1)}
                 onChange={(e) =>
                   setValue(
                     setting,
-                    e.target.checked ? [...value, i + 1].sort((a, b) => a - b) : value.filter((d) => d !== i + 1),
+                    e.target.checked ? [...days, i + 1].sort((a, b) => a - b) : days.filter((d) => d !== i + 1),
                   )
                 }
               />

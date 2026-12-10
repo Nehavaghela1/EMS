@@ -33,6 +33,8 @@ from app.modules.hr.models import (
     GroupMemberMode,
     InvitationStatus,
     ProbationDecision,
+    ProfileChangeRequest,
+    ProfileChangeStatus,
     ResignationStatus,
 )
 from app.modules.hr.repository import (
@@ -40,6 +42,7 @@ from app.modules.hr.repository import (
     EmployeeRepository,
     EmployeeSectionRepository,
     GroupRepository,
+    ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
     DepartmentCreateRequest,
@@ -56,6 +59,8 @@ from app.modules.hr.schemas import (
     GroupResponse,
     GroupWriteRequest,
     ProbationDecisionRequest,
+    ProfileChangeCreate,
+    ProfileChangeOut,
     ResignationApproveRequest,
     ResignationSubmitRequest,
     TerminationRequest,
@@ -599,6 +604,12 @@ class EmployeeService:
                 raise ForbiddenError(
                     "You may only update your own contact details.",
                     details={"fields": sorted(restricted)},
+                )
+            needs_approval = set(updates) & fields_needing_approval(self.db, company_id)
+            if needs_approval:
+                raise ConflictError(
+                    "These fields need approval. Send a change request instead.",
+                    details={"fields": sorted(needs_approval)},
                 )
 
         # Date sanity check: probation_end_date cannot be before hire_date
@@ -2904,3 +2915,169 @@ class GroupService:
         self.repo.soft_delete(group)
         self._audit(actor, "GROUP_DELETED", group, count)
         self.db.commit()
+
+
+def fields_needing_approval(db: Session, company_id: uuid.UUID) -> set[str]:
+    """The company's setting ``hr.profile_fields_needing_approval`` (phase 4)."""
+    from app.modules.identity.service import SettingsService
+
+    return set(SettingsService(db).value(company_id, "hr.profile_fields_needing_approval"))
+
+
+_FIELD_LABELS = {
+    "first_name": "first name",
+    "last_name": "last name",
+    "personal_email": "personal email",
+    "phone": "phone",
+    "gender": "gender",
+}
+
+
+class ProfileChangeService:
+    """Profile change requests (phase 4, package 4.3): the approval engine's first real
+    consumer. An employee asks to change fields the company set to need approval; the
+    request runs through the engine (form ``profile_change``) and is applied only when
+    finally approved."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = ProfileChangeRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    @staticmethod
+    def _out(row: ProfileChangeRequest) -> ProfileChangeOut:
+        return ProfileChangeOut(
+            id=row.id,
+            employee_id=row.employee_id,
+            fields=sorted(row.changes),
+            changes=row.changes,
+            reason=row.reason,
+            status=row.status,
+            created_at=row.created_at,
+            decided_at=row.decided_at,
+        )
+
+    def _own_employee(self, user: User) -> Employee:
+        employee = self.employees.get_by_user_id(user.company_id, user.id)
+        if employee is None or not employee.is_active:
+            raise NotFoundError("Employee record not found.")
+        return employee
+
+    def summary(self, row: ProfileChangeRequest) -> str:
+        names = ", ".join(_FIELD_LABELS.get(f, f) for f in sorted(row.changes))
+        return f"Change {names}"
+
+    def request_change(self, user: User, data: ProfileChangeCreate) -> ProfileChangeOut:
+        from pydantic import ValidationError as PydanticValidationError
+
+        from app.modules.hr.schemas import EmployeeUpdateRequest
+        from app.modules.platform.service import ApprovalEngine
+
+        employee = self._own_employee(user)
+        allowed = fields_needing_approval(self.db, user.company_id)
+        not_allowed = sorted(set(data.changes) - allowed)
+        if not_allowed:
+            raise ValidationError(
+                "Only fields that need approval can be requested; edit the others directly.",
+                details={"fields": not_allowed},
+            )
+        try:
+            parsed = EmployeeUpdateRequest(**data.changes).model_dump(include=set(data.changes))
+        except PydanticValidationError as exc:
+            raise ValidationError("A requested value is not valid.") from exc
+        if all(getattr(employee, f) == v for f, v in parsed.items()):
+            raise ValidationError("Nothing would change.")
+        if self.repo.pending_for_employee(user.company_id, employee.id) is not None:
+            raise ConflictError("You already have a change request waiting for a decision.")
+
+        row = self.repo.add(
+            ProfileChangeRequest(
+                company_id=user.company_id,
+                employee_id=employee.id,
+                changes=jsonable(parsed),
+                previous=jsonable({f: getattr(employee, f) for f in parsed}),
+                reason=(data.reason or "").strip() or None,
+                status=ProfileChangeStatus.pending,
+            )
+        )
+        ApprovalEngine(self.db).start(user.company_id, "profile_change", row.id, employee)
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="PROFILE_CHANGE_REQUESTED",
+            entity_type="profile_change_request",
+            entity_id=row.id,
+            details={"employee_id": str(employee.id), "fields": sorted(parsed)},
+        )
+        self.db.commit()
+        return self._out(row)
+
+    def list_mine(self, user: User) -> list[ProfileChangeOut]:
+        employee = self._own_employee(user)
+        return [self._out(r) for r in self.repo.for_employee(user.company_id, employee.id)]
+
+    def cancel(self, user: User, request_id: uuid.UUID) -> ProfileChangeOut:
+        from app.modules.platform.repository import ApprovalRepository
+        from app.modules.platform.service import ApprovalEngine
+
+        employee = self._own_employee(user)
+        row = self.repo.get(user.company_id, request_id, lock=True)
+        if row is None or row.employee_id != employee.id:
+            raise NotFoundError("Change request not found.")
+        if row.status != ProfileChangeStatus.pending:
+            raise ConflictError("Only a waiting request can be cancelled.")
+        approval = ApprovalRepository(self.db).get_for_entity(
+            user.company_id, "profile_change", row.id, lock=True
+        )
+        if approval is not None:
+            ApprovalEngine(self.db).cancel(approval, user.id)
+        row.status = ProfileChangeStatus.cancelled
+        row.decided_at = utcnow()
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="PROFILE_CHANGE_CANCELLED",
+            entity_type="profile_change_request",
+            entity_id=row.id,
+            details={"employee_id": str(employee.id)},
+        )
+        self.db.commit()
+        return self._out(row)
+
+    def finish(
+        self, company_id: uuid.UUID, request_id: uuid.UUID, approved: bool, actor: User
+    ) -> None:
+        """Called by the engine's decision route once the request is settled. Applies the
+        change on approval. The caller commits."""
+        row = self.repo.get(company_id, request_id, lock=True)
+        if row is None or row.status != ProfileChangeStatus.pending:
+            return
+        employee = self.employees.get_by_id_any_status(row.employee_id, company_id)
+        if approved and employee is not None:
+            for field, value in row.changes.items():
+                setattr(employee, field, value)
+        row.status = ProfileChangeStatus.approved if approved else ProfileChangeStatus.rejected
+        row.decided_at = utcnow()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="PROFILE_CHANGE_APPROVED" if approved else "PROFILE_CHANGE_REJECTED",
+            entity_type="profile_change_request",
+            entity_id=row.id,
+            details={"employee_id": str(row.employee_id), "fields": sorted(row.changes)},
+        )
+        if employee is not None and employee.user_id is not None:
+            from app.modules.platform.service import NotificationService
+
+            word = "approved" if approved else "rejected"
+            NotificationService(self.db).notify(
+                company_id=company_id,
+                user_id=employee.user_id,
+                type=f"profile_change_{word}",
+                title=f"Profile change {word}",
+                message=f"Your request to {self.summary(row).lower()} was {word}.",
+                action_url="/profile/changes",
+                entity_type="profile_change_request",
+                entity_id=row.id,
+            )

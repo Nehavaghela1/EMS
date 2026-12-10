@@ -138,6 +138,15 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
         },
     ),
+    "hr.profile_changes": (
+        "Ask for a profile change that needs approval",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
     "hr.profile_sections": (
         "Profile sections: skills, education, experience and the rest",
         {
@@ -296,6 +305,15 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
             UserRole.manager: (PermissionLevel.operate, PermissionScope.company),
             UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "platform.approval_inbox": (
+        "Approvals waiting for me",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
         },
     ),
     "platform.approvals": (

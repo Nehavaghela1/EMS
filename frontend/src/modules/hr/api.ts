@@ -519,3 +519,34 @@ export async function listGroupMembers(id: string): Promise<Page<GroupMemberPrev
   const { data } = await apiClient.get<Page<GroupMemberPreview>>(`/groups/${id}/members?limit=20`);
   return data;
 }
+
+// ── Profile change requests (phase 4, package 4.3) ───────────────────────────
+
+export interface ProfileChange {
+  id: string;
+  employee_id: string;
+  fields: string[];
+  changes: Record<string, string>;
+  reason: string | null;
+  status: "pending" | "approved" | "rejected" | "cancelled";
+  created_at: string;
+  decided_at: string | null;
+}
+
+export async function listMyProfileChanges(): Promise<ProfileChange[]> {
+  const { data } = await apiClient.get<ProfileChange[]>("/profile-changes");
+  return data;
+}
+
+export async function requestProfileChange(
+  changes: Record<string, string>,
+  reason: string | null,
+): Promise<ProfileChange> {
+  const { data } = await apiClient.post<ProfileChange>("/profile-changes", { changes, reason });
+  return data;
+}
+
+export async function cancelProfileChange(id: string): Promise<ProfileChange> {
+  const { data } = await apiClient.post<ProfileChange>(`/profile-changes/${id}/cancel`);
+  return data;
+}
