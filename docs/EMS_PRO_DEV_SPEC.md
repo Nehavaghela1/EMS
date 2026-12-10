@@ -1671,6 +1671,21 @@ Tables: `employee_groups`, `employee_group_conditions`, `employee_group_members`
 | 3 | PUT | `/approval-flows/{id}` | `platform.approvals` configure | Replaces the flow. A flow cannot move to another form (422). Another company's flow returns 404. Audited. |
 | 4 | DELETE | `/approval-flows/{id}` | `platform.approvals` configure | Soft delete. Requests already running keep their levels. Audited. |
 
+**Inbox and profile change requests (package 4.3).**
+
+The setting `hr.profile_fields_needing_approval` lists which contact fields go through approval. The choices are first name, last name, personal email, phone and gender, and the default is none, which keeps today's behaviour.
+- A direct self-edit of a listed field returns 409.
+- Instead, the employee sends a change request (table `profile_change_requests`). It runs through the engine as the `profile_change` form and is applied only on final approval.
+- Audit rows carry field names, never the values.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 5 | GET | `/approvals/inbox` | Auth (engine filters) | Requests the caller may decide now, for the forms settled in the inbox. |
+| 6 | POST | `/approvals/{id}/decision` | Auth (engine decides) | `{approve, comment}` returns `{outcome: approved, rejected or advanced}`. A final decision is applied. Returns 403 for a caller who is not the approver, 409 for a request that is already settled or that belongs to a form decided on its own screen, and 404 for another company's request. |
+| 7 | POST | `/profile-changes` | Auth (own) | `{changes, reason}`. Returns 422 if a field doesn't need approval, nothing would change, or a value is invalid. Returns 409 if a request is already waiting. |
+| 8 | GET | `/profile-changes` | Auth (own) | The caller's own requests. |
+| 9 | POST | `/profile-changes/{id}/cancel` | Auth (own) | Cancels a waiting request and removes it from every inbox. |
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |

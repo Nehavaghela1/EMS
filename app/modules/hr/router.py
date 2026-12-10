@@ -58,6 +58,8 @@ from app.modules.hr.schemas import (
     ManagerSearchResponse,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
+    ProfileChangeCreate,
+    ProfileChangeOut,
     ResignationApproveRequest,
     ResignationSubmitRequest,
     TerminationRequest,
@@ -67,6 +69,7 @@ from app.modules.hr.service import (
     EmployeeSectionService,
     EmployeeService,
     GroupService,
+    ProfileChangeService,
 )
 from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User, UserRole
 from app.modules.platform.service import AuditService
@@ -75,6 +78,7 @@ from app.workers.celery_app import celery_app
 departments_router = APIRouter(prefix="/departments", tags=["Departments"])
 employees_router = APIRouter(prefix="/employees", tags=["Employees"])
 groups_router = APIRouter(prefix="/groups", tags=["Groups"])
+profile_changes_router = APIRouter(prefix="/profile-changes", tags=["Profile changes"])
 
 
 def _to_department_response(department: Department, employee_count: int) -> DepartmentResponse:
@@ -1081,3 +1085,38 @@ def list_group_members(
     ),
 ):
     return GroupService(db).list_members(user.company_id, group_id, params)
+
+
+# --- Profile change requests (phase 4, package 4.3) ---
+
+
+@profile_changes_router.post("", response_model=ProfileChangeOut, status_code=201)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def request_profile_change(
+    request: Request,
+    data: ProfileChangeCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.profile_changes", PermissionLevel.operate)),
+):
+    return ProfileChangeService(db).request_change(user, data)
+
+
+@profile_changes_router.get("", response_model=list[ProfileChangeOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_my_profile_changes(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.profile_changes", PermissionLevel.view)),
+):
+    return ProfileChangeService(db).list_mine(user)
+
+
+@profile_changes_router.post("/{request_id}/cancel", response_model=ProfileChangeOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def cancel_profile_change(
+    request: Request,
+    request_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.profile_changes", PermissionLevel.operate)),
+):
+    return ProfileChangeService(db).cancel(user, request_id)

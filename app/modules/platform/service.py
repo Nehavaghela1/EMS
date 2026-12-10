@@ -71,8 +71,10 @@ from app.modules.platform.repository import (
 )
 from app.modules.platform.schemas import (
     AnnouncementCreate,
+    ApprovalDecisionOut,
     ApprovalFlowOut,
     ApprovalFormOut,
+    ApprovalInboxItem,
     CompanyActivityStats,
     CompanyMonthlyPayrollStats,
     CompanyStatsItem,
@@ -2096,3 +2098,89 @@ class ApprovalFlowService:
         self.repo.soft_delete_flow(flow)
         self._audit(actor, "APPROVAL_FLOW_DELETED", flow, level_count)
         self.db.commit()
+
+
+#: Forms whose decisions are taken in the Approvals inbox (package 4.3). Leave and
+#: attendance corrections keep their own screens and routes, which run the engine.
+INBOX_FORMS = ("profile_change",)
+
+
+class ApprovalInboxService:
+    """The approver's inbox (phase 4): requests the caller may decide right now, and the
+    decision route that settles them and applies the result."""
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import ApprovalRepository
+
+        self.db = db
+        self.repo = ApprovalRepository(db)
+        self.engine = ApprovalEngine(db)
+        self.employees = EmployeeRepository(db)
+
+    def _summary(self, request: ApprovalRequest) -> str:
+        if request.form == "profile_change":
+            from app.modules.hr.repository import ProfileChangeRepository
+            from app.modules.hr.service import ProfileChangeService
+
+            row = ProfileChangeRepository(self.db).get(request.company_id, request.entity_id)
+            return ProfileChangeService(self.db).summary(row) if row else "Profile change"
+        return request.form
+
+    def inbox(self, user: User) -> list[ApprovalInboxItem]:
+        from app.core.approval_forms import FORMS
+
+        items = []
+        for request in self.engine.pending_for(user):
+            if request.form not in INBOX_FORMS:
+                continue
+            requester = self.employees.get_by_id_any_status(
+                request.requester_employee_id, request.company_id
+            )
+            items.append(
+                ApprovalInboxItem(
+                    id=request.id,
+                    form=request.form,
+                    form_label=FORMS[request.form].label,
+                    entity_id=request.entity_id,
+                    requester_employee_id=request.requester_employee_id,
+                    requester_name=" ".join(
+                        p for p in (requester.first_name, requester.last_name) if p
+                    )
+                    if requester
+                    else "",
+                    requester_code=requester.employee_code if requester else "",
+                    summary=self._summary(request),
+                    level=min(request.current_level + 1, max(len(request.levels), 1)),
+                    level_count=max(len(request.levels), 1),
+                    created_at=request.created_at,
+                )
+            )
+        return items
+
+    def decide(self, user: User, request_id: uuid.UUID, data: Any) -> ApprovalDecisionOut:
+        request = self.repo.get_request(user.company_id, request_id, lock=True)
+        if request is None:
+            raise NotFoundError("Request not found.")
+        if request.form not in INBOX_FORMS:
+            raise ConflictError("Decide this request from its own screen.")
+        outcome = self.engine.decide(user, request, data.approve, data.comment)
+        if outcome in (ApprovalOutcome.APPROVED, ApprovalOutcome.REJECTED):
+            if request.form == "profile_change":
+                from app.modules.hr.service import ProfileChangeService
+
+                ProfileChangeService(self.db).finish(
+                    request.company_id,
+                    request.entity_id,
+                    outcome == ApprovalOutcome.APPROVED,
+                    user,
+                )
+        AuditService(self.db).record(
+            company_id=user.company_id,
+            actor=user,
+            action="APPROVAL_DECIDED",
+            entity_type="approval_request",
+            entity_id=request.id,
+            details={"form": request.form, "outcome": outcome, "level": request.current_level},
+        )
+        self.db.commit()
+        return ApprovalDecisionOut(id=request.id, outcome=outcome, status=request.status.value)

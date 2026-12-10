@@ -21,6 +21,8 @@ from app.modules.hr.models import (
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
+    ProfileChangeRequest,
+    ProfileChangeStatus,
     ResignationStatus,
 )
 
@@ -784,4 +786,55 @@ class GroupRepository:
                 )
             )
             or 0
+        )
+
+
+class ProfileChangeRepository:
+    """Profile change requests (phase 4, package 4.3). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: ProfileChangeRequest) -> ProfileChangeRequest:
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+    def get(
+        self, company_id: uuid.UUID, request_id: uuid.UUID, *, lock: bool = False
+    ) -> ProfileChangeRequest | None:
+        stmt = select(ProfileChangeRequest).where(
+            ProfileChangeRequest.id == request_id,
+            ProfileChangeRequest.company_id == company_id,
+            ProfileChangeRequest.deleted_at.is_(None),
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
+
+    def for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[ProfileChangeRequest]:
+        return list(
+            self.db.scalars(
+                select(ProfileChangeRequest)
+                .where(
+                    ProfileChangeRequest.company_id == company_id,
+                    ProfileChangeRequest.employee_id == employee_id,
+                    ProfileChangeRequest.deleted_at.is_(None),
+                )
+                .order_by(ProfileChangeRequest.created_at.desc())
+            )
+        )
+
+    def pending_for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> ProfileChangeRequest | None:
+        return self.db.scalar(
+            select(ProfileChangeRequest).where(
+                ProfileChangeRequest.company_id == company_id,
+                ProfileChangeRequest.employee_id == employee_id,
+                ProfileChangeRequest.status == ProfileChangeStatus.pending,
+                ProfileChangeRequest.deleted_at.is_(None),
+            )
         )

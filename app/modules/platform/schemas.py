@@ -531,3 +531,30 @@ class ApprovalFormOut(BaseModel):
     description: str
     default_levels: list[ApprovalLevelOut]
     flows: list[ApprovalFlowOut]
+
+
+class ApprovalInboxItem(BaseModel):
+    id: uuid.UUID
+    form: str
+    form_label: str
+    entity_id: uuid.UUID
+    requester_employee_id: uuid.UUID
+    requester_name: str
+    requester_code: str
+    summary: str
+    level: int
+    level_count: int
+    created_at: datetime
+
+
+class ApprovalDecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approve: bool
+    comment: str | None = Field(default=None, max_length=500)
+
+
+class ApprovalDecisionOut(BaseModel):
+    id: uuid.UUID
+    outcome: str  # approved, rejected or advanced
+    status: str

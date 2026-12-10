@@ -721,4 +721,19 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/approval-flows/{flow_id}"): RouteRequirement(
         "platform.approvals", PermissionLevel.configure, PermissionScope.company
     ),
+    ("GET", "/api/v1/approvals/inbox"): RouteRequirement(
+        "platform.approval_inbox", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/approvals/{request_id}/decision"): RouteRequirement(
+        "platform.approval_inbox", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/profile-changes"): RouteRequirement(
+        "hr.profile_changes", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/profile-changes"): RouteRequirement(
+        "hr.profile_changes", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/profile-changes/{request_id}/cancel"): RouteRequirement(
+        "hr.profile_changes", PermissionLevel.operate, PermissionScope.own
+    ),
 }

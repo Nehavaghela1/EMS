@@ -432,3 +432,31 @@ export async function updateApprovalFlow(id: string, input: ApprovalFlowInput): 
 export async function deleteApprovalFlow(id: string): Promise<void> {
   await apiClient.delete(`/approval-flows/${id}`);
 }
+
+export interface ApprovalInboxItem {
+  id: string;
+  form: string;
+  form_label: string;
+  entity_id: string;
+  requester_employee_id: string;
+  requester_name: string;
+  requester_code: string;
+  summary: string;
+  level: number;
+  level_count: number;
+  created_at: string;
+}
+
+export async function getApprovalInbox(): Promise<ApprovalInboxItem[]> {
+  const { data } = await apiClient.get<ApprovalInboxItem[]>("/approvals/inbox");
+  return data;
+}
+
+export async function decideApproval(
+  id: string,
+  approve: boolean,
+  comment: string | null,
+): Promise<{ id: string; outcome: string; status: string }> {
+  const { data } = await apiClient.post(`/approvals/${id}/decision`, { approve, comment });
+  return data;
+}
