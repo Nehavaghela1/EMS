@@ -597,6 +597,23 @@ class PayrollRunRepository:
             .with_for_update()
         )
 
+    def leavers_in_month(self, company_id: uuid.UUID, start: date, end: date) -> list[Employee]:
+        """Inactive employees whose approved last working day is in the month (8.2)."""
+        from app.modules.hr.models import ResignationStatus
+
+        return list(
+            self.db.scalars(
+                select(Employee).where(
+                    Employee.company_id == company_id,
+                    Employee.deleted_at.is_(None),
+                    Employee.is_active.is_(False),
+                    Employee.resignation_status == ResignationStatus.approved,
+                    Employee.last_working_date >= start,
+                    Employee.last_working_date <= end,
+                )
+            ).all()
+        )
+
     def get_regular_run(self, company_id: uuid.UUID, month: int, year: int) -> PayrollRun | None:
         return self.db.scalar(
             select(PayrollRun).where(

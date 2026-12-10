@@ -2263,7 +2263,16 @@ class EmployeeService:
                     PayrollItem.employee_id == employee.id,
                     PayrollRun.month == last_working.month,
                     PayrollRun.year == last_working.year,
-                    PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+                    # 8.2: a run still awaiting approval pays the month too; F&F must not
+                    # pay it again.
+                    PayrollRun.status.in_(
+                        [
+                            PayrollRunStatus.processing,
+                            PayrollRunStatus.pending_approval,
+                            PayrollRunStatus.approved,
+                            PayrollRunStatus.paid,
+                        ]
+                    ),
                     PayrollItem.deleted_at.is_(None),
                 )
             )

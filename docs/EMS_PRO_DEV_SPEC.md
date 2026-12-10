@@ -1889,6 +1889,11 @@ Each check's severity is a company setting, `payroll.gate_<check>`, set to `bloc
 | `exits_without_fnf` | warn |
 | `missing_salary` (contract staff and freelancers excluded) | warn |
 
+**Leavers and penalties in the run (phase 8, package 8.2).**
+- **Leavers:** a run for the whole company also takes in inactive employees whose approved `last_working_date` is in the month, so their final days are paid by the run. Named `employee_ids` may include such a leaver too.
+- **Never paid twice:** a leaver whose settled full and final (`fnf_settled_at`, with `fnf_snapshot.unpaid_salary_amount` > 0) already paid the month is skipped as `paid_in_fnf`. The F&F's unpaid salary also counts a run still processing or awaiting approval as paying the month.
+- **Penalties:** the settled attendance-penalty `lop_days` of the month (7.1) are added to the item's loss of pay, capped at the days still paid, and charged on the last day employed.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

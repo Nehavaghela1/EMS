@@ -1524,6 +1524,9 @@ class PayrollRunService:
         self.db = db
         self.rate_repo = StatutoryRateRepository(db)
         self.repo = PayrollRunRepository(db)
+        from app.modules.time_leave.repository import AttendancePolicyRepository
+
+        self.penalty_repo = AttendancePolicyRepository(db)
         self.item_repo = PayrollItemRepository(db)
         self.reimbursement_repo = ReimbursementRepository(db)
         self.statutory_service = StatutoryConfigService(db)
@@ -1813,6 +1816,14 @@ class PayrollRunService:
             ):
                 skipped.append({"employee_id": str(emp.id), "reason": "not_employed_in_month"})
                 continue
+            # 8.2: a leaver whose settled full and final already paid this month's salary.
+            snapshot = emp.fnf_snapshot or {}
+            if (
+                emp.fnf_settled_at is not None
+                and Decimal(str(snapshot.get("unpaid_salary_amount", "0") or "0")) > 0
+            ):
+                skipped.append({"employee_id": str(emp.id), "reason": "paid_in_fnf"})
+                continue
 
             # Every salary row that overlaps the month (a raise that starts mid-month gives
             # two or more). The last one is the salary at the month end. With none, fall back to
@@ -1888,6 +1899,17 @@ class PayrollRunService:
             lop_days = summary.lop_days
             paid_leave_days = summary.paid_leave_days
             absent_days = summary.absent_days
+            lop_by_date = summary.lop_by_date
+            # 8.2: loss of pay from the month's settled attendance penalties (7.1), never
+            # more than the days still paid. It is charged on the last day employed.
+            penalty_lop = min(
+                self.penalty_repo.lop_days_for(company_id, emp.id, month_start),
+                max(_ZERO, working_days - lop_days - paid_leave_days),
+            )
+            if penalty_lop > 0:
+                lop_days += penalty_lop
+                charged_on = min(last_working_date or month_end, month_end)
+                lop_by_date = (*lop_by_date, (charged_on, penalty_lop))
             present_days = max(Decimal("0.0"), working_days - lop_days - paid_leave_days)
 
             # ── Reimbursements: approved, not yet locked to any run ───────────
@@ -2016,7 +2038,7 @@ class PayrollRunService:
                     component_specs,
                     month_start,
                     month_end,
-                    summary.lop_by_date,
+                    lop_by_date,
                 )
                 if len(month_salaries) > 1
                 else None
@@ -2178,7 +2200,9 @@ class PayrollRunService:
         if data.employee_ids:
             employees: list[Employee] = []
             for eid in dict.fromkeys(data.employee_ids):  # one item per employee, in order
-                found = self.employee_repo.get_by_id(eid, company_id)
+                found = self.employee_repo.get_by_id(eid, company_id) or self._leaver_in_month(
+                    company_id, eid, data
+                )
                 if found is None:
                     skipped.append({"employee_id": str(eid), "reason": "employee_not_found"})
                 else:
@@ -2201,8 +2225,31 @@ class PayrollRunService:
             )
             employees.extend(batch)
             if page >= pages:
+                # 8.2: people who left during the month are inactive by now, but their final
+                # month is still paid by this run.
+                start = date(data.year, data.month, 1)
+                end = date(data.year, data.month, monthrange(data.year, data.month)[1])
+                seen = {e.id for e in employees}
+                employees.extend(
+                    e
+                    for e in self.repo.leavers_in_month(company_id, start, end)
+                    if e.id not in seen
+                )
                 return employees
             page += 1
+
+    def _leaver_in_month(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, data: PayrollRunCreateRequest
+    ) -> Employee | None:
+        """An inactive employee named in the run, whose approved last day is in the month."""
+        emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
+        if emp is None or emp.last_working_date is None:
+            return None
+        if emp.resignation_status != ResignationStatus.approved:
+            return None
+        if (emp.last_working_date.year, emp.last_working_date.month) != (data.year, data.month):
+            return None
+        return emp
 
     @staticmethod
     def _approved_last_working_date(emp: Employee) -> date | None:
