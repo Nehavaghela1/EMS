@@ -69,7 +69,7 @@ Open for Neha: none.
 PR: #117   Branch: pkg/1.7-payroll (stacked on pkg/1.6-time-leave)
 Gate: GATE_RESULT
 
-Built: all 47 payroll router company routes use `require_permission`, each with exactly its recorded requirement, including the 21 that reached the bare guard through `get_company_user`. The 23 platform payroll routes and the 3 reference reads (`require_platform_role` / `require_role`) are not company routes and keep their guards.
+Built: all 47 payroll router company routes use `require_permission`, each with exactly its recorded requirement, including the 21 that reached the bare guard through `get_company_user`. The 4 platform payroll routes and the 3 reference reads (`require_platform_role` / `require_role`) are not company routes and keep their guards.
 Decided:
 - Not split, despite ws §3's note: the 47 routes live in one router file, so the package is 3 files (router, G1 test, report), far under the fifteen-file cap.
 - `require_role` (the reference reads: statutory rates, PT slabs, tax slabs, readable by HR and super admin) is not a company guard and stays; 1.9 removes only `require_company_role` and `get_company_user`.
