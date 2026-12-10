@@ -122,6 +122,7 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
 
     mismatches: list[str] = []
     cells = 0
+    narrowed_seen: set[tuple[str, str, UserRole]] = set()
     for m, p, _ in _company_routes():
         need = ROUTE_PERMISSIONS[(m, p)]
         for role in COMPANY_ROLES:
@@ -136,12 +137,19 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
                 scope=need.scope,
             )
             if role in NARROWED.get((m, p), frozenset()):
+                narrowed_seen.add((m, p, role))
                 if not (old and not new):
                     mismatches.append(f"{m} {p} {role.value}: narrowed cell old={old} new={new}")
             elif old != new:
                 mismatches.append(f"{m} {p} {role.value} [{need.key}]: old={old} new={new}")
 
-    assert cells == len(ROUTE_PERMISSIONS) * len(COMPANY_ROLES)
+    # Every cell is counted, the narrowed ones included: they are asserted (old yes,
+    # matrix no), never skipped. All 10 must be found, so a renamed route cannot
+    # quietly drop out of the narrowed set.
+    assert cells == len(_company_routes()) * len(COMPANY_ROLES)
+    expected_narrowed = {(m, p, r) for (m, p), roles in NARROWED.items() for r in roles}
+    assert len(expected_narrowed) == 10
+    assert narrowed_seen == expected_narrowed, expected_narrowed - narrowed_seen
     assert mismatches == [], f"{len(mismatches)} cells differ:\n" + "\n".join(mismatches)
 
 
@@ -199,7 +207,11 @@ def test_narrowed_cells_are_already_refused_today(
 ):
     """Each narrowed cell already answers 403 today — even on the caller's own record."""
     employee_id, headers = _employee_headers(client, db, company_a, role)
+    failures: list[str] = []
     for m, p in NARROWED:
         url = p.replace("{employee_id}", employee_id).replace("{entry_id}", str(uuid.uuid4()))
         resp = client.request(m, url, headers=headers)
-        assert resp.status_code == 403, f"{role.value} {m} {p}: {resp.status_code} {resp.text}"
+        if resp.status_code != 403:
+            failures.append(f"{role.value} {m} {p}: {resp.status_code} {resp.text[:120]}")
+    assert len(NARROWED) == 5
+    assert failures == [], "\n".join(failures)
