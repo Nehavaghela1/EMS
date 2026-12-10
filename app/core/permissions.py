@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from app.core.permission_catalogue import CATALOGUE_DATA
 from app.modules.identity.models import (
     PermissionLevel,
     PermissionMode,
@@ -55,9 +56,38 @@ COMPANY_ROLES: tuple[UserRole, ...] = (
 )
 
 
+#: Rank used for comparisons: own < team < department < location < company.
+_SCOPE_RANK: Mapping[PermissionScope, int] = {
+    PermissionScope.own: 0,
+    PermissionScope.team: 1,
+    PermissionScope.department: 2,
+    PermissionScope.location: 3,
+    PermissionScope.company: 4,
+}
+
+
 def level_at_least(held: PermissionLevel, required: PermissionLevel) -> bool:
     """True when ``held`` is ``required`` or stronger."""
     return _LEVEL_RANK[held] >= _LEVEL_RANK[required]
+
+
+def scope_at_least(held: PermissionScope, required: PermissionScope) -> bool:
+    """True when ``held`` reaches at least as many people's records as ``required``."""
+    return _SCOPE_RANK[held] >= _SCOPE_RANK[required]
+
+
+@dataclass(frozen=True)
+class RouteRequirement:
+    """What one route asks of the matrix: a key, a minimum level and a minimum scope.
+
+    The scope is the narrowest reach a role must hold to use the route at all: a
+    list of the whole team needs ``team``; a route every user calls for their own
+    record needs only ``own``. Which records come back is still the service's job.
+    """
+
+    key: str
+    level: PermissionLevel
+    scope: PermissionScope = PermissionScope.own
 
 
 @dataclass(frozen=True)
@@ -82,67 +112,17 @@ class PermissionSpec:
         return self.defaults.get(role, PermissionGrant(PermissionLevel.none))
 
 
-def _spec(
-    key: str,
-    description: str,
-    **defaults: PermissionGrant,
-) -> PermissionSpec:
-    return PermissionSpec(
+#: The closed catalogue, derived in package 1.2 from the guards that shipped (see
+#: ``app/core/permission_catalogue.py`` and ``scripts/derive_permissions.py``). A route
+#: naming a key that is not here fails the security test; a key here that no route
+#: names fails it too.
+CATALOGUE: Mapping[str, PermissionSpec] = {
+    key: PermissionSpec(
         key=key,
         description=description,
-        defaults={UserRole(role): grant for role, grant in defaults.items()},
+        defaults={role: PermissionGrant(level, scope) for role, (level, scope) in grants.items()},
     )
-
-
-_ALL = PermissionScope.company
-_OWN = PermissionScope.own
-_TEAM = PermissionScope.team
-
-
-#: The closed catalogue. A route naming a key that is not here fails the security
-#: test; a key here that no route names fails it too. Package 1.2 derives the full
-#: set from the existing guards — these entries are the shape, written by hand.
-CATALOGUE: Mapping[str, PermissionSpec] = {
-    spec.key: spec
-    for spec in (
-        _spec(
-            "hr.departments",
-            "Departments and their heads",
-            owner=PermissionGrant(PermissionLevel.configure, _ALL),
-            hr_admin=PermissionGrant(PermissionLevel.operate, _ALL),
-            manager=PermissionGrant(PermissionLevel.view, _ALL),
-            employee=PermissionGrant(PermissionLevel.view, _ALL),
-        ),
-        _spec(
-            "hr.employees",
-            "The employee directory and employee records",
-            owner=PermissionGrant(PermissionLevel.configure, _ALL),
-            hr_admin=PermissionGrant(PermissionLevel.operate, _ALL),
-            manager=PermissionGrant(PermissionLevel.view, _TEAM),
-            employee=PermissionGrant(PermissionLevel.view, _OWN),
-        ),
-        _spec(
-            "payroll.salary",
-            "Salary structures and assigned salary",
-            owner=PermissionGrant(PermissionLevel.configure, _ALL),
-            hr_admin=PermissionGrant(PermissionLevel.operate, _ALL),
-            employee=PermissionGrant(PermissionLevel.view, _OWN),
-        ),
-        _spec(
-            "payroll.runs",
-            "Payroll runs and their approval",
-            owner=PermissionGrant(PermissionLevel.configure, _ALL),
-            hr_admin=PermissionGrant(PermissionLevel.operate, _ALL),
-        ),
-        _spec(
-            "time_leave.regularization",
-            "Attendance regularization requests and their approval",
-            owner=PermissionGrant(PermissionLevel.configure, _ALL),
-            hr_admin=PermissionGrant(PermissionLevel.operate, _ALL),
-            manager=PermissionGrant(PermissionLevel.operate, _TEAM),
-            employee=PermissionGrant(PermissionLevel.view, _OWN),
-        ),
-    )
+    for key, (description, grants) in CATALOGUE_DATA.items()
 }
 
 
@@ -202,8 +182,12 @@ def has_permission(
     role: UserRole,
     key: str,
     required: PermissionLevel,
+    scope: PermissionScope = PermissionScope.own,
 ) -> bool:
     """True when ``role`` may act at ``required`` level on ``key``, right now.
+
+    ``scope`` is the narrowest reach the action needs. The default, ``own``, asks
+    only about the level; a route that lists the whole team passes ``team``.
 
     A grant whose mode is ``request`` is not permission to act: the holder may
     ask, and the approval engine decides. Until that engine exists it behaves as
@@ -218,4 +202,4 @@ def has_permission(
         return False
     if grant.mode is PermissionMode.request:
         return False
-    return level_at_least(grant.level, required)
+    return level_at_least(grant.level, required) and scope_at_least(grant.scope, scope)

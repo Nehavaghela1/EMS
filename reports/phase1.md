@@ -1,0 +1,19 @@
+# Phase 1 — permission matrix, package reports
+
+## Package 1.2 — conversion and proof test
+PR: #112   Branch: pkg/1.2-conversion (includes #111's commit and a merge of main 62464d3)
+Gate: PASSED (plain gate; full suite 2456 passed, 1 skipped, TZ=UTC)
+
+Built: `scripts/derive_permissions.py` reads every company route's live guard and generates the catalogue (`app/core/permission_catalogue.py`, 56 keys) and the route map (`tests/security/route_permissions.py`, 219 routes → key, level, scope). It refuses to write if any cell would change.
+`has_permission` gains an optional `scope=` (default `own`, so 1.1 callers are unchanged), plus `scope_at_least` and `RouteRequirement`. No route changed.
+Decided:
+- Measured on main 62464d3: 266 routes, 219 company-guarded (ws says 248), 27 platform, 114 bare. The extra 21 bare routes are payroll routes reaching `require_company_role()` through `get_company_user`, which ws's grep missed. They got the "own records" default, with manager scope `own` (bank, salary, payslips, statements).
+- Owner expansion applied before deriving (ws §4): `payroll.runs` and `hr.employees` give owner operate, the same as hr_admin. Mutation M2 proves the test catches an owner=`view` encoding.
+- The only real conflict is `companies/me`, split as ws said: `company.profile` (owner+hr operate, everyone view) and `company.lifecycle` (owner only).
+- Scope classes per ws (all four → own; manager without employee → team; else company) separate every other role set, so levels follow the verb (GET view, write operate), with configure for writes on 10 settings keys.
+- The eleven to watch got the plan's defaults. F&F view and verify/unverify education and experience (5 routes × manager, employee = 10 cells) are narrower than the guard, because the service already refuses those roles by role alone. The test proves each one answers 403 over HTTP today.
+- Separate keys so one cell can say what the plan says: `hr.employee_edit` (own or HR, manager own only), `hr.resignation_submit` vs `hr.resignations`, `hr.fnf` vs `hr.clearance`, `hr.employee_export`.
+- Scope on bare routes describes the rule; the service still filters records. Manager gets team on time and leave, performance and projects keys, and own elsewhere.
+- Worked in a git worktree (`../EMS-phase1`) with a symlink to `.env`, so the main checkout stays untouched.
+Tests: `tests/security/test_permission_equivalence.py` (7 tests: 219×4 = 876 cells vs the old guard, the POLICY reading vs the live guard, the catalogue closed both ways, super_admin refused, narrowed cells 403 today). `tests/rules/test_1_8_permission_scope.py` (2). Red runs: empty catalogue (the pre-1.2 state) → 2 FAILED. Mutations: M1 scope check removed → equivalence + R10 FAILED; M2 owner=view on payroll.runs → 10 owner cells FAILED; M3 employee view/company on hr.fnf → narrowed cell FAILED; M4 guard without owner expansion → live-guard test FAILED (58 cells); M5 service stops refusing F&F → narrowed 403 test FAILED (200). M6 a narrowed route renamed out of reach → FAILED (all 10 narrowed cells must be found). All restored; `grep -rn MUTATION` empty.
+Open for Neha: none.

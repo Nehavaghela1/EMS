@@ -1,0 +1,668 @@
+"""What every company route requires from the permission matrix.
+
+Seeded by ``scripts/derive_permissions.py`` in package 1.2. Packages 1.3 to 1.8
+move each module's entries onto its routes; 1.9 deletes this file.
+"""
+
+from app.core.permissions import RouteRequirement
+from app.modules.identity.models import PermissionLevel, PermissionScope
+
+ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
+    ("GET", "/api/v1/announcements"): RouteRequirement(
+        "platform.announcements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/announcements"): RouteRequirement(
+        "platform.announcements", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("DELETE", "/api/v1/announcements/{announcement_id}"): RouteRequirement(
+        "platform.announcements", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/attendance"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/attendance/calendar"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/attendance/check-in"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/attendance/check-out"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/attendance/export"): RouteRequirement(
+        "time_leave.attendance_export", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/attendance/export/{job_id}/download"): RouteRequirement(
+        "time_leave.attendance_export", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/attendance/regularizations/attachments/{filename}"): RouteRequirement(
+        "time_leave.regularization", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/attendance/regularizations/{regularization_id}/approve"): RouteRequirement(
+        "time_leave.regularization", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/attendance/{attendance_id}"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/attendance/{attendance_id}"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/attendance/{attendance_id}"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/attendance/{attendance_id}/regularization"): RouteRequirement(
+        "time_leave.regularization", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/attendance/{attendance_id}/regularize"): RouteRequirement(
+        "time_leave.regularization", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/audit-logs"): RouteRequirement(
+        "platform.audit_logs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/audit-logs/export"): RouteRequirement(
+        "platform.audit_logs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/audit-logs/export/{job_id}/download"): RouteRequirement(
+        "platform.audit_logs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/attendance-settings"): RouteRequirement(
+        "company.attendance_settings", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/companies/attendance-settings"): RouteRequirement(
+        "company.attendance_settings", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/locations"): RouteRequirement(
+        "company.locations", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/companies/locations"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/companies/locations/{location_id}"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/companies/locations/{location_id}"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/locations/{location_id}/reactivate"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/locations/{location_id}/set-head-office"): RouteRequirement(
+        "company.locations", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/me"): RouteRequirement(
+        "company.profile", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/companies/me"): RouteRequirement(
+        "company.profile", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/me/deactivate"): RouteRequirement(
+        "company.lifecycle", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/companies/notice-period-defaults"): RouteRequirement(
+        "company.notice_period", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/companies/notice-period-defaults"): RouteRequirement(
+        "company.notice_period", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/companies/workspaces"): RouteRequirement(
+        "company.workspaces", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/dashboard"): RouteRequirement(
+        "platform.dashboard", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/departments"): RouteRequirement(
+        "hr.departments", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/departments"): RouteRequirement(
+        "hr.departments", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/departments/{department_id}"): RouteRequirement(
+        "hr.departments", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/departments/{department_id}"): RouteRequirement(
+        "hr.departments", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/departments/{department_id}"): RouteRequirement(
+        "hr.departments", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/documents/{employee_id}"): RouteRequirement(
+        "hr.employee_documents", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/documents/{employee_id}"): RouteRequirement(
+        "hr.employee_documents", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/documents/{employee_id}/{document_id}"): RouteRequirement(
+        "hr.employee_documents", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/documents/{employee_id}/{document_id}/download"): RouteRequirement(
+        "hr.employee_documents", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/employees"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.team
+    ),
+    ("POST", "/api/v1/employees"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/bulk/deactivate"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/bulk/reactivate"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/bulk/resend-invite"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/clearance-queue"): RouteRequirement(
+        "hr.clearance", PermissionLevel.view, PermissionScope.team
+    ),
+    ("POST", "/api/v1/employees/export"): RouteRequirement(
+        "hr.employee_export", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/employees/export/{job_id}/download"): RouteRequirement(
+        "hr.employee_export", PermissionLevel.view, PermissionScope.team
+    ),
+    ("GET", "/api/v1/employees/managers/search"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.team
+    ),
+    ("GET", "/api/v1/employees/me"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/employees/me/pan/reveal"): RouteRequirement(
+        "hr.pan", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/employees/resignations"): RouteRequirement(
+        "hr.resignations", PermissionLevel.view, PermissionScope.team
+    ),
+    ("DELETE", "/api/v1/employees/{employee_id}"): RouteRequirement(
+        "hr.employee_edit", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/{employee_id}"): RouteRequirement(
+        "hr.employee_edit", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/employees/{employee_id}"): RouteRequirement(
+        "hr.employee_edit", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/education/{entry_id}/unverify"): RouteRequirement(
+        "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/education/{entry_id}/verify"): RouteRequirement(
+        "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/experience/{entry_id}/unverify"): RouteRequirement(
+        "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/experience/{entry_id}/verify"): RouteRequirement(
+        "hr.profile_verification", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/{employee_id}/fnf"): RouteRequirement(
+        "hr.fnf", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): RouteRequirement(
+        "hr.clearance", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/pan/reveal"): RouteRequirement(
+        "hr.pan", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/probation-decision"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/reactivate"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/resend-invite"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/resignation"): RouteRequirement(
+        "hr.resignation_submit", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/employees/{employee_id}/resignation/approve"): RouteRequirement(
+        "hr.resignations", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/resignation/withdraw"): RouteRequirement(
+        "hr.resignation_submit", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/terminate"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/toggle-active"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/{employee_id}/{section}"): RouteRequirement(
+        "hr.profile_sections", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/employees/{employee_id}/{section}"): RouteRequirement(
+        "hr.profile_sections", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/employees/{employee_id}/{section}/{entry_id}"): RouteRequirement(
+        "hr.profile_sections", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/employees/{employee_id}/{section}/{entry_id}"): RouteRequirement(
+        "hr.profile_sections", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/files/upload"): RouteRequirement(
+        "platform.files", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/files/{file_id}/url"): RouteRequirement(
+        "platform.files", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/holidays"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/holidays"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/holidays/import-regional"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/holidays/regional-preview"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/holidays/regions"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.view, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/holidays/{holiday_id}"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/jobs/{job_id}"): RouteRequirement(
+        "platform.jobs", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/leave-types"): RouteRequirement(
+        "time_leave.leave_types", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/leave-types"): RouteRequirement(
+        "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/leave-types/{leave_type_id}"): RouteRequirement(
+        "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/leaves"): RouteRequirement(
+        "time_leave.leaves", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/leaves"): RouteRequirement(
+        "time_leave.leaves", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/leaves/balance/{employee_id}"): RouteRequirement(
+        "time_leave.leave_balances", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/leaves/balances/seed"): RouteRequirement(
+        "time_leave.leave_balances", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/leaves/{leave_id}"): RouteRequirement(
+        "time_leave.leaves", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/leaves/{leave_id}"): RouteRequirement(
+        "time_leave.leaves", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/leaves/{leave_id}"): RouteRequirement(
+        "time_leave.leaves", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/notifications"): RouteRequirement(
+        "platform.notifications", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/notifications/read-all"): RouteRequirement(
+        "platform.notifications", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/notifications/{notification_id}/read"): RouteRequirement(
+        "platform.notifications", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/annual-earnings/me"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/annual-earnings/me/export"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/annual-earnings/{employee_id}"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/bank-account/me"): RouteRequirement(
+        "payroll.bank_accounts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/payroll/bank-account/me"): RouteRequirement(
+        "payroll.bank_accounts", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/payroll/bank-account/me/reveal"): RouteRequirement(
+        "payroll.bank_accounts", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/payroll/employees/{employee_id}/assign"): RouteRequirement(
+        "payroll.salary", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/employees/{employee_id}/bank-account"): RouteRequirement(
+        "payroll.bank_accounts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/payroll/employees/{employee_id}/bank-account"): RouteRequirement(
+        "payroll.bank_accounts", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/payroll/employees/{employee_id}/bank-account/reveal"): RouteRequirement(
+        "payroll.bank_accounts", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/employees/{employee_id}/salary"): RouteRequirement(
+        "payroll.salary", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/employees/{employee_id}/salary-history"): RouteRequirement(
+        "payroll.salary", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/pdf"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/{employee_id}"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/payslips/{employee_id}/{payroll_item_id}/pdf"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/reimbursements"): RouteRequirement(
+        "payroll.reimbursements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/payroll/reimbursements"): RouteRequirement(
+        "payroll.reimbursements", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/payroll/reimbursements/{id}"): RouteRequirement(
+        "payroll.reimbursements", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/reimbursements/{id}/receipt"): RouteRequirement(
+        "payroll.reimbursements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/payroll/reimbursements/{id}/withdraw"): RouteRequirement(
+        "payroll.reimbursements", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/runs"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/runs/{id}"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{id}"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{id}/approve"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{id}/lock-attendance"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{id}/payment-file"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{id}/payments"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{id}/payments"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{id}/send-payslips"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{id}/unlock-attendance"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/salary-certificate/me"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/salary-certificate/me/pdf"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/salary-certificate/{employee_id}"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/salary-certificate/{employee_id}/pdf"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/statutory-config"): RouteRequirement(
+        "payroll.statutory_config", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/statutory-config"): RouteRequirement(
+        "payroll.statutory_config", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/structures"): RouteRequirement(
+        "payroll.structures", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/structures"): RouteRequirement(
+        "payroll.structures", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/structures/{structure_id}"): RouteRequirement(
+        "payroll.structures", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/structures/{structure_id}"): RouteRequirement(
+        "payroll.structures", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/structures/{structure_id}"): RouteRequirement(
+        "payroll.structures", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/tax-worksheet/me"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/tax-worksheet/me/pdf"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/tax-worksheet/{employee_id}"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/tax-worksheet/{employee_id}/pdf"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/cycles"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/cycles"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/performance/cycles/{id}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/goals"): RouteRequirement(
+        "performance.goals", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/performance/goals/{employee_id}"): RouteRequirement(
+        "performance.goals", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/goals/{goal_id}/manager-review"): RouteRequirement(
+        "performance.reviews", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/performance/goals/{goal_id}/reviews"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/goals/{goal_id}/self-review"): RouteRequirement(
+        "performance.reviews", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/performance/goals/{id}"): RouteRequirement(
+        "performance.goals", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/goals/{id}/approve"): RouteRequirement(
+        "performance.goals", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/performance/goals/{id}/history"): RouteRequirement(
+        "performance.goals", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/performance/goals/{id}/progress"): RouteRequirement(
+        "performance.goals", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/goals/{id}/reject"): RouteRequirement(
+        "performance.goals", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("POST", "/api/v1/performance/goals/{id}/send-for-approval"): RouteRequirement(
+        "performance.goals", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/performance/pips"): RouteRequirement(
+        "performance.pips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/pips"): RouteRequirement(
+        "performance.pips", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/performance/pips/active/{employee_id}"): RouteRequirement(
+        "performance.pips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/pips/{pip_id}/activate"): RouteRequirement(
+        "performance.pips", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/performance/pips/{pip_id}/check-ins"): RouteRequirement(
+        "performance.pips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/pips/{pip_id}/check-ins"): RouteRequirement(
+        "performance.pips", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/pips/{pip_id}/evaluate"): RouteRequirement(
+        "performance.pips", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("POST", "/api/v1/performance/pips/{pip_id}/extend"): RouteRequirement(
+        "performance.pips", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("POST", "/api/v1/performance/pips/{pip_id}/separation-decision"): RouteRequirement(
+        "performance.pips", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/report"): RouteRequirement(
+        "performance.summaries", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/reviews/{id}"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/reviews/{id}/reopen"): RouteRequirement(
+        "performance.reviews", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/summaries"): RouteRequirement(
+        "performance.summaries", PermissionLevel.view, PermissionScope.team
+    ),
+    ("GET", "/api/v1/performance/summary/{employee_id}"): RouteRequirement(
+        "performance.summaries", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/summary/{employee_id}"): RouteRequirement(
+        "performance.summaries", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects"): RouteRequirement(
+        "projects.projects", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("DELETE", "/api/v1/projects/milestones/{milestone_id}"): RouteRequirement(
+        "projects.milestones", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/projects/milestones/{milestone_id}"): RouteRequirement(
+        "projects.milestones", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/projects/tasks/{task_id}"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/tasks/{task_id}"): RouteRequirement(
+        "projects.tasks", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/projects/tasks/{task_id}"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/tasks/{task_id}/comments"): RouteRequirement(
+        "projects.task_comments", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects/tasks/{task_id}/comments"): RouteRequirement(
+        "projects.task_comments", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/projects/tasks/{task_id}/comments/{comment_id}"): RouteRequirement(
+        "projects.task_comments", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/projects/tasks/{task_id}/comments/{comment_id}"): RouteRequirement(
+        "projects.task_comments", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/projects/tasks/{task_id}/reorder"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/time-entries"): RouteRequirement(
+        "projects.time_entries", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects/time-entries"): RouteRequirement(
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/projects/time-entries/{entry_id}"): RouteRequirement(
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/projects/time-entries/{entry_id}"): RouteRequirement(
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects/time-entries/{entry_id}/approve"): RouteRequirement(
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("DELETE", "/api/v1/projects/{project_id}"): RouteRequirement(
+        "projects.projects", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/{project_id}"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/projects/{project_id}"): RouteRequirement(
+        "projects.projects", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/projects/{project_id}/documents"): RouteRequirement(
+        "projects.documents", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects/{project_id}/documents"): RouteRequirement(
+        "projects.documents", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/projects/{project_id}/documents/{document_id}"): RouteRequirement(
+        "projects.documents", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/{project_id}/documents/{document_id}/download"): RouteRequirement(
+        "projects.documents", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/{project_id}/members"): RouteRequirement(
+        "projects.members", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects/{project_id}/members"): RouteRequirement(
+        "projects.members", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("DELETE", "/api/v1/projects/{project_id}/members/{employee_id}"): RouteRequirement(
+        "projects.members", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("PUT", "/api/v1/projects/{project_id}/members/{employee_id}/rate"): RouteRequirement(
+        "projects.members", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/projects/{project_id}/milestones"): RouteRequirement(
+        "projects.milestones", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects/{project_id}/milestones"): RouteRequirement(
+        "projects.milestones", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/{project_id}/summary"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/{project_id}/tasks"): RouteRequirement(
+        "projects.tasks", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/projects/{project_id}/tasks"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/regions"): RouteRequirement(
+        "platform.regions", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/search"): RouteRequirement(
+        "platform.search", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/shifts"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/shifts"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/shifts/assigned/{employee_id}"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/shifts/assignments/{assignment_id}"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/shifts/{shift_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/shifts/{shift_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/shifts/{shift_id}/assign"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/users/administrators"): RouteRequirement(
+        "identity.users", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/users/{user_id}/role"): RouteRequirement(
+        "identity.users", PermissionLevel.operate, PermissionScope.company
+    ),
+}
