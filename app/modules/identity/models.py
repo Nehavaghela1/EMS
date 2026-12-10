@@ -332,3 +332,71 @@ def resolve_attendance_pay_mode(
     if settings is not None and settings.attendance_pay_mode is not None:
         return AttendancePayMode(settings.attendance_pay_mode)
     return AttendancePayMode.fixed
+
+
+class PermissionLevel(str, enum.Enum):
+    """What a role may do with a feature. Ordered: each level includes the ones below."""
+
+    none = "none"
+    view = "view"
+    operate = "operate"
+    configure = "configure"
+
+
+class PermissionScope(str, enum.Enum):
+    """Whose records the level applies to."""
+
+    own = "own"
+    team = "team"
+    department = "department"
+    location = "location"
+    company = "company"
+
+
+class PermissionMode(str, enum.Enum):
+    """Whether the holder acts directly, or has to ask and wait for approval."""
+
+    direct = "direct"
+    request = "request"
+
+
+class RolePermission(TenantBase):
+    """RLS: Yes. One row per company, role and permission key.
+
+    Seeded from the catalogue at migration time, so a company that never opens
+    the permissions screen behaves exactly as the product does today. A row that
+    differs from the catalogue is a company that chose to differ.
+
+    super_admin is a platform role and is refused on every company route. The
+    ``role`` column reuses the existing ``user_role`` enum, which does contain
+    super_admin, so the CHECK constraint keeps it out of this table rather than
+    relying on nobody inserting it.
+    """
+
+    __tablename__ = "role_permissions"
+    __table_args__ = (
+        Index(
+            "uq_role_permissions_company_role_key",
+            "company_id",
+            "role",
+            "permission_key",
+            unique=True,
+        ),
+        CheckConstraint("role <> 'super_admin'", name="ck_role_permissions_no_super_admin"),
+    )
+
+    role: Mapped[UserRole] = mapped_column(
+        Enum(UserRole, name="user_role", native_enum=True), nullable=False
+    )
+    permission_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    level: Mapped[PermissionLevel] = mapped_column(
+        Enum(PermissionLevel, name="permission_level", native_enum=True), nullable=False
+    )
+    scope: Mapped[PermissionScope] = mapped_column(
+        Enum(PermissionScope, name="permission_scope", native_enum=True), nullable=False
+    )
+    mode: Mapped[PermissionMode] = mapped_column(
+        Enum(PermissionMode, name="permission_mode", native_enum=True),
+        nullable=False,
+        server_default=text("'direct'"),
+    )
