@@ -50,6 +50,7 @@ from app.modules.time_leave.models import (
     PunchSource,
     RegularizationStatus,
     Shift,
+    WorkCalendar,
 )
 from app.modules.time_leave.repository import (
     AttendancePolicyRepository,
@@ -60,6 +61,7 @@ from app.modules.time_leave.repository import (
     LeaveRepository,
     LeaveTypeRepository,
     ShiftRepository,
+    WorkCalendarRepository,
 )
 from app.modules.time_leave.schemas import (
     AttendanceExportRequest,
@@ -251,6 +253,65 @@ class InsufficientLeaveBalanceError(ConflictError):
             f"Insufficient leave balance: {available} available, {requested} requested.",
             details={"available": str(available), "requested": str(requested)},
         )
+
+
+class WorkCalendarResolver:
+    """Which days are off for one employee (phase 7, package 7.2). In order: the shift
+    the employee is on that day, when it has its own weekly offs; else the calendar of
+    the employee's location; else the company setting ``attendance.weekend_days``.
+    ``weight`` is 0 for a day off, 0.5 for a location's half-day weekday, 1 otherwise.
+    Holidays are not looked at here. With no calendars and no shift weekly offs, the
+    result is exactly the company setting, as before."""
+
+    def __init__(
+        self, db: Session, company_id: uuid.UUID, settings_row: CompanySettingsView | None
+    ):
+        self.db = db
+        self.company_id = company_id
+        self.default = set(settings_row.weekend_days) if settings_row else {6, 7}
+        self._calendars: dict[uuid.UUID, WorkCalendar] | None = None
+        self._shifts: dict[uuid.UUID, list[tuple[date, date | None, list | None]]] = {}
+
+    def _calendar(self, location_id: uuid.UUID | None) -> WorkCalendar | None:
+        if location_id is None:
+            return None
+        if self._calendars is None:
+            rows = WorkCalendarRepository(self.db).list_calendars(self.company_id)
+            self._calendars = {c.location_id: c for c in rows}
+        return self._calendars.get(location_id)
+
+    def _shift_offs(self, employee_id: uuid.UUID, day: date) -> list | None:
+        if employee_id not in self._shifts:
+            self._shifts[employee_id] = [
+                (a.effective_from, a.effective_to, s.weekend_days)
+                for a, s in EmployeeShiftRepository(self.db).all_for_employee(
+                    self.company_id, employee_id
+                )
+            ]
+        for start, end, offs in self._shifts[employee_id]:
+            if start <= day and (end is None or day <= end):
+                return offs
+        return None
+
+    def weight(self, employee: Any | None, day: date) -> Decimal:
+        weekday = day.isoweekday()
+        if employee is not None:
+            offs = self._shift_offs(employee.id, day)
+            if offs is not None:
+                return Decimal("0") if weekday in offs else Decimal("1")
+            calendar = self._calendar(getattr(employee, "location_id", None))
+            if calendar is not None:
+                if weekday in calendar.weekend_days:
+                    return Decimal("0")
+                if weekday == 6 and (day.day - 1) // 7 + 1 in calendar.saturday_off_weeks:
+                    return Decimal("0")
+                if weekday in calendar.half_day_weekdays:
+                    return Decimal("0.5")
+                return Decimal("1")
+        return Decimal("0") if weekday in self.default else Decimal("1")
+
+    def is_off(self, employee: Any | None, day: date) -> bool:
+        return self.weight(employee, day) == 0
 
 
 class AttendanceService:
@@ -746,8 +807,8 @@ class AttendanceService:
         )
         if not has_punches:
             settings_row = self.settings_repo.get_by_company(company_id)
-            weekend_days = self._weekend_days(settings_row)
-            if record.date.isoweekday() in weekend_days:
+            resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+            if resolver.is_off(caller, record.date):
                 day_name = record.date.strftime("%A")
                 raise ValidationError(
                     f"Regularization cannot be requested for a weekly off ({day_name}). "
@@ -1212,8 +1273,12 @@ class AttendanceService:
         # Company settings for weekends
         settings_row = self.settings_repo.get_by_company(company_id)
         # Convert ISO weekday (Mon=1 ... Sun=7) to Python weekday (Mon=0 ... Sun=6)
-        iso_weekend_days = self._weekend_days(settings_row)
-        weekend_days = {(d - 1) % 7 for d in iso_weekend_days}
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+        off_dates = {
+            start + timedelta(days=n)
+            for n in range((end - start).days + 1)
+            if resolver.is_off(emp, start + timedelta(days=n))
+        }
 
         # Index attendance rows by date
         att_rows = (
@@ -1372,7 +1437,7 @@ class AttendanceService:
             elif (
                 emp
                 and getattr(emp, "is_attendance_exempt", False)
-                and dow not in weekend_days
+                and d not in off_dates
                 and not is_future
             ):
                 status = "exempt"
@@ -1394,7 +1459,7 @@ class AttendanceService:
                 leave_type_name = None
 
             # Priority 6: Weekly Off / Weekend
-            elif dow in weekend_days:
+            elif d in off_dates:
                 status = "weekend"
                 work_hours = None
                 check_in_val = None
@@ -2029,19 +2094,24 @@ class LeaveService:
         start_date: date,
         end_date: date,
         is_half_day: bool,
+        employee: Any | None = None,
     ) -> Decimal:
         """Spec 11.3: dates inclusive, minus weekends (company_settings.
         weekend_days) and the mandatory holidays applying to the employee's
         department. A range with no working day at all is refused (422); a half
         day on a working day counts 0.5."""
-        working = self._working_dates(company_id, settings_row, department_id, start_date, end_date)
+        working = self._working_dates(
+            company_id, settings_row, department_id, start_date, end_date, employee
+        )
         if not working:
             raise ValidationError(
                 "There are no working days in this range.", details={"field": "start_date"}
             )
         if is_half_day:
             return Decimal("0.5")
-        return Decimal(len(working))
+        # 7.2: a location's half-day weekday counts half.
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+        return sum((resolver.weight(employee, d) for d in working), Decimal("0"))
 
     def _working_dates(
         self,
@@ -2050,8 +2120,9 @@ class LeaveService:
         department_id: uuid.UUID | None,
         start_date: date,
         end_date: date,
+        employee: Any | None = None,
     ) -> list[date]:
-        weekend_days = self._weekend_days(settings_row)
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
@@ -2061,7 +2132,7 @@ class LeaveService:
         days: list[date] = []
         current = start_date
         while current <= end_date:
-            if current.isoweekday() not in weekend_days and current not in holidays:
+            if not resolver.is_off(employee, current) and current not in holidays:
                 days.append(current)
             current += timedelta(days=1)
         return days
@@ -2072,11 +2143,15 @@ class LeaveService:
         department_id: uuid.UUID | None,
         start_date: date,
         end_date: date,
+        employee: Any | None = None,
     ) -> list[date]:
         """Public for other modules (payroll): the dates in [start_date, end_date] that are
-        neither a company weekend day nor a mandatory holiday of the department."""
+        neither a day off for the employee (7.2: shift, location calendar or company
+        weekend) nor a mandatory holiday of the department."""
         settings_row = self.settings_repo.get_by_company(company_id)
-        return self._working_dates(company_id, settings_row, department_id, start_date, end_date)
+        return self._working_dates(
+            company_id, settings_row, department_id, start_date, end_date, employee
+        )
 
     @staticmethod
     def _leave_year_bounds(
@@ -2284,6 +2359,7 @@ class LeaveService:
             data.start_date,
             data.end_date,
             data.is_half_day,
+            employee,
         )
 
         # 6. max_consecutive_days on the leave type is not exceeded.
@@ -2417,7 +2493,12 @@ class LeaveService:
         """The one approval path (manual and automatic): refuse over a real punch, re-check
         the balance under a row lock, deduct, write on_leave days, audit. The caller commits."""
         working = self._working_dates(
-            company_id, settings_row, employee.department_id, leave.start_date, leave.end_date
+            company_id,
+            settings_row,
+            employee.department_id,
+            leave.start_date,
+            leave.end_date,
+            employee,
         )
         punched = [
             d
@@ -2530,7 +2611,7 @@ class LeaveService:
         employee,
         leave: Leave,
     ) -> None:
-        weekend_days = self._weekend_days(settings_row)
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
@@ -2539,7 +2620,7 @@ class LeaveService:
         }
         current = leave.start_date
         while current <= leave.end_date:
-            if current.isoweekday() not in weekend_days and current not in holidays:
+            if not resolver.is_off(employee, current) and current not in holidays:
                 self.attendance_repo.upsert_for_leave(
                     company_id=company_id,
                     employee_id=employee.id,
@@ -3136,3 +3217,64 @@ class AttendancePolicyService:
         self, company_id: uuid.UUID, year: int, month: int, employee_id: uuid.UUID | None
     ) -> list[AttendancePenalty]:
         return self.repo.penalties(company_id, date(year, month, 1), employee_id)
+
+
+# --- Work calendars (phase 7, package 7.2) ---
+
+
+class WorkCalendarService:
+    """One working week per company location; see ``WorkCalendarResolver``."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = WorkCalendarRepository(db)
+        self.audit = AuditService(db)
+
+    def list_calendars(self, company_id: uuid.UUID) -> list[WorkCalendar]:
+        return self.repo.list_calendars(company_id)
+
+    def _check(self, company_id: uuid.UUID, data: Any, exclude: uuid.UUID | None) -> None:
+        from app.modules.identity.repository import CompanyLocationRepository
+
+        if CompanyLocationRepository(self.db).get_by_id(data.location_id, company_id) is None:
+            raise ValidationError("No such location.", details={"field": "location_id"})
+        taken = self.repo.for_location(company_id, data.location_id)
+        if taken is not None and taken.id != exclude:
+            raise ConflictError("This location already has a work calendar.")
+
+    def _record(self, actor: User, action: str, row: WorkCalendar) -> None:
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action=action,
+            entity_type="work_calendar",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+
+    def create(self, actor: User, data: Any) -> WorkCalendar:
+        self._check(actor.company_id, data, None)
+        row = WorkCalendar(company_id=actor.company_id, **data.model_dump())
+        self.repo.add(row)
+        self._record(actor, "WORK_CALENDAR_CREATED", row)
+        self.db.commit()
+        return row
+
+    def update(self, actor: User, calendar_id: uuid.UUID, data: Any) -> WorkCalendar:
+        row = self.repo.get(actor.company_id, calendar_id)
+        if row is None:
+            raise NotFoundError("Work calendar not found.")
+        self._check(actor.company_id, data, row.id)
+        for field, value in data.model_dump().items():
+            setattr(row, field, value)
+        self._record(actor, "WORK_CALENDAR_UPDATED", row)
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, calendar_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, calendar_id)
+        if row is None:
+            raise NotFoundError("Work calendar not found.")
+        row.deleted_at = utcnow()
+        self._record(actor, "WORK_CALENDAR_DELETED", row)
+        self.db.commit()

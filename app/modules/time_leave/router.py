@@ -66,6 +66,8 @@ from app.modules.time_leave.schemas import (
     ShiftCreateRequest,
     ShiftResponse,
     ShiftUpdateRequest,
+    WorkCalendarOut,
+    WorkCalendarWrite,
 )
 from app.modules.time_leave.service import (
     AttendancePolicyService,
@@ -74,6 +76,7 @@ from app.modules.time_leave.service import (
     LeaveService,
     LeaveTypeService,
     ShiftService,
+    WorkCalendarService,
 )
 from app.workers.celery_app import celery_app
 
@@ -83,6 +86,7 @@ holidays_router = APIRouter(prefix="/holidays", tags=["Holidays"])
 leave_types_router = APIRouter(prefix="/leave-types", tags=["Leave Types"])
 leaves_router = APIRouter(prefix="/leaves", tags=["Leaves"])
 attendance_policies_router = APIRouter(prefix="/attendance-policies", tags=["Policies"])
+work_calendars_router = APIRouter(prefix="/work-calendars", tags=["Policies"])
 
 
 def get_regularizations_upload_dir() -> str:
@@ -959,3 +963,61 @@ def list_attendance_penalties(
     ),
 ):
     return AttendancePolicyService(db).penalties(user.company_id, year, month, employee_id)
+
+
+# --- Work calendars (phase 7, package 7.2) ---
+
+
+@work_calendars_router.get("", response_model=list[WorkCalendarOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_work_calendars(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return WorkCalendarService(db).list_calendars(user.company_id)
+
+
+@work_calendars_router.post("", response_model=WorkCalendarOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_work_calendar(
+    request: Request,
+    data: WorkCalendarWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return WorkCalendarService(db).create(user, data)
+
+
+@work_calendars_router.put("/{calendar_id}", response_model=WorkCalendarOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_work_calendar(
+    request: Request,
+    calendar_id: uuid.UUID,
+    data: WorkCalendarWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return WorkCalendarService(db).update(user, calendar_id, data)
+
+
+@work_calendars_router.delete("/{calendar_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_work_calendar(
+    request: Request,
+    calendar_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    from fastapi import Response
+
+    WorkCalendarService(db).delete(user, calendar_id)
+    return Response(status_code=204)
