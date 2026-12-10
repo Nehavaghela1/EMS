@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.dependencies import (
     get_tenant_db,
-    require_company_role,
+    require_permission,
     require_platform_role,
 )
 from app.core.exceptions import (
@@ -30,7 +30,7 @@ from app.core.roles import HR_LEVEL_ROLES
 from app.core.upload_validation import validate_document_upload
 from app.db.session import get_db
 from app.modules.hr.repository import EmployeeRepository
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import PermissionLevel, PermissionScope, User
 from app.modules.platform.models import AuditLog, FileObject, Notification
 from app.modules.platform.repository import EmployeeDocumentRepository, FileRepository
 from app.modules.platform.schemas import (
@@ -128,7 +128,7 @@ def _safe_result(result: Any) -> dict[str, Any] | None:
 def get_job_status(
     job_id: str,
     request: Request,
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.jobs", PermissionLevel.view)),
 ) -> JobStatusResponse:
     authorize_export_job(job_id, user, not_found_message="Job not found.")
 
@@ -167,7 +167,7 @@ def get_job_status(
 @dashboard_router.get("/dashboard", response_model=DashboardResponse)
 def get_dashboard(
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.dashboard", PermissionLevel.view)),
 ):
     payload = DashboardService(db).get_dashboard(user.company_id, user)
     return DashboardResponse(**payload)
@@ -188,7 +188,9 @@ def list_audit_logs(
     date_to: date | None = None,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("platform.audit_logs", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     if date_from and date_to and date_from > date_to:
         raise ValidationError("date_from cannot be after date_to.")
@@ -218,7 +220,9 @@ def export_audit_logs(
     request: Request,
     data: AuditLogExportRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("platform.audit_logs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     job_id = AuditService(db).queue_export(
         user.company_id,
@@ -238,7 +242,9 @@ def download_audit_logs_export(
     job_id: str,
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("platform.audit_logs", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     authorize_export_job(job_id, user, not_found_message="Export not found.")
 
@@ -301,7 +307,7 @@ def list_notifications(
     unread_only: bool = False,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.notifications", PermissionLevel.view)),
 ):
     items, total, pages, unread_count = NotificationService(db).list_notifications(
         user.company_id, user.id, unread_only=unread_only, page_params=params
@@ -322,7 +328,7 @@ def list_notifications(
 def mark_all_notifications_read(
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.notifications", PermissionLevel.operate)),
 ):
     count = NotificationService(db).mark_all_read(user.company_id, user.id)
     return MarkAllReadResponse(marked_read=count)
@@ -334,7 +340,7 @@ def mark_notification_read(
     notification_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.notifications", PermissionLevel.operate)),
 ):
     notification = NotificationService(db).mark_read(user.company_id, user.id, notification_id)
     return _to_notification_response(notification)
@@ -349,7 +355,7 @@ announcements_router = APIRouter(prefix="/announcements", tags=["Announcements"]
 def list_announcements(
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.announcements", PermissionLevel.view)),
 ):
     return AnnouncementService(db).list_active(user.company_id, user)
 
@@ -360,7 +366,9 @@ def create_announcement(
     request: Request,
     data: AnnouncementCreate,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("platform.announcements", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     return AnnouncementService(db).create(user.company_id, user, data)
 
@@ -371,7 +379,9 @@ def delete_announcement(
     announcement_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("platform.announcements", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     AnnouncementService(db).delete(user.company_id, announcement_id, user)
 
@@ -386,7 +396,7 @@ async def upload_file(
     request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.files", PermissionLevel.operate)),
 ):
     from app.core.upload_validation import read_upload_file_capped
 
@@ -414,7 +424,7 @@ def get_file_signed_url(
     file_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.files", PermissionLevel.view)),
 ):
     return FileService(db).generate_signed_url(user.company_id, file_id, user=user)
 
@@ -495,7 +505,7 @@ documents_router = APIRouter(prefix="/documents", tags=["Employee Documents"])
 def list_employee_documents(
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.employee_documents", PermissionLevel.view)),
 ):
     return EmployeeDocumentService(db).list_documents(user.company_id, employee_id, user)
 
@@ -509,7 +519,7 @@ def upload_employee_document(
     document_type: str = Form(...),
     name: str = Form(...),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.employee_documents", PermissionLevel.operate)),
 ):
     # 1. Access check
     is_hr_level = user.role in HR_LEVEL_ROLES
@@ -660,7 +670,7 @@ def download_employee_document(
     employee_id: uuid.UUID,
     document_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("hr.employee_documents", PermissionLevel.view)),
 ):
     # Access check (same as viewing)
     is_hr_level = user.role in HR_LEVEL_ROLES
@@ -734,7 +744,11 @@ def delete_employee_document(
     employee_id: uuid.UUID,
     document_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(*HR_LEVEL_ROLES)),
+    user: User = Depends(
+        require_permission(
+            "hr.employee_documents", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     target_emp = EmployeeRepository(db).get_by_id_any_status(employee_id, user.company_id)
     if target_emp is None:
@@ -768,7 +782,10 @@ regions_router = APIRouter(prefix="/regions", tags=["Regions"])
 
 @regions_router.get("", response_model=list[RegionResponse])
 @limiter.limit("60/minute", key_func=get_user_or_ip_key)
-def list_regions(request: Request, user: User = Depends(require_company_role())):
+def list_regions(
+    request: Request,
+    user: User = Depends(require_permission("platform.regions", PermissionLevel.view)),
+):
     return RegionService.list_regions()
 
 
@@ -1042,6 +1059,6 @@ def global_search(
     request: Request,
     q: str = Query(..., min_length=2, max_length=100),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("platform.search", PermissionLevel.view)),
 ):
     return GlobalSearchService(db).search(user.company_id, user, q)
