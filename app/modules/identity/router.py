@@ -26,6 +26,8 @@ from app.modules.identity.schemas import (
     AdminUserResponse,
     ChangePasswordRequest,
     CompanyApproveResponse,
+    CompanyAttendanceSettingsResponse,
+    CompanyAttendanceSettingsUpdateRequest,
     CompanyDeactivateRequest,
     CompanyDetailResponse,
     CompanyLocationCreate,
@@ -394,6 +396,27 @@ def update_notice_period_defaults(
     return CompanyService(db).update_notice_period_defaults(
         user.company_id, data.model_dump(), actor=user
     )
+
+
+@companies_router.get("/attendance-settings", response_model=CompanyAttendanceSettingsResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def get_attendance_settings(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+):
+    return CompanyService(db).get_attendance_settings(user.company_id)
+
+
+@companies_router.put("/attendance-settings", response_model=CompanyAttendanceSettingsResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_attendance_settings(
+    request: Request,
+    data: CompanyAttendanceSettingsUpdateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+):
+    return CompanyService(db).update_attendance_settings(user.company_id, data, actor=user)
 
 
 # --- Locations (defined before /{company_id} routes to prevent path capture) ---

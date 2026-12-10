@@ -347,16 +347,77 @@ export function MyPayslipPage() {
   };
 
   const donutData = useMemo(() => {
-    if (!selectedPayslip) return { netDash: 0, dedDash: 0, circumference: 251.2 };
+    if (!selectedPayslip) {
+      return {
+        segments: [],
+        circumference: 251.2,
+      };
+    }
+    const circumference = 251.2;
     const gross = Number(selectedPayslip.gross_salary || 0);
     const net = Number(selectedPayslip.net_salary || 0);
-    const ded = Number(selectedPayslip.total_deductions || 0);
-    const total = gross > 0 ? gross : net + ded;
-    const circumference = 251.2;
-    if (total === 0) return { netDash: 0, dedDash: 0, circumference };
-    const netDash = (net / total) * circumference;
-    const dedDash = (ded / total) * circumference;
-    return { netDash, dedDash, circumference };
+    const reimbursements = Number(selectedPayslip.reimbursement_amount || 0);
+
+    // Break down deductions into Tax (TDS/Income Tax/Professional Tax) and Other Deductions (PF/ESI/LOP/etc.)
+    let taxAmount = 0;
+    let otherDeductionsAmount = 0;
+
+    const deductionsList = selectedPayslip.deductions_json || [];
+    if (deductionsList.length > 0) {
+      for (const d of deductionsList) {
+        const amt = Number(d.amount || 0);
+        const nameLower = (d.name || "").toLowerCase();
+        const codeLower = (d.code || "").toLowerCase();
+        if (
+          nameLower.includes("tax") ||
+          nameLower.includes("tds") ||
+          codeLower.includes("tax") ||
+          codeLower.includes("tds")
+        ) {
+          taxAmount += amt;
+        } else {
+          otherDeductionsAmount += amt;
+        }
+      }
+    } else {
+      otherDeductionsAmount = Number(selectedPayslip.total_deductions || 0);
+    }
+
+    // Total base for donut slices (Earnings + Reimbursements or Net + Deductions)
+    const total = (gross > 0 ? gross : net + taxAmount + otherDeductionsAmount) + reimbursements;
+    if (total === 0) {
+      return {
+        segments: [],
+        circumference,
+      };
+    }
+
+    // Colors:
+    // Green (#22c55e): Net take-home salary
+    // Orange (#f97316): Tax (TDS, PT)
+    // Red (#ef4444): Other Deductions (PF, LOP, etc.)
+    // Blue (#0ea5e9): Reimbursements
+    const slices = [
+      { key: "net", amount: net, color: "#22c55e", label: "Take Home" },
+      { key: "tax", amount: taxAmount, color: "#f97316", label: "Taxes" },
+      { key: "deductions", amount: otherDeductionsAmount, color: "#ef4444", label: "Deductions" },
+      { key: "reimbursements", amount: reimbursements, color: "#0ea5e9", label: "Reimbursements" },
+    ].filter((s) => s.amount > 0);
+
+    let accumulatedOffset = 0;
+    const segments = slices.map((slice) => {
+      const dashLength = (slice.amount / total) * circumference;
+      const strokeDashoffset = -accumulatedOffset;
+      accumulatedOffset += dashLength;
+      return {
+        ...slice,
+        dashLength,
+        strokeDashoffset,
+        dashArray: `${dashLength} ${circumference}`,
+      };
+    });
+
+    return { segments, circumference, total };
   }, [selectedPayslip]);
 
   const hasSeparationOrFnF = !!fnfData;
@@ -371,7 +432,6 @@ export function MyPayslipPage() {
 
   // Palette colors
   const greenTakeHome = CATEGORICAL_PALETTE[4] || "#2f9e44";
-  const orangeDeductions = CATEGORICAL_PALETTE[1] || "#e8590c";
   const blueChart = "#1098ad";
 
   return (
@@ -982,16 +1042,20 @@ export function MyPayslipPage() {
                         <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
                           <div style={{ position: "relative", width: "64px", height: "64px" }}>
                             <svg width="64" height="64" viewBox="0 0 100 100" style={{ transform: "rotate(-90deg)" }}>
-                              <circle cx="50" cy="50" r="40" fill="transparent" stroke={orangeDeductions} strokeWidth="14" />
-                              <circle
-                                cx="50"
-                                cy="50"
-                                r="40"
-                                fill="transparent"
-                                stroke={greenTakeHome}
-                                strokeWidth="14"
-                                strokeDasharray={`${donutData.netDash} ${donutData.circumference}`}
-                              />
+                              <circle cx="50" cy="50" r="40" fill="transparent" stroke="#f1f5f9" strokeWidth="14" />
+                              {donutData.segments.map((seg) => (
+                                <circle
+                                  key={seg.key}
+                                  cx="50"
+                                  cy="50"
+                                  r="40"
+                                  fill="transparent"
+                                  stroke={seg.color}
+                                  strokeWidth="14"
+                                  strokeDasharray={seg.dashArray}
+                                  strokeDashoffset={seg.strokeDashoffset}
+                                />
+                              ))}
                             </svg>
                             <div
                               style={{

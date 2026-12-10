@@ -163,6 +163,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/auth/switch-workspace"): AUTHENTICATED,
     ("GET", "/api/v1/auth/workspaces"): AUTHENTICATED,
     ("GET", "/api/v1/companies"): ROLES(UserRole.super_admin),
+    ("GET", "/api/v1/companies/attendance-settings"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/companies/attendance-settings"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/companies/locations"): AUTHENTICATED,
     ("POST", "/api/v1/companies/locations"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("PUT", "/api/v1/companies/locations/{location_id}"): ROLES(UserRole.owner, UserRole.hr_admin),

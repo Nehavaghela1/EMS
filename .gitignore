@@ -37,3 +37,7 @@ build/
 # IDE
 .vscode/
 .idea/
+
+# agent prompts
+ws_*.md
+dump.rdb
