@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from app.core.config import settings
-from app.core.dependencies import get_tenant_db, require_company_role
+from app.core.dependencies import get_tenant_db, require_permission
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.jobs import authorize_export_job
 from app.core.pagination import Page, PageParams, page_params
@@ -19,7 +19,7 @@ from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.time import utcnow
 from app.core.upload_validation import MAX_FILE_UPLOAD_BYTES, read_upload_file_capped
 from app.modules.hr.models import Department, Employee
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import PermissionLevel, PermissionScope, User
 from app.modules.platform.service import AuditService
 from app.modules.time_leave.models import (
     Attendance,
@@ -130,7 +130,7 @@ def check_in(
     request: Request,
     body: CheckInRequest | None = None,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.attendance", PermissionLevel.operate)),
 ):
     record = AttendanceService(db).check_in(user.company_id, user, body)
     return _to_attendance_response(record, db)
@@ -141,7 +141,7 @@ def check_in(
 def check_out(
     request: Request,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.attendance", PermissionLevel.operate)),
 ):
     record = AttendanceService(db).check_out(user.company_id, user)
     return _to_attendance_response(record, db)
@@ -153,7 +153,11 @@ def export_attendance(
     request: Request,
     data: AttendanceExportRequest,
     db=Depends(get_tenant_db),
-    _user: User = Depends(require_company_role(UserRole.hr_admin)),
+    _user: User = Depends(
+        require_permission(
+            "time_leave.attendance_export", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     job_id = AttendanceService(db).queue_export(_user.company_id, data, user_id=_user.id)
     return JobQueuedResponse(job_id=job_id)
@@ -165,7 +169,11 @@ def download_attendance_export(
     job_id: str,
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.attendance_export", PermissionLevel.view, PermissionScope.company
+        )
+    ),
 ):
     authorize_export_job(job_id, user, not_found_message="Export not found.")
 
@@ -225,7 +233,7 @@ def get_attendance_calendar(
     year: int = Query(ge=2000, le=2100),
     employee_id: uuid.UUID | None = None,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.attendance", PermissionLevel.view)),
 ):
     """Normalized month-grid matrix of attendance, holidays, and leaves."""
     return AttendanceService(db).get_calendar(
@@ -248,7 +256,7 @@ def list_attendance(
     department_id: uuid.UUID | None = None,
     params: PageParams = Depends(page_params),
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.attendance", PermissionLevel.view)),
 ):
     target_company_id = user.company_id
     items, total, pages = AttendanceService(db).list_attendance(
@@ -277,7 +285,7 @@ def get_attendance(
     attendance_id: uuid.UUID,
     request: Request,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.attendance", PermissionLevel.view)),
 ):
     record = AttendanceService(db).get_attendance(user.company_id, attendance_id, user)
     return _to_attendance_response(record, db)
@@ -290,7 +298,11 @@ def regularize_attendance(
     attendance_id: uuid.UUID,
     data: AttendanceRegularizeRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.attendance", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     record = AttendanceService(db).regularize(user.company_id, attendance_id, data, user)
     return _to_attendance_response(record, db)
@@ -304,7 +316,7 @@ def get_attendance_regularization(
     request: Request,
     attendance_id: uuid.UUID,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.regularization", PermissionLevel.view)),
 ):
     return AttendanceService(db).get_regularization_for_attendance(
         user.company_id, attendance_id, user
@@ -324,7 +336,7 @@ async def request_regularization(
     attendance_id: uuid.UUID,
     request: Request,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.regularization", PermissionLevel.operate)),
 ):
     """JSON body, or multipart form with an optional `attachment` file (pdf, png, jpg, jpeg).
     The file is checked and stored under a server-made name; the client never sets a link."""
@@ -372,7 +384,7 @@ def download_regularization_attachment(
     request: Request,
     filename: str,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.regularization", PermissionLevel.view)),
 ):
     """The only way to read an attachment: requester, their approvers and HR-level users."""
     path = AttendanceService(db).resolve_regularization_attachment(
@@ -390,7 +402,7 @@ def approve_regularization(
     regularization_id: uuid.UUID,
     data: AttendanceRegularizationApprove,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.regularization", PermissionLevel.operate)),
 ):
     record = AttendanceService(db).approve_regularization(
         user.company_id, regularization_id, data, user
@@ -404,7 +416,11 @@ def delete_attendance(
     request: Request,
     attendance_id: uuid.UUID,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.attendance", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     AttendanceService(db).delete_attendance(user.company_id, attendance_id, user)
 
@@ -415,7 +431,7 @@ def list_shifts(
     request: Request,
     params: PageParams = Depends(page_params),
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.shifts", PermissionLevel.view)),
 ):
     service = ShiftService(db)
     items, total, pages = service.list_shifts(user.company_id, params)
@@ -439,7 +455,9 @@ def create_shift(
     request: Request,
     data: ShiftCreateRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("time_leave.shifts", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     shift = ShiftService(db).create_shift(user.company_id, data, actor=user)
     return _to_shift_response(shift)
@@ -452,7 +470,11 @@ def update_shift_assignment(
     request: Request,
     data: ShiftAssignmentUpdateRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     assignment = ShiftService(db).update_assignment(
         user.company_id, assignment_id, data, actor=user
@@ -467,7 +489,9 @@ def update_shift(
     request: Request,
     data: ShiftUpdateRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("time_leave.shifts", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     shift = ShiftService(db).update_shift(user.company_id, shift_id, data, actor=user)
     return _to_shift_response(shift)
@@ -479,7 +503,9 @@ def delete_shift(
     shift_id: uuid.UUID,
     request: Request,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("time_leave.shifts", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     ShiftService(db).delete_shift(user.company_id, shift_id, actor=user)
 
@@ -491,7 +517,11 @@ def assign_shift(
     request: Request,
     data: ShiftAssignRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     assignment = ShiftService(db).assign_shift(user.company_id, shift_id, data, actor=user)
     return _to_employee_shift_response(assignment)
@@ -503,7 +533,7 @@ def get_assigned_shift(
     employee_id: uuid.UUID,
     request: Request,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.shift_assignments", PermissionLevel.view)),
 ):
     result = ShiftService(db).get_assigned_shift(user.company_id, employee_id, actor=user)
     if not result:
@@ -529,7 +559,7 @@ def list_holidays(
     request: Request,
     year: int | None = Query(default=None, ge=2000, le=2100),
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
 ):
     target_year = year if year is not None else utcnow().date().year
     holidays = HolidayService(db).list_holidays(user.company_id, target_year)
@@ -542,7 +572,11 @@ def create_holiday(
     request: Request,
     data: HolidayCreateRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     holiday = HolidayService(db).create_holiday(user.company_id, data, user)
     return _to_holiday_response(holiday)
@@ -554,7 +588,11 @@ def delete_holiday(
     request: Request,
     holiday_id: uuid.UUID,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     HolidayService(db).delete_holiday(user.company_id, holiday_id, user)
 
@@ -563,7 +601,7 @@ def delete_holiday(
 @limiter.limit("60/minute", key_func=get_user_or_ip_key)
 def get_supported_holiday_regions(
     request: Request,
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
 ) -> dict:
     """Returns all supported countries and regional states/territories
     for statutory holiday import.
@@ -578,7 +616,7 @@ def preview_regional_holidays(
     country: str = "IN",
     state: str = "Gujarat",
     year: int = Query(default=2026, ge=2000, le=2100),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
 ) -> list[dict]:
     """Preview of the statutory public holiday list for a country, state and
     year, to look at before importing. The lists come from the project's own
@@ -603,7 +641,11 @@ def import_regional_holidays(
     request: Request,
     data: HolidayImportRegionalRequest | None = None,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     req_data = data or HolidayImportRegionalRequest()
     imported_count, all_holidays = HolidayService(db).import_regional_holidays(
@@ -636,7 +678,7 @@ def _to_leave_type_response(leave_type: LeaveType) -> LeaveTypeResponse:
 def list_leave_types(
     include_inactive: bool = False,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.leave_types", PermissionLevel.view)),
 ):
     leave_types = LeaveTypeService(db).list_leave_types(user.company_id, user, include_inactive)
     return [_to_leave_type_response(lt) for lt in leave_types]
@@ -648,7 +690,11 @@ def create_leave_type(
     request: Request,
     data: LeaveTypeCreateRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     leave_type = LeaveTypeService(db).create_leave_type(user.company_id, data, user)
     return _to_leave_type_response(leave_type)
@@ -661,7 +707,11 @@ def update_leave_type(
     leave_type_id: uuid.UUID,
     data: LeaveTypeUpdateRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     leave_type = LeaveTypeService(db).update_leave_type(user.company_id, leave_type_id, data, user)
     return _to_leave_type_response(leave_type)
@@ -685,7 +735,7 @@ def list_leaves(
     date_to: date | None = None,
     params: PageParams = Depends(page_params),
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.leaves", PermissionLevel.view)),
 ):
     items, total, pages = LeaveService(db).list_leaves(
         user.company_id,
@@ -713,7 +763,7 @@ def apply_leave(
     request: Request,
     data: LeaveApplyRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.leaves", PermissionLevel.operate)),
 ):
     leave = LeaveService(db).apply_leave(user.company_id, data, user)
     return _to_leave_response(leave)
@@ -726,7 +776,7 @@ def get_leave_balance(
     employee_id: uuid.UUID,
     year: int | None = Query(default=None, ge=2000, le=2100),
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.leave_balances", PermissionLevel.view)),
 ):
     balances = LeaveService(db).get_balance(user.company_id, employee_id, year, user)
     return [
@@ -750,7 +800,7 @@ def get_leave(
     request: Request,
     leave_id: uuid.UUID,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.leaves", PermissionLevel.view)),
 ):
     leave = LeaveService(db).get_leave(user.company_id, leave_id, user)
     return _to_leave_response(leave)
@@ -763,7 +813,7 @@ def decide_leave(
     leave_id: uuid.UUID,
     data: LeaveDecisionRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.leaves", PermissionLevel.operate)),
 ):
     """Who may decide is the service's approval authority (reporting chain, HR admin,
     owner); anyone else gets the same refusal."""
@@ -777,7 +827,7 @@ def cancel_leave(
     request: Request,
     leave_id: uuid.UUID,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("time_leave.leaves", PermissionLevel.operate)),
 ):
     return _to_leave_response(LeaveService(db).cancel_leave(user.company_id, leave_id, user))
 
@@ -788,7 +838,11 @@ def seed_leave_balances(
     request: Request,
     data: LeaveSeedRequest,
     db=Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "time_leave.leave_balances", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     """HR only. Seeds leave balance rows for every active leave type for the given
     employee and year (default: the current leave year). Safe to call multiple
