@@ -105,7 +105,7 @@ def upgrade() -> None:
         sa.Column(
             "employee_id",
             sa.UUID(),
-            sa.ForeignKey("employees.id", ondelete="RESTRICT"),
+            sa.ForeignKey("employees.id", ondelete="CASCADE"),
             nullable=True,
         ),
         *_base(),
@@ -120,7 +120,7 @@ def upgrade() -> None:
         sa.Column(
             "requester_employee_id",
             sa.UUID(),
-            sa.ForeignKey("employees.id", ondelete="RESTRICT"),
+            sa.ForeignKey("employees.id", ondelete="CASCADE"),
             nullable=False,
         ),
         sa.Column(

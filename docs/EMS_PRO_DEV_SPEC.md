@@ -1686,6 +1686,13 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 8 | GET | `/profile-changes` | Auth (own) | The caller's own requests. |
 | 9 | POST | `/profile-changes/{id}/cancel` | Auth (own) | Cancels a waiting request and removes it from every inbox. |
 
+**Leave and attendance corrections on the engine (package 4.4).** Who decides a leave or a correction is now answered by the engine, through the existing routes `PUT /leaves/{id}` and `PUT /attendance/regularizations/{id}/approve`. Their responses, messages and status codes are unchanged for the shipped default flow.
+- A new pending leave or correction starts an engine request. A pending record from before the engine gets one the first time it is decided.
+- In a multi-level flow, approving at one level keeps the record pending and passes it to the next approver.
+- Reporting-line levels need a manager or HR role. A person named on a level may decide while holding the employee role.
+- Cancelling a pending leave cancels its request.
+- A record put back to pending by hand reopens its request.
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |
