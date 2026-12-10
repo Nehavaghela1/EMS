@@ -14,6 +14,7 @@ import {
   resendInvite,
   updateEmployee,
   submitResignation,
+  listExitReasons,
   approveResignation,
   terminateEmployee,
   getFnFSettlement,
@@ -3478,7 +3479,11 @@ function ResignationAndFnFCard({
   // Termination state (Track B)
   const [showTerminateModal, setShowTerminateModal] = useState(false);
   const [termDate, setTermDate] = useState(new Date().toISOString().slice(0, 10));
-  const [termReason, setTermReason] = useState("Involuntary - Misconduct");
+  const [termReason, setTermReason] = useState("");
+  const exitReasonsQuery = useQuery({ queryKey: ["exit-reasons"], queryFn: listExitReasons });
+  const voluntaryReasons = (exitReasonsQuery.data ?? []).filter((r) => r.kind === "voluntary");
+  const involuntaryReasons = (exitReasonsQuery.data ?? []).filter((r) => r.kind === "involuntary");
+  const reasonLabel = (code: string) => exitReasonsQuery.data?.find((r) => r.code === code)?.label ?? code;
   const [severancePay, setSeverancePay] = useState("0");
   const [noticePayInLieu, setNoticePayInLieu] = useState("0");
   const [termNotes, setTermNotes] = useState("");
@@ -3512,7 +3517,7 @@ function ResignationAndFnFCard({
     setSubmitting(true);
     try {
       const fullReason = [
-        reason,
+        reasonLabel(reason),
         personalEmail ? `(Personal Email: ${personalEmail})` : null,
         paySettlementOption === "custom" && payGivenDate ? `(Pay Settlement: ${payGivenDate})` : null,
         notes ? `Note: ${notes}` : null,
@@ -3524,6 +3529,7 @@ function ResignationAndFnFCard({
         resignation_date: resignationDate || undefined,
         last_working_date: lastWorkingDate || undefined,
         reason: fullReason || undefined,
+        reason_code: reason || undefined,
       });
       notify("Exit details saved successfully. Employee status updated to Serving Notice.");
       onRefresh();
@@ -3558,7 +3564,8 @@ function ResignationAndFnFCard({
     try {
       await terminateEmployee(employee.id, {
         termination_date: termDate,
-        reason: termReason + (termNotes ? `: ${termNotes}` : ""),
+        reason: reasonLabel(termReason) + (termNotes ? `: ${termNotes}` : ""),
+        reason_code: termReason || undefined,
         severance_pay: parseFloat(severancePay) || 0,
         notice_pay_in_lieu: parseFloat(noticePayInLieu) || 0,
       });
@@ -3757,14 +3764,11 @@ function ResignationAndFnFCard({
                   }}
                 >
                   <option value="">Select</option>
-                  <option value="Better Opportunity">Better Opportunity</option>
-                  <option value="Higher Studies">Higher Studies</option>
-                  <option value="Personal Reasons">Personal Reasons</option>
-                  <option value="Career Transition">Career Transition</option>
-                  <option value="Relocation">Relocation</option>
-                  <option value="Health / Medical">Health / Medical</option>
-                  <option value="Performance / Misconduct">Performance / Misconduct</option>
-                  <option value="Other">Other</option>
+                  {voluntaryReasons.map((r) => (
+                    <option key={r.code} value={r.code}>
+                      {r.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -4028,10 +4032,12 @@ function ResignationAndFnFCard({
                     onChange={(e) => setTermReason(e.target.value)}
                     required
                   >
-                    <option value="Involuntary - Misconduct">Involuntary - Misconduct / Policy Violation</option>
-                    <option value="Involuntary - Performance">Involuntary - Underperformance / Failed PIP</option>
-                    <option value="Involuntary - Redundancy">Involuntary - Role Redundancy / Restructuring</option>
-                    <option value="Involuntary - Contract End">Involuntary - Mutual Separation / Contract End</option>
+                    <option value="">Select</option>
+                    {involuntaryReasons.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

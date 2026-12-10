@@ -206,6 +206,8 @@ class Employee(TenantBase):
     )
     resignation_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     resignation_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Exit reason from the fixed list (app/core/exit_reasons.py), for attrition reports.
+    exit_reason_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     last_working_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     notice_waived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     notice_recovery_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -1787,6 +1787,23 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 7 | GET | `/imports/holidays/export?year=` | `time_leave.export_holidays` | CSV for one year (default: this year). |
 | 8–9 | GET, POST | `/imports/employees/template`, `/imports/employees` | `hr.import_employees` | Columns: first_name, last_name, email, hire_date, phone, department_code, location, position, level, employment_type, reporting_manager_code. Each employee is invited as when added by hand. |
 
+**Exit reasons (phase 6, offboarding).**
+
+The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.
+
+Settings:
+- `hr.exit_reasons` (choices; default all): which reasons the company offers.
+- `hr.exit_reason_required` (boolean; default false): whether a reason is required.
+
+Rules:
+- Resignation and termination take an optional `reason_code`.
+- A resignation takes a voluntary reason and a termination an involuntary one. A reason that is not offered, or of the wrong kind, is 422. With `hr.exit_reason_required` on, a missing reason is 422.
+- Withdrawing or rejecting a resignation clears the reason.
+
+Routes:
+- `GET /employees/exit-reasons` (`hr.employee_edit` view) lists the reasons offered.
+- `GET /employees/reports/attrition?date_from&date_to` (`hr.attrition_report`; owner and HR admin) counts approved exits whose last working day is in the range, by reason. Exits without a reason are counted under `code: null`.
+
 **Career history (phase 6, package 6.5).**
 
 The table `employee_career_events` (RLS) gets one row each time an employee's position, level, department or work location changes, plus one per field set when they join (dated the hire date).

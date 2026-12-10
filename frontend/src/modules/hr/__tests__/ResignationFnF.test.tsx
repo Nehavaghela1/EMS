@@ -16,6 +16,7 @@ vi.mock("../api", async () => {
     ...actual,
     getEmployee: vi.fn(),
     submitResignation: vi.fn(),
+    listExitReasons: vi.fn(),
     approveResignation: vi.fn(),
     terminateEmployee: vi.fn(),
     getFnFSettlement: vi.fn(),
@@ -148,6 +149,10 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+    vi.mocked(HrApi.listExitReasons).mockResolvedValue([
+      { code: "better_opportunity", kind: "voluntary", label: "Better Opportunity" },
+      { code: "performance", kind: "involuntary", label: "Performance" },
+    ]);
     vi.spyOn(ToastContextModule, "useToast").mockReturnValue({
       notify: mockNotify,
     });
@@ -194,6 +199,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
     await user.type(lwdInput, "2026-04-15");
 
     const reasonSelect = screen.getByRole("combobox");
+    await screen.findByRole("option", { name: "Better Opportunity" });
     await user.selectOptions(reasonSelect, "Better Opportunity");
 
     const submitBtn = screen.getByRole("button", { name: /^Proceed$/i });
@@ -205,6 +211,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
         expect.objectContaining({
           last_working_date: "2026-04-15",
           reason: expect.stringContaining("Better Opportunity"),
+          reason_code: "better_opportunity",
         })
       );
       expect(mockNotify).toHaveBeenCalledWith(
@@ -363,6 +370,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
 
     await user.click(await screen.findByRole("button", { name: /Resignation & FnF/i }));
     await user.type(await screen.findByPlaceholderText("dd/MM/yyyy"), "2026-04-15");
+    await screen.findByRole("option", { name: "Better Opportunity" });
     await user.selectOptions(screen.getByRole("combobox"), "Better Opportunity");
     await user.click(screen.getByRole("button", { name: /^Proceed$/i }));
 

@@ -189,6 +189,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
+    "hr.attrition_report": (
+        "Attrition report by exit reason",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
     "hr.letters": (
         "Ask for and download your own letters",
         {

@@ -340,6 +340,7 @@ export interface ResignationSubmitInput {
   resignation_date?: string;
   last_working_date?: string;
   reason?: string;
+  reason_code?: string;
 }
 
 export interface ResignationApproveInput {
@@ -352,6 +353,7 @@ export interface ResignationApproveInput {
 export interface TerminationInput {
   termination_date: string;
   reason: string;
+  reason_code?: string;
   severance_pay?: number;
   notice_pay_in_lieu?: number;
   notes?: string;
@@ -657,5 +659,18 @@ export interface CareerEvent {
 
 export async function getCareerHistory(employeeId: string): Promise<CareerEvent[]> {
   const { data } = await apiClient.get<CareerEvent[]>(`/employees/${employeeId}/career-history`);
+  return data;
+}
+
+// --- Exit reasons (phase 6, offboarding) ---
+
+export interface ExitReason {
+  code: string;
+  kind: "voluntary" | "involuntary";
+  label: string;
+}
+
+export async function listExitReasons(): Promise<ExitReason[]> {
+  const { data } = await apiClient.get<ExitReason[]>("/employees/exit-reasons");
   return data;
 }

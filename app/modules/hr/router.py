@@ -1,6 +1,6 @@
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +16,7 @@ from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.modules.hr.models import Department, Employee, EmploymentType
 from app.modules.hr.schemas import (
+    AttritionReport,
     BulkActionRequest,
     BulkActionResponse,
     CareerEventOut,
@@ -47,6 +48,7 @@ from app.modules.hr.schemas import (
     EmployeeSkillResponse,
     EmployeeSkillUpdate,
     EmployeeUpdateRequest,
+    ExitReasonOut,
     FnFClearanceUpdateRequest,
     FnFFinanceClearanceResponse,
     FnFHRClearanceResponse,
@@ -629,6 +631,30 @@ def reactivate_employee(
 ):
     employee = EmployeeService(db).reactivate_employee(user.company_id, employee_id, actor=user)
     return _build_full_employee_response(db, employee, viewer_user=user)
+
+
+@employees_router.get("/exit-reasons", response_model=list[ExitReasonOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_exit_reasons(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.employee_edit", PermissionLevel.view)),
+):
+    return EmployeeService(db).exit_reasons(user.company_id)
+
+
+@employees_router.get("/reports/attrition", response_model=AttritionReport)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def attrition_report(
+    request: Request,
+    date_from: date = Query(...),
+    date_to: date = Query(...),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.attrition_report", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return EmployeeService(db).attrition(user.company_id, date_from, date_to)
 
 
 @employees_router.get("/{employee_id}", response_model=EmployeeResponse)

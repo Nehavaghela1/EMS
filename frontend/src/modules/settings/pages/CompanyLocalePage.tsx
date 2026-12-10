@@ -55,6 +55,12 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     keys: ["hr.employee_code_prefix", "hr.employee_code_separator", "hr.employee_code_digits"],
   },
   {
+    id: "exit",
+    title: "Exit reasons",
+    description: "The reasons offered when someone resigns or is terminated, for attrition reports.",
+    keys: ["hr.exit_reasons", "hr.exit_reason_required"],
+  },
+  {
     id: "profile_changes",
     title: "Profile changes",
     description: "Which details employees must ask approval to change.",
@@ -82,6 +88,23 @@ const CHOICE_LABELS: Record<string, string> = {
   personal_email: "Personal email",
   phone: "Phone",
   gender: "Gender",
+  better_opportunity: "Better job opportunity",
+  compensation: "Pay and benefits",
+  career_growth: "Career growth",
+  relocation: "Relocation",
+  higher_studies: "Higher studies",
+  personal_family: "Personal or family reasons",
+  health: "Health",
+  work_environment: "Work environment",
+  manager_relationship: "Relationship with manager",
+  retirement: "Retirement",
+  other_voluntary: "Other (resignation)",
+  performance: "Performance",
+  misconduct: "Misconduct",
+  redundancy: "Redundancy or restructuring",
+  contract_end: "End of contract",
+  absconding: "Absconding",
+  other_involuntary: "Other (termination)",
 };
 
 const PROFILE_FIELDS: { key: keyof UpdateMyCompanyInput & keyof CompanyResponse; label: string }[] = [

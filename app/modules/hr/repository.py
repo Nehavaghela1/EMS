@@ -209,6 +209,23 @@ class EmployeeRepository:
             is not None
         )
 
+    def exit_counts_by_reason(
+        self, company_id: uuid.UUID, date_from: Any, date_to: Any
+    ) -> dict[str | None, int]:
+        """Approved exits whose last working day is in the range, by exit reason code."""
+        rows = self.db.execute(
+            select(Employee.exit_reason_code, func.count())
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.resignation_status == ResignationStatus.approved,
+                Employee.last_working_date >= date_from,
+                Employee.last_working_date <= date_to,
+            )
+            .group_by(Employee.exit_reason_code)
+        ).all()
+        return {code: int(n) for code, n in rows}
+
     def get_by_code(self, company_id: uuid.UUID, code: str) -> Employee | None:
         """An active employee by their employee code, ignoring case (6.6 import)."""
         return self.db.scalar(

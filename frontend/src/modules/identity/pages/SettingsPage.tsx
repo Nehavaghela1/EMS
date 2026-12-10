@@ -5,7 +5,7 @@ import { PasswordInput } from "../../../shared/components/PasswordInput";
 import { parseApiError, fieldErrorsFromDetails } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
-import { getMyEmployee, listDepartments, updateEmployee, submitResignation, listEmployees, type Employee } from "../../hr/api";
+import { getMyEmployee, listDepartments, updateEmployee, submitResignation, listEmployees, listExitReasons, type Employee } from "../../hr/api";
 import { changePassword, listAdministrators, updateUserRole, getMyCompany, updateMyCompany, type AdminUser } from "../api";
 import { changePasswordSchema } from "../schemas";
 
@@ -2302,6 +2302,8 @@ function EmployeeResignationSection({
   const [lastWorkingDate, setLastWorkingDate] = useState(defaultLwd);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const exitReasonsQuery = useQuery({ queryKey: ["exit-reasons"], queryFn: listExitReasons });
+  const voluntaryReasons = (exitReasonsQuery.data ?? []).filter((r) => r.kind === "voluntary");
 
   const status = employee.resignation_status ?? "none";
 
@@ -2354,7 +2356,8 @@ function EmployeeResignationSection({
       await submitResignation(employee.id, {
         resignation_date: resignationDate,
         last_working_date: lastWorkingDate,
-        reason: reason || undefined,
+        reason: voluntaryReasons.find((r) => r.code === reason)?.label ?? (reason || undefined),
+        reason_code: reason || undefined,
       });
       notify("Resignation request submitted successfully. HR Admin will review your notice period.", "success");
       setShowModal(false);
@@ -2529,12 +2532,11 @@ function EmployeeResignationSection({
                   required
                 >
                   <option value="">Select departure reason...</option>
-                  <option value="Better Opportunity">Better Opportunity / Career Growth</option>
-                  <option value="Higher Studies">Higher Studies / Certification</option>
-                  <option value="Personal / Relocation">Personal / Family Relocation</option>
-                  <option value="Career Transition">Career Transition / Freelance</option>
-                  <option value="Health / Medical">Health / Medical Reasons</option>
-                  <option value="Other">Other</option>
+                  {voluntaryReasons.map((r) => (
+                    <option key={r.code} value={r.code}>
+                      {r.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 

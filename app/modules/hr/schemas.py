@@ -330,6 +330,7 @@ class EmployeeResponse(BaseModel):
     resignation_status: str
     resignation_date: date | None = None
     resignation_reason: str | None = None
+    exit_reason_code: str | None = None
     last_working_date: date | None = None
     notice_waived: bool = False
     notice_recovery_days: int = 0
@@ -397,6 +398,7 @@ class ResignationSubmitRequest(BaseModel):
     resignation_date: date
     last_working_date: date
     reason: str | None = None
+    reason_code: str | None = Field(default=None, max_length=40)
 
     @field_validator("reason", mode="before")
     @classmethod
@@ -425,6 +427,7 @@ class TerminationRequest(BaseModel):
 
     termination_date: date
     reason: str = Field(..., max_length=255)
+    reason_code: str | None = Field(default=None, max_length=40)
     severance_pay: Decimal = Field(
         default=Decimal("0.00"), ge=Decimal("0.00"), le=Decimal("99999999999.99")
     )
@@ -1282,3 +1285,23 @@ class CareerEventOut(BaseModel):
     new_value: str | None
     effective_date: date
     recorded_at: datetime
+
+
+class ExitReasonOut(BaseModel):
+    code: str
+    kind: Literal["voluntary", "involuntary"]
+    label: str
+
+
+class AttritionRow(BaseModel):
+    code: str | None  # None: exits recorded without a reason from the list
+    label: str
+    kind: str | None
+    count: int
+
+
+class AttritionReport(BaseModel):
+    date_from: date
+    date_to: date
+    total: int
+    by_reason: list[AttritionRow]

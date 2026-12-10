@@ -49,12 +49,15 @@ from app.modules.hr.repository import (
     ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
+    AttritionReport,
+    AttritionRow,
     CareerEventOut,
     DepartmentCreateRequest,
     DepartmentTreeNode,
     DepartmentUpdateRequest,
     EmployeeCreateRequest,
     EmployeeUpdateRequest,
+    ExitReasonOut,
     FnFClearanceUpdateRequest,
     FnFSettlementResponse,
     GroupConditionOut,
@@ -763,6 +766,36 @@ class EmployeeService:
         data = EmployeeCreateRequest.model_validate({**fields, **refs})
         employee, _ = self.create_employee(company_id, data, actor)
         return employee.id
+
+    def exit_reasons(self, company_id: uuid.UUID) -> list[ExitReasonOut]:
+        """The exit reasons this company offers, for the resignation and termination forms."""
+        from app.core.exit_reasons import EXIT_REASONS
+        from app.modules.identity.service import SettingsService
+
+        offered = set(SettingsService(self.db).value(company_id, "hr.exit_reasons"))
+        return [
+            ExitReasonOut(code=code, kind=kind, label=label)  # type: ignore[arg-type]
+            for code, (kind, label) in EXIT_REASONS.items()
+            if code in offered
+        ]
+
+    def attrition(self, company_id: uuid.UUID, date_from: Any, date_to: Any) -> AttritionReport:
+        """Exits whose last working day falls in the range, counted by exit reason."""
+        from app.core.exit_reasons import EXIT_REASONS
+
+        if date_to < date_from:
+            raise ValidationError("date_to must be on or after date_from.")
+        counts = self.repo.exit_counts_by_reason(company_id, date_from, date_to)
+        rows = []
+        for code, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0] or "")):
+            kind, label = EXIT_REASONS.get(code or "", (None, "No reason given"))
+            rows.append(AttritionRow(code=code, label=label, kind=kind, count=n))
+        return AttritionReport(
+            date_from=date_from,
+            date_to=date_to,
+            total=sum(counts.values()),
+            by_reason=rows,
+        )
 
     def _career_label(self, company_id: uuid.UUID, column: str, value: Any) -> str | None:
         if value is None:
@@ -1653,11 +1686,13 @@ class EmployeeService:
         )
         shortfall_days = max(0, notice_required - served_days)
 
+        check_exit_reason(self.db, company_id, data.reason_code, "voluntary")
         self.repo.update(
             employee,
             resignation_status=ResignationStatus.submitted,
             resignation_date=data.resignation_date,
             resignation_reason=data.reason,
+            exit_reason_code=data.reason_code,
             last_working_date=data.last_working_date,
             separation_type="voluntary",
             notice_recovery_days=shortfall_days,
@@ -1728,6 +1763,7 @@ class EmployeeService:
             resignation_status=ResignationStatus.none,
             resignation_date=None,
             resignation_reason=None,
+            exit_reason_code=None,
             last_working_date=None,
             notice_waived=False,
             notice_recovery_days=0,
@@ -1839,7 +1875,10 @@ class EmployeeService:
         if not data.approved:
             # A rejected resignation schedules no exit, so its last working date goes.
             self.repo.update(
-                employee, resignation_status=ResignationStatus.rejected, last_working_date=None
+                employee,
+                resignation_status=ResignationStatus.rejected,
+                last_working_date=None,
+                exit_reason_code=None,
             )
             self.audit.record(
                 company_id=company_id,
@@ -1933,11 +1972,13 @@ class EmployeeService:
         total_severance = Decimal(str(data.severance_pay)) + Decimal(str(data.notice_pay_in_lieu))
 
         is_immediate = data.termination_date == today
+        check_exit_reason(self.db, company_id, data.reason_code, "involuntary")
         self.repo.update(
             employee,
             resignation_status=ResignationStatus.approved,
             separation_type="involuntary",
             termination_reason=data.reason,
+            exit_reason_code=data.reason_code,
             termination_notes=data.notes,
             last_working_date=data.termination_date,
             severance_pay=total_severance,
@@ -3211,6 +3252,25 @@ class GroupService:
         self.repo.soft_delete(group)
         self._audit(actor, "GROUP_DELETED", group, count)
         self.db.commit()
+
+
+def check_exit_reason(db: Session, company_id: uuid.UUID, code: str | None, kind: str) -> None:
+    """Exit reasons (phase 6): the code must be one the company offers, of the right kind
+    (a resignation takes a voluntary reason, a termination an involuntary one); when the
+    company requires a reason, one must be given. 422 otherwise."""
+    from app.core.exit_reasons import EXIT_REASONS
+    from app.modules.identity.service import SettingsService
+
+    settings_service = SettingsService(db)
+    if code is None:
+        if settings_service.value(company_id, "hr.exit_reason_required"):
+            raise ValidationError(
+                "Choose an exit reason from the list.", details={"field": "reason_code"}
+            )
+        return
+    offered = set(settings_service.value(company_id, "hr.exit_reasons"))
+    if code not in offered or EXIT_REASONS.get(code, ("", ""))[0] != kind:
+        raise ValidationError("That exit reason is not offered.", details={"field": "reason_code"})
 
 
 def fields_needing_approval(db: Session, company_id: uuid.UUID) -> set[str]:

@@ -28,6 +28,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import available_timezones
 
+from app.core.exit_reasons import EXIT_REASONS
 from app.modules.identity.models import PermissionLevel
 
 
@@ -198,6 +199,28 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         type=SettingType.choices,
         default=[],
         choices=("first_name", "last_name", "personal_email", "phone", "gender"),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    # -- phase 6 (offboarding): exit reasons -----------------------------------
+    SettingSpec(
+        key="hr.exit_reasons",
+        section="exit",
+        label="Exit reasons offered",
+        description="The reasons people can pick when someone resigns or is terminated.",
+        type=SettingType.choices,
+        default=list(EXIT_REASONS),
+        choices=tuple(EXIT_REASONS),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="hr.exit_reason_required",
+        section="exit",
+        label="Exit reason required",
+        description="Require a reason from the list on every resignation and termination.",
+        type=SettingType.boolean,
+        default=False,
         permission="hr.employees",
         change_level=PermissionLevel.operate,
     ),
