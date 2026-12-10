@@ -109,7 +109,7 @@ from app.modules.identity.schemas import (
 )
 from app.modules.platform.repository import IndustryPresetRepository
 from app.modules.platform.service import AuditService, jsonable
-from app.modules.time_leave.repository import LeaveTypeRepository
+from app.modules.time_leave.repository import LeaveHistoryRepository, LeaveTypeRepository
 from app.workers.tasks.email import send_email_task
 
 logger = logging.getLogger("app")
@@ -2420,6 +2420,13 @@ class SettingsService:
         after = {**before, **parsed}
         if after[HALF_DAY_KEY] > after[FULL_DAY_KEY]:
             raise ValidationError("half_day_hours_threshold cannot exceed full_day_hours.")
+        if after[LEAVE_YEAR_KEY] != before[LEAVE_YEAR_KEY] and LeaveHistoryRepository(
+            self.db
+        ).company_has_leave_history(company_id):
+            # Moving the leave year would shift every balance window already in use.
+            raise ConflictError(
+                "The leave year cannot change once leave balances or requests exist."
+            )
 
     def _write_column(self, company_id: uuid.UUID, spec: SettingSpec, value: Any) -> None:
         assert spec.column is not None

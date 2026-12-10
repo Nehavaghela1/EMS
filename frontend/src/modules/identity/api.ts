@@ -371,3 +371,35 @@ export async function updatePermissionMatrix(changes: PermissionChange[]): Promi
   const { data } = await apiClient.put<PermissionMatrix>("/companies/me/permissions", { changes });
   return data;
 }
+
+// ── Settings registry (Spec 10.2b, phase 2) ─────────────────────────────────
+
+export type SettingValue = string | number | boolean | number[];
+
+export interface CompanySetting {
+  key: string;
+  section: string;
+  label: string;
+  description: string;
+  type: "decimal" | "integer" | "boolean" | "text" | "choice" | "timezone" | "weekdays";
+  choices: string[];
+  minimum: string | null;
+  maximum: string | null;
+  value: SettingValue;
+  default: SettingValue;
+  is_overridden: boolean;
+  editable: boolean;
+}
+
+export async function getCompanySettings(): Promise<CompanySetting[]> {
+  const { data } = await apiClient.get<{ settings: CompanySetting[] }>("/companies/me/settings");
+  return data.settings;
+}
+
+/** `null` puts a setting back to its default. */
+export async function updateCompanySettings(
+  values: Record<string, SettingValue | null>,
+): Promise<CompanySetting[]> {
+  const { data } = await apiClient.put<{ settings: CompanySetting[] }>("/companies/me/settings", { values });
+  return data.settings;
+}
