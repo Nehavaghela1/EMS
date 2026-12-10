@@ -21,6 +21,7 @@ from app.modules.hr.models import (
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
+    LetterRequest,
     ProfileChangeRequest,
     ProfileChangeStatus,
     ResignationStatus,
@@ -893,3 +894,68 @@ class ProfileChangeRepository:
                 ProfileChangeRequest.deleted_at.is_(None),
             )
         )
+
+
+class LetterRepository:
+    """Letter requests (phase 6, package 6.4). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: LetterRequest) -> LetterRequest:
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+    def get(
+        self, company_id: uuid.UUID, letter_id: uuid.UUID, *, lock: bool = False
+    ) -> LetterRequest | None:
+        stmt = select(LetterRequest).where(
+            LetterRequest.id == letter_id,
+            LetterRequest.company_id == company_id,
+            LetterRequest.deleted_at.is_(None),
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
+
+    def pending_exists(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, letter_type: str
+    ) -> bool:
+        return (
+            self.db.scalar(
+                select(LetterRequest.id)
+                .where(
+                    LetterRequest.company_id == company_id,
+                    LetterRequest.employee_id == employee_id,
+                    LetterRequest.letter_type == letter_type,
+                    LetterRequest.status == "pending",
+                    LetterRequest.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    def list(
+        self,
+        company_id: uuid.UUID,
+        *,
+        employee_id: uuid.UUID | None = None,
+        status: str | None = None,
+    ) -> list[tuple[LetterRequest, Employee]]:
+        stmt = (
+            select(LetterRequest, Employee)
+            .join(Employee, Employee.id == LetterRequest.employee_id)
+            .where(
+                LetterRequest.company_id == company_id,
+                LetterRequest.deleted_at.is_(None),
+            )
+            .order_by(LetterRequest.created_at.desc())
+            .limit(500)
+        )
+        if employee_id is not None:
+            stmt = stmt.where(LetterRequest.employee_id == employee_id)
+        if status is not None:
+            stmt = stmt.where(LetterRequest.status == status)
+        return [(row, emp) for row, emp in self.db.execute(stmt).all()]

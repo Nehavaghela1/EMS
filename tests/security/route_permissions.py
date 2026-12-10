@@ -760,4 +760,31 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/departments/tree"): RouteRequirement(
         "hr.departments", PermissionLevel.view, PermissionScope.own
     ),
+    ("GET", "/api/v1/letters/types"): RouteRequirement(
+        "hr.letters", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/letters"): RouteRequirement(
+        "hr.letters", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/letters"): RouteRequirement(
+        "hr.letters", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/letters/{letter_id}/cancel"): RouteRequirement(
+        "hr.letters", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/letters/{letter_id}/pdf"): RouteRequirement(
+        "hr.letters", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/letters/requests"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/letters/requests/{letter_id}/issue"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/letters/requests/{letter_id}/reject"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/letters/issue"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.operate, PermissionScope.company
+    ),
 }

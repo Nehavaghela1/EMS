@@ -560,3 +560,87 @@ export async function cancelProfileChange(id: string): Promise<ProfileChange> {
   const { data } = await apiClient.post<ProfileChange>(`/profile-changes/${id}/cancel`);
   return data;
 }
+
+// --- Letters (phase 6, package 6.4) ---
+
+export type LetterType = "experience" | "relieving" | "bonafide" | "address_proof";
+
+export interface LetterTypeInfo {
+  key: LetterType;
+  label: string;
+  needs_purpose: boolean;
+  for_former_employees: boolean;
+}
+
+export interface Letter {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  employee_code: string | null;
+  letter_type: LetterType;
+  purpose: string | null;
+  status: "pending" | "issued" | "rejected" | "cancelled";
+  created_at: string;
+  decided_at: string | null;
+  rejection_reason: string | null;
+  subject: string | null;
+  body: string | null;
+}
+
+export async function listLetterTypes(): Promise<LetterTypeInfo[]> {
+  const { data } = await apiClient.get<LetterTypeInfo[]>("/letters/types");
+  return data;
+}
+
+export async function listMyLetters(): Promise<Letter[]> {
+  const { data } = await apiClient.get<Letter[]>("/letters");
+  return data;
+}
+
+export async function requestLetter(letter_type: LetterType, purpose: string | null): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>("/letters", { letter_type, purpose });
+  return data;
+}
+
+export async function cancelLetter(id: string): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>(`/letters/${id}/cancel`);
+  return data;
+}
+
+export async function listLetterRequests(status?: Letter["status"]): Promise<Letter[]> {
+  const { data } = await apiClient.get<Letter[]>("/letters/requests", { params: { status } });
+  return data;
+}
+
+export async function issueLetter(id: string): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>(`/letters/requests/${id}/issue`);
+  return data;
+}
+
+export async function rejectLetter(id: string, reason: string): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>(`/letters/requests/${id}/reject`, { reason });
+  return data;
+}
+
+export async function issueLetterDirectly(
+  employee_id: string,
+  letter_type: LetterType,
+  purpose: string | null,
+): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>("/letters/issue", { employee_id, letter_type, purpose });
+  return data;
+}
+
+export async function downloadLetter(id: string): Promise<void> {
+  const response = await apiClient.get<Blob>(`/letters/${id}/pdf`, { responseType: "blob" });
+  const disposition = String(response.headers?.["content-disposition"] ?? "");
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const url = window.URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", match?.[1] ?? "letter.pdf");
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}

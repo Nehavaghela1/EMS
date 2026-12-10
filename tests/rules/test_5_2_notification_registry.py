@@ -38,6 +38,7 @@ _EXPANSIONS = {
     "profile_change_{word}": ("profile_change_approved", "profile_change_rejected"),
     "regularization_{status_text}": ("regularization_approved", "regularization_rejected"),
     "time_entry_{status}": ("time_entry_approved", "time_entry_rejected"),
+    "letter_{word}": ("letter_issued", "letter_rejected"),
 }
 
 

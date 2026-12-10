@@ -1732,6 +1732,35 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 1 | GET | `/notification-events` | view | Every event with its recipients and their current in-app and email switches. |
 | 2 | PUT | `/notification-events` | configure | `{changes: [{event, recipient, in_app, email}]}`. Returns 422 for an unknown event, a recipient the event doesn't go to, or the same pair twice. Switching back on removes the row. Audited as `NOTIFICATIONS_UPDATED`. |
 
+### 10.2g Letters — 9 routes (added in phase 6, package 6.4)
+
+**Letter types.** `experience`, `relieving`, `bonafide`, `address_proof`. Each one's wording is the template `letter.<type>` (10.2e). The shipped defaults are standard Indian-format drafts, and a company edits them on the Templates screen.
+
+**Table.** `letter_requests` (RLS). Each row has the employee, the type, the purpose, a status (`pending`, `issued`, `rejected` or `cancelled`), who decided and when, the rejection reason, and the issued `subject` and `body`.
+
+**Rules.**
+- The text is rendered when the letter is issued and stored. An issued letter never changes when the template is edited later.
+- Experience and relieving letters only for someone whose `last_working_date` has passed (422). Bonafide and address proof only for current employees, and they need a purpose (422).
+- Address proof uses the employee's current address; with none it is 422.
+- One pending request per employee and type (409).
+- The PDF (`app/core/letter_pdf.py`, reportlab) only for the employee and HR; anyone else gets 404. It is 409 until issued.
+- The employee is notified on issue (`letter_issued`) and rejection (`letter_rejected`).
+- Audited as `LETTER_REQUESTED`, `LETTER_ISSUED`, `LETTER_REJECTED` and `LETTER_CANCELLED`.
+
+**Permission keys:** `hr.letters` (every role `operate`, own) and `hr.letters_issue` (owner and HR admin `operate`, company).
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/letters/types` | `hr.letters` view | The four types, which need a purpose, and which are for former employees. |
+| 2 | POST | `/letters` | `hr.letters` operate | `{letter_type, purpose}` for yourself. 10/min. |
+| 3 | GET | `/letters` | `hr.letters` view | Your own letters. |
+| 4 | POST | `/letters/{id}/cancel` | `hr.letters` operate | Your own pending request. |
+| 5 | GET | `/letters/{id}/pdf` | `hr.letters` view | The issued letter, for the employee or HR. |
+| 6 | GET | `/letters/requests?status=` | `hr.letters_issue` view | Every request in the company. |
+| 7 | POST | `/letters/requests/{id}/issue` | `hr.letters_issue` operate | Renders and stores the letter. |
+| 8 | POST | `/letters/requests/{id}/reject` | `hr.letters_issue` operate | `{reason}` is required. |
+| 9 | POST | `/letters/issue` | `hr.letters_issue` operate | `{employee_id, letter_type, purpose}`. Issues straight away, for example a relieving letter for someone who has left. |
+
 **Departments: code and parent (phase 6, package 6.1).**
 
 Departments gain two optional fields:

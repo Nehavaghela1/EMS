@@ -56,6 +56,11 @@ from app.modules.hr.schemas import (
     GroupMemberPreview,
     GroupResponse,
     GroupWriteRequest,
+    LetterIssueDirect,
+    LetterOut,
+    LetterReject,
+    LetterRequestCreate,
+    LetterTypeOut,
     ManagerSearchResponse,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
@@ -70,6 +75,7 @@ from app.modules.hr.service import (
     EmployeeSectionService,
     EmployeeService,
     GroupService,
+    LetterService,
     ProfileChangeService,
 )
 from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User, UserRole
@@ -80,6 +86,7 @@ departments_router = APIRouter(prefix="/departments", tags=["Departments"])
 employees_router = APIRouter(prefix="/employees", tags=["Employees"])
 groups_router = APIRouter(prefix="/groups", tags=["Groups"])
 profile_changes_router = APIRouter(prefix="/profile-changes", tags=["Profile changes"])
+letters_router = APIRouter(prefix="/letters", tags=["Letters"])
 
 
 def _to_department_response(department: Department, employee_count: int) -> DepartmentResponse:
@@ -1144,3 +1151,119 @@ def cancel_profile_change(
     user: User = Depends(require_permission("hr.profile_changes", PermissionLevel.operate)),
 ):
     return ProfileChangeService(db).cancel(user, request_id)
+
+
+# --- Letters (phase 6, package 6.4) ---
+
+
+@letters_router.get("/types", response_model=list[LetterTypeOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_letter_types(
+    request: Request,
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.view)),
+):
+    return LetterService.types()
+
+
+@letters_router.post("", response_model=LetterOut, status_code=201)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def request_letter(
+    request: Request,
+    data: LetterRequestCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.operate)),
+):
+    return LetterService(db).request(user, data)
+
+
+@letters_router.get("", response_model=list[LetterOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_my_letters(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.view)),
+):
+    return LetterService(db).list_mine(user)
+
+
+@letters_router.post("/{letter_id}/cancel", response_model=LetterOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def cancel_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.operate)),
+):
+    return LetterService(db).cancel(user, letter_id)
+
+
+@letters_router.get("/{letter_id}/pdf")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def download_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.view)),
+):
+    from app.core.letter_pdf import letter_pdf
+
+    row, company_name = LetterService(db).letter_for_download(user, letter_id)
+    content = letter_pdf(company_name, row.subject or "", row.body or "")
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="letter-{row.letter_type}.pdf"'},
+    )
+
+
+@letters_router.get("/requests", response_model=list[LetterOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_letter_requests(
+    request: Request,
+    status: str | None = Query(None, pattern="^(pending|issued|rejected|cancelled)$"),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return LetterService(db).list_all(user, status)
+
+
+@letters_router.post("/requests/{letter_id}/issue", response_model=LetterOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def issue_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return LetterService(db).issue(user, letter_id)
+
+
+@letters_router.post("/requests/{letter_id}/reject", response_model=LetterOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reject_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    data: LetterReject,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return LetterService(db).reject(user, letter_id, data.reason)
+
+
+@letters_router.post("/issue", response_model=LetterOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def issue_letter_directly(
+    request: Request,
+    data: LetterIssueDirect,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return LetterService(db).issue_direct(user, data)

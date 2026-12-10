@@ -42,6 +42,23 @@ class TemplateSpec:
 _COMPANY = MergeField("company.name", "Your company's name", "Acme Pvt Ltd")
 _FIRST_NAME = MergeField("employee.first_name", "The employee's first name", "Asha")
 
+_LETTER_FIELDS = (
+    _COMPANY,
+    MergeField("employee.full_name", "The employee's full name", "Asha Rao"),
+    MergeField("employee.code", "Employee code", "ACME-0042"),
+    MergeField("employee.position", "Job title", "Senior Accountant"),
+    MergeField("employee.department", "Department", "Finance"),
+    MergeField("employee.hire_date", "Date of joining", "01 Apr 2022"),
+    MergeField("employee.last_working_date", "Last working day", "30 Nov 2026"),
+    MergeField(
+        "employee.address", "Current residential address", "12 MG Road, Bengaluru 560001, India"
+    ),
+    MergeField("letter.date", "The date the letter is issued", "10 Dec 2026"),
+    MergeField("letter.purpose", "What the employee needs the letter for", "a bank account"),
+    MergeField("issuer.name", "Name of the person who issues the letter", "Priya Shah"),
+    MergeField("issuer.position", "Their job title", "HR Manager"),
+)
+
 _TEMPLATES = (
     TemplateSpec(
         key="leave.decision",
@@ -92,6 +109,90 @@ _TEMPLATES = (
             "Net Pay: {{ payslip.net_pay }}\n\n"
             "View your payslip in EMS: {{ payslip.link }}\n\n"
             "If you have any questions regarding your payslip, please contact HR."
+        ),
+    ),
+    # Letters (phase 6, package 6.4). Standard Indian-format drafts; a company edits
+    # them on the Templates screen. An issued letter keeps the text it was issued with.
+    TemplateSpec(
+        key="letter.experience",
+        label="Experience certificate",
+        description="Issued to an employee who has left, confirming their period of work.",
+        kind="letter",
+        fields=_LETTER_FIELDS,
+        default_subject="Experience Certificate",
+        default_body=(
+            "Date: {{ letter.date }}\n\n"
+            "TO WHOMSOEVER IT MAY CONCERN\n\n"
+            "This is to certify that {{ employee.full_name }} (Employee Code: "
+            "{{ employee.code }}) was employed with {{ company.name }} as "
+            "{{ employee.position }} in the {{ employee.department }} department from "
+            "{{ employee.hire_date }} to {{ employee.last_working_date }}.\n\n"
+            "During this period we found their conduct and performance satisfactory. We "
+            "wish them every success in their future endeavours.\n\n"
+            "For {{ company.name }}\n\n\n"
+            "{{ issuer.name }}\n{{ issuer.position }}"
+        ),
+    ),
+    TemplateSpec(
+        key="letter.relieving",
+        label="Relieving letter",
+        description="Issued to an employee on or after their last working day.",
+        kind="letter",
+        fields=_LETTER_FIELDS,
+        default_subject="Relieving Letter",
+        default_body=(
+            "Date: {{ letter.date }}\n\n"
+            "{{ employee.full_name }}\nEmployee Code: {{ employee.code }}\n\n"
+            "Dear {{ employee.full_name }},\n\n"
+            "This is to confirm that you have been relieved from your duties as "
+            "{{ employee.position }} at {{ company.name }} with effect from the close of "
+            "business on {{ employee.last_working_date }}.\n\n"
+            "Your full and final settlement will be processed as per company policy. We "
+            "thank you for your contribution and wish you success in your future "
+            "endeavours.\n\n"
+            "For {{ company.name }}\n\n\n"
+            "{{ issuer.name }}\n{{ issuer.position }}"
+        ),
+    ),
+    TemplateSpec(
+        key="letter.bonafide",
+        label="Bonafide certificate",
+        description="Confirms that a current employee works for the company.",
+        kind="letter",
+        fields=_LETTER_FIELDS,
+        default_subject="Bonafide Certificate",
+        default_body=(
+            "Date: {{ letter.date }}\n\n"
+            "TO WHOMSOEVER IT MAY CONCERN\n\n"
+            "This is to certify that {{ employee.full_name }} (Employee Code: "
+            "{{ employee.code }}) is a bonafide employee of {{ company.name }}, working as "
+            "{{ employee.position }} in the {{ employee.department }} department since "
+            "{{ employee.hire_date }}.\n\n"
+            "This certificate is issued at the employee's request for the purpose of "
+            "{{ letter.purpose }}.\n\n"
+            "For {{ company.name }}\n\n\n"
+            "{{ issuer.name }}\n{{ issuer.position }}"
+        ),
+    ),
+    TemplateSpec(
+        key="letter.address_proof",
+        label="Address proof letter",
+        description="Confirms a current employee's residential address from their profile.",
+        kind="letter",
+        fields=_LETTER_FIELDS,
+        default_subject="Address Proof Letter",
+        default_body=(
+            "Date: {{ letter.date }}\n\n"
+            "TO WHOMSOEVER IT MAY CONCERN\n\n"
+            "This is to certify that {{ employee.full_name }} (Employee Code: "
+            "{{ employee.code }}) is employed with {{ company.name }} as "
+            "{{ employee.position }} since {{ employee.hire_date }}. As per our records, "
+            "their current residential address is:\n\n"
+            "{{ employee.address }}\n\n"
+            "This letter is issued at the employee's request for the purpose of "
+            "{{ letter.purpose }}.\n\n"
+            "For {{ company.name }}\n\n\n"
+            "{{ issuer.name }}\n{{ issuer.position }}"
         ),
     ),
 )

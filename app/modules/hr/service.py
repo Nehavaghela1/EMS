@@ -32,6 +32,7 @@ from app.modules.hr.models import (
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
+    LetterRequest,
     ProbationDecision,
     ProfileChangeRequest,
     ProfileChangeStatus,
@@ -42,6 +43,7 @@ from app.modules.hr.repository import (
     EmployeeRepository,
     EmployeeSectionRepository,
     GroupRepository,
+    LetterRepository,
     ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
@@ -59,6 +61,10 @@ from app.modules.hr.schemas import (
     GroupMemberPreview,
     GroupResponse,
     GroupWriteRequest,
+    LetterIssueDirect,
+    LetterOut,
+    LetterRequestCreate,
+    LetterTypeOut,
     ProbationDecisionRequest,
     ProfileChangeCreate,
     ProfileChangeOut,
@@ -66,7 +72,13 @@ from app.modules.hr.schemas import (
     ResignationSubmitRequest,
     TerminationRequest,
 )
-from app.modules.identity.models import RefreshToken, User, UserRole
+from app.modules.identity.models import (
+    PermissionLevel,
+    PermissionScope,
+    RefreshToken,
+    User,
+    UserRole,
+)
 from app.modules.identity.repository import (
     CompanyLocationRepository,
     CompanyRepository,
@@ -3214,3 +3226,342 @@ class ProfileChangeService:
                 entity_type="profile_change_request",
                 entity_id=row.id,
             )
+
+
+# --- Letters (phase 6, package 6.4) ---
+
+_LETTER_LABELS = {
+    "experience": "Experience certificate",
+    "relieving": "Relieving letter",
+    "bonafide": "Bonafide certificate",
+    "address_proof": "Address proof letter",
+}
+#: Letters for someone who has left (their last working day has passed).
+_FORMER_EMPLOYEE_LETTERS = frozenset({"experience", "relieving"})
+#: Letters that say what they are for.
+_PURPOSE_LETTERS = frozenset({"bonafide", "address_proof"})
+
+
+def _letter_date(value: Any) -> str:
+    return value.strftime("%d %b %Y") if value else ""
+
+
+class LetterService:
+    """Letter requests (phase 6, package 6.4). An employee asks for a letter; HR issues
+    it from the company's template (Templates screen, ``letter.<type>``) or rejects it.
+    HR may also issue one directly, for example for someone who has already left. The
+    text is rendered once, at issue, and stored: an issued letter never changes."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = LetterRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.sections = EmployeeSectionRepository(db)
+        self.companies = CompanyRepository(db)
+        self.audit = AuditService(db)
+
+    @staticmethod
+    def types() -> list[LetterTypeOut]:
+        return [
+            LetterTypeOut(
+                key=key,  # type: ignore[arg-type]
+                label=label,
+                needs_purpose=key in _PURPOSE_LETTERS,
+                for_former_employees=key in _FORMER_EMPLOYEE_LETTERS,
+            )
+            for key, label in _LETTER_LABELS.items()
+        ]
+
+    @staticmethod
+    def _out(row: LetterRequest, employee: Employee) -> LetterOut:
+        return LetterOut(
+            id=row.id,
+            employee_id=row.employee_id,
+            employee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
+            employee_code=employee.employee_code,
+            letter_type=row.letter_type,  # type: ignore[arg-type]
+            purpose=row.purpose,
+            status=row.status,
+            created_at=row.created_at,
+            decided_at=row.decided_at,
+            rejection_reason=row.rejection_reason,
+            subject=row.subject,
+            body=row.body,
+        )
+
+    def _own_employee(self, user: User) -> Employee:
+        employee = self.employees.get_by_user_id(user.company_id, user.id)
+        if employee is None:
+            raise NotFoundError("Employee record not found.")
+        return employee
+
+    def _is_hr(self, user: User) -> bool:
+        from app.core.permissions import has_permission
+
+        return has_permission(
+            self.db,
+            company_id=user.company_id,
+            role=user.role,
+            key="hr.letters_issue",
+            required=PermissionLevel.operate,
+            scope=PermissionScope.company,
+        )
+
+    def _check_allowed(self, employee: Employee, letter_type: str, purpose: str | None) -> None:
+        """The rules that decide whether a letter of this type fits this employee."""
+        today = utcnow().date()
+        has_left = employee.last_working_date is not None and employee.last_working_date <= today
+        if letter_type in _FORMER_EMPLOYEE_LETTERS and not has_left:
+            raise ValidationError(
+                f"A {_LETTER_LABELS[letter_type].lower()} is issued only on or after the "
+                "employee's last working day."
+            )
+        if letter_type not in _FORMER_EMPLOYEE_LETTERS and (has_left or not employee.is_active):
+            raise ValidationError(
+                f"A {_LETTER_LABELS[letter_type].lower()} is only for current employees."
+            )
+        if letter_type in _PURPOSE_LETTERS and not purpose:
+            raise ValidationError("Say what the letter is for.", details={"field": "purpose"})
+
+    def _render(self, user: User, employee: Employee, row: LetterRequest) -> tuple[str, str]:
+        from app.core.template_catalogue import TEMPLATES, render_text
+        from app.modules.platform.service import TemplateService
+
+        address = ""
+        if row.letter_type == "address_proof":
+            addr = self.sections.find_address_by_kind(employee.id, user.company_id, "current")
+            if addr is None:
+                raise ValidationError(
+                    "The employee has no current address on their profile. Add it first.",
+                    details={"field": "address"},
+                )
+            address = ", ".join(
+                p
+                for p in (
+                    addr.line1,
+                    addr.line2,
+                    addr.city,
+                    " ".join(x for x in (addr.state, addr.postal_code) if x),
+                    addr.country,
+                )
+                if p
+            )
+        company = self.companies.get_by_id(user.company_id)
+        issuer = self.employees.get_by_user_id(user.company_id, user.id)
+        department = (
+            DepartmentRepository(self.db).get_by_id(employee.department_id, user.company_id)
+            if employee.department_id
+            else None
+        )
+        values = {
+            "company.name": company.name if company else "",
+            "employee.full_name": f"{employee.first_name} {employee.last_name or ''}".strip(),
+            "employee.code": employee.employee_code or "",
+            "employee.position": employee.position or "",
+            "employee.department": department.name if department else "",
+            "employee.hire_date": _letter_date(employee.hire_date),
+            "employee.last_working_date": _letter_date(employee.last_working_date),
+            "employee.address": address,
+            "letter.date": _letter_date(utcnow().date()),
+            "letter.purpose": row.purpose or "",
+            "issuer.name": (
+                f"{issuer.first_name} {issuer.last_name or ''}".strip()
+                if issuer
+                else "Authorised Signatory"
+            ),
+            "issuer.position": (issuer.position or "") if issuer else "",
+        }
+        key = f"letter.{row.letter_type}"
+        spec = TEMPLATES[key]
+
+        def default() -> tuple[str, str, str]:
+            text = render_text(spec.default_body, values)
+            return render_text(spec.default_subject, values), text, ""
+
+        subject, body, _html = TemplateService(self.db).render(
+            user.company_id, key, values, default
+        )
+        return subject, body
+
+    def _issue(self, user: User, employee: Employee, row: LetterRequest) -> None:
+        row.subject, row.body = self._render(user, employee, row)
+        row.status = "issued"
+        row.decided_by = user.id
+        row.decided_at = utcnow()
+
+    def _notify(self, employee: Employee, row: LetterRequest, word: str, message: str) -> None:
+        from app.modules.platform.service import NotificationService
+
+        if employee.user_id is None:
+            return
+        NotificationService(self.db).notify(
+            company_id=employee.company_id,
+            user_id=employee.user_id,
+            type=f"letter_{word}",
+            title=f"Letter {word}",
+            message=message,
+            action_url="/letters",
+            entity_type="letter_request",
+            entity_id=row.id,
+        )
+
+    # --- employee ---
+
+    def request(self, user: User, data: LetterRequestCreate) -> LetterOut:
+        employee = self._own_employee(user)
+        if not employee.is_active:
+            raise NotFoundError("Employee record not found.")
+        self._check_allowed(employee, data.letter_type, data.purpose)
+        if self.repo.pending_exists(user.company_id, employee.id, data.letter_type):
+            raise ConflictError("You already have a pending request for this letter.")
+        row = self.repo.add(
+            LetterRequest(
+                company_id=user.company_id,
+                employee_id=employee.id,
+                letter_type=data.letter_type,
+                purpose=data.purpose,
+                status="pending",
+                requested_by=user.id,
+            )
+        )
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_REQUESTED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": data.letter_type},
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def list_mine(self, user: User) -> list[LetterOut]:
+        employee = self._own_employee(user)
+        return [
+            self._out(row, emp)
+            for row, emp in self.repo.list(user.company_id, employee_id=employee.id)
+        ]
+
+    def cancel(self, user: User, letter_id: uuid.UUID) -> LetterOut:
+        employee = self._own_employee(user)
+        row = self.repo.get(user.company_id, letter_id, lock=True)
+        if row is None or row.employee_id != employee.id:
+            raise NotFoundError("Letter request not found.")
+        if row.status != "pending":
+            raise ConflictError("Only a pending request can be cancelled.")
+        row.status = "cancelled"
+        row.decided_at = utcnow()
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_CANCELLED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type},
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def letter_for_download(self, user: User, letter_id: uuid.UUID) -> tuple[LetterRequest, str]:
+        """The issued letter and the company name, for its own employee or for HR.
+        Anyone else gets 404."""
+        row = self.repo.get(user.company_id, letter_id)
+        if row is None:
+            raise NotFoundError("Letter not found.")
+        if not self._is_hr(user):
+            own = self.employees.get_by_user_id(user.company_id, user.id)
+            if own is None or own.id != row.employee_id:
+                raise NotFoundError("Letter not found.")
+        if row.status != "issued":
+            raise ConflictError("This letter has not been issued.")
+        company = self.companies.get_by_id(user.company_id)
+        return row, company.name if company else ""
+
+    # --- HR ---
+
+    def list_all(self, user: User, status: str | None) -> list[LetterOut]:
+        return [self._out(row, emp) for row, emp in self.repo.list(user.company_id, status=status)]
+
+    def issue(self, user: User, letter_id: uuid.UUID) -> LetterOut:
+        row = self.repo.get(user.company_id, letter_id, lock=True)
+        if row is None:
+            raise NotFoundError("Letter request not found.")
+        if row.status != "pending":
+            raise ConflictError("Only a pending request can be issued.")
+        employee = self.employees.get_by_id_any_status(row.employee_id, user.company_id)
+        if employee is None:
+            raise NotFoundError("Letter request not found.")
+        self._check_allowed(employee, row.letter_type, row.purpose)
+        self._issue(user, employee, row)
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_ISSUED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type, "employee_id": str(employee.id)},
+        )
+        self._notify(
+            employee, row, "issued", f"Your {_LETTER_LABELS[row.letter_type].lower()} is ready."
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def issue_direct(self, user: User, data: LetterIssueDirect) -> LetterOut:
+        employee = self.employees.get_by_id_any_status(data.employee_id, user.company_id)
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        self._check_allowed(employee, data.letter_type, data.purpose)
+        row = LetterRequest(
+            company_id=user.company_id,
+            employee_id=employee.id,
+            letter_type=data.letter_type,
+            purpose=data.purpose,
+            status="pending",
+            requested_by=user.id,
+        )
+        self._issue(user, employee, row)
+        self.repo.add(row)
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_ISSUED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type, "employee_id": str(employee.id)},
+        )
+        self._notify(
+            employee, row, "issued", f"Your {_LETTER_LABELS[row.letter_type].lower()} is ready."
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def reject(self, user: User, letter_id: uuid.UUID, reason: str) -> LetterOut:
+        row = self.repo.get(user.company_id, letter_id, lock=True)
+        if row is None:
+            raise NotFoundError("Letter request not found.")
+        if row.status != "pending":
+            raise ConflictError("Only a pending request can be rejected.")
+        employee = self.employees.get_by_id_any_status(row.employee_id, user.company_id)
+        if employee is None:
+            raise NotFoundError("Letter request not found.")
+        row.status = "rejected"
+        row.rejection_reason = reason
+        row.decided_by = user.id
+        row.decided_at = utcnow()
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_REJECTED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type},
+        )
+        self._notify(
+            employee,
+            row,
+            "rejected",
+            f"Your request for a {_LETTER_LABELS[row.letter_type].lower()} was rejected.",
+        )
+        self.db.commit()
+        return self._out(row, employee)

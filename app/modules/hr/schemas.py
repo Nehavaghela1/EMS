@@ -1208,3 +1208,66 @@ class DepartmentTreeNode(BaseModel):
     head_employee_id: uuid.UUID | None
     employee_count: int
     children: list["DepartmentTreeNode"]
+
+
+# --- Letters (phase 6, package 6.4) ---
+
+LetterType = Literal["experience", "relieving", "bonafide", "address_proof"]
+
+
+class LetterRequestCreate(BaseModel):
+    """An employee asks for a letter for themselves."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    letter_type: LetterType
+    purpose: str | None = Field(default=None, max_length=300)
+
+    @field_validator("purpose")
+    @classmethod
+    def _strip_purpose(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        return v or None
+
+
+class LetterIssueDirect(LetterRequestCreate):
+    """HR issues a letter for an employee without a request (for example a relieving
+    letter for someone who has already left)."""
+
+    employee_id: uuid.UUID
+
+
+class LetterReject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip_reason(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A reason is required.")
+        return v
+
+
+class LetterOut(BaseModel):
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_name: str
+    employee_code: str | None
+    letter_type: LetterType
+    purpose: str | None
+    status: str
+    created_at: datetime
+    decided_at: datetime | None
+    rejection_reason: str | None
+    subject: str | None
+    body: str | None
+
+
+class LetterTypeOut(BaseModel):
+    key: LetterType
+    label: str
+    needs_purpose: bool
+    for_former_employees: bool

@@ -76,6 +76,8 @@ _EVENTS = (
     _E("probation_due_soon", "People", "A probation ends soon", ("hr",)),
     _E("profile_change_approved", "People", "Profile change approved", ("employee",)),
     _E("profile_change_rejected", "People", "Profile change rejected", ("employee",)),
+    _E("letter_issued", "People", "Letter issued", ("employee",)),
+    _E("letter_rejected", "People", "Letter request rejected", ("employee",)),
     # Approvals
     _E(
         "approval_reminder", "Approvals", "A request is still waiting for a decision", ("approver",)

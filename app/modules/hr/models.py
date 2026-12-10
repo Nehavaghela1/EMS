@@ -522,3 +522,50 @@ class ProfileChangeRequest(TenantBase):
         Enum(ProfileChangeStatus, name="profile_change_status"), nullable=False
     )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+LETTER_TYPES = ("experience", "relieving", "bonafide", "address_proof")
+LETTER_STATUSES = ("pending", "issued", "rejected", "cancelled")
+
+
+class LetterRequest(TenantBase):
+    """RLS: Yes. A letter an employee asked for, or HR issued (phase 6, package 6.4).
+    The text is rendered from the company's template when the letter is issued and
+    kept here, so an issued letter never changes when the template is edited later."""
+
+    __tablename__ = "letter_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "letter_type IN ('experience', 'relieving', 'bonafide', 'address_proof')",
+            name="ck_letter_requests_type",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'issued', 'rejected', 'cancelled')",
+            name="ck_letter_requests_status",
+        ),
+        Index("ix_letter_requests_employee", "company_id", "employee_id"),
+        Index(
+            "uq_letter_requests_one_pending",
+            "employee_id",
+            "letter_type",
+            unique=True,
+            postgresql_where=text("status = 'pending' AND deleted_at IS NULL"),
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    letter_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    purpose: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)

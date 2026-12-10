@@ -44,6 +44,8 @@ import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
 import { TemplatesPage } from "../modules/settings/pages/TemplatesPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
+import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
+import { LetterRequestsPage } from "../modules/hr/pages/LetterRequestsPage";
 import { PostAnnouncementPage } from "../modules/platform/pages/PostAnnouncementPage";
 import { RequireAuth } from "../shared/components/RequireAuth";
 import { RoleGuard } from "../shared/components/RoleGuard";
@@ -397,6 +399,22 @@ export function AppRouter() {
         element={
           <Protected roles={ALL_COMPANY_ROLES}>
             <ApprovalInboxPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/letters"
+        element={
+          <Protected roles={ALL_COMPANY_ROLES}>
+            <MyLettersPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/letters/requests"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <LetterRequestsPage />
           </Protected>
         }
       />

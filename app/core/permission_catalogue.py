@@ -147,6 +147,22 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
         },
     ),
+    "hr.letters": (
+        "Ask for and download your own letters",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "hr.letters_issue": (
+        "Issue and reject letters",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "hr.profile_sections": (
         "Profile sections: skills, education, experience and the rest",
         {
