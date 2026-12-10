@@ -146,7 +146,7 @@ def test_the_matrix_gives_the_old_guards_answer_for_every_route_and_role(
     # Every cell is counted, the narrowed ones included: they are asserted (old yes,
     # matrix no), never skipped. All 10 must be found, so a renamed route cannot
     # quietly drop out of the narrowed set.
-    assert cells == len(_company_routes()) * len(COMPANY_ROLES)
+    assert cells == len(ROUTE_PERMISSIONS) * len(COMPANY_ROLES) == 876
     expected_narrowed = {(m, p, r) for (m, p), roles in NARROWED.items() for r in roles}
     assert len(expected_narrowed) == 10
     assert narrowed_seen == expected_narrowed, expected_narrowed - narrowed_seen
