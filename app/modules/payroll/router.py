@@ -7,16 +7,15 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import (
-    get_company_user,
     get_tenant_db,
-    require_company_role,
+    require_permission,
     require_platform_role,
     require_role,
 )
 from app.core.exceptions import MissingIdempotencyKeyError
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import enforce_user_limit, get_user_or_ip_key, limiter
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import PermissionLevel, PermissionScope, User, UserRole
 from app.modules.payroll.models import (
     PayrollRunStatus,
     PtSlab,
@@ -119,7 +118,9 @@ def create_structure(
     request: Request,
     data: SalaryStructureCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.structures", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     structure = SalaryStructureService(db).create_structure(user.company_id, data, user)
     return _to_structure_response(structure)
@@ -131,7 +132,9 @@ def list_structures(
     request: Request,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.structures", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     items, total, pages = SalaryStructureService(db).list_structures(user.company_id, params)
     return Page(
@@ -165,7 +168,9 @@ def get_structure(
     request: Request,
     structure_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.structures", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     structure = SalaryStructureService(db).get_structure(user.company_id, structure_id)
     return _to_structure_response(structure)
@@ -178,7 +183,9 @@ def update_structure(
     structure_id: uuid.UUID,
     data: SalaryStructureUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.structures", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     structure = SalaryStructureService(db).update_structure(
         user.company_id, structure_id, data, user
@@ -192,7 +199,9 @@ def delete_structure(
     request: Request,
     structure_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.structures", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     SalaryStructureService(db).delete_structure(user.company_id, structure_id, user)
 
@@ -209,7 +218,9 @@ def assign_salary(
     employee_id: uuid.UUID,
     data: SalaryAssignRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.salary", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     salary, structure, earnings, deductions, gross = EmployeeSalaryService(db).assign_salary(
         user.company_id, employee_id, data, user
@@ -235,7 +246,7 @@ def get_employee_salary(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.salary", PermissionLevel.view)),
 ):
     service = EmployeeSalaryService(db)
     salary, structure, earnings, deductions, gross = service.get_current_salary(
@@ -271,7 +282,7 @@ def get_employee_salary_history(
     ] = None,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.salary", PermissionLevel.view)),
 ):
     rows, total, pages = EmployeeSalaryService(db).list_history(
         user.company_id, employee_id, user, params, from_date, to_date
@@ -308,7 +319,11 @@ def get_statutory_config(
     response: Response,
     reveal: bool = False,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_config", PermissionLevel.view, PermissionScope.company
+        )
+    ),
 ):
     if reveal:
         enforce_user_limit(request, "5/minute", scope="payout_reveal")
@@ -322,7 +337,11 @@ def update_statutory_config(
     request: Request,
     data: StatutoryConfigUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_config", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
 ):
     return StatutoryConfigService(db).update(user.company_id, data, user)
 
@@ -456,7 +475,7 @@ def get_my_bank_account(
     request: Request,
     response: Response,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.bank_accounts", PermissionLevel.view)),
 ):
     return _bank_view(response, db, user, None)
 
@@ -471,7 +490,7 @@ def reveal_my_bank_account(
     request: Request,
     response: Response,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.bank_accounts", PermissionLevel.operate)),
 ):
     """Return the full decrypted account number for the caller's own record.
     Rate-limited to 5/minute. Audited. Cache-Control: private, no-store."""
@@ -486,7 +505,7 @@ def save_my_bank_account(
     response: Response,
     data: BankAccountRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.bank_accounts", PermissionLevel.operate)),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return EmployeeBankAccountService(db).save(user, None, data)
@@ -501,7 +520,7 @@ def get_employee_bank_account(
     response: Response,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.bank_accounts", PermissionLevel.view)),
 ):
     return _bank_view(response, db, user, employee_id)
 
@@ -517,7 +536,7 @@ def reveal_employee_bank_account(
     response: Response,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.bank_accounts", PermissionLevel.operate)),
 ):
     """Return the full decrypted account number for a specific employee.
     hr_admin and owner only. Rate-limited 5/minute. Audited. Cache-Control: private, no-store."""
@@ -535,7 +554,7 @@ def save_employee_bank_account(
     employee_id: uuid.UUID,
     data: BankAccountRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.bank_accounts", PermissionLevel.operate)),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return EmployeeBankAccountService(db).save(user, employee_id, data)
@@ -553,7 +572,9 @@ def create_payroll_run(
     data: PayrollRunCreateRequest,
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     if not idempotency_key:
         # Same {"error": {...}} envelope as every other error (BUG-052).
@@ -576,7 +597,9 @@ def list_payroll_runs(
     status_filter: PayrollRunStatus | None = None,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     runs, total, pages = service.list_runs(user.company_id, params, status_filter)
@@ -597,7 +620,9 @@ def get_payroll_run_detail(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     # Run totals and everyone's pay are HR-level only; employees and managers read their own
     # pay through the payslip routes.
@@ -621,7 +646,9 @@ def download_payment_file(
     id: uuid.UUID,
     file_format: str = Query("csv", alias="format"),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     content, file_name, content_type, excluded = PaymentFileService(db).export(
         user, id, file_format
@@ -644,7 +671,9 @@ def approve_payroll_run(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     run = service.approve_run(user.company_id, id, user)
@@ -658,7 +687,9 @@ def send_payroll_run_payslips(
     id: uuid.UUID,
     data: SendPayslipsRequest | None = None,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     employee_ids = data.employee_ids if data else []
@@ -671,7 +702,9 @@ def get_payroll_run_payments(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     return service.list_run_payments(user.company_id, id)
@@ -684,7 +717,9 @@ def record_payroll_payments(
     id: uuid.UUID,
     data: PayrollPaymentRecordRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     run = service.record_payments(user.company_id, id, data, user)
@@ -698,7 +733,9 @@ def unlock_payroll_run_attendance(
     id: uuid.UUID,
     data: PayrollRunAttendanceUnlockRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     run = service.unlock_attendance(user.company_id, id, data, user)
@@ -712,7 +749,9 @@ def relock_payroll_run_attendance(
     id: uuid.UUID,
     data: PayrollRunAttendanceRelockRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     run = service.relock_attendance(user.company_id, id, data, user)
@@ -725,7 +764,9 @@ def delete_payroll_run(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PayrollRunService(db)
     service.delete_run(user.company_id, id, user)
@@ -757,7 +798,7 @@ def list_my_payslips(
     month: int | None = Query(None, ge=1, le=12),
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.payslips", PermissionLevel.view)),
 ):
     items, total, pages = PayslipService(db).list_own(user, params, year, month)
     return _payslip_page(items, total, pages, params)
@@ -772,7 +813,9 @@ def list_employee_payslips(
     month: int | None = Query(None, ge=1, le=12),
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.payslips", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     items, total, pages = PayslipService(db).list_for_employee(
         user, employee_id, params, year, month
@@ -786,7 +829,7 @@ def download_my_payslip_pdf(
     request: Request,
     payroll_item_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.payslips", PermissionLevel.view)),
 ):
     content, filename = PayslipService(db).export_payslip_pdf(user, payroll_item_id, None)
     return Response(
@@ -807,7 +850,9 @@ def download_employee_payslip_pdf(
     employee_id: uuid.UUID,
     payroll_item_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("payroll.payslips", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     content, filename = PayslipService(db).export_payslip_pdf(user, payroll_item_id, employee_id)
     return Response(
@@ -834,7 +879,7 @@ def submit_reimbursement_claim(
     request: Request,
     data: ReimbursementCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.reimbursements", PermissionLevel.operate)),
 ):
     service = ReimbursementService(db)
     claim = service.submit_claim(user.company_id, data, user)
@@ -851,7 +896,7 @@ def list_reimbursement_claims(
     year: int | None = Query(None, ge=2000, le=2100),
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.reimbursements", PermissionLevel.view)),
 ):
     service = ReimbursementService(db)
     claims, total, pages = service.list_claims(
@@ -875,7 +920,7 @@ def review_reimbursement_claim(
     id: uuid.UUID,
     data: ReimbursementReviewRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.reimbursements", PermissionLevel.operate)),
 ):
     # Who may decide (reporting chain, HR-level) is checked in the service, with the same
     # refusal for an employee and for a manager outside the chain.
@@ -890,7 +935,7 @@ def view_reimbursement_receipt(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.reimbursements", PermissionLevel.view)),
 ):
     path, file_name, content_type = ReimbursementService(db).open_receipt(user.company_id, id, user)
     return FileResponse(
@@ -908,7 +953,7 @@ def withdraw_reimbursement_claim(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.reimbursements", PermissionLevel.operate)),
 ):
     claim = ReimbursementService(db).withdraw_claim(user.company_id, id, user)
     return ReimbursementResponse.model_validate(claim)
@@ -925,7 +970,7 @@ def get_my_tax_worksheet(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2000, le=2100),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return TaxWorksheetService(db).get_worksheet(user, None, month, year)
@@ -938,7 +983,7 @@ def download_my_tax_worksheet_pdf(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2000, le=2100),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
 ):
     content, filename = TaxWorksheetService(db).export_tax_worksheet_pdf(user, None, month, year)
     return Response(
@@ -961,7 +1006,9 @@ def get_employee_tax_worksheet(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2000, le=2100),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.statements", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return TaxWorksheetService(db).get_worksheet(user, employee_id, month, year)
@@ -975,7 +1022,9 @@ def download_employee_tax_worksheet_pdf(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2000, le=2100),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.statements", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     content, filename = TaxWorksheetService(db).export_tax_worksheet_pdf(
         user, employee_id, month, year
@@ -1001,7 +1050,7 @@ def get_my_annual_earnings(
     response: Response,
     financial_year: str = Query(..., pattern=r"^\d{4}-\d{4}$"),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return AnnualEarningsService(db).get_annual_earnings(user, None, financial_year)
@@ -1013,7 +1062,7 @@ def export_my_annual_earnings(
     request: Request,
     financial_year: str = Query(..., pattern=r"^\d{4}-\d{4}$"),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
 ):
     content, filename = AnnualEarningsService(db).export_annual_earnings_xlsx(
         user, None, financial_year
@@ -1037,7 +1086,9 @@ def get_employee_annual_earnings(
     employee_id: uuid.UUID,
     financial_year: str = Query(..., pattern=r"^\d{4}-\d{4}$"),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.statements", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return AnnualEarningsService(db).get_annual_earnings(user, employee_id, financial_year)
@@ -1052,7 +1103,7 @@ def get_my_salary_certificate(
     request: Request,
     response: Response,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return SalaryCertificateService(db).get_certificate(user, None)
@@ -1063,7 +1114,7 @@ def get_my_salary_certificate(
 def download_my_salary_certificate_pdf(
     request: Request,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(get_company_user),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
 ):
     content, filename = SalaryCertificateService(db).export_certificate_pdf(user, None)
     return Response(
@@ -1084,7 +1135,9 @@ def get_employee_salary_certificate(
     response: Response,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.statements", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return SalaryCertificateService(db).get_certificate(user, employee_id)
@@ -1096,7 +1149,9 @@ def download_employee_salary_certificate_pdf(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("payroll.statements", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     content, filename = SalaryCertificateService(db).export_certificate_pdf(user, employee_id)
     return Response(

@@ -64,3 +64,14 @@ Decided:
 - Leave decide (`PUT /leaves/{id}`) and regularization approve stay at operate/own at the guard: every role reached them through the bare guard, and the reporting-chain rule that decides who may approve stays in the service. The manager's team scope on these keys describes that rule for the screen.
 Tests: `test_G1` gains the time and leave router; red before the switch, green after. Mutations: M1 regularization approve raised to company scope → equivalence + 4 existing `test_4_3_regularization` rules FAILED (managers lost approval); M2 HR attendance edit lowered to own scope → existing `test_attack_surface::test_employee_cannot_regularize_attendance` + equivalence + `test_route_policy_roles_match_code` + `test_wrong_role_returns_403` FAILED. All restored.
 Open for Neha: none.
+
+## Package 1.7 — payroll routes switched to the matrix
+PR: #117   Branch: pkg/1.7-payroll (stacked on pkg/1.6-time-leave)
+Gate: GATE_RESULT
+
+Built: all 47 payroll router company routes use `require_permission`, each with exactly its recorded requirement, including the 21 that reached the bare guard through `get_company_user`. The 4 platform payroll routes and the 3 reference reads (`require_platform_role` / `require_role`) are not company routes and keep their guards.
+Decided:
+- Not split, despite ws §3's note: the 47 routes live in one router file, so the package is 3 files (router, G1 test, report), far under the fifteen-file cap.
+- `require_role` (the reference reads: statutory rates, PT slabs, tax slabs, readable by HR and super admin) is not a company guard and stays; 1.9 removes only `require_company_role` and `get_company_user`.
+Tests: `test_G1` gains the payroll router; red before the switch, green after. Mutations: M1 payroll run detail lowered to own scope → route-vs-map drift FAILED (only owner and HR hold anything on `payroll.runs`, so no yes/no changes and the drift check is the net); M2 reveal own bank account raised to company scope → equivalence FAILED (employees and managers lose their own account). All restored.
+Open for Neha: none.
