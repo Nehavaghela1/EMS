@@ -326,6 +326,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { label: "Timesheets", icon: "⏱️", to: "/timesheets", roles: ALL_ROLES },
     { label: "Settings", icon: "⚙️", to: "/settings", roles: ALL_ROLES },
     { label: "Company & Locale", icon: "🏛️", to: "/settings/company", roles: ["hr_admin", "owner"] },
+    { label: "Groups", icon: "👪", to: "/settings/groups", roles: ["hr_admin", "owner", "manager"] },
     { label: "Roles & Permissions", icon: "🔐", to: "/settings/permissions", roles: ["hr_admin", "owner"] },
     { label: "Departments", icon: "🏢", to: "/departments", roles: ALL_ROLES },
     { label: "Shift Schedule", icon: "📅", to: "/shifts", roles: ALL_ROLES },

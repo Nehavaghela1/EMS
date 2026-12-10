@@ -423,3 +423,99 @@ export async function updateUserRole(userId: string, role: string): Promise<{ me
   const { data } = await apiClient.patch<{ message: string }>(`/users/${userId}/role`, { role });
   return data;
 }
+
+// ── Groups (Spec 10.2c, phase 3) ─────────────────────────────────────────────
+
+export type GroupField =
+  | "department"
+  | "location"
+  | "employment_type"
+  | "level"
+  | "position"
+  | "gender"
+  | "reporting_manager";
+export type GroupOperator = "in" | "not_in";
+export type GroupMatch = "all" | "any";
+export type GroupMemberMode = "include" | "exclude";
+
+export interface GroupCondition {
+  field: GroupField;
+  operator: GroupOperator;
+  values: string[];
+}
+
+export interface GroupNamedPerson {
+  employee_id: string;
+  mode: GroupMemberMode;
+  name?: string;
+  employee_code?: string;
+}
+
+export interface GroupDefinition {
+  match: GroupMatch;
+  conditions: GroupCondition[];
+  members: { employee_id: string; mode: GroupMemberMode }[];
+}
+
+export interface GroupWriteInput extends GroupDefinition {
+  name: string;
+  description: string | null;
+}
+
+export interface GroupListItem {
+  id: string;
+  name: string;
+  description: string | null;
+  match: GroupMatch;
+  is_system: boolean;
+  member_count: number;
+}
+
+export interface Group extends GroupListItem {
+  conditions: GroupCondition[];
+  members: GroupNamedPerson[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupMemberPreview {
+  id: string;
+  employee_code: string;
+  name: string;
+  department_id: string | null;
+  position: string | null;
+}
+
+export async function listGroups(): Promise<GroupListItem[]> {
+  const { data } = await apiClient.get<GroupListItem[]>("/groups");
+  return data;
+}
+
+export async function getGroup(id: string): Promise<Group> {
+  const { data } = await apiClient.get<Group>(`/groups/${id}`);
+  return data;
+}
+
+export async function createGroup(input: GroupWriteInput): Promise<Group> {
+  const { data } = await apiClient.post<Group>("/groups", input);
+  return data;
+}
+
+export async function updateGroup(id: string, input: GroupWriteInput): Promise<Group> {
+  const { data } = await apiClient.put<Group>(`/groups/${id}`, input);
+  return data;
+}
+
+export async function deleteGroup(id: string): Promise<void> {
+  await apiClient.delete(`/groups/${id}`);
+}
+
+export async function previewGroup(definition: GroupDefinition): Promise<Page<GroupMemberPreview>> {
+  const { data } = await apiClient.post<Page<GroupMemberPreview>>("/groups/preview?limit=20", definition);
+  return data;
+}
+
+export async function listGroupMembers(id: string): Promise<Page<GroupMemberPreview>> {
+  const { data } = await apiClient.get<Page<GroupMemberPreview>>(`/groups/${id}/members?limit=20`);
+  return data;
+}
