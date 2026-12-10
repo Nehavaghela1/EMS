@@ -480,8 +480,10 @@ class EmployeeService:
         seq, company_code = self.company_repo.increment_employee_seq(company_id)
         employee_code = f"{company_code}-{seq:04d}"
 
-        company = self.company_repo.get_by_id(company_id)
-        company_notice_defaults = company.notice_period_defaults if company else None
+        # Company notice defaults come from the settings registry (package 2.2).
+        from app.modules.identity.service import CompanyService
+
+        company_notice_defaults = CompanyService(self.db).get_notice_period_defaults(company_id)
 
         raw_token = generate_refresh_token()
         employee = self.repo.create(

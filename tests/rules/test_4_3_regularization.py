@@ -32,6 +32,7 @@ from app.modules.hr.models import Employee
 from app.modules.identity.models import (
     Company,
     CompanySettings,
+    CompanySettingValue,
     CompanyStatus,
     User,
     UserRole,
@@ -627,8 +628,12 @@ def test_R6_status_follows_the_company_threshold_and_under_one_hour_is_absent(
 ) -> None:
     ctx = org["ctx"]
     bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
-    row = db.query(CompanySettings).filter(CompanySettings.company_id == ctx.company_id).one()
-    row.half_day_hours_threshold = Decimal("10")
+    # Since package 2.2 the threshold lives in the settings registry.
+    db.add(
+        CompanySettingValue(
+            company_id=ctx.company_id, key="attendance.half_day_hours_threshold", value="10.00"
+        )
+    )
     db.commit()
     day = _day(3)
     rec = _record(db, ctx, org["emp"]["id"])

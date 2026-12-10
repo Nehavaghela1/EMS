@@ -21,6 +21,7 @@ from app.modules.hr.models import Employee, EmploymentType
 from app.modules.identity.models import (
     Company,
     CompanySettings,
+    CompanySettingValue,
     CompanyStatus,
     PayrollWorkingDaysBasis,
     User,
@@ -64,10 +65,16 @@ def _setup_company_with_basis(
         settings = CompanySettings(
             company_id=cid,
             payroll_working_days_basis=basis,
-            full_day_hours=full_day_hours,
             weekend_days=[6, 7],
         )
         db.add(settings)
+        if full_day_hours != Decimal("8.00"):
+            # Since package 2.2 full-day hours live in the settings registry.
+            db.add(
+                CompanySettingValue(
+                    company_id=cid, key="attendance.full_day_hours", value=str(full_day_hours)
+                )
+            )
 
     db.add(StatutoryConfig(company_id=cid, country="IN", pt_state="Gujarat"))
     db.flush()

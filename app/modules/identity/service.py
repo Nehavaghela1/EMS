@@ -2,6 +2,7 @@ import enum
 import logging
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -59,15 +60,18 @@ from app.db.rls import bind_tenant_to_session, set_tenant_context
 from app.modules.hr.models import Employee, InvitationStatus
 from app.modules.hr.repository import DepartmentRepository, EmployeeRepository
 from app.modules.identity.models import (
+    AttendancePayMode,
     Company,
     CompanyLocation,
     CompanySettings,
     CompanyStatus,
     LeaveYearType,
+    PayrollWorkingDaysBasis,
     PermissionLevel,
     PermissionScope,
     User,
     UserRole,
+    WorkedHoursBasis,
 )
 from app.modules.identity.repository import (
     CompanyLocationRepository,
@@ -1255,30 +1259,22 @@ class CompanyService:
         return company
 
     def get_notice_period_defaults(self, company_id: uuid.UUID) -> dict[str, int]:
-        company = self.company_repo.get_by_id(company_id)
-        if company is None:
+        if self.company_repo.get_by_id(company_id) is None:
             raise NotFoundError("Company not found.")
-        defaults = company.notice_period_defaults or {}
-        return {
-            "L1": int(defaults.get("L1", 30)),
-            "L2": int(defaults.get("L2", 30)),
-            "L3": int(defaults.get("L3", 30)),
-        }
+        values = SettingsService(self.db).values(company_id)
+        return {level: int(values[key]) for level, key in NOTICE_PERIOD_KEYS.items()}
 
     def update_notice_period_defaults(
         self, company_id: uuid.UUID, data: dict[str, int], actor: User
     ) -> dict[str, int]:
+        """Stored in the settings registry since package 2.2."""
         company = self.company_repo.get_by_id(company_id)
         if company is None:
             raise NotFoundError("Company not found.")
-        cleaned = {
-            "L1": int(data.get("L1", 30)),
-            "L2": int(data.get("L2", 30)),
-            "L3": int(data.get("L3", 30)),
-        }
-        self.company_repo.update(company, notice_period_defaults=cleaned)
-        from app.modules.platform.service import AuditService
-
+        cleaned = {level: int(data.get(level, 30)) for level in NOTICE_PERIOD_KEYS}
+        SettingsService(self.db).store(
+            company_id, {NOTICE_PERIOD_KEYS[level]: days for level, days in cleaned.items()}
+        )
         AuditService(self.db).record(
             company_id=company_id,
             actor=actor,
@@ -1290,76 +1286,58 @@ class CompanyService:
         self.db.commit()
         return cleaned
 
-    def get_attendance_settings(self, company_id: uuid.UUID) -> CompanySettings:
-        company = self.company_repo.get_by_id(company_id)
-        if company is None:
-            raise NotFoundError("Company not found.")
+    def _ensure_settings_row(self, company_id: uuid.UUID) -> CompanySettings:
         settings_row = self.settings_repo.get_by_company(company_id)
         if settings_row is None:
             settings_row = CompanySettings(company_id=company_id)
             self.db.add(settings_row)
-            self.db.commit()
-            self.db.refresh(settings_row)
+            self.db.flush()
         return settings_row
+
+    def get_attendance_settings(self, company_id: uuid.UUID) -> "CompanySettingsView":
+        """Read through the settings registry since package 2.2. A company with no
+        settings row still gets one created, as before."""
+        if self.company_repo.get_by_id(company_id) is None:
+            raise NotFoundError("Company not found.")
+        if self.settings_repo.get_by_company(company_id) is None:
+            self._ensure_settings_row(company_id)
+            self.db.commit()
+        return SettingsService(self.db).snapshot(company_id)
 
     def update_attendance_settings(
         self,
         company_id: uuid.UUID,
         data: CompanyAttendanceSettingsUpdateRequest,
         actor: User,
-    ) -> CompanySettings:
-        company = self.company_repo.get_by_id(company_id)
-        if company is None:
+    ) -> "CompanySettingsView":
+        if self.company_repo.get_by_id(company_id) is None:
             raise NotFoundError("Company not found.")
-        settings_row = self.settings_repo.get_by_company(company_id)
-        if settings_row is None:
-            settings_row = CompanySettings(company_id=company_id)
-            self.db.add(settings_row)
-            self.db.flush()
+        settings_row = self._ensure_settings_row(company_id)
+        registry = SettingsService(self.db)
 
+        def _shown(view: CompanySettingsView) -> dict[str, Any]:
+            return {
+                "weekend_days": list(view.weekend_days),
+                "full_day_hours": str(view.full_day_hours),
+                "half_day_hours_threshold": str(view.half_day_hours_threshold),
+                "attendance_pay_mode": view.attendance_pay_mode.value,
+                "worked_hours_basis": view.worked_hours_basis.value,
+            }
+
+        old_values = _shown(registry.snapshot(company_id))
         updates = data.model_dump(exclude_unset=True)
-        # Validate if only one of threshold or full_day_hours is provided against current row
-        eff_full_day = updates.get("full_day_hours", settings_row.full_day_hours)
-        eff_threshold = updates.get(
-            "half_day_hours_threshold", settings_row.half_day_hours_threshold
-        )
-        if eff_threshold > eff_full_day:
-            raise ValidationError("half_day_hours_threshold cannot exceed full_day_hours.")
-
-        old_values = {
-            "weekend_days": list(settings_row.weekend_days),
-            "full_day_hours": str(settings_row.full_day_hours),
-            "half_day_hours_threshold": str(settings_row.half_day_hours_threshold),
-            "attendance_pay_mode": (
-                settings_row.attendance_pay_mode.value
-                if hasattr(settings_row.attendance_pay_mode, "value")
-                else str(settings_row.attendance_pay_mode)
-            ),
-            "worked_hours_basis": (
-                settings_row.worked_hours_basis.value
-                if hasattr(settings_row.worked_hours_basis, "value")
-                else str(settings_row.worked_hours_basis)
-            ),
-        }
-
-        for k, v in updates.items():
-            setattr(settings_row, k, v)
-
-        new_values = {
-            "weekend_days": list(settings_row.weekend_days),
-            "full_day_hours": str(settings_row.full_day_hours),
-            "half_day_hours_threshold": str(settings_row.half_day_hours_threshold),
-            "attendance_pay_mode": (
-                settings_row.attendance_pay_mode.value
-                if hasattr(settings_row.attendance_pay_mode, "value")
-                else str(settings_row.attendance_pay_mode)
-            ),
-            "worked_hours_basis": (
-                settings_row.worked_hours_basis.value
-                if hasattr(settings_row.worked_hours_basis, "value")
-                else str(settings_row.worked_hours_basis)
-            ),
-        }
+        parsed: dict[str, Any] = {}
+        for field, key in ATTENDANCE_FIELD_KEYS.items():
+            if field in updates and updates[field] is not None:
+                raw = updates[field]
+                raw = raw.value if isinstance(raw, enum.Enum) else raw
+                try:
+                    parsed[key] = parse_value(SETTINGS[key], raw)
+                except InvalidSettingValue as exc:
+                    raise ValidationError(str(exc)) from exc
+        registry._check_combinations(company_id, parsed)
+        registry.store(company_id, parsed)
+        new_values = _shown(registry.snapshot(company_id))
 
         AuditService(self.db).record(
             company_id=company_id,
@@ -1370,8 +1348,7 @@ class CompanyService:
             details={"old": old_values, "new": new_values},
         )
         self.db.commit()
-        self.db.refresh(settings_row)
-        return settings_row
+        return registry.snapshot(company_id)
 
     def update_company_by_admin(
         self, company_id: uuid.UUID, data: AdminCompanyUpdateRequest
@@ -2301,6 +2278,32 @@ class PermissionMatrixService:
 LEAVE_YEAR_KEY = "leave.year_start_month"
 FULL_DAY_KEY = "attendance.full_day_hours"
 HALF_DAY_KEY = "attendance.half_day_hours_threshold"
+#: The attendance-settings route's fields and the registry keys they are stored under.
+ATTENDANCE_FIELD_KEYS = {
+    "weekend_days": "attendance.weekend_days",
+    "full_day_hours": "attendance.full_day_hours",
+    "half_day_hours_threshold": "attendance.half_day_hours_threshold",
+    "attendance_pay_mode": "attendance.pay_mode",
+    "worked_hours_basis": "attendance.worked_hours_basis",
+}
+NOTICE_PERIOD_KEYS = {
+    level: f"hr.notice_period_days_{level.lower()}" for level in ("L1", "L2", "L3")
+}
+
+
+@dataclass(frozen=True)
+class CompanySettingsView:
+    """A company's effective settings, read through the registry (package 2.2). Same
+    attribute names as the ``company_settings`` columns the callers used to read."""
+
+    weekend_days: list[int]
+    full_day_hours: Decimal
+    half_day_hours_threshold: Decimal
+    attendance_pay_mode: AttendancePayMode
+    worked_hours_basis: WorkedHoursBasis
+    leave_year_type: LeaveYearType
+    leave_year_start_month: int
+    payroll_working_days_basis: PayrollWorkingDaysBasis
 
 
 class SettingsService:
@@ -2412,7 +2415,11 @@ class SettingsService:
         return parsed
 
     def _check_combinations(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> None:
-        """Rules that span more than one setting. Filled in as settings arrive."""
+        """Rules that span more than one setting, checked on the values after the save."""
+        before = self.values(company_id)
+        after = {**before, **parsed}
+        if after[HALF_DAY_KEY] > after[FULL_DAY_KEY]:
+            raise ValidationError("half_day_hours_threshold cannot exceed full_day_hours.")
 
     def _write_column(self, company_id: uuid.UUID, spec: SettingSpec, value: Any) -> None:
         assert spec.column is not None
@@ -2448,6 +2455,22 @@ class SettingsService:
             )
         return changes
 
+    def snapshot(self, company_id: uuid.UUID) -> "CompanySettingsView":
+        """Every setting the attendance, leave, payroll and projects code reads, in one
+        read-only object with the old column names. Always present: defaults fill in."""
+        v = self.values(company_id)
+        row = self._settings_row(company_id)
+        return CompanySettingsView(
+            weekend_days=list(v["attendance.weekend_days"]),
+            full_day_hours=v[FULL_DAY_KEY],
+            half_day_hours_threshold=v[HALF_DAY_KEY],
+            attendance_pay_mode=AttendancePayMode(v["attendance.pay_mode"]),
+            worked_hours_basis=WorkedHoursBasis(v["attendance.worked_hours_basis"]),
+            leave_year_type=row.leave_year_type if row is not None else LeaveYearType.calendar,
+            leave_year_start_month=row.leave_year_start_month if row is not None else 1,
+            payroll_working_days_basis=PayrollWorkingDaysBasis(v["payroll.working_days_basis"]),
+        )
+
     def update_settings(self, actor: User, data: SettingsUpdateRequest) -> SettingsResponse:
         parsed = self._validate(actor, data)
         changes = self.store(actor.company_id, parsed)
@@ -2462,3 +2485,18 @@ class SettingsService:
             )
         self.db.commit()
         return self.list_settings(actor)
+
+
+class CompanySettingsReader:
+    """What attendance, leave, payroll and projects read instead of the
+    ``company_settings`` row (package 2.2): the same ``get_by_company`` call, now
+    answered through the settings registry. ``None`` when the company has no settings
+    row, exactly as before, so every caller's existing fallback still applies."""
+
+    def __init__(self, db: Session):
+        self.settings = SettingsService(db)
+
+    def get_by_company(self, company_id: uuid.UUID) -> CompanySettingsView | None:
+        if self.settings.settings_repo.get_by_company(company_id) is None:
+            return None
+        return self.settings.snapshot(company_id)
