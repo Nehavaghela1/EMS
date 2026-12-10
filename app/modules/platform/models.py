@@ -1,3 +1,4 @@
+import enum
 import uuid
 from datetime import date, datetime
 
@@ -6,8 +7,10 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Enum,
     ForeignKey,
     Index,
+    Integer,
     SmallInteger,
     String,
     Text,
@@ -250,3 +253,128 @@ class EmployeeDocument(TenantBase):
         String(100), nullable=False
     )  # kyc, offer_letter, passport, certificate, contract
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+
+
+# --- Approval engine (phase 4) ---
+
+
+class ApprovalLevelKind(str, enum.Enum):
+    """Who acts at one level of a flow."""
+
+    reporting_manager = "reporting_manager"  # the requester's direct manager
+    reporting_chain = "reporting_chain"  # any active manager up the chain (the rule before 4.x)
+    department_head = "department_head"  # head of the requester's department
+    role = "role"  # anyone holding a role (hr_admin includes owner)
+    employee = "employee"  # one named person
+
+
+class ApprovalStatus(str, enum.Enum):
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+    cancelled = "cancelled"
+
+
+class ApprovalStepAction(str, enum.Enum):
+    approved = "approved"
+    rejected = "rejected"
+    skipped = "skipped"
+    reminded = "reminded"
+    escalated = "escalated"
+    cancelled = "cancelled"
+
+
+class ApprovalFlow(TenantBase):
+    """RLS: Yes. One way a form gets approved. A form may have several flows; the first
+    one (by position) whose group holds the requester is used, else the form's shipped
+    default (``app/core/approval_forms.py``)."""
+
+    __tablename__ = "approval_flows"
+    __table_args__ = (Index("ix_approval_flows_company_form", "company_id", "form"),)
+
+    form: Mapped[str] = mapped_column(String(50), nullable=False)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id", ondelete="RESTRICT"), nullable=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    turnaround_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    escalate_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hr_can_always_decide: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+
+
+class ApprovalFlowLevel(TenantBase):
+    """RLS: Yes. One level of a flow, in order."""
+
+    __tablename__ = "approval_flow_levels"
+
+    flow_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("approval_flows.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[ApprovalLevelKind] = mapped_column(
+        Enum(ApprovalLevelKind, name="approval_level_kind"), nullable=False
+    )
+    role: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True
+    )
+
+
+class ApprovalRequest(TenantBase):
+    """RLS: Yes. One running approval. The flow's levels are copied in when it starts
+    (``levels``), so editing a flow never reroutes requests already in progress.
+    ``current_level`` is an index into ``levels``; equal to ``len(levels)`` means the
+    request fell through to HR level (no level resolved to anyone, or it escalated past
+    the last one)."""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        Index("uq_approval_requests_form_entity", "company_id", "form", "entity_id", unique=True),
+        Index("ix_approval_requests_company_status", "company_id", "status"),
+    )
+
+    form: Mapped[str] = mapped_column(String(50), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    requester_employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False
+    )
+    flow_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("approval_flows.id", ondelete="SET NULL"), nullable=True
+    )
+    levels: Mapped[list] = mapped_column(JSONB, nullable=False)
+    hr_can_always_decide: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    turnaround_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    escalate_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    current_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    level_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[ApprovalStatus] = mapped_column(
+        Enum(ApprovalStatus, name="approval_status"), nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApprovalRequestStep(TenantBase):
+    """RLS: Yes. The history of a request: every decision, skip, reminder and escalation."""
+
+    __tablename__ = "approval_request_steps"
+
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("approval_requests.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[ApprovalStepAction] = mapped_column(
+        Enum(ApprovalStepAction, name="approval_step_action"), nullable=False
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    comment: Mapped[str | None] = mapped_column(String(500), nullable=True)

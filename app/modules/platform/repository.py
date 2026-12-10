@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.pagination import PageParams, paginate
@@ -21,6 +21,12 @@ from app.modules.payroll.models import (
 )
 from app.modules.platform.models import (
     Announcement,
+    ApprovalFlow,
+    ApprovalFlowLevel,
+    ApprovalRequest,
+    ApprovalRequestStep,
+    ApprovalStatus,
+    ApprovalStepAction,
     AuditLog,
     EmployeeDocument,
     FileObject,
@@ -1578,3 +1584,176 @@ class PlatformStatsRepository:
             "storage_bytes_by_company": storage_map,
             "notification_backlog": notification_backlog,
         }
+
+
+class ApprovalRepository:
+    """The approval engine's flows, requests and history (phase 4). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    # -- flows -------------------------------------------------------------
+
+    def flows(self, company_id: uuid.UUID, form: str | None = None) -> list[ApprovalFlow]:
+        stmt = select(ApprovalFlow).where(
+            ApprovalFlow.company_id == company_id, ApprovalFlow.deleted_at.is_(None)
+        )
+        if form is not None:
+            stmt = stmt.where(ApprovalFlow.form == form)
+        return list(self.db.scalars(stmt.order_by(ApprovalFlow.position, ApprovalFlow.created_at)))
+
+    def get_flow(self, company_id: uuid.UUID, flow_id: uuid.UUID) -> ApprovalFlow | None:
+        return self.db.scalar(
+            select(ApprovalFlow).where(
+                ApprovalFlow.id == flow_id,
+                ApprovalFlow.company_id == company_id,
+                ApprovalFlow.deleted_at.is_(None),
+            )
+        )
+
+    def levels(self, flow_id: uuid.UUID) -> list[ApprovalFlowLevel]:
+        return list(
+            self.db.scalars(
+                select(ApprovalFlowLevel)
+                .where(ApprovalFlowLevel.flow_id == flow_id)
+                .order_by(ApprovalFlowLevel.position)
+            )
+        )
+
+    def add_flow(self, flow: ApprovalFlow) -> ApprovalFlow:
+        self.db.add(flow)
+        self.db.flush()
+        return flow
+
+    def replace_levels(self, flow: ApprovalFlow, levels: list[dict[str, Any]]) -> None:
+        self.db.execute(delete(ApprovalFlowLevel).where(ApprovalFlowLevel.flow_id == flow.id))
+        for position, level in enumerate(levels):
+            self.db.add(
+                ApprovalFlowLevel(
+                    company_id=flow.company_id,
+                    flow_id=flow.id,
+                    position=position,
+                    kind=level["kind"],
+                    role=level.get("role"),
+                    employee_id=level.get("employee_id"),
+                )
+            )
+        self.db.flush()
+
+    def soft_delete_flow(self, flow: ApprovalFlow) -> None:
+        flow.deleted_at = utcnow()
+        self.db.flush()
+
+    def flows_using_group(self, company_id: uuid.UUID, group_id: uuid.UUID) -> int:
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(ApprovalFlow)
+                .where(
+                    ApprovalFlow.company_id == company_id,
+                    ApprovalFlow.group_id == group_id,
+                    ApprovalFlow.deleted_at.is_(None),
+                )
+            )
+            or 0
+        )
+
+    # -- requests ----------------------------------------------------------
+
+    def add_request(self, request: ApprovalRequest) -> ApprovalRequest:
+        self.db.add(request)
+        self.db.flush()
+        return request
+
+    def get_request(
+        self, company_id: uuid.UUID, request_id: uuid.UUID, *, lock: bool = False
+    ) -> ApprovalRequest | None:
+        stmt = select(ApprovalRequest).where(
+            ApprovalRequest.id == request_id,
+            ApprovalRequest.company_id == company_id,
+            ApprovalRequest.deleted_at.is_(None),
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
+
+    def get_for_entity(
+        self, company_id: uuid.UUID, form: str, entity_id: uuid.UUID, *, lock: bool = False
+    ) -> ApprovalRequest | None:
+        stmt = select(ApprovalRequest).where(
+            ApprovalRequest.company_id == company_id,
+            ApprovalRequest.form == form,
+            ApprovalRequest.entity_id == entity_id,
+            ApprovalRequest.deleted_at.is_(None),
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
+
+    def pending(self, company_id: uuid.UUID, form: str | None = None) -> list[ApprovalRequest]:
+        stmt = select(ApprovalRequest).where(
+            ApprovalRequest.company_id == company_id,
+            ApprovalRequest.status == ApprovalStatus.pending,
+            ApprovalRequest.deleted_at.is_(None),
+        )
+        if form is not None:
+            stmt = stmt.where(ApprovalRequest.form == form)
+        return list(self.db.scalars(stmt.order_by(ApprovalRequest.created_at)))
+
+    def pending_all_companies(self) -> list[ApprovalRequest]:
+        """For the daily turnaround task, which runs with the platform bypass."""
+        return list(
+            self.db.scalars(
+                select(ApprovalRequest).where(
+                    ApprovalRequest.status == ApprovalStatus.pending,
+                    ApprovalRequest.deleted_at.is_(None),
+                    or_(
+                        ApprovalRequest.turnaround_days.is_not(None),
+                        ApprovalRequest.escalate_after_days.is_not(None),
+                    ),
+                )
+            )
+        )
+
+    def add_step(
+        self,
+        request: ApprovalRequest,
+        action: ApprovalStepAction,
+        actor_user_id: uuid.UUID | None = None,
+        comment: str | None = None,
+        level: int | None = None,
+    ) -> ApprovalRequestStep:
+        step = ApprovalRequestStep(
+            company_id=request.company_id,
+            request_id=request.id,
+            level=request.current_level if level is None else level,
+            action=action,
+            actor_user_id=actor_user_id,
+            comment=comment,
+        )
+        self.db.add(step)
+        self.db.flush()
+        return step
+
+    def steps(self, request_id: uuid.UUID) -> list[ApprovalRequestStep]:
+        return list(
+            self.db.scalars(
+                select(ApprovalRequestStep)
+                .where(ApprovalRequestStep.request_id == request_id)
+                .order_by(ApprovalRequestStep.created_at)
+            )
+        )
+
+    def reminded_at_level(self, request: ApprovalRequest) -> bool:
+        return (
+            self.db.scalar(
+                select(ApprovalRequestStep.id)
+                .where(
+                    ApprovalRequestStep.request_id == request.id,
+                    ApprovalRequestStep.level == request.current_level,
+                    ApprovalRequestStep.action == ApprovalStepAction.reminded,
+                )
+                .limit(1)
+            )
+            is not None
+        )

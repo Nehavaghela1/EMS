@@ -213,6 +213,18 @@ class UserRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def list_active_for_company(self, company_id: uuid.UUID) -> list[User]:
+        """Active company users (not platform accounts), for engine notifications."""
+        return list(
+            self.db.scalars(
+                select(User).where(
+                    User.company_id == company_id,
+                    User.is_active.is_(True),
+                    User.role != UserRole.super_admin,
+                )
+            )
+        )
+
     def find_by_email(self, email: str, company_code: str | None = None) -> list[User]:
         """Pre-authentication lookup (Spec 7.2, worked example in 5.3). There is no
         verified company_id at login time, so this is deliberately cross-company —

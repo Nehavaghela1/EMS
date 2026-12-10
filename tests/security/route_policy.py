@@ -195,6 +195,11 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/groups/{group_id}"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/groups/{group_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/groups/{group_id}/members"): ROLES(UserRole.hr_admin, UserRole.manager),
+    # Phase 4: approval flows. HR level configures them.
+    ("GET", "/api/v1/approval-forms"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/approval-flows"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/approval-flows/{flow_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/approval-flows/{flow_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,

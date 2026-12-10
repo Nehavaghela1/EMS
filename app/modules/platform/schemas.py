@@ -449,3 +449,85 @@ class PlatformHealthStats(BaseModel):
     next_scheduled_rate_checks: dict[str, Any]
     storage_bytes_by_company: dict[str, int]
     notification_backlog: int
+
+
+# --- Approval engine (phase 4) ---
+
+
+class ApprovalLevelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["reporting_manager", "reporting_chain", "department_head", "role", "employee"]
+    role: Literal["hr_admin", "owner", "manager"] | None = None
+    employee_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        if self.kind == "role" and self.role is None:
+            raise ValueError("A role level needs a role.")
+        if self.kind == "employee" and self.employee_id is None:
+            raise ValueError("A named-person level needs an employee.")
+        if self.kind != "role" and self.role is not None:
+            raise ValueError("Only a role level takes a role.")
+        if self.kind != "employee" and self.employee_id is not None:
+            raise ValueError("Only a named-person level takes an employee.")
+        return self
+
+
+class ApprovalFlowWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    form: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=150)
+    group_id: uuid.UUID | None = None
+    position: int = Field(default=0, ge=0, le=1000)
+    turnaround_days: int | None = Field(default=None, ge=1, le=90)
+    escalate_after_days: int | None = Field(default=None, ge=1, le=90)
+    hr_can_always_decide: bool = True
+    levels: list[ApprovalLevelIn] = Field(min_length=1, max_length=5)
+
+    @field_validator("name")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Flow name cannot be empty.")
+        return v
+
+    @model_validator(mode="after")
+    def _escalation_after_reminder(self) -> Self:
+        if (
+            self.turnaround_days is not None
+            and self.escalate_after_days is not None
+            and self.escalate_after_days < self.turnaround_days
+        ):
+            raise ValueError("Escalation must come on or after the reminder.")
+        return self
+
+
+class ApprovalLevelOut(BaseModel):
+    kind: str
+    role: str | None
+    employee_id: uuid.UUID | None
+    employee_name: str | None = None
+
+
+class ApprovalFlowOut(BaseModel):
+    id: uuid.UUID
+    form: str
+    name: str
+    group_id: uuid.UUID | None
+    group_name: str | None
+    position: int
+    turnaround_days: int | None
+    escalate_after_days: int | None
+    hr_can_always_decide: bool
+    levels: list[ApprovalLevelOut]
+
+
+class ApprovalFormOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    default_levels: list[ApprovalLevelOut]
+    flows: list[ApprovalFlowOut]
