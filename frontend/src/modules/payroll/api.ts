@@ -861,3 +861,110 @@ export async function downloadMySalaryCertificatePdf(): Promise<Blob> {
   return res.data;
 }
 
+
+// --- Payroll inputs (phase 8) -------------------------------------------------
+
+export interface ReadinessCheck {
+  key: string;
+  label: string;
+  severity: "block" | "warn" | "off";
+  count: number;
+  items: { employee_id: string | null; employee_name: string | null; detail: string }[];
+}
+
+export interface PayrollReadiness {
+  month: number;
+  year: number;
+  ready: boolean;
+  checks: ReadinessCheck[];
+}
+
+export async function getPayrollReadiness(month: number, year: number): Promise<PayrollReadiness> {
+  const { data } = await apiClient.get<PayrollReadiness>("/payroll/runs/readiness", { params: { month, year } });
+  return data;
+}
+
+export interface PayrollAdjustment {
+  id: string;
+  employee_id: string;
+  month: string;
+  kind: "earning" | "deduction";
+  category: string;
+  label: string;
+  amount: string;
+  taxable: boolean;
+  status: "pending" | "included";
+  payroll_run_id: string | null;
+  days: string | null;
+}
+
+export interface AdjustmentInput {
+  employee_id: string;
+  month: number;
+  year: number;
+  kind: "earning" | "deduction";
+  category: "bonus" | "arrears" | "other_earning" | "recovery" | "other_deduction";
+  label: string;
+  amount: string;
+  taxable: boolean;
+}
+
+export async function listAdjustments(month: number, year: number): Promise<PayrollAdjustment[]> {
+  const { data } = await apiClient.get<PayrollAdjustment[]>("/payroll/adjustments", { params: { month, year } });
+  return data;
+}
+
+export async function addAdjustment(input: AdjustmentInput): Promise<PayrollAdjustment> {
+  const { data } = await apiClient.post<PayrollAdjustment>("/payroll/adjustments", input);
+  return data;
+}
+
+export async function removeAdjustment(id: string): Promise<void> {
+  await apiClient.delete(`/payroll/adjustments/${id}`);
+}
+
+export interface SalaryHold {
+  id: string;
+  employee_id: string;
+  month: string;
+  reason: string;
+  released_at: string | null;
+}
+
+export async function listHolds(month: number, year: number): Promise<SalaryHold[]> {
+  const { data } = await apiClient.get<SalaryHold[]>("/payroll/holds", { params: { month, year } });
+  return data;
+}
+
+export async function holdSalary(input: { employee_id: string; month: number; year: number; reason: string }): Promise<SalaryHold> {
+  const { data } = await apiClient.post<SalaryHold>("/payroll/holds", input);
+  return data;
+}
+
+export async function releaseHold(id: string): Promise<SalaryHold> {
+  const { data } = await apiClient.post<SalaryHold>(`/payroll/holds/${id}/release`);
+  return data;
+}
+
+export interface StatutoryOverride {
+  employee_id: string;
+  pf_enabled: boolean | null;
+  esi_enabled: boolean | null;
+  pt_enabled: boolean | null;
+  tax_regime: "old" | "new" | null;
+  note: string | null;
+}
+
+export async function listStatutoryOverrides(): Promise<StatutoryOverride[]> {
+  const { data } = await apiClient.get<StatutoryOverride[]>("/payroll/statutory-overrides");
+  return data;
+}
+
+export async function setStatutoryOverride(employeeId: string, input: Omit<StatutoryOverride, "employee_id">): Promise<StatutoryOverride> {
+  const { data } = await apiClient.put<StatutoryOverride>(`/payroll/statutory-overrides/${employeeId}`, input);
+  return data;
+}
+
+export async function clearStatutoryOverride(employeeId: string): Promise<void> {
+  await apiClient.delete(`/payroll/statutory-overrides/${employeeId}`);
+}
