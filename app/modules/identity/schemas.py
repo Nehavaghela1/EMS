@@ -883,6 +883,7 @@ class CompanyAttendanceSettingsUpdateRequest(BaseModel):
 
 
 class CompanyLocationResponse(BaseModel):
+    id: uuid.UUID
     company_id: uuid.UUID
     name: str
     code: str
