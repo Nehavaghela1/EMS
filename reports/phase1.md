@@ -77,18 +77,18 @@ Tests: `test_G1` gains the payroll router; red before the switch, green after. M
 Open for Neha: none.
 
 ## Package 1.8 — performance and projects routes switched to the matrix
-PR: #118   Branch: pkg/1.8-performance-projects (rebased onto main after #117)
+PR: "Phase 1 completion (1.8, 1.9) + Phase 2 settings registry" (supersedes #118)   Branch: phase/2-settings-registry
 Gate: see the PR description
 
 Built: all 29 performance and 33 projects router company routes use `require_permission` with their recorded requirement. Every company route in the app is now on the matrix.
 Decided:
 - CI failed three times on `test_route_policy_roles_match_code`: `require_permission` reports no roles when every company role is admitted (the same shape a bare guard had), and two performance routes (`GET /performance/goals/{employee_id}`, `GET /performance/summary/{employee_id}`) are recorded in POLICY as `ROLES(hr_admin, manager, employee)`, which with owner expansion is all four. The test now compares admitted sets on both sides, treating "no roles" as all four. POLICY was not changed to AUTHENTICATED, because that would drop the super-admin 403 check those two routes get from `test_wrong_role_returns_403`. That a company guard is present at all stays enforced by `test_route_policy_central_guards`.
-- Rebased onto main (1.1 to 1.7 squash-merged) instead of merging main in, so the PR carries only the 1.8 commit, the fix and this block.
+- Rebased onto main (1.1 to 1.7 squash-merged) instead of merging main in. Shipped in one PR with 1.9 and phase 2; #118 is closed as superseded.
 Tests: red reproduced locally before the fix (`1 failed`). Mutation: `GET /performance/goals/{employee_id}` narrowed to team scope → `test_route_policy_roles_match_code` FAILED naming that route; reverted, `grep -rn MUTATION` empty.
 Open for Neha: none.
 
 ## Package 1.9 — old guard deleted, Roles and permissions screen
-PR: see GitHub   Branch: pkg/1.9-roles-permissions (stacked on pkg/1.8-performance-projects)
+PR: "Phase 1 completion (1.8, 1.9) + Phase 2 settings registry"   Branch: phase/2-settings-registry
 Gate: see the PR description
 
 Built: `require_company_role` and `get_company_user` are deleted; `require_permission` is the only company-route guard. `GET/PUT /companies/me/permissions` (Spec 10.2a, amended first) read and change the company's matrix; new catalogue key `company.permissions`. Screen at `/settings/permissions`: features grouped by area, the four roles across the top, a level control and scope dropdown per editable cell, defaults shown under changed cells, one Save top right.

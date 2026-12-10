@@ -1,6 +1,6 @@
 # Phase 2 — settings registry
 
-One branch (`phase/2-settings-registry`), one PR, one commit per package. Stacked on package 1.9.
+One branch (`phase/2-settings-registry`), one PR shared with packages 1.8 and 1.9, one commit per package.
 
 ## Package 2.1 — the registry
 Built: closed catalogue `app/core/settings_catalogue.py` (key, type, default, bounds, choices, section, permission key); table `company_setting_values` (RLS forced, isolation test); `GET/PUT /companies/me/settings` (Spec 10.2b, amended first). First settings: time zone, date format, name display.
