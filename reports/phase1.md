@@ -46,7 +46,7 @@ Open for Neha: none.
 
 ## Package 1.5 — platform routes switched to the matrix
 PR: #115   Branch: pkg/1.5-platform (stacked on pkg/1.4-hr)
-Gate: GATE_RESULT
+Gate: PASSED (full suite 2463 passed, 1 skipped, TZ=UTC)
 
 Built: all 19 platform router company routes (announcements 3, audit logs 3, dashboard, employee documents 4, files 2, jobs, notifications 3, regions, search) use `require_permission`, each with exactly its recorded requirement.
 Decided:
