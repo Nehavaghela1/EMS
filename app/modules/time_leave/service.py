@@ -3,6 +3,7 @@ import os
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -33,6 +34,8 @@ from app.modules.platform.service import (
 from app.modules.time_leave.geofence import verify_employee_geofence
 from app.modules.time_leave.models import (
     Attendance,
+    AttendancePenalty,
+    AttendancePolicy,
     AttendancePunch,
     AttendanceRegularizationRequest,
     AttendanceSource,
@@ -49,6 +52,7 @@ from app.modules.time_leave.models import (
     Shift,
 )
 from app.modules.time_leave.repository import (
+    AttendancePolicyRepository,
     AttendanceRepository,
     EmployeeShiftRepository,
     HolidayRepository,
@@ -2864,3 +2868,271 @@ class LeaveService:
         balances = self.balance_repo.list_for_employee_year(employee_id, target_year)
         type_name_map = {lt.id: lt.name for lt in all_types}
         return [(b, type_name_map.get(b.leave_type_id, "Unknown")) for b in balances]
+
+
+# --- Attendance policies (phase 7, package 7.1) ---
+
+_POLICY_FIELDS = (
+    "name",
+    "group_id",
+    "priority",
+    "late_grace_minutes",
+    "late_marks_per_penalty",
+    "late_penalty_days",
+    "short_marks_per_penalty",
+    "short_penalty_days",
+    "missed_punch_penalty_days",
+    "deduct_leave_type_id",
+)
+
+
+def _month_bounds(year: int, month: int) -> tuple[date, date]:
+    first = date(year, month, 1)
+    nxt = date(year + (month == 12), month % 12 + 1, 1)
+    return first, nxt - timedelta(days=1)
+
+
+class AttendancePolicyService:
+    """Attendance policies (phase 7, package 7.1): named rule sets attached to groups,
+    and the monthly settlement that turns late marks, short days and missed punches into
+    penalties: leave deducted from a chosen type first, the rest loss of pay."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = AttendancePolicyRepository(db)
+        self.audit = AuditService(db)
+
+    # --- policies ---
+
+    def list_policies(self, company_id: uuid.UUID) -> list[AttendancePolicy]:
+        return self.repo.list_policies(company_id)
+
+    def _check(self, company_id: uuid.UUID, data: Any, exclude: uuid.UUID | None) -> None:
+        from app.modules.hr.repository import GroupRepository
+
+        if self.repo.name_taken(company_id, data.name, exclude):
+            raise ConflictError("A policy with this name already exists.")
+        if (
+            data.group_id is not None
+            and GroupRepository(self.db).get(company_id, data.group_id) is None
+        ):
+            raise ValidationError("No such group.", details={"field": "group_id"})
+        if data.deduct_leave_type_id is not None:
+            leave_type = LeaveTypeRepository(self.db).get_by_id(
+                data.deduct_leave_type_id, company_id
+            )
+            if leave_type is None or not leave_type.is_active:
+                raise ValidationError(
+                    "No such leave type.", details={"field": "deduct_leave_type_id"}
+                )
+
+    def create(self, actor: User, data: Any) -> AttendancePolicy:
+        self._check(actor.company_id, data, None)
+        row = AttendancePolicy(company_id=actor.company_id, **data.model_dump())
+        self.repo.add(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="ATTENDANCE_POLICY_CREATED",
+            entity_type="attendance_policy",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+        self.db.commit()
+        return row
+
+    def update(self, actor: User, policy_id: uuid.UUID, data: Any) -> AttendancePolicy:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Attendance policy not found.")
+        self._check(actor.company_id, data, row.id)
+        for field in _POLICY_FIELDS:
+            setattr(row, field, getattr(data, field))
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="ATTENDANCE_POLICY_UPDATED",
+            entity_type="attendance_policy",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, policy_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Attendance policy not found.")
+        row.deleted_at = utcnow()
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="ATTENDANCE_POLICY_DELETED",
+            entity_type="attendance_policy",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+        self.db.commit()
+
+    # --- who gets which policy ---
+
+    def policy_for(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        policies: list[AttendancePolicy],
+        members: dict[uuid.UUID, set[uuid.UUID]],
+    ) -> AttendancePolicy | None:
+        """The first policy, by priority, whose group the employee is in; the
+        everyone-policy (no group) last."""
+        from app.modules.hr.service import GroupService
+
+        for policy in policies:
+            if policy.group_id is None:
+                return policy
+            if policy.group_id not in members:
+                members[policy.group_id] = GroupService(self.db).member_ids(
+                    company_id, policy.group_id
+                )
+            if employee_id in members[policy.group_id]:
+                return policy
+        return None
+
+    # --- the monthly settlement ---
+
+    def evaluate(
+        self,
+        company_id: uuid.UUID,
+        employee: Employee,
+        policy: AttendancePolicy,
+        start: date,
+        end: date,
+        full_day_hours: Decimal,
+        tz: Any,
+    ) -> list[tuple[str, list[date], Decimal]]:
+        """(kind, dates marked, penalty days) for each rule that costs something."""
+        shifts = EmployeeShiftRepository(self.db)
+        late: list[date] = []
+        short: list[date] = []
+        missed: list[date] = []
+        for row in sorted(
+            self.repo.attendance_between(company_id, employee.id, start, end), key=lambda r: r.date
+        ):
+            if row.status == AttendanceStatus.mispunch:
+                missed.append(row.date)
+                continue
+            if (
+                policy.late_marks_per_penalty
+                and row.check_in is not None
+                and row.status in (AttendanceStatus.present, AttendanceStatus.half_day)
+            ):
+                assigned = shifts.get_assigned_shift(
+                    company_id=company_id, employee_id=employee.id, as_of_date=row.date
+                )
+                if assigned is not None:
+                    local = row.check_in.astimezone(tz)
+                    starts = datetime.combine(local.date(), assigned[1].start_time, tzinfo=tz)
+                    if local > starts + timedelta(minutes=policy.late_grace_minutes):
+                        late.append(row.date)
+            if policy.short_marks_per_penalty and row.status == AttendanceStatus.present:
+                hours = row.worked_hours if row.worked_hours is not None else row.hours_worked
+                if hours is not None and hours < full_day_hours:
+                    short.append(row.date)
+        out: list[tuple[str, list[date], Decimal]] = []
+        if policy.late_marks_per_penalty and policy.late_penalty_days:
+            days = policy.late_penalty_days * (len(late) // policy.late_marks_per_penalty)
+            if days:
+                out.append(("late", late, days))
+        if policy.short_marks_per_penalty and policy.short_penalty_days:
+            days = policy.short_penalty_days * (len(short) // policy.short_marks_per_penalty)
+            if days:
+                out.append(("short_hours", short, days))
+        if policy.missed_punch_penalty_days and missed:
+            out.append(("missed_punch", missed, policy.missed_punch_penalty_days * len(missed)))
+        return out
+
+    def settle(self, actor: User, year: int, month: int) -> dict[str, Any]:
+        """Compute the month's penalties for every active employee and apply them. Settling
+        again first gives back the leave the last settlement took. Refused once the month's
+        regular payroll is paid (unless HR unlocked its attendance)."""
+        from zoneinfo import ZoneInfo
+
+        from app.modules.identity.service import SettingsService
+
+        company_id = actor.company_id
+        start, end = _month_bounds(year, month)
+        AttendanceService(self.db)._check_attendance_not_payroll_locked(company_id, start)
+        settings_values = SettingsService(self.db)
+        full_day = Decimal(str(settings_values.value(company_id, "attendance.full_day_hours")))
+        tz = ZoneInfo(settings_values.value(company_id, "locale.timezone"))
+        leave = LeaveService(self.db)
+        settings_row = leave.settings_repo.get_by_company(company_id)
+        leave_year = leave._leave_year(settings_row, end)
+
+        for old in self.repo.penalties(company_id, start):
+            if old.leave_type_id is not None and old.leave_days:
+                balance = leave.balance_repo.get_for_update(
+                    old.employee_id, old.leave_type_id, leave_year
+                )
+                if balance is not None:
+                    balance.used -= old.leave_days
+            self.repo.delete_penalty(old)
+        self.db.flush()
+
+        policies = self.repo.list_policies(company_id)
+        members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        leave_types = LeaveTypeRepository(self.db)
+        created: list[AttendancePenalty] = []
+        employees = self.repo.active_employees(company_id) if policies else []
+        for employee in employees:
+            policy = self.policy_for(company_id, employee.id, policies, members)
+            if policy is None:
+                continue
+            for kind, dates, days in self.evaluate(
+                company_id, employee, policy, start, end, full_day, tz
+            ):
+                leave_days = Decimal("0")
+                leave_type_id = policy.deduct_leave_type_id
+                if leave_type_id is not None:
+                    leave_type = leave_types.get_by_id(leave_type_id, company_id)
+                    if leave_type is not None:
+                        balance = leave._get_or_allocate_balance(
+                            company_id, employee.id, leave_type, leave_year, lock=True
+                        )
+                        leave_days = min(days, max(leave._available(balance), Decimal("0")))
+                        balance.used += leave_days
+                row = AttendancePenalty(
+                    company_id=company_id,
+                    employee_id=employee.id,
+                    policy_id=policy.id,
+                    month=start,
+                    kind=kind,
+                    marks=len(dates),
+                    dates=[d.isoformat() for d in dates],
+                    days=days,
+                    leave_type_id=leave_type_id if leave_days else None,
+                    leave_days=leave_days,
+                    lop_days=days - leave_days,
+                )
+                self.repo.add(row)
+                created.append(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="ATTENDANCE_MONTH_SETTLED",
+            entity_type="attendance",
+            entity_id=None,
+            details={
+                "year": year,
+                "month": month,
+                "employees": len(employees),
+                "penalties": len(created),
+            },
+        )
+        self.db.commit()
+        return {"month": month, "year": year, "employees": len(employees), "penalties": created}
+
+    def penalties(
+        self, company_id: uuid.UUID, year: int, month: int, employee_id: uuid.UUID | None
+    ) -> list[AttendancePenalty]:
+        return self.repo.penalties(company_id, date(year, month, 1), employee_id)

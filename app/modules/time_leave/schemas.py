@@ -497,3 +497,76 @@ class CalendarResponse(BaseModel):
     year: int
     days: list[CalendarDayResponse]
     summary: dict[str, int]  # {"present": 18, "absent": 2, …}
+
+
+# --- Attendance policies (phase 7, package 7.1) ---
+
+PenaltyDays = Literal["0", "0.5", "1"]
+
+
+class AttendancePolicyWrite(BaseModel):
+    """Create or replace a policy. Every rule is off at 0."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    group_id: uuid.UUID | None = None
+    priority: int = Field(default=100, ge=1, le=1000)
+    late_grace_minutes: int = Field(default=0, ge=0, le=240)
+    late_marks_per_penalty: int = Field(default=0, ge=0, le=31)
+    late_penalty_days: Decimal = Field(default=Decimal("0"))
+    short_marks_per_penalty: int = Field(default=0, ge=0, le=31)
+    short_penalty_days: Decimal = Field(default=Decimal("0"))
+    missed_punch_penalty_days: Decimal = Field(default=Decimal("0"))
+    deduct_leave_type_id: uuid.UUID | None = None
+
+    @field_validator("late_penalty_days", "short_penalty_days", "missed_punch_penalty_days")
+    @classmethod
+    def _half_or_whole(cls, v: Decimal) -> Decimal:
+        if v not in (Decimal("0"), Decimal("0.5"), Decimal("1")):
+            raise ValueError("A penalty is 0, 0.5 or 1 day.")
+        return v
+
+
+class AttendancePolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    group_id: uuid.UUID | None
+    priority: int
+    late_grace_minutes: int
+    late_marks_per_penalty: int
+    late_penalty_days: Decimal
+    short_marks_per_penalty: int
+    short_penalty_days: Decimal
+    missed_punch_penalty_days: Decimal
+    deduct_leave_type_id: uuid.UUID | None
+
+
+class SettleMonthRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
+
+
+class AttendancePenaltyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    employee_id: uuid.UUID
+    policy_id: uuid.UUID | None
+    kind: str
+    marks: int
+    dates: list[str]
+    days: Decimal
+    leave_type_id: uuid.UUID | None
+    leave_days: Decimal
+    lop_days: Decimal
+
+
+class SettleMonthResult(BaseModel):
+    month: int
+    year: int
+    employees: int
+    penalties: list[AttendancePenaltyOut]

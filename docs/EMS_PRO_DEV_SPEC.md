@@ -1787,6 +1787,34 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 7 | GET | `/imports/holidays/export?year=` | `time_leave.export_holidays` | CSV for one year (default: this year). |
 | 8–9 | GET, POST | `/imports/employees/template`, `/imports/employees` | `hr.import_employees` | Columns: first_name, last_name, email, hire_date, phone, department_code, location, position, level, employment_type, reporting_manager_code. Each employee is invited as when added by hand. |
 
+### 10.2i Attendance policies — 6 routes (added in phase 7, package 7.1)
+
+**Table `attendance_policies` (RLS).** A named rule set for a group (`group_id`), or for everyone (`group_id` NULL). An employee gets the first policy by `priority` whose group they are in; the everyone-policy comes last. Every rule is off at 0, and a penalty is 0, 0.5 or 1 day.
+- **Late arrival:** a check-in later than the assigned shift's start plus `late_grace_minutes`, in the company time zone (`locale.timezone`), is a late mark. Every `late_marks_per_penalty` marks cost `late_penalty_days`. An employee with no shift has no late marks.
+- **Short hours:** a `present` day whose worked hours are under `attendance.full_day_hours` is a short mark. Every `short_marks_per_penalty` marks cost `short_penalty_days`.
+- **Missed punch:** each `mispunch` day costs `missed_punch_penalty_days`.
+- **No attendance at all:** a day with no record is already loss of pay in payroll (5.4), so it is not counted again here.
+- **Where a penalty is taken from:** `deduct_leave_type_id` (optional) is the leave type a penalty comes out of first. Whatever its balance cannot cover is loss of pay.
+
+**Table `attendance_penalties` (RLS).** The settled result, one row per employee, month and rule. Each row holds `marks`, `dates`, `days`, `leave_days` and `lop_days`.
+
+**Settlement.** `POST /attendance-policies/settle {year, month}`:
+- It recomputes the month for every active employee. It first gives back the leave the previous settlement took, so nothing is taken twice.
+- It is refused (409) once the month's regular payroll is paid, unless attendance was unlocked.
+- Audited as `ATTENDANCE_MONTH_SETTLED`, with counts. Rate limited to 5/min.
+- Payroll reads `lop_days` from phase 8 on (the run gate).
+
+**Permission key:** `time_leave.attendance_policies` (owner and HR admin `configure`).
+
+| Method | Path | Access |
+|---|---|---|
+| GET | `/attendance-policies` | view |
+| POST | `/attendance-policies` | configure. A duplicate name is 409; an unknown group or leave type is 422. |
+| PUT | `/attendance-policies/{id}` | configure |
+| DELETE | `/attendance-policies/{id}` | configure. A soft delete. |
+| POST | `/attendance-policies/settle` | operate |
+| GET | `/attendance-policies/penalties?year&month&employee_id` | view |
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.
