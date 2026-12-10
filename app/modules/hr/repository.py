@@ -10,6 +10,7 @@ from app.modules.hr.models import (
     Department,
     Employee,
     EmployeeAddress,
+    EmployeeCareerEvent,
     EmployeeEducation,
     EmployeeEmergencyContact,
     EmployeeExperience,
@@ -959,3 +960,31 @@ class LetterRepository:
         if status is not None:
             stmt = stmt.where(LetterRequest.status == status)
         return [(row, emp) for row, emp in self.db.execute(stmt).all()]
+
+
+class CareerRepository:
+    """Career history (phase 6, package 6.5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: EmployeeCareerEvent) -> None:
+        self.db.add(row)
+
+    def for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[EmployeeCareerEvent]:
+        return list(
+            self.db.scalars(
+                select(EmployeeCareerEvent)
+                .where(
+                    EmployeeCareerEvent.company_id == company_id,
+                    EmployeeCareerEvent.employee_id == employee_id,
+                    EmployeeCareerEvent.deleted_at.is_(None),
+                )
+                .order_by(
+                    EmployeeCareerEvent.effective_date.desc(),
+                    EmployeeCareerEvent.created_at.desc(),
+                )
+            ).all()
+        )

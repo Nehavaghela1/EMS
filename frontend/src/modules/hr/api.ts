@@ -644,3 +644,18 @@ export async function downloadLetter(id: string): Promise<void> {
   link.remove();
   window.URL.revokeObjectURL(url);
 }
+
+// --- Career history (phase 6, package 6.5) ---
+
+export interface CareerEvent {
+  field: "position" | "level" | "department" | "location";
+  old_value: string | null;
+  new_value: string | null;
+  effective_date: string;
+  recorded_at: string;
+}
+
+export async function getCareerHistory(employeeId: string): Promise<CareerEvent[]> {
+  const { data } = await apiClient.get<CareerEvent[]>(`/employees/${employeeId}/career-history`);
+  return data;
+}

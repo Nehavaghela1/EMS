@@ -272,6 +272,7 @@ POLICY: dict[tuple[str, str], Any] = {
     ),
     ("DELETE", "/api/v1/employees/{employee_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/employees/{employee_id}"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/{employee_id}/career-history"): AUTHENTICATED,
     ("PUT", "/api/v1/employees/{employee_id}"): AUTHENTICATED,
     ("POST", "/api/v1/employees/{employee_id}/pan/reveal"): AUTHENTICATED,
     ("GET", "/api/v1/employees/{employee_id}/{section}"): AUTHENTICATED,

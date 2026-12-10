@@ -27,6 +27,7 @@ from app.core.time import utcnow
 from app.modules.hr.models import (
     Department,
     Employee,
+    EmployeeCareerEvent,
     EmployeeGroup,
     EmploymentType,
     GroupMatch,
@@ -39,6 +40,7 @@ from app.modules.hr.models import (
     ResignationStatus,
 )
 from app.modules.hr.repository import (
+    CareerRepository,
     DepartmentRepository,
     EmployeeRepository,
     EmployeeSectionRepository,
@@ -47,6 +49,7 @@ from app.modules.hr.repository import (
     ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
+    CareerEventOut,
     DepartmentCreateRequest,
     DepartmentTreeNode,
     DepartmentUpdateRequest,
@@ -89,6 +92,15 @@ from app.modules.platform.service import AuditService, DashboardService, jsonabl
 from app.workers.tasks.email import send_email_task
 
 logger = logging.getLogger("app")
+
+
+#: Career history (6.5): the employee columns it follows, and the name each is shown as.
+_CAREER_COLUMNS = {
+    "position": "position",
+    "level": "level",
+    "department_id": "department",
+    "location_id": "location",
+}
 
 
 class InvalidReferenceError(AppError):
@@ -662,6 +674,7 @@ class EmployeeService:
             activation_token_hash=hash_token(raw_token),
             activation_expires_at=utcnow() + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
         )
+        self._record_career(company_id, employee, {}, actor, data.hire_date)
         self.audit.record(
             company_id=company_id,
             actor=actor,
@@ -674,6 +687,66 @@ class EmployeeService:
         DashboardService.invalidate_company_dashboards(company_id)
         sent_to = self._send_activation_email(company_id, employee, raw_token)
         return employee, sent_to
+
+    def _career_label(self, company_id: uuid.UUID, column: str, value: Any) -> str | None:
+        if value is None:
+            return None
+        if column == "department_id":
+            dept = self.department_repo.get_by_id(value, company_id)
+            return dept.name if dept else None
+        if column == "location_id":
+            loc = self.location_repo.get_by_id(value, company_id)
+            return loc.name if loc else None
+        return str(value)
+
+    def _record_career(
+        self,
+        company_id: uuid.UUID,
+        employee: Employee,
+        before: dict[str, Any],
+        actor: User,
+        effective: Any,
+    ) -> None:
+        """Career history (6.5): one row per changed position, level, department or
+        location, in the caller's transaction. ``before`` empty means the employee is
+        new: a row for each field that is set."""
+        repo = CareerRepository(self.db)
+        for column, field in _CAREER_COLUMNS.items():
+            old, new = before.get(column), getattr(employee, column)
+            if old == new:
+                continue
+            is_ref = column in ("department_id", "location_id")
+            repo.add(
+                EmployeeCareerEvent(
+                    company_id=company_id,
+                    employee_id=employee.id,
+                    field=field,
+                    old_label=self._career_label(company_id, column, old),
+                    new_label=self._career_label(company_id, column, new),
+                    old_ref=old if is_ref else None,
+                    new_ref=new if is_ref else None,
+                    effective_date=effective,
+                    changed_by=actor.id,
+                    # The real clock, not the transaction's: orders same-day rows.
+                    created_at=utcnow(),
+                )
+            )
+
+    def career_history(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User
+    ) -> list[CareerEventOut]:
+        """Who can see the employee can see their career history (route 22 rules)."""
+        employee = self.get_employee(company_id, employee_id, current_user)
+        return [
+            CareerEventOut(
+                field=row.field,  # type: ignore[arg-type]
+                old_value=row.old_label,
+                new_value=row.new_label,
+                effective_date=row.effective_date,
+                recorded_at=row.created_at,
+            )
+            for row in CareerRepository(self.db).for_employee(company_id, employee.id)
+        ]
 
     def get_my_employee_record(self, company_id: uuid.UUID, current_user: User) -> Employee:
         """Route 21."""
@@ -857,7 +930,9 @@ class EmployeeService:
 
         # Apply updates if any real changes exist
         if real_updates:
+            career_before = {f: getattr(employee, f) for f in _CAREER_COLUMNS}
             self.repo.update(employee, **real_updates)
+            self._record_career(company_id, employee, career_before, current_user, utcnow().date())
 
             # If work email changed and employee has a linked user,
             # update users.email and revoke refresh tokens

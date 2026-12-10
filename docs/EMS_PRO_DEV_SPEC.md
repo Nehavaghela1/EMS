@@ -1761,6 +1761,16 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 8 | POST | `/letters/requests/{id}/reject` | `hr.letters_issue` operate | `{reason}` is required. |
 | 9 | POST | `/letters/issue` | `hr.letters_issue` operate | `{employee_id, letter_type, purpose}`. Issues straight away, for example a relieving letter for someone who has left. |
 
+**Career history (phase 6, package 6.5).**
+
+The table `employee_career_events` (RLS) gets one row each time an employee's position, level, department or work location changes, plus one per field set when they join (dated the hire date).
+- Changes are dated today (UTC).
+- Each row keeps the old and new names as they were then, and the department or location ids.
+- It is written by `EmployeeService` in the same commit as the change, and never edited.
+- History starts with this release; earlier changes were never stored.
+
+`GET /employees/{employee_id}/career-history` (`hr.employee_edit` view) returns the rows newest first. The same people who can see the employee can see it: HR, the employee and their manager.
+
 **Departments: code and parent (phase 6, package 6.1).**
 
 Departments gain two optional fields:

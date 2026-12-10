@@ -569,3 +569,36 @@ class LetterRequest(TenantBase):
     rejection_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     subject: Mapped[str | None] = mapped_column(String(300), nullable=True)
     body: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+CAREER_FIELDS = ("position", "level", "department", "location")
+
+
+class EmployeeCareerEvent(TenantBase):
+    """RLS: Yes. One row each time an employee's position, level, department or work
+    location changes (phase 6, package 6.5), and one per field set when they join.
+    ``old_label``/``new_label`` keep the name as it was then (a department renamed later
+    still shows its old name here); ``old_ref``/``new_ref`` keep the department or
+    location id. Written by the service in the same commit as the change; never edited."""
+
+    __tablename__ = "employee_career_events"
+    __table_args__ = (
+        CheckConstraint(
+            "field IN ('position', 'level', 'department', 'location')",
+            name="ck_employee_career_events_field",
+        ),
+        Index("ix_employee_career_events_employee", "company_id", "employee_id"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    field: Mapped[str] = mapped_column(String(20), nullable=False)
+    old_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    new_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    old_ref: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    new_ref: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    effective_date: Mapped[date] = mapped_column(Date, nullable=False)
+    changed_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )

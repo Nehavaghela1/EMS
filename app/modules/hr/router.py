@@ -18,6 +18,7 @@ from app.modules.hr.models import Department, Employee, EmploymentType
 from app.modules.hr.schemas import (
     BulkActionRequest,
     BulkActionResponse,
+    CareerEventOut,
     ClearanceQueueItemResponse,
     DepartmentCreateRequest,
     DepartmentResponse,
@@ -638,6 +639,17 @@ def get_employee(
 ):
     employee = EmployeeService(db).get_employee(user.company_id, employee_id, user)
     return _build_full_employee_response(db, employee, viewer_user=user)
+
+
+@employees_router.get("/{employee_id}/career-history", response_model=list[CareerEventOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_career_history(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.employee_edit", PermissionLevel.view)),
+):
+    return EmployeeService(db).career_history(user.company_id, employee_id, user)
 
 
 @employees_router.put("/{employee_id}", response_model=EmployeeResponse)

@@ -1271,3 +1271,14 @@ class LetterTypeOut(BaseModel):
     label: str
     needs_purpose: bool
     for_former_employees: bool
+
+
+class CareerEventOut(BaseModel):
+    """One change in an employee's career history (6.5). For a department or location
+    the values are the names as they were at the time."""
+
+    field: Literal["position", "level", "department", "location"]
+    old_value: str | None
+    new_value: str | None
+    effective_date: date
+    recorded_at: datetime
