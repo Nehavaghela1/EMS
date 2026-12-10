@@ -2158,8 +2158,9 @@ class PermissionMatrixService:
     the row, so the company follows the catalogue again.
 
     Two rules keep the matrix from locking anyone out or escalating itself: the
-    owner column is fixed (always the catalogue default), and nobody changes the
-    cells of their own role."""
+    owner column is fixed (always the catalogue default), nobody changes the cells of
+    their own role, and only the owner changes the ``company.permissions`` row itself,
+    so whoever the owner delegates to cannot pass that power on."""
 
     def __init__(self, db: Session):
         self.db = db
@@ -2201,7 +2202,9 @@ class PermissionMatrixService:
                         is_custom=not _same_grant(
                             (current.level, current.scope), (default.level, default.scope)
                         ),
-                        editable=can_edit and role not in (UserRole.owner, actor.role),
+                        editable=can_edit
+                        and role not in (UserRole.owner, actor.role)
+                        and (key != PERMISSIONS_KEY or actor.role is UserRole.owner),
                     )
                 )
             rows.append(
@@ -2232,6 +2235,10 @@ class PermissionMatrixService:
                 raise ValidationError("The owner role's permissions are fixed.")
             if change.role == actor.role:
                 raise ValidationError("You cannot change your own role's permissions.")
+            if change.key == PERMISSIONS_KEY and actor.role is not UserRole.owner:
+                # Otherwise a delegated HR admin could hand a manager configure here,
+                # and that manager could then raise HR admin: two steps to full access.
+                raise ValidationError("Only the owner can change who manages permissions.")
             if change.scope not in SETTABLE_SCOPES:
                 raise ValidationError("Scope must be own, team or company.")
             if (change.key, change.role) in seen:
