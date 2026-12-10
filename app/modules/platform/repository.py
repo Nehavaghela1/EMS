@@ -33,6 +33,7 @@ from app.modules.platform.models import (
     IndustryPreset,
     MessageTemplate,
     Notification,
+    NotificationPreference,
     RateChangeDraft,
     RateReminderLog,
     RateSource,
@@ -1795,3 +1796,45 @@ class TemplateRepository:
                 MessageTemplate.company_id == company_id, MessageTemplate.key == key
             )
         )
+
+
+class NotificationPreferenceRepository:
+    """A company's notification switches (phase 5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def all(self, company_id: uuid.UUID) -> list[NotificationPreference]:
+        return list(
+            self.db.scalars(
+                select(NotificationPreference).where(
+                    NotificationPreference.company_id == company_id
+                )
+            )
+        )
+
+    def get(
+        self, company_id: uuid.UUID, event: str, recipient: str
+    ) -> NotificationPreference | None:
+        return self.db.scalar(
+            select(NotificationPreference).where(
+                NotificationPreference.company_id == company_id,
+                NotificationPreference.event == event,
+                NotificationPreference.recipient == recipient,
+            )
+        )
+
+    def save(
+        self, company_id: uuid.UUID, event: str, recipient: str, in_app: bool, email: bool
+    ) -> None:
+        row = self.get(company_id, event, recipient)
+        if in_app and email:
+            if row is not None:  # back to the default: no row
+                self.db.delete(row)
+            self.db.flush()
+            return
+        if row is None:
+            row = NotificationPreference(company_id=company_id, event=event, recipient=recipient)
+            self.db.add(row)
+        row.in_app, row.email = in_app, email
+        self.db.flush()

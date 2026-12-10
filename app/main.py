@@ -49,6 +49,7 @@ from app.modules.platform.router import (
     documents_router,
     files_router,
     industry_presets_router,
+    notification_events_router,
     notifications_router,
     platform_router,
     regions_router,
@@ -116,6 +117,7 @@ app.include_router(approval_forms_router, prefix=settings.API_V1_PREFIX)
 app.include_router(approval_flows_router, prefix=settings.API_V1_PREFIX)
 app.include_router(approvals_router, prefix=settings.API_V1_PREFIX)
 app.include_router(templates_router, prefix=settings.API_V1_PREFIX)
+app.include_router(notification_events_router, prefix=settings.API_V1_PREFIX)
 app.include_router(profile_changes_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)
 app.include_router(shifts_router, prefix=settings.API_V1_PREFIX)

@@ -2576,7 +2576,19 @@ class PayrollRunService:
                 continue
 
             # Format email figures and queue
-            from app.modules.platform.service import TemplateService
+            from app.modules.platform.service import NotificationRegistry, TemplateService
+
+            if not NotificationRegistry(self.db).enabled(
+                run.company_id, "payslip_ready", "employee", "email"
+            ):
+                recipients.append(
+                    SendPayslipsRecipientResult(
+                        employee_id=emp_id,
+                        status="skipped",
+                        reason="Payslip emails are switched off for this company",
+                    )
+                )
+                continue
 
             gross = Decimal(str(item.gross_salary))
             deductions = Decimal(str(item.total_deductions))

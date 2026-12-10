@@ -298,6 +298,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.view, PermissionScope.own),
         },
     ),
+    "platform.notifications_config": (
+        "Which notifications are sent, to whom, in app and by email",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
     "platform.templates": (
         "Message and letter templates",
         {

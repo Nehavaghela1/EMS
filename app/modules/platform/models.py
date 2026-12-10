@@ -397,3 +397,24 @@ class MessageTemplate(TenantBase):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class NotificationPreference(TenantBase):
+    """RLS: Yes. A company's switches for one (event, recipient) of the notification
+    registry (``app/core/notification_events.py``). No row means on, as always."""
+
+    __tablename__ = "notification_preferences"
+    __table_args__ = (
+        Index(
+            "uq_notification_preferences_company_event_recipient",
+            "company_id",
+            "event",
+            "recipient",
+            unique=True,
+        ),
+    )
+
+    event: Mapped[str] = mapped_column(String(100), nullable=False)
+    recipient: Mapped[str] = mapped_column(String(30), nullable=False)
+    in_app: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    email: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))

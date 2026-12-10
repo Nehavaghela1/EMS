@@ -384,6 +384,7 @@ class PerformanceService:
                         company_id=company_id,
                         user_id=mgr.user_id,
                         type="employee_goals_updated",
+                        recipient="manager",
                         title="Employee Goals Updated",
                         message=(
                             f"Goals for employee {emp.first_name} {emp.last_name or ''} "
@@ -498,6 +499,7 @@ class PerformanceService:
                             company_id=company_id,
                             user_id=mgr.user_id,
                             type="employee_goals_updated",
+                            recipient="manager",
                             title="Employee Goals Updated",
                             message=(
                                 f"Goals for employee {target_emp.first_name} "
@@ -1470,6 +1472,7 @@ class PerformanceService:
                 company_id=company_id,
                 user_id=mentor.user_id,
                 type="pip_created",
+                recipient="mentor",
                 title="Assigned as PIP Mentor",
                 message=(
                     f"You have been assigned as mentor for {emp.first_name}'s PIP '{pip.title}'."

@@ -2655,10 +2655,14 @@ class LeaveService:
         a working account (or, for HR applying on someone's behalf, is at
         least reachable at their work address either way)."""
         from app.modules.identity.repository import CompanyRepository
-        from app.modules.platform.service import TemplateService
+        from app.modules.platform.service import NotificationRegistry, TemplateService
 
-        company = CompanyRepository(self.db).get_by_id(leave.company_id)
         decision = status if status in ("approved", "cancelled") else "rejected"
+        if not NotificationRegistry(self.db).enabled(
+            leave.company_id, f"leave_{decision}", "employee", "email"
+        ):
+            return
+        company = CompanyRepository(self.db).get_by_id(leave.company_id)
         subject, text_body, html_body = TemplateService(self.db).render(
             leave.company_id,
             "leave.decision",

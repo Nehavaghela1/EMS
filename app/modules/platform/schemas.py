@@ -593,3 +593,37 @@ class TemplatePreviewOut(BaseModel):
     subject: str
     text: str
     html: str
+
+
+# --- Notification registry (phase 5) ---
+
+
+class NotificationSwitchOut(BaseModel):
+    recipient: str
+    in_app: bool
+    email: bool
+
+
+class NotificationEventOut(BaseModel):
+    key: str
+    module: str
+    label: str
+    has_in_app: bool
+    has_email: bool
+    email_template: str | None
+    switches: list[NotificationSwitchOut]
+
+
+class NotificationSwitchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event: str = Field(min_length=1, max_length=100)
+    recipient: str = Field(min_length=1, max_length=30)
+    in_app: bool
+    email: bool
+
+
+class NotificationSwitchesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    changes: list[NotificationSwitchIn] = Field(min_length=1, max_length=200)

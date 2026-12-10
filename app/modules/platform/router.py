@@ -55,8 +55,10 @@ from app.modules.platform.schemas import (
     JobQueuedResponse,
     JobStatusResponse,
     MarkAllReadResponse,
+    NotificationEventOut,
     NotificationListResponse,
     NotificationResponse,
+    NotificationSwitchesUpdate,
     PayrollMonthStats,
     PlatformHealthStats,
     PlatformStatsOverview,
@@ -87,6 +89,7 @@ from app.modules.platform.service import (
     FileService,
     GlobalSearchService,
     IndustryPresetService,
+    NotificationRegistry,
     NotificationService,
     PayrollStatsService,
     PlatformStatsService,
@@ -1223,3 +1226,37 @@ def preview_template(
     user: User = Depends(_templates_guard(PermissionLevel.configure)),
 ):
     return TemplateService(db).preview(user.company_id, key, data)
+
+
+# --- Notification registry (phase 5, package 5.2) ---
+
+notification_events_router = APIRouter(prefix="/notification-events", tags=["Notifications"])
+
+
+@notification_events_router.get("", response_model=list[NotificationEventOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_notification_events(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "platform.notifications_config", PermissionLevel.view, PermissionScope.company
+        )
+    ),
+):
+    return NotificationRegistry(db).list_events(user.company_id)
+
+
+@notification_events_router.put("", response_model=list[NotificationEventOut])
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_notification_events(
+    request: Request,
+    data: NotificationSwitchesUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "platform.notifications_config", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    return NotificationRegistry(db).update(user, data)
