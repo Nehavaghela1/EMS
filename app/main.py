@@ -36,6 +36,8 @@ from app.modules.payroll.router import (
 from app.modules.performance.router import performance_router
 from app.modules.platform.router import (
     announcements_router,
+    approval_flows_router,
+    approval_forms_router,
     audit_logs_router,
     dashboard_router,
     documents_router,
@@ -103,6 +105,8 @@ app.include_router(users_router, prefix=settings.API_V1_PREFIX)
 app.include_router(departments_router, prefix=settings.API_V1_PREFIX)
 app.include_router(employees_router, prefix=settings.API_V1_PREFIX)
 app.include_router(groups_router, prefix=settings.API_V1_PREFIX)
+app.include_router(approval_forms_router, prefix=settings.API_V1_PREFIX)
+app.include_router(approval_flows_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)
 app.include_router(shifts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(holidays_router, prefix=settings.API_V1_PREFIX)

@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,9 @@ from app.modules.platform.schemas import (
     VALID_DOCUMENT_TYPES,
     AnnouncementCreate,
     AnnouncementResponse,
+    ApprovalFlowOut,
+    ApprovalFlowWrite,
+    ApprovalFormOut,
     AuditLogExportRequest,
     AuditLogResponse,
     CompanyActivityStats,
@@ -70,6 +73,7 @@ from app.modules.platform.schemas import (
 )
 from app.modules.platform.service import (
     AnnouncementService,
+    ApprovalFlowService,
     AuditService,
     DashboardService,
     EmployeeDocumentService,
@@ -1062,3 +1066,62 @@ def global_search(
     user: User = Depends(require_permission("platform.search", PermissionLevel.view)),
 ):
     return GlobalSearchService(db).search(user.company_id, user, q)
+
+
+# --- Approvals (phase 4, package 4.1) ---
+
+approval_forms_router = APIRouter(prefix="/approval-forms", tags=["Approvals"])
+approval_flows_router = APIRouter(prefix="/approval-flows", tags=["Approvals"])
+
+
+@approval_forms_router.get("", response_model=list[ApprovalFormOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_approval_forms(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("platform.approvals", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return ApprovalFlowService(db).list_forms(user.company_id)
+
+
+@approval_flows_router.post("", response_model=ApprovalFlowOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_approval_flow(
+    request: Request,
+    data: ApprovalFlowWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("platform.approvals", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return ApprovalFlowService(db).create_flow(user, data)
+
+
+@approval_flows_router.put("/{flow_id}", response_model=ApprovalFlowOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_approval_flow(
+    request: Request,
+    flow_id: uuid.UUID,
+    data: ApprovalFlowWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("platform.approvals", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return ApprovalFlowService(db).update_flow(user, flow_id, data)
+
+
+@approval_flows_router.delete("/{flow_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_approval_flow(
+    request: Request,
+    flow_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("platform.approvals", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    ApprovalFlowService(db).delete_flow(user, flow_id)
+    return Response(status_code=204)

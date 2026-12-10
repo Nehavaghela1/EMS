@@ -298,6 +298,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.view, PermissionScope.company),
         },
     ),
+    "platform.approvals": (
+        "Approvals: which forms need approval, and who approves",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
     "platform.audit_logs": (
         "Audit logs and their export",
         {

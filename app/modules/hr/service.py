@@ -2864,6 +2864,11 @@ class GroupService:
         count = self.repo.announcements_using(group.company_id, group.id)
         if count:
             return f"{count} announcement{'s' if count != 1 else ''}"
+        from app.modules.platform.repository import ApprovalRepository
+
+        flows = ApprovalRepository(self.db).flows_using_group(group.company_id, group.id)
+        if flows:
+            return f"{flows} approval flow{'s' if flows != 1 else ''}"
         return None
 
     def department_group(self, company_id: uuid.UUID, department: Department) -> EmployeeGroup:

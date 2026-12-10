@@ -51,6 +51,7 @@ from app.modules.payroll.schemas import (
 )
 from app.modules.platform.models import (
     Announcement,
+    ApprovalRequest,
     AuditLog,
     FileObject,
     Notification,
@@ -70,6 +71,8 @@ from app.modules.platform.repository import (
 )
 from app.modules.platform.schemas import (
     AnnouncementCreate,
+    ApprovalFlowOut,
+    ApprovalFormOut,
     CompanyActivityStats,
     CompanyMonthlyPayrollStats,
     CompanyStatsItem,
@@ -1634,3 +1637,462 @@ class PlatformStatsService:
         data = self.repo.get_platform_health()
         self._audit_read(actor, "platform-health", {})
         return PlatformHealthStats(**data)
+
+
+# --- Approval engine (phase 4, package 4.1) ---
+
+
+class ApprovalOutcome:
+    """What a decision did to the request."""
+
+    APPROVED = "approved"  # final: the request is approved
+    REJECTED = "rejected"  # final: the request is rejected
+    ADVANCED = "advanced"  # approved at this level, waiting for the next
+
+
+class ApprovalEngine:
+    """Runs approvals for every form (``app/core/approval_forms.py``).
+
+    ``start`` picks the flow (first configured flow by position whose group holds the
+    requester, else the form's shipped default), copies its levels into the request and
+    moves to the first level that resolves to someone. ``can_decide`` answers whether a
+    user may act on a request right now; ``decide`` records the decision and moves the
+    request on. Levels that resolve to nobody are skipped and recorded; when none is left
+    the request waits for HR level, so no request is ever stranded.
+
+    Self rules carried over from before the engine: nobody decides their own request
+    except the owner; a decider must belong to the requester's company.
+    """
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import ApprovalRepository
+
+        self.db = db
+        self.repo = ApprovalRepository(db)
+        self.employees = EmployeeRepository(db)
+
+    # -- flow choice ---------------------------------------------------------
+
+    def _flow_for(self, company_id: uuid.UUID, form: str, requester: Any) -> dict[str, Any]:
+        from app.core.approval_forms import FORMS
+        from app.modules.hr.service import GroupService
+
+        spec = FORMS[form]
+        groups = GroupService(self.db)
+        for flow in self.repo.flows(company_id, form):
+            if flow.group_id is not None and requester.id not in groups.member_ids(
+                company_id, flow.group_id
+            ):
+                continue
+            return {
+                "flow_id": flow.id,
+                "levels": [
+                    {
+                        "kind": lvl.kind.value,
+                        "role": lvl.role,
+                        "employee_id": str(lvl.employee_id) if lvl.employee_id else None,
+                    }
+                    for lvl in self.repo.levels(flow.id)
+                ],
+                "hr_can_always_decide": flow.hr_can_always_decide,
+                "turnaround_days": flow.turnaround_days,
+                "escalate_after_days": flow.escalate_after_days,
+            }
+        return {
+            "flow_id": None,
+            "levels": [dict(level) for level in spec.default_levels],
+            "hr_can_always_decide": spec.default_hr_can_always_decide,
+            "turnaround_days": None,
+            "escalate_after_days": None,
+        }
+
+    # -- who acts at a level -------------------------------------------------
+
+    def _chain(self, requester: Any) -> list[Any]:
+        """Active managers up the requester's reporting chain (cycle-safe, depth 20)."""
+        chain: list[Any] = []
+        seen = {requester.id}
+        current = requester.reporting_manager_id
+        while current is not None and current not in seen and len(seen) <= 20:
+            seen.add(current)
+            manager = self.employees.get_by_id_any_status(current, requester.company_id)
+            if manager is None:
+                break
+            if manager.is_active and manager.deleted_at is None:
+                chain.append(manager)
+            current = manager.reporting_manager_id
+        return chain
+
+    def _level_approver_ids(self, requester: Any, level: dict[str, Any]) -> set[uuid.UUID] | None:
+        """The employees who may act at a level, or None for a role level (decided by role,
+        not by person). An empty set means the level resolves to nobody."""
+        kind = level["kind"]
+        if kind == "role":
+            return None
+        if kind == "reporting_chain":
+            return {m.id for m in self._chain(requester)}
+        if kind == "reporting_manager":
+            chain = self._chain(requester)
+            direct = requester.reporting_manager_id
+            return {m.id for m in chain if m.id == direct}
+        if kind == "department_head":
+            from app.modules.hr.repository import DepartmentRepository
+
+            if requester.department_id is None:
+                return set()
+            dept = DepartmentRepository(self.db).get_by_id(
+                requester.department_id, requester.company_id
+            )
+            if dept is None or dept.head_employee_id is None:
+                return set()
+            head = self.employees.get_by_id_any_status(dept.head_employee_id, requester.company_id)
+            if head is None or not head.is_active or head.deleted_at is not None:
+                return set()
+            return {head.id} if head.id != requester.id else set()
+        if kind == "employee":
+            emp_id = uuid.UUID(level["employee_id"])
+            person = self.employees.get_by_id_any_status(emp_id, requester.company_id)
+            ok = person is not None and person.is_active and person.deleted_at is None
+            return {emp_id} if ok and emp_id != requester.id else set()
+        return set()
+
+    def _resolves(self, requester: Any, level: dict[str, Any]) -> bool:
+        ids = self._level_approver_ids(requester, level)
+        if ids is None:
+            return True
+        return bool(ids)
+
+    def _move_to_next(self, request: ApprovalRequest, requester: Any, start: int) -> None:
+        """Move to the first level at or after ``start`` that resolves to someone, recording
+        a skip for each one that does not. Past the last level means HR level."""
+        from app.modules.platform.models import ApprovalStepAction
+
+        position = start
+        while position < len(request.levels) and not self._resolves(
+            requester, request.levels[position]
+        ):
+            self.repo.add_step(request, ApprovalStepAction.skipped, level=position)
+            position += 1
+        request.current_level = position
+        request.level_started_at = utcnow()
+
+    # -- the public engine ---------------------------------------------------
+
+    def start(
+        self, company_id: uuid.UUID, form: str, entity_id: uuid.UUID, requester: Any
+    ) -> ApprovalRequest:
+        from app.core.approval_forms import FORMS
+        from app.modules.platform.models import ApprovalRequest, ApprovalStatus
+
+        if form not in FORMS:
+            raise ValidationError(f"Unknown approval form: {form}.")
+        if self.repo.get_for_entity(company_id, form, entity_id) is not None:
+            raise ConflictError("An approval is already running for this request.")
+        flow = self._flow_for(company_id, form, requester)
+        request = self.repo.add_request(
+            ApprovalRequest(
+                company_id=company_id,
+                form=form,
+                entity_id=entity_id,
+                requester_employee_id=requester.id,
+                flow_id=flow["flow_id"],
+                levels=flow["levels"],
+                hr_can_always_decide=flow["hr_can_always_decide"],
+                turnaround_days=flow["turnaround_days"],
+                escalate_after_days=flow["escalate_after_days"],
+                current_level=0,
+                level_started_at=utcnow(),
+                status=ApprovalStatus.pending,
+            )
+        )
+        self._move_to_next(request, requester, 0)
+        return request
+
+    def _requester(self, request: ApprovalRequest) -> Any:
+        requester = self.employees.get_by_id_any_status(
+            request.requester_employee_id, request.company_id
+        )
+        if requester is None:
+            raise NotFoundError("Request not found.")
+        return requester
+
+    def can_decide(self, user: User, request: ApprovalRequest) -> bool:
+        """Whether ``user`` may approve or reject ``request`` at its current level, now."""
+        from app.modules.platform.models import ApprovalStatus
+
+        if request.status != ApprovalStatus.pending:
+            return False
+        if user.role == UserRole.super_admin or user.company_id != request.company_id:
+            return False
+        requester = self._requester(request)
+        if requester.user_id == user.id:
+            return user.role == UserRole.owner
+        is_hr = user.role in HR_LEVEL_ROLES
+        if is_hr and request.hr_can_always_decide:
+            return True
+        if request.current_level >= len(request.levels):
+            return is_hr  # fell through to HR level
+        level = request.levels[request.current_level]
+        if level["kind"] == "role":
+            role = level.get("role")
+            return user.role.value == role or (role == "hr_admin" and user.role == UserRole.owner)
+        actor = self.employees.get_by_user_id(user.company_id, user.id)
+        if actor is None or not actor.is_active:
+            return False
+        ids = self._level_approver_ids(requester, level) or set()
+        return actor.id in ids
+
+    def decide(
+        self, user: User, request: ApprovalRequest, approve: bool, comment: str | None = None
+    ) -> str:
+        """Record ``user``'s decision. The caller has locked the request row and commits.
+        HR level deciding under ``hr_can_always_decide`` settles the request outright, as
+        HR's decision always did."""
+        from app.modules.platform.models import ApprovalStatus, ApprovalStepAction
+
+        if request.status != ApprovalStatus.pending:
+            raise ConflictError(
+                f"This request is not pending (current status: {request.status.value})."
+            )
+        if not self.can_decide(user, request):
+            raise ForbiddenError(
+                "Unauthorized: You are not authorized to approve requests for this employee."
+            )
+        action = ApprovalStepAction.approved if approve else ApprovalStepAction.rejected
+        self.repo.add_step(request, action, actor_user_id=user.id, comment=comment)
+        if not approve:
+            request.status = ApprovalStatus.rejected
+            request.decided_at = utcnow()
+            return ApprovalOutcome.REJECTED
+        settles = (
+            user.role in HR_LEVEL_ROLES and request.hr_can_always_decide
+        ) or request.current_level >= len(request.levels)
+        if not settles:
+            self._move_to_next(request, self._requester(request), request.current_level + 1)
+            settles = request.current_level >= len(request.levels)
+        if settles:
+            request.status = ApprovalStatus.approved
+            request.decided_at = utcnow()
+            return ApprovalOutcome.APPROVED
+        return ApprovalOutcome.ADVANCED
+
+    def cancel(self, request: ApprovalRequest, actor_user_id: uuid.UUID | None) -> None:
+        from app.modules.platform.models import ApprovalStatus, ApprovalStepAction
+
+        if request.status != ApprovalStatus.pending:
+            return
+        self.repo.add_step(request, ApprovalStepAction.cancelled, actor_user_id=actor_user_id)
+        request.status = ApprovalStatus.cancelled
+        request.decided_at = utcnow()
+
+    def pending_for(self, user: User, form: str | None = None) -> list[ApprovalRequest]:
+        """Requests the user may decide right now."""
+        return [r for r in self.repo.pending(user.company_id, form) if self.can_decide(user, r)]
+
+    # -- turnaround ----------------------------------------------------------
+
+    def run_turnaround(self, now: datetime | None = None) -> dict[str, int]:
+        """Daily: remind a level's approvers once it is older than the flow's turnaround,
+        and move the request on once it is older than the escalation limit. Runs over every
+        company with the platform bypass; the caller commits."""
+        from app.modules.platform.models import ApprovalStepAction
+
+        now = now or utcnow()
+        reminded = escalated = 0
+        for request in self.repo.pending_all_companies():
+            age_days = (now - request.level_started_at).total_seconds() / 86400
+            if (
+                request.escalate_after_days is not None
+                and age_days >= request.escalate_after_days
+                and request.current_level < len(request.levels)
+            ):
+                self.repo.add_step(request, ApprovalStepAction.escalated)
+                self._move_to_next(request, self._requester(request), request.current_level + 1)
+                escalated += 1
+                continue
+            if (
+                request.turnaround_days is not None
+                and age_days >= request.turnaround_days
+                and not self.repo.reminded_at_level(request)
+            ):
+                self._remind(request)
+                self.repo.add_step(request, ApprovalStepAction.reminded)
+                reminded += 1
+        return {"reminded": reminded, "escalated": escalated}
+
+    def _remind(self, request: ApprovalRequest) -> None:
+        """Notify everyone who can act at the current level."""
+        from app.core.approval_forms import FORMS
+
+        users = UserRepository(self.db)
+        label = FORMS[request.form].label if request.form in FORMS else request.form
+        notify = NotificationService(self.db)
+        for user in users.list_active_for_company(request.company_id):
+            if self.can_decide(user, request):
+                notify.notify(
+                    company_id=request.company_id,
+                    user_id=user.id,
+                    type="approval_reminder",
+                    title="An approval is waiting for you",
+                    message=f"A request in {label} is still waiting for your decision.",
+                    action_url="/approvals",
+                    entity_type="approval_request",
+                    entity_id=request.id,
+                )
+
+
+class ApprovalFlowService:
+    """The Approvals screen (phase 4): each form's flows, in the order they are tried."""
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import ApprovalRepository
+
+        self.db = db
+        self.repo = ApprovalRepository(db)
+        self.employees = EmployeeRepository(db)
+
+    def _names(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+        out: dict[uuid.UUID, str] = {}
+        for emp_id in ids:
+            emp = self.employees.get_by_id_any_status(emp_id, company_id)
+            if emp is not None:
+                out[emp_id] = " ".join(p for p in (emp.first_name, emp.last_name) if p)
+        return out
+
+    def _flow_out(self, flow: Any) -> "ApprovalFlowOut":
+        from app.modules.hr.repository import GroupRepository
+        from app.modules.platform.schemas import ApprovalFlowOut, ApprovalLevelOut
+
+        levels = self.repo.levels(flow.id)
+        names = self._names(flow.company_id, {lv.employee_id for lv in levels if lv.employee_id})
+        group = (
+            GroupRepository(self.db).get(flow.company_id, flow.group_id) if flow.group_id else None
+        )
+        return ApprovalFlowOut(
+            id=flow.id,
+            form=flow.form,
+            name=flow.name,
+            group_id=flow.group_id,
+            group_name=group.name if group else None,
+            position=flow.position,
+            turnaround_days=flow.turnaround_days,
+            escalate_after_days=flow.escalate_after_days,
+            hr_can_always_decide=flow.hr_can_always_decide,
+            levels=[
+                ApprovalLevelOut(
+                    kind=lv.kind.value,
+                    role=lv.role,
+                    employee_id=lv.employee_id,
+                    employee_name=names.get(lv.employee_id) if lv.employee_id else None,
+                )
+                for lv in levels
+            ],
+        )
+
+    def list_forms(self, company_id: uuid.UUID) -> list["ApprovalFormOut"]:
+        from app.core.approval_forms import FORMS
+        from app.modules.platform.schemas import ApprovalFormOut, ApprovalLevelOut
+
+        flows = self.repo.flows(company_id)
+        return [
+            ApprovalFormOut(
+                key=form.key,
+                label=form.label,
+                description=form.description,
+                default_levels=[
+                    ApprovalLevelOut(kind=str(lv["kind"]), role=lv.get("role"), employee_id=None)
+                    for lv in form.default_levels
+                ],
+                flows=[self._flow_out(f) for f in flows if f.form == form.key],
+            )
+            for form in FORMS.values()
+        ]
+
+    def _validate(self, company_id: uuid.UUID, data: Any) -> list[dict[str, Any]]:
+        from app.core.approval_forms import FORMS
+        from app.modules.hr.service import GroupService
+
+        if data.form not in FORMS:
+            raise ValidationError(f"Unknown approval form: {data.form}.")
+        if data.group_id is not None:
+            try:
+                GroupService(self.db).get_active(company_id, data.group_id)
+            except NotFoundError as exc:
+                raise ValidationError("Unknown group.") from exc
+        levels: list[dict[str, Any]] = []
+        for level in data.levels:
+            if level.employee_id is not None:
+                emp = self.employees.get_by_id_any_status(level.employee_id, company_id)
+                if emp is None or not emp.is_active or emp.deleted_at is not None:
+                    raise ValidationError("A named approver must be an active employee.")
+            levels.append(
+                {"kind": level.kind, "role": level.role, "employee_id": level.employee_id}
+            )
+        return levels
+
+    def _audit(self, actor: User, action: str, flow: Any, level_count: int) -> None:
+        AuditService(self.db).record(
+            company_id=flow.company_id,
+            actor=actor,
+            action=action,
+            entity_type="approval_flow",
+            entity_id=flow.id,
+            details={
+                "form": flow.form,
+                "name": flow.name,
+                "levels": level_count,
+                "group_id": str(flow.group_id) if flow.group_id else None,
+                "turnaround_days": flow.turnaround_days,
+                "escalate_after_days": flow.escalate_after_days,
+                "hr_can_always_decide": flow.hr_can_always_decide,
+            },
+        )
+
+    def create_flow(self, actor: User, data: Any) -> "ApprovalFlowOut":
+        from app.modules.platform.models import ApprovalFlow
+
+        levels = self._validate(actor.company_id, data)
+        flow = self.repo.add_flow(
+            ApprovalFlow(
+                company_id=actor.company_id,
+                form=data.form,
+                name=data.name,
+                group_id=data.group_id,
+                position=data.position,
+                turnaround_days=data.turnaround_days,
+                escalate_after_days=data.escalate_after_days,
+                hr_can_always_decide=data.hr_can_always_decide,
+            )
+        )
+        self.repo.replace_levels(flow, levels)
+        self._audit(actor, "APPROVAL_FLOW_CREATED", flow, len(levels))
+        self.db.commit()
+        return self._flow_out(flow)
+
+    def update_flow(self, actor: User, flow_id: uuid.UUID, data: Any) -> "ApprovalFlowOut":
+        flow = self.repo.get_flow(actor.company_id, flow_id)
+        if flow is None:
+            raise NotFoundError("Approval flow not found.")
+        if data.form != flow.form:
+            raise ValidationError("A flow cannot move to another form.")
+        levels = self._validate(actor.company_id, data)
+        flow.name = data.name
+        flow.group_id = data.group_id
+        flow.position = data.position
+        flow.turnaround_days = data.turnaround_days
+        flow.escalate_after_days = data.escalate_after_days
+        flow.hr_can_always_decide = data.hr_can_always_decide
+        self.repo.replace_levels(flow, levels)
+        self._audit(actor, "APPROVAL_FLOW_UPDATED", flow, len(levels))
+        self.db.commit()
+        return self._flow_out(flow)
+
+    def delete_flow(self, actor: User, flow_id: uuid.UUID) -> None:
+        """Requests already running keep the levels they started with."""
+        flow = self.repo.get_flow(actor.company_id, flow_id)
+        if flow is None:
+            raise NotFoundError("Approval flow not found.")
+        level_count = len(self.repo.levels(flow.id))
+        self.repo.soft_delete_flow(flow)
+        self._audit(actor, "APPROVAL_FLOW_DELETED", flow, level_count)
+        self.db.commit()
