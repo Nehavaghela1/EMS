@@ -104,6 +104,7 @@ class PunchSource(str, enum.Enum):
     web = "web"
     biometric = "biometric"
     hr_manual = "hr_manual"
+    system = "system"  # phase 7: the automatic check-out
 
 
 class AttendancePunch(TenantBase):
@@ -167,6 +168,13 @@ class Shift(TenantBase):
     # Phase 7 (7.2): the shift's own weekly offs (ISO weekdays). NULL: the employee's
     # location calendar, or the company setting, decides.
     weekend_days: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Phase 7: payable hours are only those inside the shift, widened by these margins
+    # (minutes before the start, after the end). NULL on both: every worked hour counts.
+    margin_before_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    margin_after_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Phase 7: a check-in still open this many minutes after the shift ends is checked
+    # out at the shift end automatically. NULL: never.
+    auto_checkout_after_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class EmployeeShift(TenantBase):

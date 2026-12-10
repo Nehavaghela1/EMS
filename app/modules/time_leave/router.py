@@ -66,6 +66,8 @@ from app.modules.time_leave.schemas import (
     ShiftAssignmentUpdateRequest,
     ShiftAssignRequest,
     ShiftCreateRequest,
+    ShiftDepartmentAssignRequest,
+    ShiftDepartmentAssignResult,
     ShiftResponse,
     ShiftUpdateRequest,
     WorkCalendarOut,
@@ -523,6 +525,22 @@ def delete_shift(
     ),
 ):
     ShiftService(db).delete_shift(user.company_id, shift_id, actor=user)
+
+
+@shifts_router.post("/{shift_id}/assign-department", response_model=ShiftDepartmentAssignResult)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def assign_shift_to_department(
+    shift_id: uuid.UUID,
+    request: Request,
+    data: ShiftDepartmentAssignRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    return ShiftService(db).assign_department(user.company_id, shift_id, data, user)
 
 
 @shifts_router.post("/{shift_id}/assign", response_model=EmployeeShiftResponse, status_code=201)

@@ -1867,6 +1867,12 @@ The plain settings route still returns 409 for this key once leave exists, and p
 
 Audited as `LEAVE_YEAR_CHANGED`, with the effect and counts.
 
+**Shift extras (phase 7).** New nullable columns on `shifts`, set through the shift routes (each 0–720 minutes; null clears it):
+- **`margin_before_minutes` / `margin_after_minutes`:** at check-out, only hours inside [start − before, end + after], in the company time zone, are payable. The day's `hours_worked` and status follow them. With no margin, every worked hour counts as before.
+- **`auto_checkout_after_minutes`:** the hourly beat task `auto_check_out_task` (minute 40) closes a check-in still open this long after its shift ended, at the shift end. It adds a `system` punch (new `punch_source` value) and a note. The task reads which companies have open rows as platform admin, then works one company at a time, bound as that tenant.
+
+`POST /shifts/{id}/assign-department {department_id, effective_from, effective_to}` (`time_leave.shift_assignments` operate) assigns the shift to every active employee of the department. Anyone who already has a shift on those dates is skipped and listed. Audited as `SHIFT_ASSIGNED_TO_DEPARTMENT`.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.
