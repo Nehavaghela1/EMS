@@ -662,3 +662,34 @@ class WorkCalendarOut(BaseModel):
     weekend_days: list[int]
     saturday_off_weeks: list[int]
     half_day_weekdays: list[int]
+
+
+# --- Changing the leave year (phase 7, package 7.3) ---
+
+
+class LeaveYearChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_month: int = Field(ge=1, le=12)
+
+
+class LeaveYearClosingRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    leave_type: str
+    unused: Decimal
+    action: str
+    carried: Decimal
+    encashed: Decimal
+    lapsed: Decimal
+
+
+class LeaveYearChangePreview(BaseModel):
+    current_start_month: int
+    start_month: int
+    current_year: int
+    effect: Literal["unchanged", "continues", "closes_now", "refused"]
+    current_year_ends: date | None = None
+    next_year_starts: date | None = None
+    possible_from: date | None = None
+    closing: list[LeaveYearClosingRow]

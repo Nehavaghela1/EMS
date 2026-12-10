@@ -2095,6 +2095,12 @@ class LeaveService:
     def _weekend_days(self, settings_row: CompanySettingsView | None) -> set[int]:
         return set(settings_row.weekend_days) if settings_row else {6, 7}
 
+    def _balance_year(self, settings_row: CompanySettingsView | None, leave: Leave) -> int:
+        """The leave year the leave is charged to: stored when applied for (7.3)."""
+        if leave.balance_year is not None:
+            return leave.balance_year
+        return self._leave_year(settings_row, leave.start_date)
+
     def _total_days(
         self,
         company_id: uuid.UUID,
@@ -2499,6 +2505,7 @@ class LeaveService:
             half_day_session=half_day_session,
             reason=data.reason,
             status=LeaveStatus.pending,
+            balance_year=leave_year,
         )
         applied_details: dict[str, object] = {
             "employee_id": employee.id,
@@ -2592,7 +2599,7 @@ class LeaveService:
                 company_id,
                 employee.id,
                 leave_type,
-                self._leave_year(settings_row, leave.start_date),
+                self._balance_year(settings_row, leave),
                 leave.total_days,
                 on_date=leave.start_date,
             )
@@ -2912,7 +2919,7 @@ class LeaveService:
             self._reverse_attendance_for_leave(company_id, employee, leave)
             leave_type = self.leave_type_repo.get_by_id(leave.leave_type_id, company_id)
             if leave_type is not None and leave_type.is_paid:
-                year = self._leave_year(settings_row, leave.start_date)
+                year = self._balance_year(settings_row, leave)
                 balance = self.balance_repo.get_for_update(employee.id, leave_type.id, year)
                 if balance is not None:
                     self.balance_repo.update(
@@ -3352,3 +3359,128 @@ class WorkCalendarService:
         row.deleted_at = utcnow()
         self._record(actor, "WORK_CALENDAR_DELETED", row)
         self.db.commit()
+
+
+# --- Changing the leave year (phase 7, package 7.3; replaces the 2.3 lock) ---
+
+
+class LeaveYearService:
+    """Changing the month the leave year starts in, once leave already exists. Leaves keep
+    the year they were charged to (``leaves.balance_year``). With the new month:
+
+    - if today stays in the same leave year, that year simply runs until the new start
+      month, and the next year opens then as usual;
+    - if today moves into the next leave year, the current year closes now: each
+      balance's year-end action (carry, cap, lapse or encash) applies when the new year's
+      balance opens, exactly as at any year end;
+    - if today would move back into a year already closed, the change is refused until
+      the date it becomes possible.
+
+    ``preview`` shows which of these happens, with each balance's outcome, before
+    ``change`` saves it."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.leave = LeaveService(db)
+        self.audit = AuditService(db)
+
+    @staticmethod
+    def _year(start_month: int, on: date) -> int:
+        if start_month == 1:
+            return on.year
+        return on.year if on.month >= start_month else on.year - 1
+
+    @staticmethod
+    def _next_start(start_month: int, after: date) -> date:
+        candidate = date(after.year, start_month, 1)
+        return candidate if candidate > after else date(after.year + 1, start_month, 1)
+
+    def preview(self, company_id: uuid.UUID, start_month: int) -> dict[str, Any]:
+        from app.modules.identity.service import SettingsService
+
+        if not 1 <= start_month <= 12:
+            raise ValidationError("The month is 1 to 12.", details={"field": "start_month"})
+        current_month = SettingsService(self.db).value(company_id, "leave.year_start_month")
+        today = utcnow().date()
+        old = self._year(current_month, today)
+        new = self._year(start_month, today)
+        settings_row = self.leave.settings_repo.get_by_company(company_id)
+        _, old_end = self.leave._leave_year_bounds(settings_row, old)
+        result: dict[str, Any] = {
+            "current_start_month": current_month,
+            "start_month": start_month,
+            "current_year": old,
+            "closing": [],
+        }
+        if start_month == current_month:
+            result.update(effect="unchanged", current_year_ends=old_end, next_year_starts=None)
+            return result
+        if new < old:
+            possible = self._next_start(start_month, today)
+            result.update(effect="refused", possible_from=possible)
+            return result
+        if new == old:
+            starts = self._next_start(start_month, today)
+            result.update(
+                effect="continues",
+                current_year_ends=starts - timedelta(days=1),
+                next_year_starts=starts,
+            )
+            return result
+        # new == old + 1: the current year closes now.
+        result.update(
+            effect="closes_now",
+            current_year_ends=today - timedelta(days=1),
+            next_year_starts=today,
+        )
+        for balance, leave_type, employee in self.leave.balance_repo.list_for_company_year(
+            company_id, old
+        ):
+            unused = max(self.leave._available(balance), Decimal("0"))
+            action = leave_type.year_end_action
+            carried = {
+                "carry_forward": unused,
+                "carry_forward_cap": min(unused, leave_type.carry_forward_limit),
+            }.get(action, Decimal("0"))
+            result["closing"].append(
+                {
+                    "employee_id": employee.id,
+                    "employee_name": f"{employee.first_name} {employee.last_name or ''}".strip(),
+                    "leave_type": leave_type.name,
+                    "unused": unused,
+                    "action": action,
+                    "carried": carried,
+                    "encashed": unused if action == "encash" else Decimal("0"),
+                    "lapsed": unused - carried if action != "encash" else Decimal("0"),
+                }
+            )
+        return result
+
+    def change(self, actor: User, start_month: int) -> dict[str, Any]:
+        from app.modules.identity.service import LEAVE_YEAR_KEY, SettingsService
+
+        outcome = self.preview(actor.company_id, start_month)
+        if outcome["effect"] == "refused":
+            raise ConflictError(
+                "The leave year would go back into a year already closed. Change it on or "
+                f"after {outcome['possible_from'].isoformat()}.",
+                details={"possible_from": outcome["possible_from"].isoformat()},
+            )
+        if outcome["effect"] == "unchanged":
+            return outcome
+        SettingsService(self.db).store(actor.company_id, {LEAVE_YEAR_KEY: start_month})
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="LEAVE_YEAR_CHANGED",
+            entity_type="company_settings",
+            entity_id=None,
+            details={
+                "from": outcome["current_start_month"],
+                "to": start_month,
+                "effect": outcome["effect"],
+                "balances_closed": len(outcome["closing"]),
+            },
+        )
+        self.db.commit()
+        return outcome

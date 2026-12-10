@@ -2432,7 +2432,8 @@ class SettingsService:
         ).company_has_leave_history(company_id):
             # Moving the leave year would shift every balance window already in use.
             raise ConflictError(
-                "The leave year cannot change once leave balances or requests exist."
+                "Once leave exists, change the leave year through the leave year change "
+                "(preview it first: GET /leave-year/change-preview)."
             )
 
     def _write_column(self, company_id: uuid.UUID, spec: SettingSpec, value: Any) -> None:

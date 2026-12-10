@@ -66,6 +66,7 @@ from app.modules.time_leave.router import (
     attendance_router,
     holidays_router,
     leave_types_router,
+    leave_year_router,
     leaves_router,
     shifts_router,
     work_calendars_router,
@@ -134,6 +135,7 @@ app.include_router(leave_types_router, prefix=settings.API_V1_PREFIX)
 app.include_router(leaves_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_policies_router, prefix=settings.API_V1_PREFIX)
 app.include_router(work_calendars_router, prefix=settings.API_V1_PREFIX)
+app.include_router(leave_year_router, prefix=settings.API_V1_PREFIX)
 app.include_router(jobs_router, prefix=settings.API_V1_PREFIX)
 app.include_router(dashboard_router, prefix=settings.API_V1_PREFIX)
 app.include_router(audit_logs_router, prefix=settings.API_V1_PREFIX)

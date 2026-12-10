@@ -868,4 +868,10 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/work-calendars/{calendar_id}"): RouteRequirement(
         "time_leave.work_calendars", PermissionLevel.configure, PermissionScope.company
     ),
+    ("GET", "/api/v1/leave-year/change-preview"): RouteRequirement(
+        "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/leave-year/change"): RouteRequirement(
+        "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+    ),
 }
