@@ -109,10 +109,13 @@ from app.modules.payroll.schemas import (
     BankAccountRequest,
     BankAccountResponse,
     PayrollPaymentRecordRequest,
+    PayrollReadiness,
     PayrollRunAttendanceRelockRequest,
     PayrollRunAttendanceUnlockRequest,
     PayrollRunCreateRequest,
     PtSlabPutRequest,
+    ReadinessCheck,
+    ReadinessItem,
     ReimbursementCreateRequest,
     ReimbursementReviewRequest,
     SalaryAssignRequest,
@@ -1437,6 +1440,83 @@ class MonthRates:
     financial_year: str
 
 
+class PayrollReadinessService:
+    """The payroll run gate (phase 8, package 8.1): what must be cleared before a run.
+    Each check's severity is a company setting (``payroll.gate_<check>``): block, warn
+    or off. A run is refused (409) while any blocking check finds something."""
+
+    CHECKS = (
+        "pending_leaves",
+        "pending_regularizations",
+        "attendance_not_settled",
+        "unresolved_attendance",
+        "pending_reimbursements",
+        "exits_without_fnf",
+        "missing_salary",
+    )
+    SHOWN = 20
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import PayrollReadinessRepository
+
+        self.db = db
+        self.repo = PayrollReadinessRepository(db)
+
+    def check(self, company_id: uuid.UUID, month: int, year: int) -> PayrollReadiness:
+        from app.core.settings_catalogue import SETTINGS
+        from app.modules.identity.service import SettingsService
+
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        settings_service = SettingsService(self.db)
+        checks: list[ReadinessCheck] = []
+        for key in self.CHECKS:
+            setting = f"payroll.gate_{key}"
+            severity = settings_service.value(company_id, setting)
+            rows: list[tuple] = []
+            if severity != "off":
+                if key == "pending_leaves":
+                    rows = self.repo.pending_leaves(company_id, start, end)
+                elif key == "pending_regularizations":
+                    rows = self.repo.pending_regularizations(company_id, start, end)
+                elif key == "attendance_not_settled":
+                    if self.repo.attendance_not_settled(company_id, start):
+                        rows = [(None, None, f"Settle {month}/{year} on the Policies screen.")]
+                elif key == "unresolved_attendance":
+                    rows = self.repo.unresolved_attendance(company_id, start, end)
+                elif key == "pending_reimbursements":
+                    rows = self.repo.pending_reimbursements(company_id, end)
+                elif key == "exits_without_fnf":
+                    rows = self.repo.exits_without_fnf(company_id, start, end)
+                elif key == "missing_salary":
+                    rows = self.repo.missing_salary(company_id, start, end)
+            checks.append(
+                ReadinessCheck(
+                    key=key,
+                    label=SETTINGS[setting].label,
+                    severity=severity,
+                    count=len(rows),
+                    items=[
+                        ReadinessItem(employee_id=i, employee_name=n, detail=d)
+                        for i, n, d in rows[: self.SHOWN]
+                    ],
+                )
+            )
+        ready = not any(c.severity == "block" and c.count for c in checks)
+        return PayrollReadiness(month=month, year=year, ready=ready, checks=checks)
+
+    def require_ready(self, company_id: uuid.UUID, month: int, year: int) -> None:
+        result = self.check(company_id, month, year)
+        if not result.ready:
+            blocking = [c for c in result.checks if c.severity == "block" and c.count]
+            raise ConflictError(
+                "The payroll run is blocked: "
+                + "; ".join(f"{c.label} ({c.count})" for c in blocking)
+                + ".",
+                details={"checks": [c.key for c in blocking]},
+            )
+
+
 class PayrollRunService:
     """Routes 91-94 (Spec 10.6, Spec 11.9)."""
 
@@ -1490,6 +1570,9 @@ class PayrollRunService:
         country = self.statutory_service.company_country(company_id)
         if not is_payroll_ready(country):
             raise ConflictError(f"Payroll rules for {country_name(country)} are not available yet")
+
+        # 8.1: the run gate. Every blocking check must be clear.
+        PayrollReadinessService(self.db).require_ready(company_id, data.month, data.year)
 
         # 3. Check regular run uniqueness per company/month/year
         regular_message = f"A regular payroll run for {data.month}/{data.year} already exists."

@@ -61,6 +61,7 @@ COMPANY_ROUTES = {
     ("PUT", f"{P}/statutory-config"),
     ("POST", f"{P}/runs"),
     ("GET", f"{P}/runs"),
+    ("GET", f"{P}/runs/readiness"),
     ("GET", f"{P}/runs/{{id}}"),
     ("POST", f"{P}/runs/{{id}}/approve"),
     ("POST", f"{P}/runs/{{id}}/unlock-attendance"),

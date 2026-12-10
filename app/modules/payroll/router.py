@@ -35,6 +35,7 @@ from app.modules.payroll.schemas import (
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
     PayrollPaymentRecordResponse,
+    PayrollReadiness,
     PayrollRunAttendanceRelockRequest,
     PayrollRunAttendanceUnlockRequest,
     PayrollRunCreateRequest,
@@ -67,6 +68,7 @@ from app.modules.payroll.service import (
     EmployeeBankAccountService,
     EmployeeSalaryService,
     PaymentFileService,
+    PayrollReadinessService,
     PayrollRunService,
     PayslipService,
     PtSlabService,
@@ -588,6 +590,21 @@ def create_payroll_run(
         actor=user,
     )
     return PayrollRunResponse.model_validate(run)
+
+
+@payroll_runs_router.get("/readiness", response_model=PayrollReadiness)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def payroll_run_readiness(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """Phase 8 (8.1): what must be cleared before a run for this month."""
+    return PayrollReadinessService(db).check(user.company_id, month, year)
 
 
 @payroll_runs_router.get("", response_model=Page[PayrollRunResponse])

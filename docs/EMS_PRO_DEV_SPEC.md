@@ -1873,6 +1873,22 @@ Audited as `LEAVE_YEAR_CHANGED`, with the effect and counts.
 
 `POST /shifts/{id}/assign-department {department_id, effective_from, effective_to}` (`time_leave.shift_assignments` operate) assigns the shift to every active employee of the department. Anyone who already has a shift on those dates is skipped and listed. Audited as `SHIFT_ASSIGNED_TO_DEPARTMENT`.
 
+**The payroll run gate (phase 8, package 8.1).**
+
+`GET /payroll/runs/readiness?month&year` (`payroll.runs` operate) lists every check with its severity, the count found, and up to 20 people. `POST /payroll/runs` refuses with 409 while any blocking check finds something (`details.checks`).
+
+Each check's severity is a company setting, `payroll.gate_<check>`, set to `block`, `warn` or `off`:
+
+| Check | Default |
+|---|---|
+| `pending_leaves` | block |
+| `pending_regularizations` | block |
+| `attendance_not_settled` (only when the company has attendance policies; settling writes `attendance_settlements`, with RLS) | block |
+| `unresolved_attendance` (mispunch or pending_regularization days) | warn |
+| `pending_reimbursements` | warn |
+| `exits_without_fnf` | warn |
+| `missing_salary` (contract staff and freelancers excluded) | warn |
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

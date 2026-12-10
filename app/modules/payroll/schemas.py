@@ -868,3 +868,27 @@ class SalaryCertificateResponse(BaseModel):
     signatory_name: str
     signatory_title: str
     issued_date: str
+
+
+# --- The payroll run gate (phase 8, package 8.1) ---
+
+
+class ReadinessItem(BaseModel):
+    employee_id: uuid.UUID | None
+    employee_name: str | None
+    detail: str
+
+
+class ReadinessCheck(BaseModel):
+    key: str
+    label: str
+    severity: Literal["block", "warn", "off"]
+    count: int
+    items: list[ReadinessItem]
+
+
+class PayrollReadiness(BaseModel):
+    month: int
+    year: int
+    ready: bool  # nothing blocks
+    checks: list[ReadinessCheck]

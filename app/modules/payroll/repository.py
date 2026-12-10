@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.pagination import PageParams, paginate
 from app.core.time import utcnow
-from app.modules.hr.models import Employee
+from app.modules.hr.models import Employee, EmploymentType
 from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
@@ -1061,3 +1061,156 @@ class PayrollRunPaymentRepository:
                 .order_by(PayrollRunPayment.employee_code.asc(), PayrollRunPayment.id.asc())
             ).all()
         )
+
+
+class PayrollReadinessRepository:
+    """The payroll run gate's checks (phase 8, package 8.1). Queries only; each returns
+    (employee id, employee name, detail) rows for the month."""
+
+    LIMIT = 500
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    @staticmethod
+    def _name(e: Employee) -> str:
+        return f"{e.first_name} {e.last_name or ''}".strip()
+
+    def pending_leaves(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.time_leave.models import Leave, LeaveStatus
+
+        rows = self.db.execute(
+            select(Leave, Employee)
+            .join(Employee, Employee.id == Leave.employee_id)
+            .where(
+                Leave.company_id == company_id,
+                Leave.deleted_at.is_(None),
+                Leave.status == LeaveStatus.pending,
+                Leave.start_date <= end,
+                Leave.end_date >= start,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"{lv.start_date} to {lv.end_date}") for lv, e in rows]
+
+    def pending_regularizations(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.time_leave.models import (
+            Attendance,
+            AttendanceRegularizationRequest,
+            RegularizationStatus,
+        )
+
+        rows = self.db.execute(
+            select(Attendance, Employee)
+            .join(
+                AttendanceRegularizationRequest,
+                AttendanceRegularizationRequest.attendance_id == Attendance.id,
+            )
+            .join(Employee, Employee.id == Attendance.employee_id)
+            .where(
+                AttendanceRegularizationRequest.company_id == company_id,
+                AttendanceRegularizationRequest.status == RegularizationStatus.pending,
+                Attendance.date >= start,
+                Attendance.date <= end,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), str(a.date)) for a, e in rows]
+
+    def unresolved_attendance(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.time_leave.models import Attendance, AttendanceStatus
+
+        rows = self.db.execute(
+            select(Attendance, Employee)
+            .join(Employee, Employee.id == Attendance.employee_id)
+            .where(
+                Attendance.company_id == company_id,
+                Attendance.deleted_at.is_(None),
+                Attendance.status.in_(
+                    [AttendanceStatus.mispunch, AttendanceStatus.pending_regularization]
+                ),
+                Attendance.date >= start,
+                Attendance.date <= end,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"{a.date}: {a.status.value}") for a, e in rows]
+
+    def attendance_not_settled(self, company_id: uuid.UUID, start: date) -> bool:
+        from app.modules.time_leave.models import AttendancePolicy, AttendanceSettlement
+
+        has_policy = self.db.scalar(
+            select(AttendancePolicy.id)
+            .where(AttendancePolicy.company_id == company_id, AttendancePolicy.deleted_at.is_(None))
+            .limit(1)
+        )
+        if has_policy is None:
+            return False
+        settled = self.db.scalar(
+            select(AttendanceSettlement.id).where(
+                AttendanceSettlement.company_id == company_id,
+                AttendanceSettlement.month == start,
+                AttendanceSettlement.deleted_at.is_(None),
+            )
+        )
+        return settled is None
+
+    def pending_reimbursements(self, company_id: uuid.UUID, end: date) -> list[tuple]:
+        rows = self.db.execute(
+            select(Reimbursement, Employee)
+            .join(Employee, Employee.id == Reimbursement.employee_id)
+            .where(
+                Reimbursement.company_id == company_id,
+                Reimbursement.deleted_at.is_(None),
+                Reimbursement.status == ReimbursementStatus.pending,
+                Reimbursement.expense_date <= end,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"{r.expense_date}: {r.amount}") for r, e in rows]
+
+    def exits_without_fnf(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.hr.models import ResignationStatus
+
+        rows = self.db.scalars(
+            select(Employee)
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.resignation_status == ResignationStatus.approved,
+                Employee.last_working_date >= start,
+                Employee.last_working_date <= end,
+                Employee.fnf_settled_at.is_(None),
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"last day {e.last_working_date}") for e in rows]
+
+    def missing_salary(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        has_salary = (
+            select(EmployeeSalary.id)
+            .where(
+                EmployeeSalary.employee_id == Employee.id,
+                EmployeeSalary.deleted_at.is_(None),
+                EmployeeSalary.effective_from <= end,
+                or_(EmployeeSalary.effective_to.is_(None), EmployeeSalary.effective_to >= start),
+            )
+            .exists()
+        )
+        rows = self.db.scalars(
+            select(Employee)
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.hire_date <= end,
+                or_(Employee.last_working_date.is_(None), Employee.last_working_date >= start),
+                or_(Employee.is_active.is_(True), Employee.last_working_date >= start),
+                # Contract staff and freelancers are paid by the hour, not by a salary.
+                Employee.employment_type.not_in(
+                    [EmploymentType.contract, EmploymentType.freelancer]
+                ),
+                ~has_salary,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), "no salary") for e in rows]
