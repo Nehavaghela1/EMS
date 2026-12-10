@@ -1,7 +1,14 @@
 name: CI
 
 on:
+  # `push:` with no filter fired on every branch push, and `pull_request:`
+  # fired again for the same commit — every PR commit ran CI twice, for
+  # identical work. Branch pushes are now covered by the pull_request event
+  # alone, which additionally tests the MERGE RESULT (what main would become)
+  # rather than the branch tip. Pushing a branch with no PR open runs nothing
+  # until the PR exists; that is the intended trade.
   push:
+    branches: [main]
   pull_request:
 
 env:
@@ -138,7 +145,12 @@ jobs:
 
       # 9. Tests as ems_app, so RLS is genuinely exercised once it exists (WP-04+).
       - name: pytest
-        run: pytest -v --cov=app --cov-report=term-missing
+        # No --cov: nothing here gates on the coverage number, it was only
+        # printed, and the instrumentation measurably slows the run. Add it
+        # back as a separate non-blocking job if the number is ever wanted.
+        # -q -rs instead of -v: one line instead of one per test, and the
+        # reasons for skips still show. Failures print in full either way.
+        run: pytest -q -rs
 
       # 10. Frontend — landed in WP-12/WP-13. openapi-typescript's generated
       # output is committed (Spec 14.5), so CI never needs a running backend
