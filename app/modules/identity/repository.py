@@ -12,6 +12,7 @@ from app.modules.identity.models import (
     Company,
     CompanyLocation,
     CompanySettings,
+    CompanySettingValue,
     CompanyStatus,
     PermissionLevel,
     PermissionMode,
@@ -34,6 +35,36 @@ class CompanySettingsRepository:
     def get_by_company(self, company_id: uuid.UUID) -> CompanySettings | None:
         return self.db.scalar(
             select(CompanySettings).where(CompanySettings.company_id == company_id)
+        )
+
+
+class CompanySettingValueRepository:
+    """Registry rows (phase 2): a row is a company's override of a setting's default."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_for_company(self, company_id: uuid.UUID) -> Sequence[CompanySettingValue]:
+        return self.db.scalars(
+            select(CompanySettingValue).where(CompanySettingValue.company_id == company_id)
+        ).all()
+
+    def upsert(self, company_id: uuid.UUID, key: str, value: object) -> None:
+        stmt = pg_insert(CompanySettingValue).values(
+            id=uuid.uuid4(), company_id=company_id, key=key, value=value
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["company_id", "key"],
+            set_={"value": value, "updated_at": utcnow()},
+        )
+        self.db.execute(stmt)
+
+    def delete_key(self, company_id: uuid.UUID, key: str) -> None:
+        self.db.execute(
+            delete(CompanySettingValue).where(
+                CompanySettingValue.company_id == company_id,
+                CompanySettingValue.key == key,
+            )
         )
 
 

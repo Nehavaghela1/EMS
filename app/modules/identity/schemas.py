@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -946,3 +946,37 @@ class PermissionMatrixUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     changes: list[PermissionChange] = Field(min_length=1, max_length=500)
+
+
+# --- Settings registry (phase 2) ---
+
+
+class SettingResponse(BaseModel):
+    """One company setting: its definition, the value that applies now and the
+    system default. Decimals travel as strings."""
+
+    key: str
+    section: str
+    label: str
+    description: str
+    type: str
+    choices: list[str]
+    minimum: str | None
+    maximum: str | None
+    value: Any
+    default: Any
+    is_overridden: bool
+    editable: bool
+
+
+class SettingsResponse(BaseModel):
+    settings: list[SettingResponse]
+
+
+class SettingsUpdateRequest(BaseModel):
+    """``{"values": {key: value}}``; a value of null puts the setting back to its
+    default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, Any] = Field(min_length=1, max_length=100)

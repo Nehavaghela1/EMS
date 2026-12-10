@@ -737,6 +737,18 @@ Seeded with defaults when a company is approved.
 
 > **Why this is a table and not environment variables.** These are per-tenant policy, and every one of them changes a calculation. Putting `WORKING_DAYS_PER_WEEK` in `.env` would apply one company's working week to every company on the platform — a direct violation of engineering rule 7 and a wrong payslip for anyone who differs.
 
+> **Phase 2 — settings registry (hybrid).** `weekend_days`, `leave_year_type`, `leave_year_start_month` and `payroll_working_days_basis` stay typed columns here: they are read in query predicates or decide how one is read. `half_day_hours_threshold`, `full_day_hours`, `attendance_pay_mode` and `worked_hours_basis` moved to `company_setting_values` in package 2.2, as did `companies.notice_period_defaults`. The old columns stay in place, no longer read or written, until the copy is checked on production; a later migration drops them.
+
+#### `company_setting_values` — RLS: **Yes** — the settings registry (phase 2)
+
+| Column | Type | Notes |
+|---|---|---|
+| id, company_id, timestamps | | UNIQUE (`company_id`, `key`) |
+| key | VARCHAR(100) NOT NULL | A key from the closed catalogue `app/core/settings_catalogue.py` |
+| value | JSONB NOT NULL | The company's value in canonical form; decimals as strings |
+
+A row exists only when a company has changed a setting from its default; setting it back deletes the row. Definitions (type, default, bounds, choices, section, and the permission key the matrix is asked) live in the catalogue, not in the table.
+
 ---
 
 ### 7.3 Core HR (5 tables)
@@ -1580,6 +1592,17 @@ Cells set from this screen are always `direct`.
 |---|---|---|---|---|
 | 1 | GET | `/companies/me/permissions` | `company.permissions` view | The whole matrix for the caller's company: `roles`, the settable `scopes`, `can_edit`, and one row per catalogue key (`key`, `area`, `description`) with a cell per company role: current `level` and `scope`, `default_level`, `default_scope`, `is_custom`, `editable`. 30/min per user. |
 | 2 | PUT | `/companies/me/permissions` | `company.permissions` configure | `{"changes": [{key, role, level, scope}]}`, 1 to 500 cells. All-or-nothing 422: unknown key, a non-company role, the owner column, the caller's own role, a scope other than own/team/company, the same cell twice, extra fields. A cell set back to its default deletes the stored row; an unchanged cell is skipped. One `PERMISSIONS_UPDATED` audit row per save listing each changed cell's `from` and `to`. Returns the matrix. 30/min per user. |
+
+### 10.2b Settings registry — 2 routes (added in phase 2)
+
+Every setting is defined once in `app/core/settings_catalogue.py`. Seeing a setting needs `view` on its permission key; changing it needs its `change_level` on that key at company scope (the phase 1 matrix answers both). A setting the caller may not see does not exist for them: it is left out of the list, and naming it in a save answers like an unknown key.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/companies/me/settings` | Auth (each setting filtered) | `{"settings": [{key, section, label, description, type, choices, minimum, maximum, value, default, is_overridden, editable}]}`. Decimals as strings. 60/min per user. |
+| 2 | PUT | `/companies/me/settings` | Auth (each setting checked) | `{"values": {key: value or null}}`, 1 to 100 keys; null puts the setting back to its default. All-or-nothing: 422 unknown or unseen key, wrong type, out of bounds, not a choice, half-day threshold above full-day hours; 403 a visible setting the caller may not change; 409 changing the leave year once any leave balance or request exists. Unchanged values are skipped; one `SETTINGS_UPDATED` audit row lists each change's `from` and `to`. Returns the list. 30/min per user. |
+
+`GET/PUT /companies/attendance-settings` and `/companies/notice-period-defaults` keep their shapes and audit actions; since package 2.2 they read and write the registry.
 
 ### 10.3 Core HR — 24 routes
 

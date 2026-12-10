@@ -183,6 +183,10 @@ POLICY: dict[tuple[str, str], Any] = {
     # 1.9: the Roles and permissions screen. HR level reads it; only owner saves.
     ("GET", "/api/v1/companies/me/permissions"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/companies/me/permissions"): ROLES(UserRole.owner),
+    # Phase 2: the settings registry. Every company user may call both; each setting
+    # asks the matrix itself (view to see it, its change level to change it).
+    ("GET", "/api/v1/companies/me/settings"): AUTHENTICATED,
+    ("PUT", "/api/v1/companies/me/settings"): AUTHENTICATED,
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,

@@ -1,8 +1,10 @@
+import enum
 import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import jwt
 from sqlalchemy import func, select
@@ -43,6 +45,14 @@ from app.core.security import (
     needs_rehash,
     verify_password,
 )
+from app.core.settings_catalogue import (
+    SETTINGS,
+    InvalidSettingValue,
+    SettingSpec,
+    from_json,
+    parse_value,
+    to_json,
+)
 from app.core.time import utcnow
 from app.core.token_denylist import revoke_access_token
 from app.db.rls import bind_tenant_to_session, set_tenant_context
@@ -53,6 +63,7 @@ from app.modules.identity.models import (
     CompanyLocation,
     CompanySettings,
     CompanyStatus,
+    LeaveYearType,
     PermissionLevel,
     PermissionScope,
     User,
@@ -62,6 +73,7 @@ from app.modules.identity.repository import (
     CompanyLocationRepository,
     CompanyRepository,
     CompanySettingsRepository,
+    CompanySettingValueRepository,
     RefreshTokenRepository,
     RolePermissionRepository,
     UserRepository,
@@ -84,6 +96,9 @@ from app.modules.identity.schemas import (
     PermissionMatrixUpdateRequest,
     PermissionRow,
     ResetPasswordRequest,
+    SettingResponse,
+    SettingsResponse,
+    SettingsUpdateRequest,
     TokenResponse,
     UserRoleUpdateRequest,
     UserRoleUpdateResponse,
@@ -2281,3 +2296,169 @@ class PermissionMatrixService:
             )
         self.db.commit()
         return self.get_matrix(actor)
+
+
+LEAVE_YEAR_KEY = "leave.year_start_month"
+FULL_DAY_KEY = "attendance.full_day_hours"
+HALF_DAY_KEY = "attendance.half_day_hours_threshold"
+
+
+class SettingsService:
+    """The settings registry (phase 2): system default, company override, and the
+    permission matrix deciding who may see and change each setting.
+
+    A registry setting's override is a ``company_setting_values`` row; setting it back
+    to the default deletes the row. A typed setting (``spec.column``) lives on the
+    company's ``company_settings`` row instead. Every save is all-or-nothing and
+    writes one ``SETTINGS_UPDATED`` audit row listing each change's from and to."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = CompanySettingValueRepository(db)
+        self.settings_repo = CompanySettingsRepository(db)
+
+    # -- reading ----------------------------------------------------------
+
+    def _settings_row(self, company_id: uuid.UUID) -> CompanySettings | None:
+        return self.settings_repo.get_by_company(company_id)
+
+    def _column_value(self, spec: SettingSpec, row: CompanySettings | None) -> Any:
+        assert spec.column is not None
+        if spec.key == LEAVE_YEAR_KEY and (
+            row is None or row.leave_year_type == LeaveYearType.calendar
+        ):
+            # No row has always meant a calendar year to the leave code; keep it.
+            return 1
+        if row is None:
+            return spec.default
+        raw = getattr(row, spec.column)
+        if isinstance(raw, enum.Enum):
+            raw = raw.value
+        return from_json(spec, to_json(spec, raw))
+
+    def values(self, company_id: uuid.UUID) -> dict[str, Any]:
+        """Every setting's effective value for the company, in canonical form."""
+        stored = {r.key: r.value for r in self.repo.list_for_company(company_id)}
+        row = self._settings_row(company_id)
+        result: dict[str, Any] = {}
+        for key, spec in SETTINGS.items():
+            if spec.column is not None:
+                result[key] = self._column_value(spec, row)
+            elif key in stored:
+                result[key] = from_json(spec, stored[key])
+            else:
+                result[key] = spec.default
+        return result
+
+    def value(self, company_id: uuid.UUID, key: str) -> Any:
+        return self.values(company_id)[key]
+
+    def _allowed(self, actor: User, spec: SettingSpec, level: PermissionLevel) -> bool:
+        return has_permission(
+            self.db,
+            company_id=actor.company_id,
+            role=actor.role,
+            key=spec.permission,
+            required=level,
+            scope=(
+                PermissionScope.own if level is PermissionLevel.view else PermissionScope.company
+            ),
+        )
+
+    def list_settings(self, actor: User) -> SettingsResponse:
+        current = self.values(actor.company_id)
+        items: list[SettingResponse] = []
+        for key, spec in SETTINGS.items():
+            if not self._allowed(actor, spec, PermissionLevel.view):
+                continue
+            items.append(
+                SettingResponse(
+                    key=key,
+                    section=spec.section,
+                    label=spec.label,
+                    description=spec.description,
+                    type=spec.type.value,
+                    choices=list(spec.choices),
+                    minimum=str(spec.minimum) if spec.minimum is not None else None,
+                    maximum=str(spec.maximum) if spec.maximum is not None else None,
+                    value=to_json(spec, current[key]),
+                    default=to_json(spec, spec.default),
+                    is_overridden=current[key] != spec.default,
+                    editable=self._allowed(actor, spec, spec.change_level),
+                )
+            )
+        return SettingsResponse(settings=items)
+
+    # -- writing ----------------------------------------------------------
+
+    def _validate(self, actor: User, data: SettingsUpdateRequest) -> dict[str, Any]:
+        """Every key known, permitted and valid, or nothing is written. A key the caller
+        may not even see answers like an unknown key, so the reply reveals nothing."""
+        parsed: dict[str, Any] = {}
+        for key, raw in data.values.items():
+            spec = SETTINGS.get(key)
+            if spec is None or not self._allowed(actor, spec, PermissionLevel.view):
+                raise ValidationError(f"Unknown setting: {key}.")
+            if not self._allowed(actor, spec, spec.change_level):
+                raise ForbiddenError(f"You may not change {spec.label}.")
+            if raw is None:
+                parsed[key] = spec.default
+                continue
+            try:
+                parsed[key] = parse_value(spec, raw)
+            except InvalidSettingValue as exc:
+                raise ValidationError(str(exc)) from exc
+        self._check_combinations(actor.company_id, parsed)
+        return parsed
+
+    def _check_combinations(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> None:
+        """Rules that span more than one setting. Filled in as settings arrive."""
+
+    def _write_column(self, company_id: uuid.UUID, spec: SettingSpec, value: Any) -> None:
+        assert spec.column is not None
+        row = self._settings_row(company_id)
+        if row is None:
+            row = CompanySettings(company_id=company_id)
+            self.db.add(row)
+            self.db.flush()
+        enum_class = getattr(CompanySettings.__table__.c[spec.column].type, "enum_class", None)
+        setattr(row, spec.column, enum_class(value) if enum_class else value)
+        if spec.key == LEAVE_YEAR_KEY:
+            # The two leave-year columns stay one consistent fact: January is a calendar
+            # year, any other month a financial-style year starting that month.
+            row.leave_year_type = LeaveYearType.calendar if value == 1 else LeaveYearType.financial
+
+    def store(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> list[dict[str, Any]]:
+        """Write already-validated values; no commit, no audit. Returns what changed,
+        as ``{"key", "from", "to"}`` in stored form."""
+        current = self.values(company_id)
+        changes: list[dict[str, Any]] = []
+        for key, new in parsed.items():
+            spec = SETTINGS[key]
+            if new == current[key]:
+                continue
+            if spec.column is not None:
+                self._write_column(company_id, spec, new)
+            elif new == spec.default:
+                self.repo.delete_key(company_id, key)
+            else:
+                self.repo.upsert(company_id, key, to_json(spec, new))
+            changes.append(
+                {"key": key, "from": to_json(spec, current[key]), "to": to_json(spec, new)}
+            )
+        return changes
+
+    def update_settings(self, actor: User, data: SettingsUpdateRequest) -> SettingsResponse:
+        parsed = self._validate(actor, data)
+        changes = self.store(actor.company_id, parsed)
+        if changes:
+            AuditService(self.db).record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="SETTINGS_UPDATED",
+                entity_type="company",
+                entity_id=actor.company_id,
+                details={"changes": changes},
+            )
+        self.db.commit()
+        return self.list_settings(actor)
