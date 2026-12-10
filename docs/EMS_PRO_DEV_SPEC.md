@@ -1835,6 +1835,21 @@ Rules: at least one working weekday; a day cannot be both a weekend day and a ha
 
 **Permission key:** `time_leave.work_calendars` (owner and HR admin `configure`). Routes: `GET`/`POST /work-calendars`, `PUT`/`DELETE /work-calendars/{id}`.
 
+**Leave policy (phase 7, package 7.3).**
+
+New columns on `leave_types`. Their defaults are the behaviour before 7.3, and the leave-type routes accept them.
+
+| Column | Values | What it does |
+|---|---|---|
+| `accrual` | `yearly` (default), `monthly` | Monthly gives a twelfth of the allowance for each month of the leave year begun, to the nearest half day. |
+| `year_end_action` | `carry_forward_cap` (default: up to `carry_forward_limit`), `carry_forward` (all), `lapse`, `encash` | What happens to the unused balance when the new year's balance is first allocated. `encash` adds the days to `encashed` on the closing year, and payroll pays them. |
+| `carry_expiry_months` | 1–12, or null | Carried days not used within this many months of the year start no longer count. |
+| `negative_balance_limit` | 0–30, in half days | How far below zero a balance may go. |
+| `sandwich_rule` | boolean | Days off between the first and last working day of one leave count as leave. |
+| `group_id` | a group, or null (everyone) | Only that group may apply for the type; anyone else gets 422. |
+
+The balance check at apply and approval uses `LeaveService._spendable`, evaluated on the leave's start date.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.
