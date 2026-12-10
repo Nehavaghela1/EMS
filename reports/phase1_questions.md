@@ -1,3 +1,3 @@
 # Phase 1 — open business questions for Neha
 
-1. Roles and permissions screen: today only the owner can change the matrix and HR admin can only view it. Should HR admins also be able to change it? (If yes, they still cannot change the owner column or their own role.)
+1. ANSWERED (#119). Roles and permissions screen, who may change the matrix: no new option is needed. `company.permissions` is a normal key, so the owner delegates by raising HR admin to configure on it. Added on Neha's instruction: only the owner changes the `company.permissions` row itself, closing a two-step escalation (a delegated HR admin grants a manager configure there, and the manager then raises HR admin).

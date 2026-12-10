@@ -17,6 +17,7 @@ R8  Nobody changes their own role's cells: an HR admin given configure on the sc
     may change manager cells but not HR admin cells.
 R9  One company's matrix is invisible to another and never changes its routes.
 R10 Both routes are rate-limited per user, 30 a minute, with a clean 429.
+R11 Only the owner changes the company.permissions row, for any role.
 """
 
 import uuid
@@ -293,3 +294,35 @@ def test_R10_rate_limited_with_a_clean_429(client: TestClient, owner_a):
         for i in range(30):
             assert client.put(URL, headers=owner_a, json=body).status_code == 200, i
         assert client.put(URL, headers=owner_a, json=body).status_code == 429
+
+
+def test_R11_only_the_owner_changes_who_manages_permissions(
+    client: TestClient, db: Session, company_a: TenantContext, owner_a
+):
+    """R11: an HR admin delegated configure on the screen may change every other key,
+    but not the company.permissions row: otherwise HR could give a manager configure
+    there, and the manager could then raise HR (two steps to full access)."""
+    grant = _change("company.permissions", "hr_admin", "configure")
+    assert client.put(URL, headers=owner_a, json={"changes": [grant]}).status_code == 200
+
+    matrix = client.get(URL, headers=company_a.hr_headers).json()
+    assert _cell(matrix, "company.permissions", "manager")["editable"] is False
+    assert _cell(matrix, "company.permissions", "employee")["editable"] is False
+    assert _cell(matrix, "payroll.runs", "manager")["editable"] is True
+
+    escalate = {"changes": [_change("company.permissions", "manager", "configure")]}
+    resp = client.put(URL, headers=company_a.hr_headers, json=escalate)
+    assert resp.status_code == 422, resp.text
+    assert "only the owner" in resp.text.lower()
+
+    other = {"changes": [_change("payroll.runs", "manager", "view")]}
+    assert client.put(URL, headers=company_a.hr_headers, json=other).status_code == 200
+    stored = {(r.role, r.permission_key) for r in _rows(db, company_a.company_id)}
+    assert stored == {
+        (UserRole.hr_admin, "company.permissions"),
+        (UserRole.manager, "payroll.runs"),
+    }
+
+    # The owner still may.
+    by_owner = {"changes": [_change("company.permissions", "manager", "view")]}
+    assert client.put(URL, headers=owner_a, json=by_owner).status_code == 200
