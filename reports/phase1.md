@@ -57,7 +57,7 @@ Open for Neha: none.
 
 ## Package 1.6 — time and leave routes switched to the matrix
 PR: #116   Branch: pkg/1.6-time-leave (stacked on pkg/1.5-platform)
-Gate: GATE_RESULT
+Gate: PASSED (full suite 2464 passed, 1 skipped, TZ=UTC)
 
 Built: all 36 time and leave router company routes (attendance 13, shifts 7, leaves 7, holidays 6, leave types 3) use `require_permission`, each with exactly its recorded requirement.
 Decided:
