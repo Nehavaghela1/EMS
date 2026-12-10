@@ -1,7 +1,9 @@
 """What every company route requires from the permission matrix.
 
-Seeded by ``scripts/derive_permissions.py`` in package 1.2. Packages 1.3 to 1.8
-move each module's entries onto its routes; 1.9 deletes this file.
+Seeded by ``scripts/derive_permissions.py`` in package 1.2 and kept whole: it is
+the frozen record of all 219 company routes. A route switched to
+``require_permission`` must carry exactly the requirement recorded here, and the
+equivalence test pins the count at 219 routes x 4 roles = 876 cells.
 """
 
 from app.core.permissions import RouteRequirement

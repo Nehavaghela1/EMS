@@ -303,6 +303,11 @@ def derive() -> tuple[
     descriptions: dict[str, str] = {}
 
     for method, path, route in _discover_app_routes(app):
+        if "require_permission" in extract_guards_from_route(route):
+            raise SystemExit(
+                "routes already use require_permission: the derivation is a package 1.2 "
+                "seed and must not regenerate a partly converted matrix"
+            )
         if "require_company_role" not in extract_guards_from_route(route):
             continue
         roles = extract_roles_from_route(route)

@@ -7,11 +7,20 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ForbiddenError, UnauthorizedError
+from app.core.permissions import (
+    CATALOGUE,
+    COMPANY_ROLES,
+    RouteRequirement,
+    catalogue_default,
+    has_permission,
+    level_at_least,
+    scope_at_least,
+)
 from app.core.security import decode_access_token
 from app.core.token_denylist import is_access_token_revoked
 from app.db.rls import bind_tenant_to_session
 from app.db.session import get_db
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import PermissionLevel, PermissionScope, User, UserRole
 from app.modules.identity.repository import UserRepository
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -119,6 +128,58 @@ def require_company_role(*roles: UserRole):
     setattr(_require_company_role, "_guard", "require_company_role")  # noqa: B010
     setattr(_require_company_role, "_allowed_roles", roles)  # noqa: B010
     return _require_company_role
+
+
+def require_permission(
+    key: str,
+    level: PermissionLevel,
+    scope: PermissionScope = PermissionScope.own,
+):
+    """The permission-matrix guard for a company route (phase 1).
+
+    Admits the caller when their role's grant on ``key`` in their own company
+    reaches ``level`` and ``scope`` (a stored row wins, else the catalogue
+    default). super_admin is refused, as on every company route. A refusal is the
+    same 403 and message ``require_company_role`` gives, so switching a route
+    changes no response. Which records come back is still the service's job.
+    """
+    if key not in CATALOGUE:
+        raise KeyError(f"unknown permission key {key!r}")
+    requirement = RouteRequirement(key=key, level=level, scope=scope)
+
+    def _require_permission(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_tenant_db),
+    ) -> User:
+        if user.role == UserRole.super_admin:
+            raise ForbiddenError(COMPANY_FORBIDDEN_MESSAGE)
+        if not has_permission(
+            db,
+            company_id=user.company_id,
+            role=user.role,
+            key=key,
+            required=level,
+            scope=scope,
+        ):
+            raise ForbiddenError(COMPANY_FORBIDDEN_MESSAGE)
+        return user
+
+    # For the route-policy tests: the roles the catalogue default admits, empty when
+    # every company role is admitted (the same shape require_company_role() reports).
+    admitted = tuple(
+        role
+        for role in COMPANY_ROLES
+        if level_at_least(catalogue_default(key, role).level, level)
+        and scope_at_least(catalogue_default(key, role).scope, scope)
+    )
+    setattr(_require_permission, "_guard", "require_permission")  # noqa: B010
+    setattr(  # noqa: B010
+        _require_permission,
+        "_allowed_roles",
+        () if len(admitted) == len(COMPANY_ROLES) else admitted,
+    )
+    setattr(_require_permission, "_permission", requirement)  # noqa: B010
+    return _require_permission
 
 
 def require_platform_role():
