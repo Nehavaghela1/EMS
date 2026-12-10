@@ -374,6 +374,25 @@ class EmployeeService:
         self.user_repo = UserRepository(db)
         self.audit = AuditService(db)
 
+    def _next_employee_code(self, company_id: uuid.UUID) -> str:
+        """The next code in the company's format (6.2: prefix, separator and digits are
+        company settings; an empty prefix means the company code). The number comes from
+        the company's race-safe counter. A code already in use (possible after a format
+        change) is skipped. Codes already issued never change."""
+        from app.modules.identity.service import SettingsService
+
+        values = SettingsService(self.db).values(company_id)
+        separator = values["hr.employee_code_separator"]
+        separator = "" if separator == "none" else separator
+        digits = int(values["hr.employee_code_digits"])
+        for _ in range(1000):
+            seq, company_code = self.company_repo.increment_employee_seq(company_id)
+            prefix = values["hr.employee_code_prefix"] or company_code
+            code = f"{prefix}{separator}{seq:0{digits}d}"
+            if not self.repo.employee_code_taken(company_id, code):
+                return code
+        raise ConflictError("Could not find a free employee code. Check the code format.")
+
     def _get_or_404(self, company_id: uuid.UUID | None, employee_id: uuid.UUID) -> Employee:
         if company_id is None:
             # Platform admin direct lookup by employee_id across companies
@@ -573,8 +592,7 @@ class EmployeeService:
         self._validate_location(company_id, data.location_id)
         self._validate_manager(company_id, data.reporting_manager_id)
 
-        seq, company_code = self.company_repo.increment_employee_seq(company_id)
-        employee_code = f"{company_code}-{seq:04d}"
+        employee_code = self._next_employee_code(company_id)
 
         # Company notice defaults come from the settings registry (package 2.2).
         from app.modules.identity.service import CompanyService

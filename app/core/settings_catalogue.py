@@ -21,6 +21,7 @@ setting's permission key inside the permission catalogue.
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -57,6 +58,11 @@ class SettingSpec:
     minimum: Decimal | None = None
     maximum: Decimal | None = None
     max_length: int = 255
+    #: Text settings only: an empty value is allowed (it means "use the default
+    #: behaviour", e.g. the company code as the employee code prefix).
+    allow_empty: bool = False
+    #: Text settings only: the characters the value may use.
+    pattern: str | None = None
     #: Decimal places a decimal setting is stored with (rounded half up).
     places: int | None = None
     #: A typed column on ``company_settings`` that holds this setting instead of a
@@ -195,6 +201,43 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="hr.employees",
         change_level=PermissionLevel.operate,
     ),
+    # -- phase 6 (6.2): employee code format ----------------------------------
+    SettingSpec(
+        key="hr.employee_code_prefix",
+        section="employee_codes",
+        label="Employee code prefix",
+        description="Leave empty to use the company code.",
+        type=SettingType.text,
+        default="",
+        allow_empty=True,
+        max_length=10,
+        pattern=r"[A-Za-z0-9-]+",
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="hr.employee_code_separator",
+        section="employee_codes",
+        label="Employee code separator",
+        description="What goes between the prefix and the number.",
+        type=SettingType.choice,
+        default="-",
+        choices=("-", "/", "_", "none"),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="hr.employee_code_digits",
+        section="employee_codes",
+        label="Employee code digits",
+        description="How many digits the number has, padded with zeros.",
+        type=SettingType.integer,
+        default=4,
+        minimum=Decimal("3"),
+        maximum=Decimal("8"),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
     *(
         SettingSpec(
             key=f"hr.notice_period_days_{level.lower()}",
@@ -258,8 +301,12 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
         raise InvalidSettingValue(f"{spec.label} must be text.")
     if t is SettingType.text:
         value = raw.strip()
+        if not value and spec.allow_empty:
+            return ""
         if not value or len(value) > spec.max_length:
             raise InvalidSettingValue(f"{spec.label} must be 1 to {spec.max_length} characters.")
+        if spec.pattern is not None and not re.fullmatch(spec.pattern, value):
+            raise InvalidSettingValue(f"{spec.label} may use only letters, digits and hyphens.")
         return value
     if t is SettingType.choice:
         if raw not in spec.choices:

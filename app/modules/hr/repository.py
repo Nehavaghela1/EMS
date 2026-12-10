@@ -197,6 +197,16 @@ class EmployeeRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def employee_code_taken(self, company_id: uuid.UUID, code: str) -> bool:
+        return (
+            self.db.scalar(
+                select(Employee.id)
+                .where(Employee.company_id == company_id, Employee.employee_code == code)
+                .limit(1)
+            )
+            is not None
+        )
+
     def get_by_id(self, employee_id: uuid.UUID, company_id: uuid.UUID) -> Employee | None:
         """The visibility gate for a single-record lookup (routes 21-23, 26):
         a deactivated employee (`is_active = false`) 404s here even though
