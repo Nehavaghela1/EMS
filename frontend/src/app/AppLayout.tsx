@@ -328,6 +328,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { label: "Company & Locale", icon: "🏛️", to: "/settings/company", roles: ["hr_admin", "owner"] },
     { label: "Groups", icon: "👪", to: "/settings/groups", roles: ["hr_admin", "owner", "manager"] },
     { label: "Approvals", icon: "✅", to: "/settings/approvals", roles: ["hr_admin", "owner"] },
+    { label: "Notifications Setup", icon: "🔔", to: "/settings/notifications", roles: ["hr_admin", "owner"] },
+    { label: "Templates", icon: "✉️", to: "/settings/templates", roles: ["hr_admin", "owner"] },
     { label: "Approvals Inbox", icon: "📥", to: "/approvals", roles: ALL_ROLES },
     { label: "My Profile Changes", icon: "📝", to: "/profile/changes", roles: ALL_ROLES },
     { label: "Post Announcement", icon: "📣", to: "/announcements/new", roles: ["hr_admin", "owner", "manager"] },

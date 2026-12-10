@@ -40,6 +40,8 @@ import { RolesPermissionsPage } from "../modules/settings/pages/RolesPermissions
 import { CompanyLocalePage } from "../modules/settings/pages/CompanyLocalePage";
 import { GroupsPage } from "../modules/settings/pages/GroupsPage";
 import { ApprovalsPage } from "../modules/settings/pages/ApprovalsPage";
+import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
+import { TemplatesPage } from "../modules/settings/pages/TemplatesPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { PostAnnouncementPage } from "../modules/platform/pages/PostAnnouncementPage";
@@ -403,6 +405,22 @@ export function AppRouter() {
         element={
           <Protected roles={ALL_COMPANY_ROLES}>
             <MyProfileChangesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/notifications"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <NotificationsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/templates"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <TemplatesPage />
           </Protected>
         }
       />
