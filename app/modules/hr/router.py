@@ -21,6 +21,7 @@ from app.modules.hr.schemas import (
     ClearanceQueueItemResponse,
     DepartmentCreateRequest,
     DepartmentResponse,
+    DepartmentTreeNode,
     DepartmentUpdateRequest,
     EmployeeAddressCreate,
     EmployeeAddressResponse,
@@ -85,12 +86,25 @@ def _to_department_response(department: Department, employee_count: int) -> Depa
     return DepartmentResponse(
         id=department.id,
         name=department.name,
+        code=department.code,
+        parent_id=department.parent_id,
         description=department.description,
         head_employee_id=department.head_employee_id,
         clearance_function=department.clearance_function,
         employee_count=employee_count,
         created_at=department.created_at,
     )
+
+
+@departments_router.get("/tree", response_model=list[DepartmentTreeNode])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def department_tree(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.departments", PermissionLevel.view)),
+):
+    """6.1: every live department nested under its parent."""
+    return DepartmentService(db).tree(user.company_id)
 
 
 @departments_router.get("", response_model=Page[DepartmentResponse])

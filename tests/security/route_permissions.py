@@ -757,4 +757,7 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("PUT", "/api/v1/notification-events"): RouteRequirement(
         "platform.notifications_config", PermissionLevel.configure, PermissionScope.company
     ),
+    ("GET", "/api/v1/departments/tree"): RouteRequirement(
+        "hr.departments", PermissionLevel.view, PermissionScope.own
+    ),
 }

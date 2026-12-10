@@ -54,6 +54,51 @@ class DepartmentRepository:
             )
         )
 
+    def get_by_code(self, company_id: uuid.UUID, code: str) -> Department | None:
+        return self.db.scalar(
+            select(Department).where(
+                Department.company_id == company_id,
+                func.lower(Department.code) == code.lower(),
+                Department.deleted_at.is_(None),
+            )
+        )
+
+    def all_active(self, company_id: uuid.UUID) -> list[Department]:
+        return list(
+            self.db.scalars(
+                select(Department)
+                .where(Department.company_id == company_id, Department.deleted_at.is_(None))
+                .order_by(func.lower(Department.name))
+            )
+        )
+
+    def count_active_children(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(Department)
+                .where(
+                    Department.company_id == company_id,
+                    Department.parent_id == department_id,
+                    Department.deleted_at.is_(None),
+                )
+            )
+            or 0
+        )
+
+    def employee_counts_all(self, company_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        rows = self.db.execute(
+            select(Employee.department_id, func.count())
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.is_active.is_(True),
+                Employee.department_id.is_not(None),
+            )
+            .group_by(Employee.department_id)
+        ).all()
+        return {dept_id: int(n) for dept_id, n in rows}
+
     def list_departments(
         self,
         *,

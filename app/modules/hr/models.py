@@ -44,8 +44,20 @@ class Department(TenantBase):
             "clearance_function IN ('it', 'finance', 'hr')",
             name="ck_departments_clearance_function",
         ),
+        Index(
+            "uq_departments_company_lower_code",
+            "company_id",
+            text("lower(code)"),
+            unique=True,
+            postgresql_where=text("code IS NOT NULL AND deleted_at IS NULL"),
+        ),
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+    # Phase 6 (6.1): a short code (HR, ENG-BLR) and a parent, for the department tree.
+    code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     clearance_function: Mapped[Literal["it", "finance", "hr"] | None] = mapped_column(
         String(20), nullable=True

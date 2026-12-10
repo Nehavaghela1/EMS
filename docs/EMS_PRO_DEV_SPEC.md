@@ -1731,6 +1731,14 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 1 | GET | `/notification-events` | view | Every event with its recipients and their current in-app and email switches. |
 | 2 | PUT | `/notification-events` | configure | `{changes: [{event, recipient, in_app, email}]}`. Returns 422 for an unknown event, a recipient the event doesn't go to, or the same pair twice. Switching back on removes the row. Audited as `NOTIFICATIONS_UPDATED`. |
 
+**Departments: code and parent (phase 6, package 6.1).**
+
+Departments gain two optional fields:
+- `code`: 1 to 20 characters, letters, digits, `-` or `_`, stored in upper case, unique per company ignoring case (409).
+- `parent_id`: must be a live department of the same company (400). No loops are allowed, so a department can't be its own parent or sit under its own sub-department (422).
+
+A department with live sub-departments can't be deleted (409). `GET /departments/tree` (`hr.departments` view) returns every live department nested under its parent, with employee counts.
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |

@@ -46,6 +46,7 @@ from app.modules.hr.repository import (
 )
 from app.modules.hr.schemas import (
     DepartmentCreateRequest,
+    DepartmentTreeNode,
     DepartmentUpdateRequest,
     EmployeeCreateRequest,
     EmployeeUpdateRequest,
@@ -129,6 +130,70 @@ class DepartmentService:
                 details={"field": "head_employee_id"},
             )
 
+    def _validate_code(
+        self, company_id: uuid.UUID, code: str | None, own_id: uuid.UUID | None = None
+    ) -> str | None:
+        if code is None:
+            return None
+        code = code.strip().upper()
+        existing = self.repo.get_by_code(company_id, code)
+        if existing is not None and existing.id != own_id:
+            raise ConflictError("A department with this code already exists.")
+        return code
+
+    def _validate_parent(
+        self, company_id: uuid.UUID, parent_id: uuid.UUID | None, own_id: uuid.UUID | None = None
+    ) -> None:
+        """The parent must be a live department of this company, and a department can
+        never end up under itself (no loops in the tree)."""
+        if parent_id is None:
+            return
+        if parent_id == own_id:
+            raise ValidationError(
+                "A department cannot be its own parent.", details={"field": "parent_id"}
+            )
+        parent = self.repo.get_by_id(parent_id, company_id)
+        if parent is None:
+            raise InvalidReferenceError(
+                "Parent department not found.", details={"field": "parent_id"}
+            )
+        seen: set[uuid.UUID] = set()
+        current: Department | None = parent
+        while current is not None and current.parent_id is not None:
+            if current.parent_id == own_id:
+                raise ValidationError(
+                    "That would put the department under one of its own sub-departments.",
+                    details={"field": "parent_id"},
+                )
+            if current.parent_id in seen or len(seen) > 100:
+                break
+            seen.add(current.parent_id)
+            current = self.repo.get_by_id(current.parent_id, company_id)
+
+    def tree(self, company_id: uuid.UUID) -> list[DepartmentTreeNode]:
+        """Every live department, nested under its parent; top-level ones first."""
+        departments = self.repo.all_active(company_id)
+        counts = self.repo.employee_counts_all(company_id)
+        live = {d.id for d in departments}
+        nodes = {
+            d.id: DepartmentTreeNode(
+                id=d.id,
+                name=d.name,
+                code=d.code,
+                head_employee_id=d.head_employee_id,
+                employee_count=counts.get(d.id, 0),
+                children=[],
+            )
+            for d in departments
+        }
+        roots: list[DepartmentTreeNode] = []
+        for d in departments:
+            if d.parent_id in live:
+                nodes[d.parent_id].children.append(nodes[d.id])
+            else:
+                roots.append(nodes[d.id])
+        return roots
+
     def create_department(
         self, company_id: uuid.UUID, data: DepartmentCreateRequest, actor: User | None = None
     ) -> tuple[Department, int]:
@@ -137,6 +202,8 @@ class DepartmentService:
             raise ConflictError("A department with this name already exists.")
 
         self._validate_head_employee(company_id, data.head_employee_id)
+        code = self._validate_code(company_id, data.code)
+        self._validate_parent(company_id, data.parent_id)
 
         try:
             department = self.repo.create(
@@ -145,6 +212,8 @@ class DepartmentService:
                 description=data.description,
                 head_employee_id=data.head_employee_id,
                 clearance_function=data.clearance_function,
+                code=code,
+                parent_id=data.parent_id,
             )
             self.audit.record(
                 company_id=company_id,
@@ -191,6 +260,10 @@ class DepartmentService:
 
         if "head_employee_id" in updates:
             self._validate_head_employee(company_id, updates["head_employee_id"])
+        if "code" in updates:
+            updates["code"] = self._validate_code(company_id, updates["code"], department.id)
+        if "parent_id" in updates:
+            self._validate_parent(company_id, updates["parent_id"], department.id)
 
         diff = {}
         for field, new_value in updates.items():
@@ -231,6 +304,13 @@ class DepartmentService:
             raise ConflictError(
                 f"Cannot delete a department with {count} active employee(s) assigned.",
                 details={"employee_count": count},
+            )
+        children = self.repo.count_active_children(company_id, department_id)
+        if children > 0:
+            raise ConflictError(
+                f"Cannot delete a department with {children} sub-department(s). "
+                "Move or delete them first.",
+                details={"child_count": children},
             )
         self.repo.soft_delete(department)
         self.audit.record(

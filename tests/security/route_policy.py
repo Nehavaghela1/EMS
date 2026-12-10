@@ -215,6 +215,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/templates/{key}/preview"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/notification-events"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/notification-events"): ROLES(UserRole.hr_admin),
+    # Phase 6
+    ("GET", "/api/v1/departments/tree"): AUTHENTICATED,
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,

@@ -28,6 +28,8 @@ from app.modules.hr.models import (
 class DepartmentCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,20}$")
+    parent_id: uuid.UUID | None = None
     name: str = Field(..., max_length=150)
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
@@ -45,6 +47,8 @@ class DepartmentCreateRequest(BaseModel):
 class DepartmentUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,20}$")
+    parent_id: uuid.UUID | None = None
     name: str | None = Field(default=None, max_length=150)
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
@@ -64,6 +68,8 @@ class DepartmentUpdateRequest(BaseModel):
 class DepartmentResponse(BaseModel):
     id: uuid.UUID
     name: str
+    code: str | None = None
+    parent_id: uuid.UUID | None = None
     description: str | None
     head_employee_id: uuid.UUID | None
     clearance_function: Literal["it", "finance", "hr"] | None = None
@@ -1187,3 +1193,14 @@ class ProfileChangeOut(BaseModel):
     status: ProfileChangeStatus
     created_at: datetime
     decided_at: datetime | None
+
+
+class DepartmentTreeNode(BaseModel):
+    """One department in the tree (6.1), with its sub-departments."""
+
+    id: uuid.UUID
+    name: str
+    code: str | None
+    head_employee_id: uuid.UUID | None
+    employee_count: int
+    children: list["DepartmentTreeNode"]

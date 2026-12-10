@@ -7,6 +7,8 @@ export type InvitationStatus = "not_sent" | "sent" | "activated" | "expired";
 export interface Department {
   id: string;
   name: string;
+  code?: string | null;
+  parent_id?: string | null;
   description: string | null;
   head_employee_id: string | null;
   employee_count: number;
@@ -16,12 +18,16 @@ export interface Department {
 export interface DepartmentCreateInput {
   name: string;
   description?: string | null;
+  code?: string | null;
+  parent_id?: string | null;
 }
 
 export interface DepartmentUpdateInput {
   name?: string;
   description?: string | null;
   head_employee_id?: string | null;
+  code?: string | null;
+  parent_id?: string | null;
 }
 
 export interface Employee {
