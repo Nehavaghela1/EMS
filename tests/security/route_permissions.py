@@ -4,6 +4,10 @@ Seeded by ``scripts/derive_permissions.py`` in package 1.2 and kept whole: it is
 the frozen record of all 219 company routes. A route switched to
 ``require_permission`` must carry exactly the requirement recorded here, and the
 equivalence test pins the count at 219 routes x 4 roles = 876 cells.
+
+Company routes added after phase 1 have no old guard to be equivalent to. They go
+in ``ADDED_ROUTE_PERMISSIONS`` instead, so the 876-cell proof stays exactly the
+proof it was, and every company route is still recorded in one of the two maps.
 """
 
 from app.core.permissions import RouteRequirement
@@ -666,5 +670,16 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("PATCH", "/api/v1/users/{user_id}/role"): RouteRequirement(
         "identity.users", PermissionLevel.operate, PermissionScope.company
+    ),
+}
+
+
+#: Company routes added after phase 1 (package 1.9 on). Not part of the 876 proof.
+ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
+    ("GET", "/api/v1/companies/me/permissions"): RouteRequirement(
+        "company.permissions", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/companies/me/permissions"): RouteRequirement(
+        "company.permissions", PermissionLevel.configure, PermissionScope.company
     ),
 }

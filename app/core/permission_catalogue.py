@@ -39,6 +39,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
+    "company.permissions": (
+        "Roles and permissions",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
     "company.profile": (
         "Company profile",
         {

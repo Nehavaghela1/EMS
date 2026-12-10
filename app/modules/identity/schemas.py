@@ -21,6 +21,8 @@ from app.core.validators import clean_hex_color, clean_logo_url, clean_phone, cl
 from app.modules.identity.models import (
     AttendancePayMode,
     CompanyStatus,
+    PermissionLevel,
+    PermissionScope,
     UserRole,
     WorkedHoursBasis,
 )
@@ -900,3 +902,47 @@ class CompanyLocationResponse(BaseModel):
     is_remote_exempt: bool
     created_at: datetime
     updated_at: datetime
+
+
+# --- Roles and permissions (package 1.9) ---
+
+
+class PermissionCell(BaseModel):
+    """One role's grant on one feature: what applies now, and the shipped default."""
+
+    role: UserRole
+    level: PermissionLevel
+    scope: PermissionScope
+    default_level: PermissionLevel
+    default_scope: PermissionScope
+    is_custom: bool
+    editable: bool
+
+
+class PermissionRow(BaseModel):
+    key: str
+    area: str
+    description: str
+    cells: list[PermissionCell]
+
+
+class PermissionMatrixResponse(BaseModel):
+    roles: list[UserRole]
+    scopes: list[PermissionScope]
+    can_edit: bool
+    rows: list[PermissionRow]
+
+
+class PermissionChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=100)
+    role: UserRole
+    level: PermissionLevel
+    scope: PermissionScope
+
+
+class PermissionMatrixUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    changes: list[PermissionChange] = Field(min_length=1, max_length=500)

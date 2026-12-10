@@ -42,6 +42,8 @@ from app.modules.identity.schemas import (
     LoginRequest,
     MeResponse,
     NoticePeriodDefaults,
+    PermissionMatrixResponse,
+    PermissionMatrixUpdateRequest,
     ResetPasswordRequest,
     SwitchWorkspaceRequest,
     TokenResponse,
@@ -55,6 +57,7 @@ from app.modules.identity.service import (
     AuthService,
     CompanyService,
     LocationService,
+    PermissionMatrixService,
     RoleChangeService,
 )
 from app.modules.platform.service import AuditService
@@ -378,6 +381,33 @@ def deactivate_my_company(
         reason=data.reason,
         password=data.password,
     )
+
+
+@companies_router.get("/me/permissions", response_model=PermissionMatrixResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def get_permission_matrix(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("company.permissions", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PermissionMatrixService(db).get_matrix(user)
+
+
+@companies_router.put("/me/permissions", response_model=PermissionMatrixResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_permission_matrix(
+    request: Request,
+    data: PermissionMatrixUpdateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "company.permissions", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    return PermissionMatrixService(db).update_matrix(user, data)
 
 
 @companies_router.get("/notice-period-defaults", response_model=NoticePeriodDefaults)

@@ -21,9 +21,9 @@ from tests.security.route_policy import (
     extract_roles_from_route,
 )
 
-#: Guards accepted on a company route. require_permission is the permission-matrix
-#: guard (phase 1); require_company_role leaves this set in package 1.9.
-COMPANY_GUARDS = frozenset({"require_company_role", "require_permission"})
+#: The only guard accepted on a company route: the permission matrix. The old
+#: require_company_role was deleted in package 1.9.
+COMPANY_GUARDS = frozenset({"require_permission"})
 
 
 def _admitted(roles: Any) -> set[UserRole]:
@@ -110,7 +110,7 @@ def test_route_policy_roles_match_code(discovered_routes):
     Test 2.b Roles:
     - For each ROLES entry, the roles the code's guard admits must equal the roles
       POLICY admits. Both sides are read as admitted sets (owner wherever hr_admin),
-      so require_company_role(hr_admin) and require_permission(...) admitting
+      so ROLES(hr_admin) and a require_permission(...) admitting
       {hr_admin, owner} compare equal.
     - Fail on any difference.
     """
@@ -191,8 +191,7 @@ def test_wrong_role_returns_403(client: TestClient, discovered_routes, role_test
             continue
 
         allowed_roles_tuple: tuple[UserRole, ...] = policy
-        # In require_company_role:
-        # hr_admin automatically expands to include owner.
+        # POLICY convention: listing hr_admin admits owner too.
         effective_allowed = list(allowed_roles_tuple)
         if UserRole.hr_admin in allowed_roles_tuple and UserRole.owner not in effective_allowed:
             effective_allowed.append(UserRole.owner)
@@ -218,7 +217,7 @@ def test_route_policy_central_guards(discovered_routes):
     """
     C1: Make it impossible to add a leaky route later.
     Extend route policy verification so the suite FAILS if any route:
-    - uses neither require_company_role nor require_platform_role
+    - uses neither require_permission nor require_platform_role
       (unless public/auth/reference read);
     - or is a COMPANY route that lists super_admin;
     - or is a PLATFORM route that lists any other role.

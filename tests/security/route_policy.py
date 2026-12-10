@@ -79,7 +79,7 @@ AUTH_ROUTES: set[tuple[str, str]] = {
 
 
 def extract_guards_from_route(route: Any) -> set[str]:
-    """Extracts guard names ('require_company_role', 'require_platform_role')
+    """Extracts guard names ('require_permission', 'require_platform_role')
     from route dependencies."""
 
     def _recurse(dependant: Any) -> list[str]:
@@ -180,6 +180,9 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/companies/me"): AUTHENTICATED,
     ("PUT", "/api/v1/companies/me"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/companies/me/deactivate"): ROLES(UserRole.owner),
+    # 1.9: the Roles and permissions screen. HR level reads it; only owner saves.
+    ("GET", "/api/v1/companies/me/permissions"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/companies/me/permissions"): ROLES(UserRole.owner),
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,
@@ -309,8 +312,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/platform/rate-drafts/{draft_id}/verify"): ROLES(UserRole.super_admin),
     ("POST", "/api/v1/platform/rate-drafts/{draft_id}/approve"): ROLES(UserRole.super_admin),
     ("POST", "/api/v1/platform/rate-drafts/{draft_id}/reject"): ROLES(UserRole.super_admin),
-    # 5.8: company payroll routes use require_company_role / get_company_user, which refuse a
-    # super admin; the roles below are the whole decision. Platform data (statutory rates, PT
+    # 5.8: company payroll routes refuse a super admin (require_permission since phase 1);
+    # the roles below are the whole decision. Platform data (statutory rates, PT
     # slabs, tax slabs) is the exception and still lets super_admin in.
     ("POST", "/api/v1/payroll/employees/{employee_id}/assign"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/employees/{employee_id}/salary"): AUTHENTICATED,

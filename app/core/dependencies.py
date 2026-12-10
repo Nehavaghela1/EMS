@@ -108,28 +108,6 @@ COMPANY_FORBIDDEN_MESSAGE = "You do not have permission to perform this action."
 PLATFORM_FORBIDDEN_MESSAGE = "You do not have permission to perform this action."
 
 
-def require_company_role(*roles: UserRole):
-    """Like `require_role` for a company's own data: the listed roles (owner is added where
-    hr_admin is allowed) and never super_admin. If no roles are specified, any company user
-    is allowed."""
-
-    def _require_company_role(user: User = Depends(get_current_user)) -> User:
-        if user.role == UserRole.super_admin:
-            raise ForbiddenError(COMPANY_FORBIDDEN_MESSAGE)
-        if roles:
-            allowed_roles = list(roles)
-            if UserRole.hr_admin in roles and UserRole.owner not in allowed_roles:
-                allowed_roles.append(UserRole.owner)
-
-            if user.role not in allowed_roles:
-                raise ForbiddenError(COMPANY_FORBIDDEN_MESSAGE)
-        return user
-
-    setattr(_require_company_role, "_guard", "require_company_role")  # noqa: B010
-    setattr(_require_company_role, "_allowed_roles", roles)  # noqa: B010
-    return _require_company_role
-
-
 def require_permission(
     key: str,
     level: PermissionLevel,
@@ -139,9 +117,9 @@ def require_permission(
 
     Admits the caller when their role's grant on ``key`` in their own company
     reaches ``level`` and ``scope`` (a stored row wins, else the catalogue
-    default). super_admin is refused, as on every company route. A refusal is the
-    same 403 and message ``require_company_role`` gives, so switching a route
-    changes no response. Which records come back is still the service's job.
+    default). super_admin is refused, as on every company route. A refusal is
+    403 with ``COMPANY_FORBIDDEN_MESSAGE``. Since package 1.9 this is the only
+    company-route guard. Which records come back is still the service's job.
     """
     if key not in CATALOGUE:
         raise KeyError(f"unknown permission key {key!r}")
@@ -165,7 +143,7 @@ def require_permission(
         return user
 
     # For the route-policy tests: the roles the catalogue default admits, empty when
-    # every company role is admitted (the same shape require_company_role() reports).
+    # every company role is admitted.
     admitted = tuple(
         role
         for role in COMPANY_ROLES
@@ -197,16 +175,11 @@ def require_platform_role():
     return _require_platform_role
 
 
-def get_company_user(user: User = Depends(require_company_role())) -> User:
-    """Any logged-in user of a company, except a platform account: company payroll data
-    (salaries, runs, payslips, claims, bank details) is never opened to a super admin (5.8)."""
-    return user
-
-
 def require_role(*roles: UserRole):
-    """`Depends(require_role(UserRole.hr_admin))` — is this role allowed
-    here? (5.1). Composes get_current_user rather than duplicating the
-    token/tenant-binding logic.
+    """Only for the reference-data reads (statutory rates and slabs) that both a
+    company's HR level and super_admin may open. Not a company-route guard: those
+    use ``require_permission``. Composes get_current_user rather than duplicating
+    the token/tenant-binding logic.
     """
 
     def _check(user: User = Depends(get_current_user)) -> User:

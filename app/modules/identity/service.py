@@ -26,6 +26,13 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.pagination import PageParams
+from app.core.permissions import (
+    CATALOGUE,
+    COMPANY_ROLES,
+    PermissionGrant,
+    catalogue_default,
+    has_permission,
+)
 from app.core.security import (
     DUMMY_HASH,
     create_access_token,
@@ -46,6 +53,8 @@ from app.modules.identity.models import (
     CompanyLocation,
     CompanySettings,
     CompanyStatus,
+    PermissionLevel,
+    PermissionScope,
     User,
     UserRole,
 )
@@ -54,6 +63,7 @@ from app.modules.identity.repository import (
     CompanyRepository,
     CompanySettingsRepository,
     RefreshTokenRepository,
+    RolePermissionRepository,
     UserRepository,
 )
 from app.modules.identity.schemas import (
@@ -69,6 +79,10 @@ from app.modules.identity.schemas import (
     EmployeeSummary,
     LoginRequest,
     MeResponse,
+    PermissionCell,
+    PermissionMatrixResponse,
+    PermissionMatrixUpdateRequest,
+    PermissionRow,
     ResetPasswordRequest,
     TokenResponse,
     UserRoleUpdateRequest,
@@ -2118,3 +2132,152 @@ class RoleChangeService:
             previous_role=previous_role,
             changed=True,
         )
+
+
+#: Scopes a company may set on the screen. department and location exist in the enum
+#: but no service filters records by them yet, so offering them would promise a
+#: narrowing that does not happen.
+SETTABLE_SCOPES: tuple[PermissionScope, ...] = (
+    PermissionScope.own,
+    PermissionScope.team,
+    PermissionScope.company,
+)
+
+PERMISSIONS_KEY = "company.permissions"
+
+
+def _same_grant(
+    a: tuple[PermissionLevel, PermissionScope], b: tuple[PermissionLevel, PermissionScope]
+) -> bool:
+    """Two grants are the same when the level matches and, unless that level is none,
+    the scope matches too (a scope on no access means nothing)."""
+    if a[0] != b[0]:
+        return False
+    return a[0] is PermissionLevel.none or a[1] == b[1]
+
+
+def _label(grant: tuple[PermissionLevel, PermissionScope]) -> str:
+    return f"{grant[0].value}/{grant[1].value}"
+
+
+class PermissionMatrixService:
+    """Roles and permissions screen (package 1.9): read and change the company's
+    matrix. A stored row is an override; saving a cell back to its default removes
+    the row, so the company follows the catalogue again.
+
+    Two rules keep the matrix from locking anyone out or escalating itself: the
+    owner column is fixed (always the catalogue default), and nobody changes the
+    cells of their own role."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = RolePermissionRepository(db)
+
+    def _can_edit(self, actor: User) -> bool:
+        return has_permission(
+            self.db,
+            company_id=actor.company_id,
+            role=actor.role,
+            key=PERMISSIONS_KEY,
+            required=PermissionLevel.configure,
+            scope=PermissionScope.company,
+        )
+
+    def _stored(self, company_id: uuid.UUID) -> dict[tuple[UserRole, str], PermissionGrant]:
+        return {
+            (row.role, row.permission_key): PermissionGrant(row.level, row.scope, row.mode)
+            for row in self.repo.list_for_company(company_id)
+        }
+
+    def get_matrix(self, actor: User) -> PermissionMatrixResponse:
+        stored = self._stored(actor.company_id)
+        can_edit = self._can_edit(actor)
+        rows: list[PermissionRow] = []
+        for key in sorted(CATALOGUE):
+            spec = CATALOGUE[key]
+            cells: list[PermissionCell] = []
+            for role in COMPANY_ROLES:
+                default = spec.default_for(role)
+                current = stored.get((role, key), default)
+                cells.append(
+                    PermissionCell(
+                        role=role,
+                        level=current.level,
+                        scope=current.scope,
+                        default_level=default.level,
+                        default_scope=default.scope,
+                        is_custom=not _same_grant(
+                            (current.level, current.scope), (default.level, default.scope)
+                        ),
+                        editable=can_edit and role not in (UserRole.owner, actor.role),
+                    )
+                )
+            rows.append(
+                PermissionRow(
+                    key=key,
+                    area=key.split(".", 1)[0],
+                    description=spec.description,
+                    cells=cells,
+                )
+            )
+        return PermissionMatrixResponse(
+            roles=list(COMPANY_ROLES),
+            scopes=list(SETTABLE_SCOPES),
+            can_edit=can_edit,
+            rows=rows,
+        )
+
+    def update_matrix(
+        self, actor: User, data: PermissionMatrixUpdateRequest
+    ) -> PermissionMatrixResponse:
+        seen: set[tuple[str, UserRole]] = set()
+        for change in data.changes:
+            if change.key not in CATALOGUE:
+                raise ValidationError(f"Unknown permission: {change.key}.")
+            if change.role not in COMPANY_ROLES:
+                raise ValidationError("Permissions can only be set for company roles.")
+            if change.role is UserRole.owner:
+                raise ValidationError("The owner role's permissions are fixed.")
+            if change.role == actor.role:
+                raise ValidationError("You cannot change your own role's permissions.")
+            if change.scope not in SETTABLE_SCOPES:
+                raise ValidationError("Scope must be own, team or company.")
+            if (change.key, change.role) in seen:
+                raise ValidationError("Each feature and role may appear only once.")
+            seen.add((change.key, change.role))
+
+        stored = self._stored(actor.company_id)
+        changed: list[dict[str, str]] = []
+        for change in data.changes:
+            default = catalogue_default(change.key, change.role)
+            current = stored.get((change.role, change.key), default)
+            new = (change.level, change.scope)
+            before = (current.level, current.scope)
+            if _same_grant(before, new):
+                continue
+            if _same_grant(new, (default.level, default.scope)):
+                self.repo.delete_cell(actor.company_id, change.role, change.key)
+            else:
+                self.repo.upsert(
+                    actor.company_id, change.role, change.key, change.level, change.scope
+                )
+            changed.append(
+                {
+                    "key": change.key,
+                    "role": change.role.value,
+                    "from": _label(before),
+                    "to": _label(new),
+                }
+            )
+
+        if changed:
+            AuditService(self.db).record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="PERMISSIONS_UPDATED",
+                entity_type="company",
+                entity_id=actor.company_id,
+                details={"changes": changed},
+            )
+        self.db.commit()
+        return self.get_matrix(actor)

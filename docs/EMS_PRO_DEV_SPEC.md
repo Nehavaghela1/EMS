@@ -1559,6 +1559,28 @@ The assignment explicitly requires search, filtering, sorting and pagination. Im
 | 17 | GET | `/companies/me` | Auth | The caller's own company profile |
 | 18 | PUT | `/companies/me` | HR | Update own company profile |
 
+### 10.2a Roles and permissions — 2 routes (added in phase 1, package 1.9)
+
+Every company route is guarded by `require_permission(key, level, scope)`
+(`app/core/dependencies.py`); the old hand-written role guard is deleted. A
+company's grant for a role on a key is its stored `role_permissions` row if one
+exists, else the catalogue default (`app/core/permission_catalogue.py`). Levels
+`none < view < operate < configure`; scopes `own < team < department < location <
+company`; mode `direct | request` (`request` denies until the approval engine
+exists). super_admin holds no company permission.
+
+The screen's own key is `company.permissions`: owner `configure`, HR admin `view`,
+manager and employee none. Two rules keep a company from locking itself out or
+escalating itself: the **owner column is fixed** (always the catalogue default),
+and **nobody changes their own role's cells**. Only `own`, `team` and `company`
+may be set, because no service narrows records by department or location yet.
+Cells set from this screen are always `direct`.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/companies/me/permissions` | `company.permissions` view | The whole matrix for the caller's company: `roles`, the settable `scopes`, `can_edit`, and one row per catalogue key (`key`, `area`, `description`) with a cell per company role: current `level` and `scope`, `default_level`, `default_scope`, `is_custom`, `editable`. 30/min per user. |
+| 2 | PUT | `/companies/me/permissions` | `company.permissions` configure | `{"changes": [{key, role, level, scope}]}`, 1 to 500 cells. All-or-nothing 422: unknown key, a non-company role, the owner column, the caller's own role, a scope other than own/team/company, the same cell twice, extra fields. A cell set back to its default deletes the stored row; an unchanged cell is skipped. One `PERMISSIONS_UPDATED` audit row per save listing each changed cell's `from` and `to`. Returns the matrix. 30/min per user. |
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |
