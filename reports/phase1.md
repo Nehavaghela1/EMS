@@ -43,3 +43,14 @@ Decided:
 - Employee documents (`/documents/...`, key `hr.employee_documents`) live in the platform router, so they switch in 1.5.
 Tests: `test_G1` gains the HR router; red before the switch (HR routes still on `require_company_role`), green after. Mutations: M1 employee edit raised to company scope → equivalence + existing `test_own_employee_may_only_update_contact_fields` FAILED; M2 F&F pointed at `hr.employee_edit` view → equivalence (3) + `test_route_policy_roles_match_code` + `test_wrong_role_returns_403` FAILED. All restored.
 Open for Neha: none.
+
+## Package 1.5 — platform routes switched to the matrix
+PR: #115   Branch: pkg/1.5-platform (stacked on pkg/1.4-hr)
+Gate: GATE_RESULT
+
+Built: all 19 platform router company routes (announcements 3, audit logs 3, dashboard, employee documents 4, files 2, jobs, notifications 3, regions, search) use `require_permission`, each with exactly its recorded requirement.
+Decided:
+- Employee documents switch here because they live in the platform router; their key stays `hr.employee_documents` (own or HR, per the plan's eleven).
+- The router's own `user.role in HR_LEVEL_ROLES` checks (audit/doc filtering at lines ~515 and ~666) are record filtering, not access; left as they are.
+Tests: `test_G1` gains the platform router; red before the switch, green after. Mutations: M1 delete employee document lowered to own scope → `test_wrong_role_returns_403` FAILED (manager and employee got past the guard); M2 create announcement lowered to own scope → route-vs-map drift FAILED (no yes/no answer changes, since employees hold only view, so the drift check is the safety net). All restored.
+Open for Neha: none.
