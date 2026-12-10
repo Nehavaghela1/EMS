@@ -34,7 +34,7 @@ Open for Neha: none.
 
 ## Package 1.4 — HR routes switched to the matrix
 PR: #114   Branch: pkg/1.4-hr (stacked on pkg/1.3-identity)
-Gate: GATE_RESULT
+Gate: PASSED (full suite 2462 passed, 1 skipped, TZ=UTC)
 
 Built: all 39 HR router company routes (34 `employees`, 5 `departments`) now use `require_permission`, each with exactly its recorded requirement. Includes the five deliberately narrowed routes (F&F view, verify/unverify education and experience), now refused at the guard for manager and employee.
 Decided:
