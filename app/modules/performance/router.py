@@ -3,11 +3,11 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_tenant_db, require_company_role
+from app.core.dependencies import get_tenant_db, require_permission
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.modules.hr.repository import EmployeeRepository
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import PermissionLevel, PermissionScope, User, UserRole
 from app.modules.performance.models import CycleStatus
 from app.modules.performance.schemas import (
     GoalProgressHistoryResponse,
@@ -49,7 +49,7 @@ def list_performance_cycles(
     status_filter: CycleStatus | None = Query(default=None, alias="status_filter"),
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.cycles", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
     cycles, total, pages = service.list_cycles(user.company_id, params, status_filter)
@@ -70,7 +70,9 @@ def create_performance_cycle(
     request: Request,
     data: PerformanceCycleCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     service = PerformanceService(db)
     cycle = service.create_cycle(user.company_id, data, user)
@@ -84,7 +86,9 @@ def update_performance_cycle(
     id: uuid.UUID,
     data: PerformanceCycleUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+    ),
 ):
     service = PerformanceService(db)
     cycle = service.update_cycle(user.company_id, id, data, user)
@@ -97,7 +101,9 @@ def update_performance_cycle(
 @performance_router.get("/report", response_model=PerformanceReportResponse)
 def get_performance_report(
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("performance.summaries", PermissionLevel.view, PermissionScope.company)
+    ),
 ):
     service = PerformanceService(db)
     return service.get_report(user.company_id)
@@ -112,7 +118,7 @@ def set_performance_goals(
     request: Request,
     data: GoalsCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.goals", PermissionLevel.operate)),
 ):
     service = PerformanceService(db)
     goals = service.create_goals(user.company_id, data, user)
@@ -123,9 +129,7 @@ def set_performance_goals(
 def list_performance_goals(
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(
-        require_company_role(UserRole.hr_admin, UserRole.manager, UserRole.employee)
-    ),
+    user: User = Depends(require_permission("performance.goals", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
 
@@ -180,7 +184,7 @@ def update_performance_goal(
     id: uuid.UUID,
     data: GoalUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.goals", PermissionLevel.operate)),
 ):
     service = PerformanceService(db)
     updated = service.update_goal(user.company_id, id, data, user)
@@ -194,7 +198,7 @@ def update_goal_progress(
     id: uuid.UUID,
     data: GoalProgressUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.goals", PermissionLevel.operate)),
 ):
     service = PerformanceService(db)
     updated = service.update_goal_progress(user.company_id, id, data, user)
@@ -205,7 +209,7 @@ def update_goal_progress(
 def get_goal_progress_history(
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.goals", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
     history = service.get_goal_progress_history(user.company_id, id, user)
@@ -218,7 +222,7 @@ def send_goal_for_approval(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.goals", PermissionLevel.operate)),
 ):
     service = PerformanceService(db)
     goal = service.send_goal_for_approval(user.company_id, id, user)
@@ -231,7 +235,9 @@ def approve_performance_goal(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.goals", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     goal = service.approve_goal(user.company_id, id, user)
@@ -245,7 +251,9 @@ def reject_performance_goal(
     id: uuid.UUID,
     data: GoalRejectRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.goals", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     goal = service.reject_goal(user.company_id, id, data.reason, user)
@@ -259,7 +267,7 @@ def submit_self_review(
     goal_id: uuid.UUID,
     data: SelfReviewRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.reviews", PermissionLevel.operate)),
 ):
     service = PerformanceService(db)
     review = service.submit_self_review(user.company_id, goal_id, data, user)
@@ -275,7 +283,9 @@ def submit_manager_review(
     goal_id: uuid.UUID,
     data: ManagerReviewRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.reviews", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     review = service.submit_manager_review(user.company_id, goal_id, data, user)
@@ -288,7 +298,7 @@ def list_goal_reviews(
     request: Request,
     goal_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.reviews", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
     reviews = service.list_goal_reviews(user.company_id, goal_id, user)
@@ -301,7 +311,7 @@ def get_performance_review(
     request: Request,
     id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.reviews", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
     review = service.get_review_by_id(user.company_id, id, user)
@@ -315,7 +325,9 @@ def reopen_performance_review(
     id: uuid.UUID,
     data: ReviewReopenRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner)),
+    user: User = Depends(
+        require_permission("performance.reviews", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PerformanceService(db)
     review = service.reopen_review(user.company_id, id, data.reason, user)
@@ -333,9 +345,7 @@ def get_performance_summary(
     request: Request,
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(
-        require_company_role(UserRole.hr_admin, UserRole.manager, UserRole.employee)
-    ),
+    user: User = Depends(require_permission("performance.summaries", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
     summary = service.get_summary(user.company_id, employee_id, actor=user)
@@ -351,7 +361,9 @@ def list_performance_summaries(
     cycle_id: uuid.UUID = Query(...),
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.owner, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.summaries", PermissionLevel.view, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     items, total, pages = service.list_summaries_with_details(
@@ -374,7 +386,11 @@ def finalize_performance_summary(
     employee_id: uuid.UUID,
     data: SummaryFinalizeRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission(
+            "performance.summaries", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
 ):
     service = PerformanceService(db)
     summary = service.finalize_summary(user.company_id, employee_id, data, user)
@@ -390,7 +406,9 @@ def initiate_pip(
     request: Request,
     data: PIPCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.pips", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     return service.create_pip(user.company_id, data, user)
@@ -402,7 +420,9 @@ def activate_pip(
     request: Request,
     pip_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.pips", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     return service.activate_pip(user.company_id, pip_id, user)
@@ -415,7 +435,9 @@ def extend_pip(
     pip_id: uuid.UUID,
     data: PIPExtendRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.pips", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     return service.extend_pip(user.company_id, pip_id, data, user)
@@ -430,7 +452,7 @@ def add_pip_checkin(
     pip_id: uuid.UUID,
     data: PIPCheckInCreateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.pips", PermissionLevel.operate)),
 ):
     service = PerformanceService(db)
     checkin = service.add_pip_checkin(user.company_id, pip_id, data, user)
@@ -441,7 +463,7 @@ def add_pip_checkin(
 def list_pip_checkins(
     pip_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.pips", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
     checkins = service.list_pip_checkins(user.company_id, pip_id, user)
@@ -453,7 +475,7 @@ def list_pips(
     employee_id: uuid.UUID | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.pips", PermissionLevel.view)),
 ):
     # Employees see their own, managers their reporting chain, HR level everyone.
     return PerformanceService(db).list_pips_for(user.company_id, user, employee_id, status_filter)
@@ -463,7 +485,7 @@ def list_pips(
 def get_active_pip(
     employee_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role()),
+    user: User = Depends(require_permission("performance.pips", PermissionLevel.view)),
 ):
     return PerformanceService(db).get_active_pip_for(user.company_id, user, employee_id)
 
@@ -475,7 +497,9 @@ def evaluate_pip(
     pip_id: uuid.UUID,
     data: PIPEvaluateRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin, UserRole.manager)),
+    user: User = Depends(
+        require_permission("performance.pips", PermissionLevel.operate, PermissionScope.team)
+    ),
 ):
     service = PerformanceService(db)
     return service.evaluate_pip(user.company_id, pip_id, data, user)
@@ -490,7 +514,9 @@ def decide_pip_separation(
     pip_id: uuid.UUID,
     data: PIPSeparationDecisionRequest,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(require_company_role(UserRole.hr_admin)),
+    user: User = Depends(
+        require_permission("performance.pips", PermissionLevel.operate, PermissionScope.company)
+    ),
 ):
     service = PerformanceService(db)
     return service.decide_pip_separation(user.company_id, pip_id, data, user)
