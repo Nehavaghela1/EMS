@@ -1693,6 +1693,27 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 - Cancelling a pending leave cancels its request.
 - A record put back to pending by hand reopens its request.
 
+### 10.2e Templates — 5 routes (added in phase 5)
+
+**Catalogue.** Every message a company may reword is listed in the closed catalogue `app/core/template_catalogue.py`: today the leave decision email and the payslip-ready email, plus the letters from 6.4. Each entry has its merge fields, each with a description and a sample value.
+
+**Storage.** A company's wording is a row in `message_templates` (RLS). With no row, the product sends exactly the email it always did. Resetting a template deletes the row.
+
+**Merge fields.** Written `{{ employee.first_name }}`.
+- They are filled by plain lookup, never by evaluating code.
+- Values are HTML-escaped in the HTML part.
+- Saving a template that names a field not listed for it returns 422.
+
+**Permission key:** `platform.templates`. Owner and HR admin have `configure`.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/templates` | `platform.templates` view | Every template with its fields, the current subject and body, the defaults, and `is_custom`. |
+| 2 | GET | `/templates/{key}` | view | One template. An unknown key returns 404. |
+| 3 | PUT | `/templates/{key}` | configure | `{subject, body}`. Returns 422 for an unknown merge field. Audited as `TEMPLATE_SAVED`. 30/min. |
+| 4 | DELETE | `/templates/{key}` | configure | Puts the shipped default back. Audited as `TEMPLATE_RESET`. |
+| 5 | POST | `/templates/{key}/preview` | configure | Renders unsaved wording with the sample values. Nothing is saved. |
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |

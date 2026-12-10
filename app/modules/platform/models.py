@@ -378,3 +378,22 @@ class ApprovalRequestStep(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+# --- Templates (phase 5) ---
+
+
+class MessageTemplate(TenantBase):
+    """RLS: Yes. A company's own wording for one template in
+    ``app/core/template_catalogue.py``. No row means the shipped default applies;
+    resetting a template deletes the row."""
+
+    __tablename__ = "message_templates"
+    __table_args__ = (Index("uq_message_templates_company_key", "company_id", "key", unique=True),)
+
+    key: Mapped[str] = mapped_column(String(100), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )

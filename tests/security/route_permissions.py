@@ -736,4 +736,19 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): RouteRequirement(
         "hr.profile_changes", PermissionLevel.operate, PermissionScope.own
     ),
+    ("GET", "/api/v1/templates"): RouteRequirement(
+        "platform.templates", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/templates/{key}"): RouteRequirement(
+        "platform.templates", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/templates/{key}"): RouteRequirement(
+        "platform.templates", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/templates/{key}"): RouteRequirement(
+        "platform.templates", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/templates/{key}/preview"): RouteRequirement(
+        "platform.templates", PermissionLevel.configure, PermissionScope.company
+    ),
 }

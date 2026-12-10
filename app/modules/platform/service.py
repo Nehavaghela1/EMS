@@ -96,6 +96,8 @@ from app.modules.platform.schemas import (
     RegionResponse,
     SearchResultItem,
     SignedUrlResponse,
+    TemplateOut,
+    TemplatePreviewOut,
 )
 from app.modules.time_leave.repository import LeaveTypeRepository
 
@@ -2218,3 +2220,138 @@ class ApprovalInboxService:
         )
         self.db.commit()
         return ApprovalDecisionOut(id=request.id, outcome=outcome, status=request.status.value)
+
+
+# --- Template engine (phase 5, package 5.1) ---
+
+
+def _text_to_html(text: str) -> str:
+    """Escaped paragraphs in the same wrapper every EMS email uses."""
+    import html as html_lib
+
+    from app.core.email_templates import _wrap_html
+
+    paragraphs = [p for p in text.split("\n\n") if p.strip()]
+    body = "".join("<p>" + html_lib.escape(p).replace("\n", "<br>") + "</p>" for p in paragraphs)
+    return _wrap_html(body)
+
+
+class TemplateService:
+    """Renders a template for a company, and backs the Templates screen. A template the
+    company never edited renders through ``fallback`` (the hand-written email it always
+    sent); a company's own wording is filled from the same values."""
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import TemplateRepository
+
+        self.db = db
+        self.repo = TemplateRepository(db)
+
+    @staticmethod
+    def _spec(key: str) -> Any:
+        from app.core.template_catalogue import TEMPLATES
+
+        spec = TEMPLATES.get(key)
+        if spec is None:
+            raise NotFoundError("Template not found.")
+        return spec
+
+    def render(
+        self,
+        company_id: uuid.UUID,
+        key: str,
+        values: dict[str, str],
+        fallback: Any,
+    ) -> tuple[str, str, str]:
+        """(subject, text, html). ``fallback()`` gives today's email when the company
+        has not reworded this template."""
+        from app.core.template_catalogue import render_text
+
+        self._spec(key)
+        row = self.repo.get(company_id, key)
+        if row is None:
+            return fallback()
+        text = render_text(row.body, values)
+        return render_text(row.subject, values).replace("\n", " "), text, _text_to_html(text)
+
+    def _out(self, spec: Any, row: Any) -> TemplateOut:
+        from app.modules.platform.schemas import MergeFieldOut, TemplateOut
+
+        return TemplateOut(
+            key=spec.key,
+            label=spec.label,
+            description=spec.description,
+            kind=spec.kind,
+            fields=[
+                MergeFieldOut(name=f.name, description=f.description, sample=f.sample)
+                for f in spec.fields
+            ],
+            subject=row.subject if row else spec.default_subject,
+            body=row.body if row else spec.default_body,
+            default_subject=spec.default_subject,
+            default_body=spec.default_body,
+            is_custom=row is not None,
+        )
+
+    def list_templates(self, company_id: uuid.UUID) -> list[TemplateOut]:
+        from app.core.template_catalogue import TEMPLATES
+
+        rows = {r.key: r for r in self.repo.all(company_id)}
+        return [self._out(spec, rows.get(key)) for key, spec in TEMPLATES.items()]
+
+    def get_template(self, company_id: uuid.UUID, key: str) -> TemplateOut:
+        return self._out(self._spec(key), self.repo.get(company_id, key))
+
+    def save_template(self, actor: User, key: str, data: Any) -> TemplateOut:
+        from app.core.template_catalogue import unknown_fields
+
+        spec = self._spec(key)
+        unknown = unknown_fields(spec, data.subject, data.body)
+        if unknown:
+            raise ValidationError(
+                "These merge fields do not exist for this template: " + ", ".join(unknown) + ".",
+                details={"fields": unknown},
+            )
+        row = self.repo.save(actor.company_id, key, data.subject.strip(), data.body, actor.id)
+        AuditService(self.db).record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="TEMPLATE_SAVED",
+            entity_type="message_template",
+            entity_id=row.id,
+            details={"key": key},
+        )
+        self.db.commit()
+        return self._out(spec, row)
+
+    def reset_template(self, actor: User, key: str) -> TemplateOut:
+        spec = self._spec(key)
+        if self.repo.get(actor.company_id, key) is not None:
+            self.repo.delete(actor.company_id, key)
+            AuditService(self.db).record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="TEMPLATE_RESET",
+                entity_type="message_template",
+                entity_id=None,
+                details={"key": key},
+            )
+            self.db.commit()
+        return self._out(spec, None)
+
+    def preview(self, company_id: uuid.UUID, key: str, data: Any) -> TemplatePreviewOut:
+        """Render unsaved wording with the sample values, for the editor."""
+        from app.core.template_catalogue import render_text, sample_values, unknown_fields
+
+        spec = self._spec(key)
+        unknown = unknown_fields(spec, data.subject, data.body)
+        if unknown:
+            raise ValidationError(
+                "These merge fields do not exist for this template: " + ", ".join(unknown) + ".",
+                details={"fields": unknown},
+            )
+        values = sample_values(spec)
+        text = render_text(data.body, values)
+        return TemplatePreviewOut(
+            subject=render_text(data.subject, values), text=text, html=_text_to_html(text)
+        )

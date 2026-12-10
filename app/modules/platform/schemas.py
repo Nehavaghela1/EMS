@@ -558,3 +558,38 @@ class ApprovalDecisionOut(BaseModel):
     id: uuid.UUID
     outcome: str  # approved, rejected or advanced
     status: str
+
+
+# --- Templates (phase 5) ---
+
+
+class MergeFieldOut(BaseModel):
+    name: str
+    description: str
+    sample: str
+
+
+class TemplateOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    kind: str
+    fields: list[MergeFieldOut]
+    subject: str
+    body: str
+    default_subject: str
+    default_body: str
+    is_custom: bool
+
+
+class TemplateWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=20000)
+
+
+class TemplatePreviewOut(BaseModel):
+    subject: str
+    text: str
+    html: str

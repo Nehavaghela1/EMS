@@ -53,6 +53,7 @@ from app.modules.platform.router import (
     platform_router,
     regions_router,
     search_router,
+    templates_router,
 )
 from app.modules.platform.router import router as jobs_router
 from app.modules.projects.router import router as projects_router
@@ -114,6 +115,7 @@ app.include_router(groups_router, prefix=settings.API_V1_PREFIX)
 app.include_router(approval_forms_router, prefix=settings.API_V1_PREFIX)
 app.include_router(approval_flows_router, prefix=settings.API_V1_PREFIX)
 app.include_router(approvals_router, prefix=settings.API_V1_PREFIX)
+app.include_router(templates_router, prefix=settings.API_V1_PREFIX)
 app.include_router(profile_changes_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)
 app.include_router(shifts_router, prefix=settings.API_V1_PREFIX)

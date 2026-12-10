@@ -31,6 +31,7 @@ from app.modules.platform.models import (
     EmployeeDocument,
     FileObject,
     IndustryPreset,
+    MessageTemplate,
     Notification,
     RateChangeDraft,
     RateReminderLog,
@@ -1756,4 +1757,41 @@ class ApprovalRepository:
                 .limit(1)
             )
             is not None
+        )
+
+
+class TemplateRepository:
+    """Company template overrides (phase 5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get(self, company_id: uuid.UUID, key: str) -> MessageTemplate | None:
+        return self.db.scalar(
+            select(MessageTemplate).where(
+                MessageTemplate.company_id == company_id, MessageTemplate.key == key
+            )
+        )
+
+    def all(self, company_id: uuid.UUID) -> list[MessageTemplate]:
+        return list(
+            self.db.scalars(select(MessageTemplate).where(MessageTemplate.company_id == company_id))
+        )
+
+    def save(
+        self, company_id: uuid.UUID, key: str, subject: str, body: str, user_id: uuid.UUID
+    ) -> MessageTemplate:
+        row = self.get(company_id, key)
+        if row is None:
+            row = MessageTemplate(company_id=company_id, key=key, subject=subject, body=body)
+            self.db.add(row)
+        row.subject, row.body, row.updated_by = subject, body, user_id
+        self.db.flush()
+        return row
+
+    def delete(self, company_id: uuid.UUID, key: str) -> None:
+        self.db.execute(
+            delete(MessageTemplate).where(
+                MessageTemplate.company_id == company_id, MessageTemplate.key == key
+            )
         )

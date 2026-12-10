@@ -73,6 +73,9 @@ from app.modules.platform.schemas import (
     RateSourceUpdate,
     RegionResponse,
     SignedUrlResponse,
+    TemplateOut,
+    TemplatePreviewOut,
+    TemplateWrite,
 )
 from app.modules.platform.service import (
     AnnouncementService,
@@ -90,6 +93,7 @@ from app.modules.platform.service import (
     RateDraftService,
     RateSourceService,
     RegionService,
+    TemplateService,
 )
 from app.workers.celery_app import celery_app
 
@@ -1154,3 +1158,68 @@ def decide_approval(
     user: User = Depends(require_permission("platform.approval_inbox", PermissionLevel.operate)),
 ):
     return ApprovalInboxService(db).decide(user, request_id, data)
+
+
+# --- Templates (phase 5, package 5.1) ---
+
+templates_router = APIRouter(prefix="/templates", tags=["Templates"])
+
+
+def _templates_guard(level: PermissionLevel):
+    return require_permission("platform.templates", level, PermissionScope.company)
+
+
+@templates_router.get("", response_model=list[TemplateOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_templates(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_templates_guard(PermissionLevel.view)),
+):
+    return TemplateService(db).list_templates(user.company_id)
+
+
+@templates_router.get("/{key}", response_model=TemplateOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_template(
+    request: Request,
+    key: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_templates_guard(PermissionLevel.view)),
+):
+    return TemplateService(db).get_template(user.company_id, key)
+
+
+@templates_router.put("/{key}", response_model=TemplateOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def save_template(
+    request: Request,
+    key: str,
+    data: TemplateWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_templates_guard(PermissionLevel.configure)),
+):
+    return TemplateService(db).save_template(user, key, data)
+
+
+@templates_router.delete("/{key}", response_model=TemplateOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reset_template(
+    request: Request,
+    key: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_templates_guard(PermissionLevel.configure)),
+):
+    return TemplateService(db).reset_template(user, key)
+
+
+@templates_router.post("/{key}/preview", response_model=TemplatePreviewOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def preview_template(
+    request: Request,
+    key: str,
+    data: TemplateWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_templates_guard(PermissionLevel.configure)),
+):
+    return TemplateService(db).preview(user.company_id, key, data)

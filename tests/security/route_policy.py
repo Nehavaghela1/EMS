@@ -207,6 +207,12 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/profile-changes"): AUTHENTICATED,
     ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,
+    # Phase 5: templates. HR level edits them.
+    ("GET", "/api/v1/templates"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/templates/{key}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/templates/{key}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/templates/{key}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/templates/{key}/preview"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,
