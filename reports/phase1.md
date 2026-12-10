@@ -75,3 +75,14 @@ Decided:
 - `require_role` (the reference reads: statutory rates, PT slabs, tax slabs, readable by HR and super admin) is not a company guard and stays; 1.9 removes only `require_company_role` and `get_company_user`.
 Tests: `test_G1` gains the payroll router; red before the switch, green after. Mutations: M1 payroll run detail lowered to own scope → route-vs-map drift FAILED (only owner and HR hold anything on `payroll.runs`, so no yes/no changes and the drift check is the net); M2 reveal own bank account raised to company scope → equivalence FAILED (employees and managers lose their own account). All restored.
 Open for Neha: none.
+
+## Package 1.8 — performance and projects routes switched to the matrix
+PR: #118   Branch: pkg/1.8-performance-projects (rebased onto main after #117)
+Gate: see the PR description
+
+Built: all 29 performance and 33 projects router company routes use `require_permission` with their recorded requirement. Every company route in the app is now on the matrix.
+Decided:
+- CI failed three times on `test_route_policy_roles_match_code`: `require_permission` reports no roles when every company role is admitted (the same shape a bare guard had), and two performance routes (`GET /performance/goals/{employee_id}`, `GET /performance/summary/{employee_id}`) are recorded in POLICY as `ROLES(hr_admin, manager, employee)`, which with owner expansion is all four. The test now compares admitted sets on both sides, treating "no roles" as all four. POLICY was not changed to AUTHENTICATED, because that would drop the super-admin 403 check those two routes get from `test_wrong_role_returns_403`. That a company guard is present at all stays enforced by `test_route_policy_central_guards`.
+- Rebased onto main (1.1 to 1.7 squash-merged) instead of merging main in, so the PR carries only the 1.8 commit, the fix and this block.
+Tests: red reproduced locally before the fix (`1 failed`). Mutation: `GET /performance/goals/{employee_id}` narrowed to team scope → `test_route_policy_roles_match_code` FAILED naming that route; reverted, `grep -rn MUTATION` empty.
+Open for Neha: none.
