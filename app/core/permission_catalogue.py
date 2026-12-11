@@ -321,6 +321,14 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
+    "payroll.raises": (
+        "Raise proposals (phase 9): propose a raise, see proposals",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+        },
+    ),
     "payroll.salary": (
         "Assigned salary and its history",
         {

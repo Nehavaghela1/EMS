@@ -232,6 +232,12 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/overtime-policies"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/payroll/overtime-policies/{policy_id}"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/payroll/overtime-policies/{policy_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/raises"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/payroll/raises"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/payroll/raises/{proposal_id}"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("POST", "/api/v1/payroll/raises/{proposal_id}/cancel"): ROLES(
+        UserRole.hr_admin, UserRole.manager
+    ),
     ("POST", "/api/v1/payroll/adjustments/work-out"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/payroll/adjustments/{adjustment_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/statutory-overrides"): ROLES(UserRole.hr_admin),

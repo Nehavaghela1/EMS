@@ -202,6 +202,18 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="hr.employees",
         change_level=PermissionLevel.operate,
     ),
+    # -- phase 9 (9.1): raises ---------------------------------------------------
+    SettingSpec(
+        key="payroll.raise_round_to",
+        section="payroll",
+        label="Round a raised salary to",
+        description="A raise in percent gives a new CTC rounded half-up to this many rupees.",
+        type=SettingType.choice,
+        default="1",
+        choices=("1", "10", "100"),
+        permission="payroll.structures",
+        change_level=PermissionLevel.operate,
+    ),
     # -- phase 8 (8.1): the payroll run gate ------------------------------------
     SettingSpec(
         key="payroll.lop_correction_months",

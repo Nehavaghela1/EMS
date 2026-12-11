@@ -36,6 +36,7 @@ from app.modules.payroll.router import (
     payroll_runs_router,
     payslips_router,
     pt_slabs_router,
+    raises_router,
     reimbursements_router,
     salary_certificate_router,
     statutory_config_router,
@@ -160,6 +161,7 @@ app.include_router(adjustments_router, prefix=settings.API_V1_PREFIX)
 app.include_router(holds_router, prefix=settings.API_V1_PREFIX)
 app.include_router(overrides_router, prefix=settings.API_V1_PREFIX)
 app.include_router(overtime_router, prefix=settings.API_V1_PREFIX)
+app.include_router(raises_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payslips_router, prefix=settings.API_V1_PREFIX)
 app.include_router(reimbursements_router, prefix=settings.API_V1_PREFIX)
 app.include_router(performance_router, prefix=settings.API_V1_PREFIX)

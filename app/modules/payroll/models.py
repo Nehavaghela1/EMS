@@ -796,3 +796,58 @@ class OvertimePolicy(TenantBase):
     )
     priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=100)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class RaiseStatus(str, enum.Enum):
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+    cancelled = "cancelled"
+
+
+class SalaryRevisionProposal(TenantBase):
+    """RLS: Yes. A proposed raise (phase 9, package 9.1): the employee's salary in force
+    (`base_salary_id`, `current_ctc`) goes up by `increment_percent` to `proposed_ctc` from
+    `effective_from`. It goes through the approval engine (form `salary_revision`); when
+    approved it becomes a salary revision (`salary_id`) through the normal salary
+    assignment, with the same structure. `summary_id` links the appraisal it came from."""
+
+    __tablename__ = "salary_revision_proposals"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'cancelled')",
+            name="ck_salary_revision_proposals_status",
+        ),
+        CheckConstraint("proposed_ctc > current_ctc", name="ck_salary_revision_proposals_raise"),
+        Index("ix_salary_revision_proposals_employee", "company_id", "employee_id"),
+        Index(
+            "uq_salary_revision_proposals_one_pending",
+            "company_id",
+            "employee_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=False
+    )
+    base_salary_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_salaries.id"), nullable=False
+    )
+    summary_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("performance_summaries.id"), nullable=True
+    )
+    current_ctc: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    increment_percent: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    proposed_ctc: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    proposed_by: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    salary_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_salaries.id"), nullable=True
+    )
