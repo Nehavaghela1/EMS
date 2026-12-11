@@ -3,6 +3,7 @@ import os
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -33,6 +34,8 @@ from app.modules.platform.service import (
 from app.modules.time_leave.geofence import verify_employee_geofence
 from app.modules.time_leave.models import (
     Attendance,
+    AttendancePenalty,
+    AttendancePolicy,
     AttendancePunch,
     AttendanceRegularizationRequest,
     AttendanceSource,
@@ -47,8 +50,10 @@ from app.modules.time_leave.models import (
     PunchSource,
     RegularizationStatus,
     Shift,
+    WorkCalendar,
 )
 from app.modules.time_leave.repository import (
+    AttendancePolicyRepository,
     AttendanceRepository,
     EmployeeShiftRepository,
     HolidayRepository,
@@ -56,6 +61,7 @@ from app.modules.time_leave.repository import (
     LeaveRepository,
     LeaveTypeRepository,
     ShiftRepository,
+    WorkCalendarRepository,
 )
 from app.modules.time_leave.schemas import (
     AttendanceExportRequest,
@@ -247,6 +253,99 @@ class InsufficientLeaveBalanceError(ConflictError):
             f"Insufficient leave balance: {available} available, {requested} requested.",
             details={"available": str(available), "requested": str(requested)},
         )
+
+
+def shift_window(shift: Shift, on_date: date, tz: Any) -> tuple[datetime, datetime]:
+    """Start and end of a shift on a date in the company time zone (an end at or before
+    the start is the next day)."""
+    start = datetime.combine(on_date, shift.start_time, tzinfo=tz)
+    end = datetime.combine(on_date, shift.end_time, tzinfo=tz)
+    if end <= start:
+        end += timedelta(days=1)
+    return start, end
+
+
+def payable_hours(
+    shift: Shift, on_date: date, tz: Any, check_in: datetime, check_out: datetime
+) -> Decimal | None:
+    """Phase 7 shift margin: hours worked inside [start - before, end + after]. None when
+    the shift has no margin, so every worked hour counts as before."""
+    if shift.margin_before_minutes is None and shift.margin_after_minutes is None:
+        return None
+    start, end = shift_window(shift, on_date, tz)
+    opens = start - timedelta(minutes=shift.margin_before_minutes or 0)
+    closes = end + timedelta(minutes=shift.margin_after_minutes or 0)
+    seconds = (min(check_out, closes) - max(check_in, opens)).total_seconds()
+    return (Decimal(str(max(seconds, 0))) / Decimal(3600)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
+def _status_for(hours: Decimal, half_threshold: Decimal) -> AttendanceStatus:
+    if hours < Decimal("1.0"):
+        return AttendanceStatus.absent
+    if hours < half_threshold:
+        return AttendanceStatus.half_day
+    return AttendanceStatus.present
+
+
+class WorkCalendarResolver:
+    """Which days are off for one employee (phase 7, package 7.2). In order: the shift
+    the employee is on that day, when it has its own weekly offs; else the calendar of
+    the employee's location; else the company setting ``attendance.weekend_days``.
+    ``weight`` is 0 for a day off, 0.5 for a location's half-day weekday, 1 otherwise.
+    Holidays are not looked at here. With no calendars and no shift weekly offs, the
+    result is exactly the company setting, as before."""
+
+    def __init__(
+        self, db: Session, company_id: uuid.UUID, settings_row: CompanySettingsView | None
+    ):
+        self.db = db
+        self.company_id = company_id
+        self.default = set(settings_row.weekend_days) if settings_row else {6, 7}
+        self._calendars: dict[uuid.UUID, WorkCalendar] | None = None
+        self._shifts: dict[uuid.UUID, list[tuple[date, date | None, list | None]]] = {}
+
+    def _calendar(self, location_id: uuid.UUID | None) -> WorkCalendar | None:
+        if location_id is None:
+            return None
+        if self._calendars is None:
+            rows = WorkCalendarRepository(self.db).list_calendars(self.company_id)
+            self._calendars = {c.location_id: c for c in rows}
+        return self._calendars.get(location_id)
+
+    def _shift_offs(self, employee_id: uuid.UUID, day: date) -> list | None:
+        if employee_id not in self._shifts:
+            self._shifts[employee_id] = [
+                (a.effective_from, a.effective_to, s.weekend_days)
+                for a, s in EmployeeShiftRepository(self.db).all_for_employee(
+                    self.company_id, employee_id
+                )
+            ]
+        for start, end, offs in self._shifts[employee_id]:
+            if start <= day and (end is None or day <= end):
+                return offs
+        return None
+
+    def weight(self, employee: Any | None, day: date) -> Decimal:
+        weekday = day.isoweekday()
+        if employee is not None:
+            offs = self._shift_offs(employee.id, day)
+            if offs is not None:
+                return Decimal("0") if weekday in offs else Decimal("1")
+            calendar = self._calendar(getattr(employee, "location_id", None))
+            if calendar is not None:
+                if weekday in calendar.weekend_days:
+                    return Decimal("0")
+                if weekday == 6 and (day.day - 1) // 7 + 1 in calendar.saturday_off_weeks:
+                    return Decimal("0")
+                if weekday in calendar.half_day_weekdays:
+                    return Decimal("0.5")
+                return Decimal("1")
+        return Decimal("0") if weekday in self.default else Decimal("1")
+
+    def is_off(self, employee: Any | None, day: date) -> bool:
+        return self.weight(employee, day) == 0
 
 
 class AttendanceService:
@@ -561,9 +660,93 @@ class AttendanceService:
             else:
                 status = AttendanceStatus.present
             record.status = status
+        self._apply_shift_margin(company_id, record, half_thresh)
         self.db.commit()
         DashboardService.invalidate_company_dashboards(company_id)
         return record
+
+    def _apply_shift_margin(
+        self, company_id: uuid.UUID, record: Attendance, half_threshold: Decimal
+    ) -> None:
+        """Phase 7: with a shift margin, only the hours inside the margined shift are
+        payable; the day's hours and status follow them."""
+        from zoneinfo import ZoneInfo
+
+        from app.modules.identity.service import SettingsService
+
+        if record.check_in is None or record.check_out is None:
+            return
+        assigned = EmployeeShiftRepository(self.db).get_assigned_shift(
+            company_id=company_id, employee_id=record.employee_id, as_of_date=record.date
+        )
+        if assigned is None:
+            return
+        tz = ZoneInfo(SettingsService(self.db).value(company_id, "locale.timezone"))
+        payable = payable_hours(assigned[1], record.date, tz, record.check_in, record.check_out)
+        if payable is None:
+            return
+        record.hours_worked = payable
+        if record.worked_hours is None or record.worked_hours > payable:
+            record.worked_hours = payable
+        record.status = _status_for(payable, half_threshold)
+
+    def companies_with_open_records(self) -> list[uuid.UUID]:
+        return self.repo.companies_with_open_records()
+
+    def auto_check_out(self, company_id: uuid.UUID, now: datetime) -> int:
+        """Phase 7, hourly for each company (bound as that tenant): a check-in still open
+        `auto_checkout_after_minutes` after its shift ended is checked out at the shift
+        end, with a system punch and a note. Returns how many were closed."""
+        from zoneinfo import ZoneInfo
+
+        from app.modules.identity.service import SettingsService
+
+        settings_service = SettingsService(self.db)
+        shifts = EmployeeShiftRepository(self.db)
+        closed = 0
+        zones: dict[uuid.UUID, Any] = {}
+        for record in self.repo.list_open_records(company_id):
+            assigned = shifts.get_assigned_shift(
+                company_id=record.company_id, employee_id=record.employee_id, as_of_date=record.date
+            )
+            if assigned is None or assigned[1].auto_checkout_after_minutes is None:
+                continue
+            shift = assigned[1]
+            if record.company_id not in zones:
+                zones[record.company_id] = ZoneInfo(
+                    settings_service.value(record.company_id, "locale.timezone")
+                )
+            _, end = shift_window(shift, record.date, zones[record.company_id])
+            assert record.check_in is not None
+            wait = timedelta(minutes=shift.auto_checkout_after_minutes or 0)
+            if now < end + wait or end <= record.check_in:
+                continue
+            hours = (
+                Decimal(str((end - record.check_in).total_seconds())) / Decimal(3600)
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            settings_row = self.settings_repo.get_by_company(record.company_id)
+            half = settings_row.half_day_hours_threshold if settings_row else Decimal("4")
+            self.repo.add_punch(
+                company_id=record.company_id,
+                employee_id=record.employee_id,
+                attendance_id=record.id,
+                punched_at=end,
+                direction=PunchDirection.out,
+                source=PunchSource.system,
+                created_by=None,
+            )
+            self.recompute_attendance_from_punches(
+                record, self.repo.list_punches_for_attendance(record.company_id, record.id)
+            )
+            record.check_out = end
+            if record.hours_worked is None or record.hours_worked == 0:
+                record.hours_worked = hours
+            record.status = _status_for(record.worked_hours or hours, half)
+            note = "Automatic check-out at the shift end."
+            record.notes = f"{record.notes} {note}".strip() if record.notes else note
+            self._apply_shift_margin(record.company_id, record, half)
+            closed += 1
+        return closed
 
     def list_attendance(
         self,
@@ -742,8 +925,8 @@ class AttendanceService:
         )
         if not has_punches:
             settings_row = self.settings_repo.get_by_company(company_id)
-            weekend_days = self._weekend_days(settings_row)
-            if record.date.isoweekday() in weekend_days:
+            resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+            if resolver.is_off(caller, record.date):
                 day_name = record.date.strftime("%A")
                 raise ValidationError(
                     f"Regularization cannot be requested for a weekly off ({day_name}). "
@@ -1208,8 +1391,12 @@ class AttendanceService:
         # Company settings for weekends
         settings_row = self.settings_repo.get_by_company(company_id)
         # Convert ISO weekday (Mon=1 ... Sun=7) to Python weekday (Mon=0 ... Sun=6)
-        iso_weekend_days = self._weekend_days(settings_row)
-        weekend_days = {(d - 1) % 7 for d in iso_weekend_days}
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+        off_dates = {
+            start + timedelta(days=n)
+            for n in range((end - start).days + 1)
+            if resolver.is_off(emp, start + timedelta(days=n))
+        }
 
         # Index attendance rows by date
         att_rows = (
@@ -1368,7 +1555,7 @@ class AttendanceService:
             elif (
                 emp
                 and getattr(emp, "is_attendance_exempt", False)
-                and dow not in weekend_days
+                and d not in off_dates
                 and not is_future
             ):
                 status = "exempt"
@@ -1390,7 +1577,7 @@ class AttendanceService:
                 leave_type_name = None
 
             # Priority 6: Weekly Off / Weekend
-            elif dow in weekend_days:
+            elif d in off_dates:
                 status = "weekend"
                 work_hours = None
                 check_in_val = None
@@ -1626,6 +1813,53 @@ class ShiftService:
             )
         self.db.commit()
         return assignment
+
+    def assign_department(
+        self, company_id: uuid.UUID, shift_id: uuid.UUID, data: Any, actor: User
+    ) -> dict[str, Any]:
+        """Phase 7: assign the shift to every active employee of a department. An employee
+        who already has a shift on those dates is skipped and listed, not changed."""
+        shift = self._get_or_404(company_id, shift_id)
+        if not shift.is_active:
+            raise ConflictError("A deactivated shift cannot be newly assigned.")
+        if DepartmentRepository(self.db).get_by_id(data.department_id, company_id) is None:
+            raise NotFoundError("Department not found.")
+        assigned: list[uuid.UUID] = []
+        skipped: list[dict[str, str]] = []
+        for employee in self.employee_shift_repo.active_in_department(
+            company_id, data.department_id
+        ):
+            overlapping = self.employee_shift_repo.get_overlapping(
+                company_id=company_id,
+                employee_id=employee.id,
+                effective_from=data.effective_from,
+                effective_to=data.effective_to,
+            )
+            if overlapping:
+                skipped.append({"employee_id": str(employee.id), "reason": "has_a_shift"})
+                continue
+            self.employee_shift_repo.create(
+                company_id=company_id,
+                employee_id=employee.id,
+                shift_id=shift_id,
+                effective_from=data.effective_from,
+                effective_to=data.effective_to,
+            )
+            assigned.append(employee.id)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="SHIFT_ASSIGNED_TO_DEPARTMENT",
+            entity_type="shift",
+            entity_id=shift.id,
+            details={
+                "department_id": str(data.department_id),
+                "assigned": len(assigned),
+                "skipped": len(skipped),
+            },
+        )
+        self.db.commit()
+        return {"assigned": assigned, "skipped": skipped}
 
     def update_assignment(
         self,
@@ -1901,6 +2135,12 @@ class LeaveTypeService:
                 return ConflictError("A leave type with this name already exists.")
         return None
 
+    def _check_group(self, company_id: uuid.UUID, group_id: uuid.UUID | None) -> None:
+        from app.modules.hr.repository import GroupRepository
+
+        if group_id is not None and GroupRepository(self.db).get(company_id, group_id) is None:
+            raise ValidationError("No such group.", details={"field": "group_id"})
+
     def create_leave_type(
         self, company_id: uuid.UUID, data: LeaveTypeCreateRequest, actor: User
     ) -> LeaveType:
@@ -1908,6 +2148,7 @@ class LeaveTypeService:
         if conflict is not None:
             raise conflict
         try:
+            self._check_group(company_id, data.group_id)
             leave_type = self.repo.create(company_id=company_id, **data.model_dump())
             self.audit.record(
                 company_id=company_id,
@@ -1950,6 +2191,8 @@ class LeaveTypeService:
                 "carry_forward_limit cannot be more than annual_allowance.",
                 details={"field": "carry_forward_limit"},
             )
+        if changes.get("group_id") is not None:
+            self._check_group(company_id, changes["group_id"])
         conflict = self._conflict_for(
             company_id, changes.get("name"), changes.get("code"), leave_type.id
         )
@@ -2017,6 +2260,12 @@ class LeaveService:
     def _weekend_days(self, settings_row: CompanySettingsView | None) -> set[int]:
         return set(settings_row.weekend_days) if settings_row else {6, 7}
 
+    def _balance_year(self, settings_row: CompanySettingsView | None, leave: Leave) -> int:
+        """The leave year the leave is charged to: stored when applied for (7.3)."""
+        if leave.balance_year is not None:
+            return leave.balance_year
+        return self._leave_year(settings_row, leave.start_date)
+
     def _total_days(
         self,
         company_id: uuid.UUID,
@@ -2025,19 +2274,30 @@ class LeaveService:
         start_date: date,
         end_date: date,
         is_half_day: bool,
+        employee: Any | None = None,
+        leave_type: LeaveType | None = None,
     ) -> Decimal:
         """Spec 11.3: dates inclusive, minus weekends (company_settings.
         weekend_days) and the mandatory holidays applying to the employee's
         department. A range with no working day at all is refused (422); a half
         day on a working day counts 0.5."""
-        working = self._working_dates(company_id, settings_row, department_id, start_date, end_date)
+        working = self._working_dates(
+            company_id, settings_row, department_id, start_date, end_date, employee
+        )
         if not working:
             raise ValidationError(
                 "There are no working days in this range.", details={"field": "start_date"}
             )
         if is_half_day:
             return Decimal("0.5")
-        return Decimal(len(working))
+        # 7.2: a location's half-day weekday counts half.
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+        total = sum((resolver.weight(employee, d) for d in working), Decimal("0"))
+        if leave_type is not None and leave_type.sandwich_rule:
+            # 7.3: every day off between the first and last leave day counts too.
+            between = (working[-1] - working[0]).days + 1 - len(working)
+            total += Decimal(between)
+        return total
 
     def _working_dates(
         self,
@@ -2046,8 +2306,9 @@ class LeaveService:
         department_id: uuid.UUID | None,
         start_date: date,
         end_date: date,
+        employee: Any | None = None,
     ) -> list[date]:
-        weekend_days = self._weekend_days(settings_row)
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
@@ -2057,7 +2318,7 @@ class LeaveService:
         days: list[date] = []
         current = start_date
         while current <= end_date:
-            if current.isoweekday() not in weekend_days and current not in holidays:
+            if not resolver.is_off(employee, current) and current not in holidays:
                 days.append(current)
             current += timedelta(days=1)
         return days
@@ -2068,11 +2329,15 @@ class LeaveService:
         department_id: uuid.UUID | None,
         start_date: date,
         end_date: date,
+        employee: Any | None = None,
     ) -> list[date]:
         """Public for other modules (payroll): the dates in [start_date, end_date] that are
-        neither a company weekend day nor a mandatory holiday of the department."""
+        neither a day off for the employee (7.2: shift, location calendar or company
+        weekend) nor a mandatory holiday of the department."""
         settings_row = self.settings_repo.get_by_company(company_id)
-        return self._working_dates(company_id, settings_row, department_id, start_date, end_date)
+        return self._working_dates(
+            company_id, settings_row, department_id, start_date, end_date, employee
+        )
 
     @staticmethod
     def _leave_year_bounds(
@@ -2094,7 +2359,15 @@ class LeaveService:
         previous = self.balance_repo.get(employee_id, leave_type.id, year - 1)
         if previous is not None:
             unused = max(self._available(previous), Decimal("0"))
-            opening = min(unused, leave_type.carry_forward_limit)
+            action = leave_type.year_end_action
+            if action == "carry_forward":
+                opening = unused
+            elif action == "encash":
+                # 7.3: recorded as encashed days on the closing year; payroll pays them.
+                previous.encashed += unused
+            elif action == "carry_forward_cap":
+                opening = min(unused, leave_type.carry_forward_limit)
+            # lapse: nothing carried
         return {
             "company_id": company_id,
             "employee_id": employee_id,
@@ -2136,6 +2409,7 @@ class LeaveService:
         requested: Decimal,
         *,
         pending_days: Decimal = Decimal("0"),
+        on_date: date | None = None,
     ) -> LeaveBalance | None:
         """Locks the balance row and refuses when a paid type cannot cover
         `requested` days, so the balance never goes negative. `pending_days` are
@@ -2147,7 +2421,9 @@ class LeaveService:
         balance = self._get_or_allocate_balance(
             company_id, employee_id, leave_type, year, lock=True
         )
-        available = self._available(balance) - pending_days
+        settings_row = self.settings_repo.get_by_company(company_id)
+        on = on_date or utcnow().date()
+        available = self._spendable(balance, leave_type, settings_row, on) - pending_days
         if available < requested:
             raise InsufficientLeaveBalanceError(available=available, requested=requested)
         return balance
@@ -2158,6 +2434,41 @@ class LeaveService:
     @staticmethod
     def _available(balance: LeaveBalance) -> Decimal:
         return balance.opening_balance + balance.allocated - balance.used - balance.encashed
+
+    def _spendable(
+        self,
+        balance: LeaveBalance,
+        leave_type: LeaveType,
+        settings_row: CompanySettingsView | None,
+        on_date: date,
+    ) -> Decimal:
+        """What can still be taken on `on_date` under the type's leave policy (7.3):
+        monthly accrual counts a twelfth of the allowance for each month of the leave year
+        begun by `on_date` (nearest half day); carried-forward days past their expiry
+        count only as far as they were used; the negative-balance allowance is added.
+        With the default policy this is exactly ``_available``."""
+        year_start, _ = self._leave_year_bounds(settings_row, balance.year)
+        allocated = balance.allocated
+        if leave_type.accrual == "monthly":
+            months = (on_date.year - year_start.year) * 12 + on_date.month - year_start.month + 1
+            months = max(0, min(12, months))
+            share = (balance.allocated * months / Decimal(12) * 2).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            ) / 2
+            allocated = min(balance.allocated, share)
+        opening = balance.opening_balance
+        if leave_type.carry_expiry_months:
+            m = year_start.month - 1 + leave_type.carry_expiry_months
+            expires = date(year_start.year + m // 12, m % 12 + 1, 1)
+            if on_date >= expires:
+                opening = min(opening, balance.used)
+        return (
+            opening
+            + allocated
+            - balance.used
+            - balance.encashed
+            + leave_type.negative_balance_limit
+        )
 
     def apply_leave(
         self, company_id: uuid.UUID, data: LeaveApplyRequest, current_user: User
@@ -2239,6 +2550,16 @@ class LeaveService:
                 details={"field": "start_date"},
             )
 
+        # 5b2. 7.3: a leave type kept for a group is only for its members.
+        if leave_type.group_id is not None:
+            from app.modules.hr.service import GroupService
+
+            if not GroupService(self.db).is_member(company_id, leave_type.group_id, employee.id):
+                raise ValidationError(
+                    "This leave type is not available to you.",
+                    details={"field": "leave_type_id"},
+                )
+
         # 5c. A half day is one date; a leave stays inside one leave year.
         if data.is_half_day and data.start_date != data.end_date:
             raise ValidationError(
@@ -2280,6 +2601,8 @@ class LeaveService:
             data.start_date,
             data.end_date,
             data.is_half_day,
+            employee,
+            leave_type,
         )
 
         # 6. max_consecutive_days on the leave type is not exceeded.
@@ -2328,6 +2651,7 @@ class LeaveService:
             leave_year,
             total_days,
             pending_days=pending_days,
+            on_date=data.start_date,
         )
 
         # Only an owner's own leave, or a leave type that needs no approval, is approved at once.
@@ -2346,6 +2670,7 @@ class LeaveService:
             half_day_session=half_day_session,
             reason=data.reason,
             status=LeaveStatus.pending,
+            balance_year=leave_year,
         )
         applied_details: dict[str, object] = {
             "employee_id": employee.id,
@@ -2413,7 +2738,12 @@ class LeaveService:
         """The one approval path (manual and automatic): refuse over a real punch, re-check
         the balance under a row lock, deduct, write on_leave days, audit. The caller commits."""
         working = self._working_dates(
-            company_id, settings_row, employee.department_id, leave.start_date, leave.end_date
+            company_id,
+            settings_row,
+            employee.department_id,
+            leave.start_date,
+            leave.end_date,
+            employee,
         )
         punched = [
             d
@@ -2434,8 +2764,9 @@ class LeaveService:
                 company_id,
                 employee.id,
                 leave_type,
-                self._leave_year(settings_row, leave.start_date),
+                self._balance_year(settings_row, leave),
                 leave.total_days,
+                on_date=leave.start_date,
             )
             assert balance is not None
             self.balance_repo.update(balance, used=balance.used + leave.total_days)
@@ -2526,7 +2857,7 @@ class LeaveService:
         employee,
         leave: Leave,
     ) -> None:
-        weekend_days = self._weekend_days(settings_row)
+        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
@@ -2535,7 +2866,7 @@ class LeaveService:
         }
         current = leave.start_date
         while current <= leave.end_date:
-            if current.isoweekday() not in weekend_days and current not in holidays:
+            if not resolver.is_off(employee, current) and current not in holidays:
                 self.attendance_repo.upsert_for_leave(
                     company_id=company_id,
                     employee_id=employee.id,
@@ -2753,7 +3084,7 @@ class LeaveService:
             self._reverse_attendance_for_leave(company_id, employee, leave)
             leave_type = self.leave_type_repo.get_by_id(leave.leave_type_id, company_id)
             if leave_type is not None and leave_type.is_paid:
-                year = self._leave_year(settings_row, leave.start_date)
+                year = self._balance_year(settings_row, leave)
                 balance = self.balance_repo.get_for_update(employee.id, leave_type.id, year)
                 if balance is not None:
                     self.balance_repo.update(
@@ -2864,3 +3195,457 @@ class LeaveService:
         balances = self.balance_repo.list_for_employee_year(employee_id, target_year)
         type_name_map = {lt.id: lt.name for lt in all_types}
         return [(b, type_name_map.get(b.leave_type_id, "Unknown")) for b in balances]
+
+
+# --- Attendance policies (phase 7, package 7.1) ---
+
+_POLICY_FIELDS = (
+    "name",
+    "group_id",
+    "priority",
+    "late_grace_minutes",
+    "late_marks_per_penalty",
+    "late_penalty_days",
+    "short_marks_per_penalty",
+    "short_penalty_days",
+    "missed_punch_penalty_days",
+    "deduct_leave_type_id",
+)
+
+
+def _month_bounds(year: int, month: int) -> tuple[date, date]:
+    first = date(year, month, 1)
+    nxt = date(year + (month == 12), month % 12 + 1, 1)
+    return first, nxt - timedelta(days=1)
+
+
+class AttendancePolicyService:
+    """Attendance policies (phase 7, package 7.1): named rule sets attached to groups,
+    and the monthly settlement that turns late marks, short days and missed punches into
+    penalties: leave deducted from a chosen type first, the rest loss of pay."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = AttendancePolicyRepository(db)
+        self.audit = AuditService(db)
+
+    # --- policies ---
+
+    def list_policies(self, company_id: uuid.UUID) -> list[AttendancePolicy]:
+        return self.repo.list_policies(company_id)
+
+    def _check(self, company_id: uuid.UUID, data: Any, exclude: uuid.UUID | None) -> None:
+        from app.modules.hr.repository import GroupRepository
+
+        if self.repo.name_taken(company_id, data.name, exclude):
+            raise ConflictError("A policy with this name already exists.")
+        if (
+            data.group_id is not None
+            and GroupRepository(self.db).get(company_id, data.group_id) is None
+        ):
+            raise ValidationError("No such group.", details={"field": "group_id"})
+        if data.deduct_leave_type_id is not None:
+            leave_type = LeaveTypeRepository(self.db).get_by_id(
+                data.deduct_leave_type_id, company_id
+            )
+            if leave_type is None or not leave_type.is_active:
+                raise ValidationError(
+                    "No such leave type.", details={"field": "deduct_leave_type_id"}
+                )
+
+    def create(self, actor: User, data: Any) -> AttendancePolicy:
+        self._check(actor.company_id, data, None)
+        row = AttendancePolicy(company_id=actor.company_id, **data.model_dump())
+        self.repo.add(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="ATTENDANCE_POLICY_CREATED",
+            entity_type="attendance_policy",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+        self.db.commit()
+        return row
+
+    def update(self, actor: User, policy_id: uuid.UUID, data: Any) -> AttendancePolicy:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Attendance policy not found.")
+        self._check(actor.company_id, data, row.id)
+        for field in _POLICY_FIELDS:
+            setattr(row, field, getattr(data, field))
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="ATTENDANCE_POLICY_UPDATED",
+            entity_type="attendance_policy",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, policy_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Attendance policy not found.")
+        row.deleted_at = utcnow()
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="ATTENDANCE_POLICY_DELETED",
+            entity_type="attendance_policy",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+        self.db.commit()
+
+    # --- who gets which policy ---
+
+    def policy_for(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        policies: list[AttendancePolicy],
+        members: dict[uuid.UUID, set[uuid.UUID]],
+    ) -> AttendancePolicy | None:
+        """The first policy, by priority, whose group the employee is in; the
+        everyone-policy (no group) last."""
+        from app.modules.hr.service import GroupService
+
+        for policy in policies:
+            if policy.group_id is None:
+                return policy
+            if policy.group_id not in members:
+                members[policy.group_id] = GroupService(self.db).member_ids(
+                    company_id, policy.group_id
+                )
+            if employee_id in members[policy.group_id]:
+                return policy
+        return None
+
+    # --- the monthly settlement ---
+
+    def evaluate(
+        self,
+        company_id: uuid.UUID,
+        employee: Employee,
+        policy: AttendancePolicy,
+        start: date,
+        end: date,
+        full_day_hours: Decimal,
+        tz: Any,
+    ) -> list[tuple[str, list[date], Decimal]]:
+        """(kind, dates marked, penalty days) for each rule that costs something."""
+        shifts = EmployeeShiftRepository(self.db)
+        late: list[date] = []
+        short: list[date] = []
+        missed: list[date] = []
+        for row in sorted(
+            self.repo.attendance_between(company_id, employee.id, start, end), key=lambda r: r.date
+        ):
+            if row.status == AttendanceStatus.mispunch:
+                missed.append(row.date)
+                continue
+            if (
+                policy.late_marks_per_penalty
+                and row.check_in is not None
+                and row.status in (AttendanceStatus.present, AttendanceStatus.half_day)
+            ):
+                assigned = shifts.get_assigned_shift(
+                    company_id=company_id, employee_id=employee.id, as_of_date=row.date
+                )
+                if assigned is not None:
+                    local = row.check_in.astimezone(tz)
+                    starts = datetime.combine(local.date(), assigned[1].start_time, tzinfo=tz)
+                    if local > starts + timedelta(minutes=policy.late_grace_minutes):
+                        late.append(row.date)
+            if policy.short_marks_per_penalty and row.status == AttendanceStatus.present:
+                hours = row.worked_hours if row.worked_hours is not None else row.hours_worked
+                if hours is not None and hours < full_day_hours:
+                    short.append(row.date)
+        out: list[tuple[str, list[date], Decimal]] = []
+        if policy.late_marks_per_penalty and policy.late_penalty_days:
+            days = policy.late_penalty_days * (len(late) // policy.late_marks_per_penalty)
+            if days:
+                out.append(("late", late, days))
+        if policy.short_marks_per_penalty and policy.short_penalty_days:
+            days = policy.short_penalty_days * (len(short) // policy.short_marks_per_penalty)
+            if days:
+                out.append(("short_hours", short, days))
+        if policy.missed_punch_penalty_days and missed:
+            out.append(("missed_punch", missed, policy.missed_punch_penalty_days * len(missed)))
+        return out
+
+    def settle(self, actor: User, year: int, month: int) -> dict[str, Any]:
+        """Compute the month's penalties for every active employee and apply them. Settling
+        again first gives back the leave the last settlement took. Refused once the month's
+        regular payroll is paid (unless HR unlocked its attendance)."""
+        from zoneinfo import ZoneInfo
+
+        from app.modules.identity.service import SettingsService
+
+        company_id = actor.company_id
+        start, end = _month_bounds(year, month)
+        AttendanceService(self.db)._check_attendance_not_payroll_locked(company_id, start)
+        settings_values = SettingsService(self.db)
+        full_day = Decimal(str(settings_values.value(company_id, "attendance.full_day_hours")))
+        tz = ZoneInfo(settings_values.value(company_id, "locale.timezone"))
+        leave = LeaveService(self.db)
+        settings_row = leave.settings_repo.get_by_company(company_id)
+        leave_year = leave._leave_year(settings_row, end)
+
+        for old in self.repo.penalties(company_id, start):
+            if old.leave_type_id is not None and old.leave_days:
+                balance = leave.balance_repo.get_for_update(
+                    old.employee_id, old.leave_type_id, leave_year
+                )
+                if balance is not None:
+                    balance.used -= old.leave_days
+            self.repo.delete_penalty(old)
+        self.db.flush()
+
+        policies = self.repo.list_policies(company_id)
+        members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        leave_types = LeaveTypeRepository(self.db)
+        created: list[AttendancePenalty] = []
+        employees = self.repo.active_employees(company_id) if policies else []
+        for employee in employees:
+            policy = self.policy_for(company_id, employee.id, policies, members)
+            if policy is None:
+                continue
+            for kind, dates, days in self.evaluate(
+                company_id, employee, policy, start, end, full_day, tz
+            ):
+                leave_days = Decimal("0")
+                leave_type_id = policy.deduct_leave_type_id
+                if leave_type_id is not None:
+                    leave_type = leave_types.get_by_id(leave_type_id, company_id)
+                    if leave_type is not None:
+                        balance = leave._get_or_allocate_balance(
+                            company_id, employee.id, leave_type, leave_year, lock=True
+                        )
+                        leave_days = min(days, max(leave._available(balance), Decimal("0")))
+                        balance.used += leave_days
+                row = AttendancePenalty(
+                    company_id=company_id,
+                    employee_id=employee.id,
+                    policy_id=policy.id,
+                    month=start,
+                    kind=kind,
+                    marks=len(dates),
+                    dates=[d.isoformat() for d in dates],
+                    days=days,
+                    leave_type_id=leave_type_id if leave_days else None,
+                    leave_days=leave_days,
+                    lop_days=days - leave_days,
+                )
+                self.repo.add(row)
+                created.append(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="ATTENDANCE_MONTH_SETTLED",
+            entity_type="attendance",
+            entity_id=None,
+            details={
+                "year": year,
+                "month": month,
+                "employees": len(employees),
+                "penalties": len(created),
+            },
+        )
+        self.db.commit()
+        return {"month": month, "year": year, "employees": len(employees), "penalties": created}
+
+    def penalties(
+        self, company_id: uuid.UUID, year: int, month: int, employee_id: uuid.UUID | None
+    ) -> list[AttendancePenalty]:
+        return self.repo.penalties(company_id, date(year, month, 1), employee_id)
+
+
+# --- Work calendars (phase 7, package 7.2) ---
+
+
+class WorkCalendarService:
+    """One working week per company location; see ``WorkCalendarResolver``."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = WorkCalendarRepository(db)
+        self.audit = AuditService(db)
+
+    def list_calendars(self, company_id: uuid.UUID) -> list[WorkCalendar]:
+        return self.repo.list_calendars(company_id)
+
+    def _check(self, company_id: uuid.UUID, data: Any, exclude: uuid.UUID | None) -> None:
+        from app.modules.identity.repository import CompanyLocationRepository
+
+        if CompanyLocationRepository(self.db).get_by_id(data.location_id, company_id) is None:
+            raise ValidationError("No such location.", details={"field": "location_id"})
+        taken = self.repo.for_location(company_id, data.location_id)
+        if taken is not None and taken.id != exclude:
+            raise ConflictError("This location already has a work calendar.")
+
+    def _record(self, actor: User, action: str, row: WorkCalendar) -> None:
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action=action,
+            entity_type="work_calendar",
+            entity_id=row.id,
+            details={"name": row.name},
+        )
+
+    def create(self, actor: User, data: Any) -> WorkCalendar:
+        self._check(actor.company_id, data, None)
+        row = WorkCalendar(company_id=actor.company_id, **data.model_dump())
+        self.repo.add(row)
+        self._record(actor, "WORK_CALENDAR_CREATED", row)
+        self.db.commit()
+        return row
+
+    def update(self, actor: User, calendar_id: uuid.UUID, data: Any) -> WorkCalendar:
+        row = self.repo.get(actor.company_id, calendar_id)
+        if row is None:
+            raise NotFoundError("Work calendar not found.")
+        self._check(actor.company_id, data, row.id)
+        for field, value in data.model_dump().items():
+            setattr(row, field, value)
+        self._record(actor, "WORK_CALENDAR_UPDATED", row)
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, calendar_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, calendar_id)
+        if row is None:
+            raise NotFoundError("Work calendar not found.")
+        row.deleted_at = utcnow()
+        self._record(actor, "WORK_CALENDAR_DELETED", row)
+        self.db.commit()
+
+
+# --- Changing the leave year (phase 7, package 7.3; replaces the 2.3 lock) ---
+
+
+class LeaveYearService:
+    """Changing the month the leave year starts in, once leave already exists. Leaves keep
+    the year they were charged to (``leaves.balance_year``). With the new month:
+
+    - if today stays in the same leave year, that year simply runs until the new start
+      month, and the next year opens then as usual;
+    - if today moves into the next leave year, the current year closes now: each
+      balance's year-end action (carry, cap, lapse or encash) applies when the new year's
+      balance opens, exactly as at any year end;
+    - if today would move back into a year already closed, the change is refused until
+      the date it becomes possible.
+
+    ``preview`` shows which of these happens, with each balance's outcome, before
+    ``change`` saves it."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.leave = LeaveService(db)
+        self.audit = AuditService(db)
+
+    @staticmethod
+    def _year(start_month: int, on: date) -> int:
+        if start_month == 1:
+            return on.year
+        return on.year if on.month >= start_month else on.year - 1
+
+    @staticmethod
+    def _next_start(start_month: int, after: date) -> date:
+        candidate = date(after.year, start_month, 1)
+        return candidate if candidate > after else date(after.year + 1, start_month, 1)
+
+    def preview(self, company_id: uuid.UUID, start_month: int) -> dict[str, Any]:
+        from app.modules.identity.service import SettingsService
+
+        if not 1 <= start_month <= 12:
+            raise ValidationError("The month is 1 to 12.", details={"field": "start_month"})
+        current_month = SettingsService(self.db).value(company_id, "leave.year_start_month")
+        today = utcnow().date()
+        old = self._year(current_month, today)
+        new = self._year(start_month, today)
+        settings_row = self.leave.settings_repo.get_by_company(company_id)
+        _, old_end = self.leave._leave_year_bounds(settings_row, old)
+        result: dict[str, Any] = {
+            "current_start_month": current_month,
+            "start_month": start_month,
+            "current_year": old,
+            "closing": [],
+        }
+        if start_month == current_month:
+            result.update(effect="unchanged", current_year_ends=old_end, next_year_starts=None)
+            return result
+        if new < old:
+            possible = self._next_start(start_month, today)
+            result.update(effect="refused", possible_from=possible)
+            return result
+        if new == old:
+            starts = self._next_start(start_month, today)
+            result.update(
+                effect="continues",
+                current_year_ends=starts - timedelta(days=1),
+                next_year_starts=starts,
+            )
+            return result
+        # new == old + 1: the current year closes now.
+        result.update(
+            effect="closes_now",
+            current_year_ends=today - timedelta(days=1),
+            next_year_starts=today,
+        )
+        for balance, leave_type, employee in self.leave.balance_repo.list_for_company_year(
+            company_id, old
+        ):
+            unused = max(self.leave._available(balance), Decimal("0"))
+            action = leave_type.year_end_action
+            carried = {
+                "carry_forward": unused,
+                "carry_forward_cap": min(unused, leave_type.carry_forward_limit),
+            }.get(action, Decimal("0"))
+            result["closing"].append(
+                {
+                    "employee_id": employee.id,
+                    "employee_name": f"{employee.first_name} {employee.last_name or ''}".strip(),
+                    "leave_type": leave_type.name,
+                    "unused": unused,
+                    "action": action,
+                    "carried": carried,
+                    "encashed": unused if action == "encash" else Decimal("0"),
+                    "lapsed": unused - carried if action != "encash" else Decimal("0"),
+                }
+            )
+        return result
+
+    def change(self, actor: User, start_month: int) -> dict[str, Any]:
+        from app.modules.identity.service import LEAVE_YEAR_KEY, SettingsService
+
+        outcome = self.preview(actor.company_id, start_month)
+        if outcome["effect"] == "refused":
+            raise ConflictError(
+                "The leave year would go back into a year already closed. Change it on or "
+                f"after {outcome['possible_from'].isoformat()}.",
+                details={"possible_from": outcome["possible_from"].isoformat()},
+            )
+        if outcome["effect"] == "unchanged":
+            return outcome
+        SettingsService(self.db).store(actor.company_id, {LEAVE_YEAR_KEY: start_month})
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="LEAVE_YEAR_CHANGED",
+            entity_type="company_settings",
+            entity_id=None,
+            details={
+                "from": outcome["current_start_month"],
+                "to": start_month,
+                "effect": outcome["effect"],
+                "balances_closed": len(outcome["closing"]),
+            },
+        )
+        self.db.commit()
+        return outcome

@@ -79,6 +79,14 @@ function renderManagerDashboard(dataProps?: any) {
   );
 }
 
+
+/** Today's date as the dashboard computes it: the local calendar date, not the UTC one
+ * (they differ around midnight, e.g. 00:00 to 05:30 in India). */
+function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 describe("ManagerDashboard Component", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -95,7 +103,7 @@ describe("ManagerDashboard Component", () => {
         {
           id: "att-1",
           employee_id: "emp-rep-1",
-          date: new Date().toISOString().slice(0, 10),
+          date: localToday(),
           status: "present",
           check_in: "09:00:00",
           check_out: null,
@@ -113,8 +121,8 @@ describe("ManagerDashboard Component", () => {
           id: "lv-1",
           employee_id: "emp-rep-2",
           leave_type_id: "lt-vacation",
-          start_date: new Date().toISOString().slice(0, 10),
-          end_date: new Date().toISOString().slice(0, 10),
+          start_date: localToday(),
+          end_date: localToday(),
           status: "approved",
           is_half_day: false,
         } as any,

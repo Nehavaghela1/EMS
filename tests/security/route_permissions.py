@@ -838,4 +838,43 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/clearance-checklist/{item_id}"): RouteRequirement(
         "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
     ),
+    ("GET", "/api/v1/attendance-policies"): RouteRequirement(
+        "time_leave.attendance_policies", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/attendance-policies"): RouteRequirement(
+        "time_leave.attendance_policies", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/attendance-policies/{policy_id}"): RouteRequirement(
+        "time_leave.attendance_policies", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/attendance-policies/{policy_id}"): RouteRequirement(
+        "time_leave.attendance_policies", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/attendance-policies/settle"): RouteRequirement(
+        "time_leave.attendance_policies", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/attendance-policies/penalties"): RouteRequirement(
+        "time_leave.attendance_policies", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/work-calendars"): RouteRequirement(
+        "time_leave.work_calendars", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/work-calendars"): RouteRequirement(
+        "time_leave.work_calendars", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/work-calendars/{calendar_id}"): RouteRequirement(
+        "time_leave.work_calendars", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/work-calendars/{calendar_id}"): RouteRequirement(
+        "time_leave.work_calendars", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/leave-year/change-preview"): RouteRequirement(
+        "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/leave-year/change"): RouteRequirement(
+        "time_leave.leave_types", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/shifts/{shift_id}/assign-department"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+    ),
 }

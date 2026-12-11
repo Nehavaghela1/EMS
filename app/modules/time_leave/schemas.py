@@ -152,6 +152,17 @@ def _shift_duration_minutes(start: time, end: time) -> int:
     return end_min - start_min
 
 
+def _weekdays(value: list[int] | None, *, allow_all: bool = False) -> list[int] | None:
+    """ISO weekdays (1 = Monday ... 7 = Sunday), each once, sorted."""
+    if value is None:
+        return None
+    if any(d < 1 or d > 7 for d in value) or len(set(value)) != len(value):
+        raise ValueError("Weekdays are 1 (Monday) to 7 (Sunday), each once.")
+    if not allow_all and len(value) == 7:
+        raise ValueError("At least one day of the week must be a working day.")
+    return sorted(value)
+
+
 class ShiftCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -160,6 +171,16 @@ class ShiftCreateRequest(BaseModel):
     end_time: time
     break_minutes: int = Field(default=60, ge=0, le=240)
     night_allowance: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("99999.99"))
+    # 7.2: the shift's own weekly offs; None follows the location calendar or company.
+    weekend_days: list[int] | None = None
+    margin_before_minutes: int | None = Field(default=None, ge=0, le=720)
+    margin_after_minutes: int | None = Field(default=None, ge=0, le=720)
+    auto_checkout_after_minutes: int | None = Field(default=None, ge=0, le=720)
+
+    @field_validator("weekend_days")
+    @classmethod
+    def _check_weekend(cls, value: list[int] | None) -> list[int] | None:
+        return _weekdays(value)
 
     @field_validator("name")
     @classmethod
@@ -190,6 +211,15 @@ class ShiftUpdateRequest(BaseModel):
     break_minutes: int | None = Field(default=None, ge=0, le=240)
     night_allowance: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("99999.99"))
     is_active: bool | None = None
+    weekend_days: list[int] | None = None
+    margin_before_minutes: int | None = Field(default=None, ge=0, le=720)
+    margin_after_minutes: int | None = Field(default=None, ge=0, le=720)
+    auto_checkout_after_minutes: int | None = Field(default=None, ge=0, le=720)
+
+    @field_validator("weekend_days")
+    @classmethod
+    def _check_weekend(cls, value: list[int] | None) -> list[int] | None:
+        return _weekdays(value)
 
     @field_validator("name")
     @classmethod
@@ -205,7 +235,13 @@ class ShiftUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _no_nulls_on_required_fields(self) -> "ShiftUpdateRequest":
-        for field in self.model_fields_set:
+        clearable = {
+            "weekend_days",
+            "margin_before_minutes",
+            "margin_after_minutes",
+            "auto_checkout_after_minutes",
+        }
+        for field in self.model_fields_set - clearable:  # these clear with null
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         if self.start_time is not None and self.end_time is not None:
@@ -223,6 +259,10 @@ class ShiftResponse(BaseModel):
     # Pay data: None for plain employees (BUG-036).
     night_allowance: Decimal | None
     is_active: bool
+    weekend_days: list[int] | None = None
+    margin_before_minutes: int | None = None
+    margin_after_minutes: int | None = None
+    auto_checkout_after_minutes: int | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -339,6 +379,14 @@ class LeaveTypeCreateRequest(BaseModel):
     requires_approval: bool = True
     is_paid: bool = True
     is_encashable: bool = False
+    accrual: Literal["yearly", "monthly"] = "yearly"
+    year_end_action: Literal["carry_forward_cap", "carry_forward", "lapse", "encash"] = (
+        "carry_forward_cap"
+    )
+    carry_expiry_months: int | None = Field(default=None, ge=1, le=12)
+    negative_balance_limit: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("30"))
+    sandwich_rule: bool = False
+    group_id: uuid.UUID | None = None
 
     @field_validator("code")
     @classmethod
@@ -347,7 +395,9 @@ class LeaveTypeCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_allowances(self) -> "LeaveTypeCreateRequest":
-        _check_half_steps(self.annual_allowance, self.carry_forward_limit)
+        _check_half_steps(
+            self.annual_allowance, self.carry_forward_limit, self.negative_balance_limit
+        )
         if self.carry_forward_limit > self.annual_allowance:
             raise ValueError("carry_forward_limit cannot be more than annual_allowance")
         return self
@@ -368,6 +418,12 @@ class LeaveTypeUpdateRequest(BaseModel):
     is_paid: bool | None = None
     is_encashable: bool | None = None
     is_active: bool | None = None
+    accrual: Literal["yearly", "monthly"] | None = None
+    year_end_action: Literal["carry_forward_cap", "carry_forward", "lapse", "encash"] | None = None
+    carry_expiry_months: int | None = Field(default=None, ge=1, le=12)
+    negative_balance_limit: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("30"))
+    sandwich_rule: bool | None = None
+    group_id: uuid.UUID | None = None
 
     @field_validator("code")
     @classmethod
@@ -376,10 +432,13 @@ class LeaveTypeUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _no_nulls_on_required_fields(self) -> "LeaveTypeUpdateRequest":
-        for field in self.model_fields_set - {"max_consecutive_days"}:
+        nullable = {"max_consecutive_days", "carry_expiry_months", "group_id"}
+        for field in self.model_fields_set - nullable:
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
-        _check_half_steps(self.annual_allowance, self.carry_forward_limit)
+        _check_half_steps(
+            self.annual_allowance, self.carry_forward_limit, self.negative_balance_limit
+        )
         return self
 
 
@@ -394,6 +453,12 @@ class LeaveTypeResponse(BaseModel):
     is_paid: bool
     is_encashable: bool
     is_active: bool
+    accrual: str = "yearly"
+    year_end_action: str = "carry_forward_cap"
+    carry_expiry_months: int | None = None
+    negative_balance_limit: Decimal = Decimal("0")
+    sandwich_rule: bool = False
+    group_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 
@@ -497,3 +562,170 @@ class CalendarResponse(BaseModel):
     year: int
     days: list[CalendarDayResponse]
     summary: dict[str, int]  # {"present": 18, "absent": 2, …}
+
+
+# --- Attendance policies (phase 7, package 7.1) ---
+
+PenaltyDays = Literal["0", "0.5", "1"]
+
+
+class AttendancePolicyWrite(BaseModel):
+    """Create or replace a policy. Every rule is off at 0."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    group_id: uuid.UUID | None = None
+    priority: int = Field(default=100, ge=1, le=1000)
+    late_grace_minutes: int = Field(default=0, ge=0, le=240)
+    late_marks_per_penalty: int = Field(default=0, ge=0, le=31)
+    late_penalty_days: Decimal = Field(default=Decimal("0"))
+    short_marks_per_penalty: int = Field(default=0, ge=0, le=31)
+    short_penalty_days: Decimal = Field(default=Decimal("0"))
+    missed_punch_penalty_days: Decimal = Field(default=Decimal("0"))
+    deduct_leave_type_id: uuid.UUID | None = None
+
+    @field_validator("late_penalty_days", "short_penalty_days", "missed_punch_penalty_days")
+    @classmethod
+    def _half_or_whole(cls, v: Decimal) -> Decimal:
+        if v not in (Decimal("0"), Decimal("0.5"), Decimal("1")):
+            raise ValueError("A penalty is 0, 0.5 or 1 day.")
+        return v
+
+
+class AttendancePolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    group_id: uuid.UUID | None
+    priority: int
+    late_grace_minutes: int
+    late_marks_per_penalty: int
+    late_penalty_days: Decimal
+    short_marks_per_penalty: int
+    short_penalty_days: Decimal
+    missed_punch_penalty_days: Decimal
+    deduct_leave_type_id: uuid.UUID | None
+
+
+class SettleMonthRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
+
+
+class AttendancePenaltyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    employee_id: uuid.UUID
+    policy_id: uuid.UUID | None
+    kind: str
+    marks: int
+    dates: list[str]
+    days: Decimal
+    leave_type_id: uuid.UUID | None
+    leave_days: Decimal
+    lop_days: Decimal
+
+
+class SettleMonthResult(BaseModel):
+    month: int
+    year: int
+    employees: int
+    penalties: list[AttendancePenaltyOut]
+
+
+# --- Work calendars (phase 7, package 7.2) ---
+
+
+class WorkCalendarWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    location_id: uuid.UUID
+    weekend_days: list[int] = Field(default_factory=lambda: [6, 7])
+    saturday_off_weeks: list[int] = Field(default_factory=list)
+    half_day_weekdays: list[int] = Field(default_factory=list)
+
+    @field_validator("weekend_days", "half_day_weekdays")
+    @classmethod
+    def _days(cls, value: list[int]) -> list[int]:
+        return _weekdays(value) or []
+
+    @field_validator("saturday_off_weeks")
+    @classmethod
+    def _weeks(cls, value: list[int]) -> list[int]:
+        if any(w < 1 or w > 5 for w in value) or len(set(value)) != len(value):
+            raise ValueError("Saturdays of the month are 1 to 5, each once.")
+        return sorted(value)
+
+    @model_validator(mode="after")
+    def _no_overlap(self) -> "WorkCalendarWrite":
+        if set(self.weekend_days) & set(self.half_day_weekdays):
+            raise ValueError("A weekend day cannot also be a half day.")
+        return self
+
+
+class WorkCalendarOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    location_id: uuid.UUID
+    weekend_days: list[int]
+    saturday_off_weeks: list[int]
+    half_day_weekdays: list[int]
+
+
+# --- Changing the leave year (phase 7, package 7.3) ---
+
+
+class LeaveYearChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_month: int = Field(ge=1, le=12)
+
+
+class LeaveYearClosingRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    leave_type: str
+    unused: Decimal
+    action: str
+    carried: Decimal
+    encashed: Decimal
+    lapsed: Decimal
+
+
+class LeaveYearChangePreview(BaseModel):
+    current_start_month: int
+    start_month: int
+    current_year: int
+    effect: Literal["unchanged", "continues", "closes_now", "refused"]
+    current_year_ends: date | None = None
+    next_year_starts: date | None = None
+    possible_from: date | None = None
+    closing: list[LeaveYearClosingRow]
+
+
+class ShiftDepartmentAssignRequest(BaseModel):
+    """Phase 7: assign a shift to every active employee of a department at once."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: uuid.UUID
+    effective_from: date
+    effective_to: date | None = None
+
+    @model_validator(mode="after")
+    def _order(self) -> "ShiftDepartmentAssignRequest":
+        if self.effective_to is not None and self.effective_to < self.effective_from:
+            raise ValueError("effective_to must be on or after effective_from")
+        return self
+
+
+class ShiftDepartmentAssignResult(BaseModel):
+    assigned: list[uuid.UUID]
+    skipped: list[dict[str, str]]

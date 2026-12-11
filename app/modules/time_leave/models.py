@@ -21,6 +21,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import Time as SATime
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -103,6 +104,7 @@ class PunchSource(str, enum.Enum):
     web = "web"
     biometric = "biometric"
     hr_manual = "hr_manual"
+    system = "system"  # phase 7: the automatic check-out
 
 
 class AttendancePunch(TenantBase):
@@ -163,6 +165,16 @@ class Shift(TenantBase):
         Numeric(14, 2), nullable=False, default=Decimal("0")
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Phase 7 (7.2): the shift's own weekly offs (ISO weekdays). NULL: the employee's
+    # location calendar, or the company setting, decides.
+    weekend_days: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Phase 7: payable hours are only those inside the shift, widened by these margins
+    # (minutes before the start, after the end). NULL on both: every worked hour counts.
+    margin_before_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    margin_after_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Phase 7: a check-in still open this many minutes after the shift ends is checked
+    # out at the shift end automatically. NULL: never.
+    auto_checkout_after_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class EmployeeShift(TenantBase):
@@ -253,6 +265,32 @@ class LeaveType(TenantBase):
     is_paid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_encashable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # -- leave policy (phase 7, package 7.3). The defaults are the behaviour before it.
+    # yearly: the whole allowance at the start of the leave year; monthly: a twelfth a
+    # month, rounded to the nearest half day.
+    accrual: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="yearly", server_default="yearly"
+    )
+    # What the unused balance does when the leave year ends: carry_forward_cap (up to
+    # carry_forward_limit), carry_forward (all of it), lapse, or encash (recorded as
+    # encashed days on the closing year; paid through payroll).
+    year_end_action: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="carry_forward_cap", server_default="carry_forward_cap"
+    )
+    # Carried-forward days not used within this many months of the new year expire.
+    carry_expiry_months: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # How far below zero a balance may go.
+    negative_balance_limit: Mapped[Decimal] = mapped_column(
+        Numeric(4, 1), nullable=False, default=Decimal("0"), server_default="0"
+    )
+    # Weekends and holidays between two leave days of one request count as leave.
+    sandwich_rule: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Only this group may use the type; NULL is everyone.
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
 
 
 class LeaveStatus(str, enum.Enum):
@@ -292,6 +330,9 @@ class Leave(TenantBase):
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 7.3: the leave year whose balance this leave is charged to, fixed when it is applied
+    # for, so a later change of the leave-year start month never moves it.
+    balance_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
 
 class LeaveBalance(TenantBase):
@@ -372,3 +413,110 @@ class AttendanceRegularizationRequest(TenantBase):
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     attachment_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     admin_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AttendancePolicy(TenantBase):
+    """RLS: Yes. A named attendance rule set (phase 7, package 7.1), attached to a group
+    (``group_id``) or to everyone (``group_id`` NULL). An employee gets the first policy,
+    by ``priority``, whose group they are in; the everyone-policy comes last.
+
+    Rules, each off at 0:
+    - late arrival: a check-in more than ``late_grace_minutes`` after the shift start is a
+      late mark; every ``late_marks_per_penalty`` marks cost ``late_penalty_days``;
+    - short hours: a present day under the company's full-day hours is a short mark;
+      every ``short_marks_per_penalty`` marks cost ``short_penalty_days``;
+    - missed punch: each day left without a check-out costs ``missed_punch_penalty_days``.
+    A day with no attendance at all is already loss of pay in payroll and is not
+    counted again here. Penalties come out of ``deduct_leave_type_id``'s balance first
+    (when set); whatever the balance cannot cover is loss of pay."""
+
+    __tablename__ = "attendance_policies"
+    __table_args__ = (
+        Index(
+            "uq_attendance_policies_company_lower_name",
+            "company_id",
+            func.lower(text("name")),
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    late_grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    late_marks_per_penalty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    late_penalty_days: Mapped[Decimal] = mapped_column(
+        Numeric(3, 1), nullable=False, default=Decimal("0")
+    )
+    short_marks_per_penalty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    short_penalty_days: Mapped[Decimal] = mapped_column(
+        Numeric(3, 1), nullable=False, default=Decimal("0")
+    )
+    missed_punch_penalty_days: Mapped[Decimal] = mapped_column(
+        Numeric(3, 1), nullable=False, default=Decimal("0")
+    )
+    deduct_leave_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("leave_types.id"), nullable=True
+    )
+
+
+class AttendancePenalty(TenantBase):
+    """RLS: Yes. What one policy rule cost one employee in one month, as settled
+    (phase 7, package 7.1). ``leave_days`` came out of ``leave_type_id``'s balance;
+    ``lop_days`` is loss of pay. Settling a month again first gives the leave back."""
+
+    __tablename__ = "attendance_penalties"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('late', 'short_hours', 'missed_punch')", name="ck_attendance_penalties_kind"
+        ),
+        Index("ix_attendance_penalties_company_month", "company_id", "month"),
+        Index("ix_attendance_penalties_employee_month", "employee_id", "month"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("attendance_policies.id"), nullable=True
+    )
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # first day of the month
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    marks: Mapped[int] = mapped_column(Integer, nullable=False)
+    dates: Mapped[list] = mapped_column(JSONB, nullable=False)
+    days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False)
+    leave_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("leave_types.id"), nullable=True
+    )
+    leave_days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False, default=Decimal("0"))
+    lop_days: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False, default=Decimal("0"))
+
+
+class WorkCalendar(TenantBase):
+    """RLS: Yes. The working week of one company location (phase 7, package 7.2).
+    ``weekend_days`` are ISO weekdays (1 = Monday) off every week; ``saturday_off_weeks``
+    names which Saturdays of the month are also off (1 to 5, e.g. [2, 4]);
+    ``half_day_weekdays`` are working days that count as half a day in a leave.
+    A shift with its own ``weekend_days`` overrides its employees' location calendar;
+    an employee with neither follows the company setting ``attendance.weekend_days``."""
+
+    __tablename__ = "work_calendars"
+    __table_args__ = (
+        Index(
+            "uq_work_calendars_location",
+            "location_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    location_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("company_locations.id"), nullable=False
+    )
+    weekend_days: Mapped[list] = mapped_column(JSONB, nullable=False)
+    saturday_off_weeks: Mapped[list] = mapped_column(JSONB, nullable=False)
+    half_day_weekdays: Mapped[list] = mapped_column(JSONB, nullable=False)

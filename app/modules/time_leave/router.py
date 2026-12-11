@@ -34,6 +34,9 @@ from app.modules.time_leave.models import (
 from app.modules.time_leave.schemas import (
     AssignedShiftDetailResponse,
     AttendanceExportRequest,
+    AttendancePenaltyOut,
+    AttendancePolicyOut,
+    AttendancePolicyWrite,
     AttendancePunchResponse,
     AttendanceRegularizationApprove,
     AttendanceRegularizationCreate,
@@ -56,18 +59,29 @@ from app.modules.time_leave.schemas import (
     LeaveTypeCreateRequest,
     LeaveTypeResponse,
     LeaveTypeUpdateRequest,
+    LeaveYearChangePreview,
+    LeaveYearChangeRequest,
+    SettleMonthRequest,
+    SettleMonthResult,
     ShiftAssignmentUpdateRequest,
     ShiftAssignRequest,
     ShiftCreateRequest,
+    ShiftDepartmentAssignRequest,
+    ShiftDepartmentAssignResult,
     ShiftResponse,
     ShiftUpdateRequest,
+    WorkCalendarOut,
+    WorkCalendarWrite,
 )
 from app.modules.time_leave.service import (
+    AttendancePolicyService,
     AttendanceService,
     HolidayService,
     LeaveService,
     LeaveTypeService,
+    LeaveYearService,
     ShiftService,
+    WorkCalendarService,
 )
 from app.workers.celery_app import celery_app
 
@@ -76,6 +90,9 @@ shifts_router = APIRouter(prefix="/shifts", tags=["Shifts"])
 holidays_router = APIRouter(prefix="/holidays", tags=["Holidays"])
 leave_types_router = APIRouter(prefix="/leave-types", tags=["Leave Types"])
 leaves_router = APIRouter(prefix="/leaves", tags=["Leaves"])
+attendance_policies_router = APIRouter(prefix="/attendance-policies", tags=["Policies"])
+work_calendars_router = APIRouter(prefix="/work-calendars", tags=["Policies"])
+leave_year_router = APIRouter(prefix="/leave-year", tags=["Policies"])
 
 
 def get_regularizations_upload_dir() -> str:
@@ -510,6 +527,22 @@ def delete_shift(
     ShiftService(db).delete_shift(user.company_id, shift_id, actor=user)
 
 
+@shifts_router.post("/{shift_id}/assign-department", response_model=ShiftDepartmentAssignResult)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def assign_shift_to_department(
+    shift_id: uuid.UUID,
+    request: Request,
+    data: ShiftDepartmentAssignRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    return ShiftService(db).assign_department(user.company_id, shift_id, data, user)
+
+
 @shifts_router.post("/{shift_id}/assign", response_model=EmployeeShiftResponse, status_code=201)
 @limiter.limit("30/minute", key_func=get_user_or_ip_key)
 def assign_shift(
@@ -864,3 +897,178 @@ def seed_leave_balances(
         )
         for b, name in results
     ]
+
+
+# --- Attendance policies (phase 7, package 7.1; Spec 10.2i) ---
+
+_COMPANY = PermissionScope.company
+
+
+@attendance_policies_router.get("", response_model=list[AttendancePolicyOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_attendance_policies(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).list_policies(user.company_id)
+
+
+@attendance_policies_router.post("", response_model=AttendancePolicyOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_attendance_policy(
+    request: Request,
+    data: AttendancePolicyWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).create(user, data)
+
+
+@attendance_policies_router.put("/{policy_id}", response_model=AttendancePolicyOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_attendance_policy(
+    request: Request,
+    policy_id: uuid.UUID,
+    data: AttendancePolicyWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).update(user, policy_id, data)
+
+
+@attendance_policies_router.delete("/{policy_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_attendance_policy(
+    request: Request,
+    policy_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    from fastapi import Response
+
+    AttendancePolicyService(db).delete(user, policy_id)
+    return Response(status_code=204)
+
+
+@attendance_policies_router.post("/settle", response_model=SettleMonthResult)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+def settle_attendance_month(
+    request: Request,
+    data: SettleMonthRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.operate, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).settle(user, data.year, data.month)
+
+
+@attendance_policies_router.get("/penalties", response_model=list[AttendancePenaltyOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_attendance_penalties(
+    request: Request,
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    employee_id: uuid.UUID | None = Query(None),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.attendance_policies", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return AttendancePolicyService(db).penalties(user.company_id, year, month, employee_id)
+
+
+# --- Work calendars (phase 7, package 7.2) ---
+
+
+@work_calendars_router.get("", response_model=list[WorkCalendarOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_work_calendars(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return WorkCalendarService(db).list_calendars(user.company_id)
+
+
+@work_calendars_router.post("", response_model=WorkCalendarOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_work_calendar(
+    request: Request,
+    data: WorkCalendarWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return WorkCalendarService(db).create(user, data)
+
+
+@work_calendars_router.put("/{calendar_id}", response_model=WorkCalendarOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_work_calendar(
+    request: Request,
+    calendar_id: uuid.UUID,
+    data: WorkCalendarWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return WorkCalendarService(db).update(user, calendar_id, data)
+
+
+@work_calendars_router.delete("/{calendar_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_work_calendar(
+    request: Request,
+    calendar_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.work_calendars", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    from fastapi import Response
+
+    WorkCalendarService(db).delete(user, calendar_id)
+    return Response(status_code=204)
+
+
+# --- Changing the leave year (phase 7, package 7.3) ---
+
+
+@leave_year_router.get("/change-preview", response_model=LeaveYearChangePreview)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def preview_leave_year_change(
+    request: Request,
+    start_month: int = Query(..., ge=1, le=12),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.leave_types", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return LeaveYearService(db).preview(user.company_id, start_month)
+
+
+@leave_year_router.post("/change", response_model=LeaveYearChangePreview)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+def change_leave_year(
+    request: Request,
+    data: LeaveYearChangeRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("time_leave.leave_types", PermissionLevel.configure, _COMPANY)
+    ),
+):
+    return LeaveYearService(db).change(user, data.start_month)

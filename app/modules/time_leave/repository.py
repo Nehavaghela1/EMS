@@ -11,6 +11,8 @@ from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.time_leave.models import (
     Attendance,
+    AttendancePenalty,
+    AttendancePolicy,
     AttendancePunch,
     AttendanceRegularizationRequest,
     AttendanceSource,
@@ -25,6 +27,7 @@ from app.modules.time_leave.models import (
     PunchSource,
     RegularizationStatus,
     Shift,
+    WorkCalendar,
 )
 
 
@@ -119,6 +122,33 @@ class AttendanceRepository:
         self.db.add(punch)
         self.db.flush()
         return punch
+
+    def companies_with_open_records(self) -> list[uuid.UUID]:
+        """Companies with a row checked in and not out (read as platform admin)."""
+        return list(
+            self.db.scalars(
+                select(Attendance.company_id)
+                .where(
+                    Attendance.check_in.is_not(None),
+                    Attendance.check_out.is_(None),
+                    Attendance.deleted_at.is_(None),
+                )
+                .distinct()
+            ).all()
+        )
+
+    def list_open_records(self, company_id: uuid.UUID) -> list[Attendance]:
+        """The company's rows checked in and not out (phase 7 automatic check-out)."""
+        return list(
+            self.db.scalars(
+                select(Attendance).where(
+                    Attendance.company_id == company_id,
+                    Attendance.check_in.is_not(None),
+                    Attendance.check_out.is_(None),
+                    Attendance.deleted_at.is_(None),
+                )
+            ).all()
+        )
 
     def get_open_for_employee(
         self, company_id: uuid.UUID, employee_id: uuid.UUID
@@ -536,6 +566,37 @@ class EmployeeShiftRepository:
             return result[0], result[1]
         return None
 
+    def active_in_department(
+        self, company_id: uuid.UUID, department_id: uuid.UUID
+    ) -> list[Employee]:
+        return list(
+            self.db.scalars(
+                select(Employee).where(
+                    Employee.company_id == company_id,
+                    Employee.department_id == department_id,
+                    Employee.deleted_at.is_(None),
+                    Employee.is_active.is_(True),
+                )
+            ).all()
+        )
+
+    def all_for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[tuple[EmployeeShift, Shift]]:
+        """Every live assignment of an employee with its shift (7.2 work calendar)."""
+        rows = self.db.execute(
+            select(EmployeeShift, Shift)
+            .join(Shift, EmployeeShift.shift_id == Shift.id)
+            .where(
+                EmployeeShift.company_id == company_id,
+                EmployeeShift.employee_id == employee_id,
+                EmployeeShift.deleted_at.is_(None),
+                Shift.deleted_at.is_(None),
+            )
+            .order_by(EmployeeShift.effective_from.desc())
+        ).all()
+        return [(a, s) for a, s in rows]
+
     def create(self, **kwargs) -> EmployeeShift:
         employee_shift = EmployeeShift(**kwargs)
         self.db.add(employee_shift)
@@ -948,6 +1009,24 @@ class LeaveBalanceRepository:
                 raise
             return existing, False
 
+    def list_for_company_year(
+        self, company_id: uuid.UUID, year: int
+    ) -> list[tuple[LeaveBalance, LeaveType, Employee]]:
+        """Every balance of the company for one leave year, of live employees (7.3)."""
+        rows = self.db.execute(
+            select(LeaveBalance, LeaveType, Employee)
+            .join(LeaveType, LeaveType.id == LeaveBalance.leave_type_id)
+            .join(Employee, Employee.id == LeaveBalance.employee_id)
+            .where(
+                LeaveBalance.company_id == company_id,
+                LeaveBalance.year == year,
+                LeaveBalance.deleted_at.is_(None),
+                Employee.deleted_at.is_(None),
+            )
+            .order_by(Employee.first_name, LeaveType.name)
+        ).all()
+        return [(b, lt, e) for b, lt, e in rows]
+
     def list_for_employee_year(self, employee_id: uuid.UUID, year: int) -> list[LeaveBalance]:
         stmt = select(LeaveBalance).where(
             LeaveBalance.employee_id == employee_id, LeaveBalance.year == year
@@ -965,3 +1044,142 @@ class LeaveBalanceRepository:
             setattr(balance, key, value)
         self.db.flush()
         return balance
+
+
+class AttendancePolicyRepository:
+    """Attendance policies and settled penalties (phase 7, package 7.1). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_policies(self, company_id: uuid.UUID) -> list[AttendancePolicy]:
+        return list(
+            self.db.scalars(
+                select(AttendancePolicy)
+                .where(
+                    AttendancePolicy.company_id == company_id,
+                    AttendancePolicy.deleted_at.is_(None),
+                )
+                .order_by(
+                    AttendancePolicy.group_id.is_(None),
+                    AttendancePolicy.priority,
+                    func.lower(AttendancePolicy.name),
+                )
+            ).all()
+        )
+
+    def get(self, company_id: uuid.UUID, policy_id: uuid.UUID) -> AttendancePolicy | None:
+        return self.db.scalar(
+            select(AttendancePolicy).where(
+                AttendancePolicy.id == policy_id,
+                AttendancePolicy.company_id == company_id,
+                AttendancePolicy.deleted_at.is_(None),
+            )
+        )
+
+    def name_taken(
+        self, company_id: uuid.UUID, name: str, exclude: uuid.UUID | None = None
+    ) -> bool:
+        stmt = select(AttendancePolicy.id).where(
+            AttendancePolicy.company_id == company_id,
+            func.lower(AttendancePolicy.name) == name.lower(),
+            AttendancePolicy.deleted_at.is_(None),
+        )
+        if exclude is not None:
+            stmt = stmt.where(AttendancePolicy.id != exclude)
+        return self.db.scalar(stmt.limit(1)) is not None
+
+    def add(self, row: AttendancePolicy | AttendancePenalty) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def active_employees(self, company_id: uuid.UUID) -> list[Employee]:
+        return list(
+            self.db.scalars(
+                select(Employee).where(
+                    Employee.company_id == company_id,
+                    Employee.deleted_at.is_(None),
+                    Employee.is_active.is_(True),
+                )
+            ).all()
+        )
+
+    def attendance_between(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, start: date, end: date
+    ) -> list[Attendance]:
+        return list(
+            self.db.scalars(
+                select(Attendance).where(
+                    Attendance.company_id == company_id,
+                    Attendance.employee_id == employee_id,
+                    Attendance.deleted_at.is_(None),
+                    Attendance.date >= start,
+                    Attendance.date <= end,
+                )
+            ).all()
+        )
+
+    def penalties(
+        self, company_id: uuid.UUID, month: date, employee_id: uuid.UUID | None = None
+    ) -> list[AttendancePenalty]:
+        stmt = select(AttendancePenalty).where(
+            AttendancePenalty.company_id == company_id,
+            AttendancePenalty.month == month,
+            AttendancePenalty.deleted_at.is_(None),
+        )
+        if employee_id is not None:
+            stmt = stmt.where(AttendancePenalty.employee_id == employee_id)
+        return list(self.db.scalars(stmt.order_by(AttendancePenalty.created_at)).all())
+
+    def delete_penalty(self, row: AttendancePenalty) -> None:
+        self.db.delete(row)
+
+    def lop_days_for(self, company_id: uuid.UUID, employee_id: uuid.UUID, month: date) -> Decimal:
+        """Settled penalty loss of pay of one employee and month (for payroll)."""
+        total = self.db.scalar(
+            select(func.coalesce(func.sum(AttendancePenalty.lop_days), 0)).where(
+                AttendancePenalty.company_id == company_id,
+                AttendancePenalty.employee_id == employee_id,
+                AttendancePenalty.month == month,
+                AttendancePenalty.deleted_at.is_(None),
+            )
+        )
+        return Decimal(total or 0)
+
+
+class WorkCalendarRepository:
+    """Location work calendars (phase 7, package 7.2). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_calendars(self, company_id: uuid.UUID) -> list[WorkCalendar]:
+        return list(
+            self.db.scalars(
+                select(WorkCalendar)
+                .where(WorkCalendar.company_id == company_id, WorkCalendar.deleted_at.is_(None))
+                .order_by(func.lower(WorkCalendar.name))
+            ).all()
+        )
+
+    def get(self, company_id: uuid.UUID, calendar_id: uuid.UUID) -> WorkCalendar | None:
+        return self.db.scalar(
+            select(WorkCalendar).where(
+                WorkCalendar.id == calendar_id,
+                WorkCalendar.company_id == company_id,
+                WorkCalendar.deleted_at.is_(None),
+            )
+        )
+
+    def for_location(self, company_id: uuid.UUID, location_id: uuid.UUID) -> WorkCalendar | None:
+        return self.db.scalar(
+            select(WorkCalendar).where(
+                WorkCalendar.company_id == company_id,
+                WorkCalendar.location_id == location_id,
+                WorkCalendar.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: WorkCalendar) -> None:
+        self.db.add(row)
+        self.db.flush()

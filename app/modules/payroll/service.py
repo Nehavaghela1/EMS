@@ -1762,7 +1762,7 @@ class PayrollRunService:
             # ── Attendance: prorated over working days, calendar days, or fixed 30 ────
             settings = self.settings_repo.get_by_company(company_id)
             emp_working_dates = self.leave_service.working_dates(
-                company_id, emp.department_id, month_start, month_end
+                company_id, emp.department_id, month_start, month_end, emp
             )
             basis = (
                 settings.payroll_working_days_basis

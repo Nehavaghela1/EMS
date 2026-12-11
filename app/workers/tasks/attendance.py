@@ -112,3 +112,31 @@ def export_attendance_csv_task(
         }
     finally:
         db.close()
+
+
+@celery_app.task(name="app.workers.tasks.attendance.auto_check_out_task")
+def auto_check_out_task() -> int:
+    """Hourly (phase 7): close check-ins left open past their shift's automatic
+    check-out time, at the shift end. Runs over every company."""
+    from app.core.time import utcnow
+    from app.modules.time_leave.service import AttendanceService
+
+    db = get_task_db_session()
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        companies = AttendanceService(db).companies_with_open_records()
+        db.commit()
+        now = utcnow()
+        closed = 0
+        for company_id in companies:
+            # Each company in its own transaction, bound as that tenant.
+            bind_tenant_to_session(db, company_id=company_id, is_platform_admin=False)
+            try:
+                closed += AttendanceService(db).auto_check_out(company_id, now)
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("Automatic check-out failed for company %s", company_id)
+        return closed
+    finally:
+        db.close()

@@ -1787,6 +1787,92 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 | 7 | GET | `/imports/holidays/export?year=` | `time_leave.export_holidays` | CSV for one year (default: this year). |
 | 8–9 | GET, POST | `/imports/employees/template`, `/imports/employees` | `hr.import_employees` | Columns: first_name, last_name, email, hire_date, phone, department_code, location, position, level, employment_type, reporting_manager_code. Each employee is invited as when added by hand. |
 
+### 10.2i Attendance policies — 6 routes (added in phase 7, package 7.1)
+
+**Table `attendance_policies` (RLS).** A named rule set for a group (`group_id`), or for everyone (`group_id` NULL). An employee gets the first policy by `priority` whose group they are in; the everyone-policy comes last. Every rule is off at 0, and a penalty is 0, 0.5 or 1 day.
+- **Late arrival:** a check-in later than the assigned shift's start plus `late_grace_minutes`, in the company time zone (`locale.timezone`), is a late mark. Every `late_marks_per_penalty` marks cost `late_penalty_days`. An employee with no shift has no late marks.
+- **Short hours:** a `present` day whose worked hours are under `attendance.full_day_hours` is a short mark. Every `short_marks_per_penalty` marks cost `short_penalty_days`.
+- **Missed punch:** each `mispunch` day costs `missed_punch_penalty_days`.
+- **No attendance at all:** a day with no record is already loss of pay in payroll (5.4), so it is not counted again here.
+- **Where a penalty is taken from:** `deduct_leave_type_id` (optional) is the leave type a penalty comes out of first. Whatever its balance cannot cover is loss of pay.
+
+**Table `attendance_penalties` (RLS).** The settled result, one row per employee, month and rule. Each row holds `marks`, `dates`, `days`, `leave_days` and `lop_days`.
+
+**Settlement.** `POST /attendance-policies/settle {year, month}`:
+- It recomputes the month for every active employee. It first gives back the leave the previous settlement took, so nothing is taken twice.
+- It is refused (409) once the month's regular payroll is paid, unless attendance was unlocked.
+- Audited as `ATTENDANCE_MONTH_SETTLED`, with counts. Rate limited to 5/min.
+- Payroll reads `lop_days` from phase 8 on (the run gate).
+
+**Permission key:** `time_leave.attendance_policies` (owner and HR admin `configure`).
+
+| Method | Path | Access |
+|---|---|---|
+| GET | `/attendance-policies` | view |
+| POST | `/attendance-policies` | configure. A duplicate name is 409; an unknown group or leave type is 422. |
+| PUT | `/attendance-policies/{id}` | configure |
+| DELETE | `/attendance-policies/{id}` | configure. A soft delete. |
+| POST | `/attendance-policies/settle` | operate |
+| GET | `/attendance-policies/penalties?year&month&employee_id` | view |
+
+### 10.2j Work calendars — 4 routes (added in phase 7, package 7.2)
+
+**Days off for one employee on one date**, decided in this order:
+1. The shift the employee is on that day, when the shift has its own `weekend_days` (new nullable JSON column on `shifts`, ISO weekdays). It is set through the shift create and update routes; null clears it.
+2. Otherwise the work calendar of the employee's location.
+3. Otherwise the company setting `attendance.weekend_days`, as before.
+
+**Table `work_calendars` (RLS).** One per company location, with:
+- `weekend_days`: weekdays off every week.
+- `saturday_off_weeks`: which Saturdays of the month are also off, 1 to 5. Week n is days 7n−6 to 7n.
+- `half_day_weekdays`: working days that count 0.5 in a leave.
+
+Rules: at least one working weekday; a day cannot be both a weekend day and a half day (422); one calendar per location (409); an unknown location is 422.
+
+**Where this applies.** Leave day counting, the leave approval and on-leave attendance rows, the regularization weekly-off check, the monthly attendance calendar, and payroll's working days (`LeaveService.working_dates(..., employee)`) all use `WorkCalendarResolver`.
+
+**Holidays.** These stay as before: company-wide or per department.
+
+**Permission key:** `time_leave.work_calendars` (owner and HR admin `configure`). Routes: `GET`/`POST /work-calendars`, `PUT`/`DELETE /work-calendars/{id}`.
+
+**Leave policy (phase 7, package 7.3).**
+
+New columns on `leave_types`. Their defaults are the behaviour before 7.3, and the leave-type routes accept them.
+
+| Column | Values | What it does |
+|---|---|---|
+| `accrual` | `yearly` (default), `monthly` | Monthly gives a twelfth of the allowance for each month of the leave year begun, to the nearest half day. |
+| `year_end_action` | `carry_forward_cap` (default: up to `carry_forward_limit`), `carry_forward` (all), `lapse`, `encash` | What happens to the unused balance when the new year's balance is first allocated. `encash` adds the days to `encashed` on the closing year, and payroll pays them. |
+| `carry_expiry_months` | 1–12, or null | Carried days not used within this many months of the year start no longer count. |
+| `negative_balance_limit` | 0–30, in half days | How far below zero a balance may go. |
+| `sandwich_rule` | boolean | Days off between the first and last working day of one leave count as leave. |
+| `group_id` | a group, or null (everyone) | Only that group may apply for the type; anyone else gets 422. |
+
+The balance check at apply and approval uses `LeaveService._spendable`, evaluated on the leave's start date.
+
+**Changing the leave year once leave exists (phase 7, package 7.3; replaces the 2.3 lock).**
+
+`leaves.balance_year` stores the leave year a leave is charged to when it is applied for. Existing rows are backfilled from each company's setting. A later change of `leave.year_start_month` therefore never moves a leave into another year's balance.
+
+The plain settings route still returns 409 for this key once leave exists, and points here.
+
+`GET /leave-year/change-preview?start_month=` and `POST /leave-year/change {start_month}` (`time_leave.leave_types` configure) give one of these effects:
+
+| Effect | When | What happens |
+|---|---|---|
+| `continues` | Today stays in the same leave year | The year runs until the new start month (`current_year_ends`, `next_year_starts`). |
+| `closes_now` | Today moves into the next leave year | The current year closes today. The preview's `closing` list gives each balance's unused days and its year-end outcome (carried, lapsed or encashed). That outcome applies when the new year's balance opens, as at any year end. |
+| `refused` | Today would fall in a year already closed | The change is 409, with `possible_from`. |
+| `unchanged` | The same month is chosen | Nothing changes. |
+
+Audited as `LEAVE_YEAR_CHANGED`, with the effect and counts.
+
+**Shift extras (phase 7).** New nullable columns on `shifts`, set through the shift routes (each 0–720 minutes; null clears it):
+- **`margin_before_minutes` / `margin_after_minutes`:** at check-out, only hours inside [start − before, end + after], in the company time zone, are payable. The day's `hours_worked` and status follow them. With no margin, every worked hour counts as before.
+- **`auto_checkout_after_minutes`:** the hourly beat task `auto_check_out_task` (minute 40) closes a check-in still open this long after its shift ended, at the shift end. It adds a `system` punch (new `punch_source` value) and a note. The task reads which companies have open rows as platform admin, then works one company at a time, bound as that tenant.
+
+`POST /shifts/{id}/assign-department {department_id, effective_from, effective_to}` (`time_leave.shift_assignments` operate) assigns the shift to every active employee of the department. Anyone who already has a shift on those dates is skipped and listed. Audited as `SHIFT_ASSIGNED_TO_DEPARTMENT`.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

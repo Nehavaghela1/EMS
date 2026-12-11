@@ -331,6 +331,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { label: "Notifications Setup", icon: "🔔", to: "/settings/notifications", roles: ["hr_admin", "owner"] },
     { label: "Templates", icon: "✉️", to: "/settings/templates", roles: ["hr_admin", "owner"] },
     { label: "Import & Export", icon: "📥", to: "/settings/import-export", roles: ["hr_admin", "owner"] },
+    { label: "Policies", icon: "📜", to: "/settings/policies", roles: ["hr_admin", "owner"] },
     { label: "Clearance Checklist", icon: "☑️", to: "/settings/clearance-checklist", roles: ["hr_admin", "owner"] },
     { label: "Approvals Inbox", icon: "📥", to: "/approvals", roles: ALL_ROLES },
     { label: "My Profile Changes", icon: "📝", to: "/profile/changes", roles: ALL_ROLES },
