@@ -2323,7 +2323,132 @@ class PayrollRunService:
         """8.7 and 8.8: the lines the system works out for a month's run, shown in the run
         gate (write=False) and made as pending one-off lines before a run (write=True), where
         HR may overwrite the amount or dismiss the line."""
-        return self._lop_corrections(company_id, year, month, write=write)
+        return self._lop_corrections(company_id, year, month, write=write) + self._overtime_lines(
+            company_id, year, month, write=write
+        )
+
+    def _wage_bases(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int, on: date
+    ) -> dict[str, Decimal] | None:
+        """8.8: a full month's basic, DA (component code DA), retaining allowance (code RA)
+        and gross at the salary in force, with the company's PF and ESI as a run sees them."""
+        salary = self.salary_repo.get_in_force(employee_id, company_id, on)
+        if salary is None:
+            return None
+        structure = self.structure_repo.get_by_id(salary.structure_id, company_id)
+        if structure is None:
+            return None
+        config = self.statutory_service.get_or_create(company_id)
+        country = self.statutory_service.company_country(company_id)
+        rates = self._rates_for_month(
+            config, PayrollRunCreateRequest(month=month, year=year), country
+        )
+        out = calculate_payslip(
+            PayslipInput(
+                ctc_annual=salary.ctc,
+                components=self._component_specs(structure),
+                statutory=StatutoryConfigSpec(
+                    pf_enabled=config.pf_enabled,
+                    pf_restrict_to_ceiling=config.pf_restrict_to_ceiling,
+                    esi_enabled=config.esi_enabled,
+                    pt_enabled=False,
+                    tds_enabled=False,
+                ),
+                pt_slabs=[],
+                tax_slabs=[],
+                month=month,
+                year=year,
+                financial_year=rates.financial_year,
+                pf_rate=rates.pf,
+                esi_rate=rates.esi,
+                working_days=Decimal("30"),
+                present_days=Decimal("30"),
+                paid_leave_days=Decimal("0"),
+                lop_days=Decimal("0"),
+            )
+        )
+        parts = {e.code: e.amount for e in out.earnings}
+        basic = parts.get("BASIC", _ZERO)
+        da = parts.get("DA", _ZERO)
+        return {
+            "basic": basic,
+            "basic_da": basic + da,
+            "basic_da_retaining": basic + da + parts.get("RA", _ZERO),
+            "gross": out.gross_salary,
+        }
+
+    def _overtime_lines(
+        self, company_id: uuid.UUID, year: int, month: int, *, write: bool
+    ) -> list[dict[str, Any]]:
+        """8.8: overtime pay for the month's approved overtime hours, by each employee's
+        overtime policy: wage base / working days / full-day hours x multiplier x hours."""
+        from app.modules.payroll.models import PayrollAdjustment
+        from app.modules.payroll.repository import OvertimePolicyRepository
+
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        hours_by_employee = OvertimePolicyRepository(self.db).overtime_hours(company_id, start, end)
+        if not hours_by_employee:
+            return []
+        policies = OvertimePolicyService(self.db)
+        settings = self.settings_repo.get_by_company(company_id)
+        full_day = settings.full_day_hours if settings is not None else Decimal("8")
+        out: list[dict[str, Any]] = []
+        for employee_id, hours in hours_by_employee.items():
+            emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
+            if emp is None:
+                continue
+            policy = policies.policy_for(company_id, emp)
+            if policy is None or full_day <= 0:
+                continue
+            if self.adjustment_repo.dismissed_auto(company_id, "overtime", emp.id, start):
+                continue  # dismissed by HR, or already taken into a run
+            bases = self._wage_bases(company_id, emp.id, year, month, end)
+            if bases is None:
+                continue
+            att = self._month_attendance(
+                company_id, emp, settings, start, end, self._approved_last_working_date(emp)
+            )
+            if att.working_days <= 0:
+                continue
+            rate = bases[policy.wage_base] / att.working_days / full_day
+            amount = (rate * policy.multiplier * hours).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if amount <= 0:
+                continue
+            label = f"Overtime: {hours} h at {policy.multiplier}x ({policy.name})"
+            if write:
+                row = self.adjustment_repo.pending_auto(
+                    company_id, "overtime", employee_id=emp.id, month=start
+                )
+                if row is None:
+                    row = PayrollAdjustment(
+                        company_id=company_id,
+                        employee_id=emp.id,
+                        month=start,
+                        kind="earning",
+                        category="overtime",
+                        auto_source="overtime",
+                        status="pending",
+                        taxable=True,
+                        label=label,
+                        amount=amount,
+                    )
+                    self.adjustment_repo.add(row)
+                row.label = label
+                if not row.amount_overridden:
+                    row.amount = amount
+            out.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                    "detail": f"{label}: {amount}",
+                }
+            )
+        if write:
+            self.db.flush()
+        return out
 
     def _lop_corrections(
         self, company_id: uuid.UUID, year: int, month: int, *, write: bool
@@ -5270,3 +5395,116 @@ class StatutoryOverrideService:
             details={},
         )
         self.db.commit()
+
+
+# --- Overtime policies (phase 8, package 8.8; ws_phase8_answers.md 2) ---
+
+#: When a company has no overtime policy at all: twice the ordinary rate (Factories Act
+#: 1948 s.59) on basic + DA (the Code on Wages "ordinary rate"), for hourly staff only.
+#: UNVERIFIED like every statutory figure here: confirm against the bare Act before it
+#: computes real pay.
+DEFAULT_OVERTIME_MULTIPLIER = Decimal("2.0")
+DEFAULT_OVERTIME_WAGE_BASE = "basic_da"
+
+
+class OvertimePolicyService:
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import OvertimePolicyRepository
+
+        self.db = db
+        self.repo = OvertimePolicyRepository(db)
+        self.audit = AuditService(db)
+        self._members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self._policies: dict[uuid.UUID, list[Any]] = {}
+
+    def list_policies(self, company_id: uuid.UUID) -> list[Any]:
+        return self.repo.list_policies(company_id)
+
+    def policy_for(self, company_id: uuid.UUID, emp: Employee) -> Any | None:
+        """The active policy with the lowest priority whose group the employee is in, else
+        the company default, else (only when the company has no policy at all) the built-in
+        default for hourly staff."""
+        from types import SimpleNamespace
+
+        from app.modules.hr.service import GroupService
+
+        if company_id not in self._policies:
+            self._policies[company_id] = self.repo.list_policies(company_id)
+        policies = self._policies[company_id]
+        if not policies:
+            if emp.employment_type in (EmploymentType.contract, EmploymentType.freelancer):
+                return SimpleNamespace(
+                    name="Built-in default (unverified)",
+                    multiplier=DEFAULT_OVERTIME_MULTIPLIER,
+                    wage_base=DEFAULT_OVERTIME_WAGE_BASE,
+                )
+            return None
+        default = None
+        for policy in policies:
+            if not policy.is_active:
+                continue
+            if policy.group_id is None:
+                default = policy
+                continue
+            if policy.group_id not in self._members:
+                self._members[policy.group_id] = GroupService(self.db).member_ids(
+                    company_id, policy.group_id
+                )
+            if emp.id in self._members[policy.group_id]:
+                return policy
+        return default
+
+    def _check(self, company_id: uuid.UUID, data: Any, exclude: uuid.UUID | None) -> None:
+        from app.modules.hr.repository import GroupRepository
+
+        for other in self.repo.list_policies(company_id):
+            if other.id == exclude:
+                continue
+            if other.name.lower() == data.name.lower():
+                raise ConflictError("An overtime policy with this name already exists.")
+            if data.group_id is None and other.group_id is None:
+                raise ConflictError("There is already a company default overtime policy.")
+        if (
+            data.group_id is not None
+            and GroupRepository(self.db).get(company_id, data.group_id) is None
+        ):
+            raise ValidationError("No such group.", details={"field": "group_id"})
+
+    def create(self, actor: User, data: Any) -> Any:
+        from app.modules.payroll.models import OvertimePolicy
+
+        self._check(actor.company_id, data, None)
+        row = OvertimePolicy(company_id=actor.company_id, **data.model_dump())
+        self.repo.add(row)
+        self._audit(actor, "OVERTIME_POLICY_CREATED", row)
+        self.db.commit()
+        return row
+
+    def update(self, actor: User, policy_id: uuid.UUID, data: Any) -> Any:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Overtime policy not found.")
+        self._check(actor.company_id, data, row.id)
+        for field, value in data.model_dump().items():
+            setattr(row, field, value)
+        self._audit(actor, "OVERTIME_POLICY_UPDATED", row)
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, policy_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Overtime policy not found.")
+        row.deleted_at = utcnow()
+        self._audit(actor, "OVERTIME_POLICY_DELETED", row)
+        self.db.commit()
+
+    def _audit(self, actor: User, action: str, row: Any) -> None:
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action=action,
+            entity_type="overtime_policy",
+            entity_id=row.id,
+            details={"name": row.name, "multiplier": row.multiplier, "wage_base": row.wage_base},
+        )

@@ -1955,6 +1955,25 @@ How HR controls the lines:
 - `POST /payroll/adjustments/work-out` makes them on request.
 - HR may overwrite the amount (`PUT /payroll/adjustments/{id}`; it is kept), or dismiss the line (`DELETE`); a dismissed line is never made again.
 
+**Overtime policies (phase 8, package 8.8; ws_phase8_answers.md 2).**
+
+**Table `overtime_policies` (RLS).** Columns: name, `multiplier` (1.0 / 1.5 / 2.0), `wage_base` (`basic` / `basic_da` / `basic_da_retaining` / `gross`), `group_id`, `priority`, `is_active`.
+- A policy without a group is the company default; a company has at most one (409).
+- An employee gets the active policy with the lowest priority whose group they are in, else the company default, else no overtime pay. Never a sum of two.
+- Assignment is through groups only.
+
+**Built-in default.** It applies only while a company has no policy at all: 2.0 on `basic_da`, for hourly staff (contract and freelancer). The figures are the Factories Act 1948 s.59 rate and the Code on Wages ordinary rate. They are UNVERIFIED like every statutory figure here and must be confirmed against the bare Act before they compute real pay.
+
+**Calculation.**
+- Hours are the month's approved project time entries marked `is_overtime`.
+- Hourly rate = wage base (a full month at the salary in force) / working days (`payroll.working_days_basis`) / `attendance.full_day_hours`.
+- Pay = hourly rate × multiplier × hours.
+- DA is the salary component with code `DA`; the retaining allowance is code `RA`.
+
+**How it reaches the run.** An automatic `overtime` line (one per employee and month), listed in the run gate and made before every run. HR may overwrite or dismiss it, as for 8.7.
+
+**Routes** (`payroll.overtime`; owner and HR admin `configure`): `GET`/`POST /payroll/overtime-policies`, `PUT`/`DELETE /payroll/overtime-policies/{id}`.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

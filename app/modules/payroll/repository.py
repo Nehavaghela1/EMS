@@ -13,6 +13,7 @@ from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
     EmployeeStatutoryOverride,
+    OvertimePolicy,
     PayrollAdjustment,
     PayrollHold,
     PayrollItem,
@@ -1501,3 +1502,55 @@ class StatutoryOverrideRepository:
     def delete(self, row: EmployeeStatutoryOverride) -> None:
         self.db.delete(row)
         self.db.flush()
+
+
+class OvertimePolicyRepository:
+    """Overtime policies (phase 8, package 8.8). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_policies(self, company_id: uuid.UUID) -> list[OvertimePolicy]:
+        return list(
+            self.db.scalars(
+                select(OvertimePolicy)
+                .where(OvertimePolicy.company_id == company_id, OvertimePolicy.deleted_at.is_(None))
+                .order_by(
+                    OvertimePolicy.group_id.is_(None),
+                    OvertimePolicy.priority,
+                    func.lower(OvertimePolicy.name),
+                )
+            ).all()
+        )
+
+    def get(self, company_id: uuid.UUID, policy_id: uuid.UUID) -> OvertimePolicy | None:
+        return self.db.scalar(
+            select(OvertimePolicy).where(
+                OvertimePolicy.id == policy_id,
+                OvertimePolicy.company_id == company_id,
+                OvertimePolicy.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: OvertimePolicy) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def overtime_hours(
+        self, company_id: uuid.UUID, start: date, end: date
+    ) -> dict[uuid.UUID, Decimal]:
+        """Approved overtime hours per employee in the month (project time entries)."""
+        from app.modules.projects.models import TimeEntry
+
+        rows = self.db.execute(
+            select(TimeEntry.employee_id, func.sum(TimeEntry.hours))
+            .where(
+                TimeEntry.company_id == company_id,
+                TimeEntry.is_overtime.is_(True),
+                TimeEntry.status == "approved",
+                TimeEntry.date >= start,
+                TimeEntry.date <= end,
+            )
+            .group_by(TimeEntry.employee_id)
+        ).all()
+        return {emp_id: Decimal(str(hours)) for emp_id, hours in rows if hours}

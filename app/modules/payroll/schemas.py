@@ -1006,3 +1006,44 @@ class WorkOutRequest(BaseModel):
 
     month: int = Field(ge=1, le=12)
     year: int = Field(ge=2000, le=2100)
+
+
+# --- Overtime policies (phase 8, package 8.8) ---
+
+
+class OvertimePolicyWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    multiplier: Decimal
+    wage_base: Literal["basic", "basic_da", "basic_da_retaining", "gross"]
+    group_id: uuid.UUID | None = None
+    priority: int = Field(default=100, ge=1, le=1000)
+    is_active: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A name is required.")
+        return v
+
+    @field_validator("multiplier")
+    @classmethod
+    def _allowed_multiplier(cls, v: Decimal) -> Decimal:
+        if v not in (Decimal("1.0"), Decimal("1.5"), Decimal("2.0")):
+            raise ValueError("The multiplier is 1.0, 1.5 or 2.0.")
+        return v
+
+
+class OvertimePolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    multiplier: Decimal
+    wage_base: str
+    group_id: uuid.UUID | None
+    priority: int
+    is_active: bool

@@ -36,6 +36,8 @@ from app.modules.payroll.schemas import (
     EmployeeSalaryResponse,
     HoldCreate,
     HoldOut,
+    OvertimePolicyOut,
+    OvertimePolicyWrite,
     PaymentExclusion,
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
@@ -75,6 +77,7 @@ from app.modules.payroll.service import (
     AnnualEarningsService,
     EmployeeBankAccountService,
     EmployeeSalaryService,
+    OvertimePolicyService,
     PaymentFileService,
     PayrollAdjustmentService,
     PayrollHoldService,
@@ -578,6 +581,7 @@ def save_employee_bank_account(
 payroll_runs_router = APIRouter(prefix="/payroll/runs", tags=["Payroll — Payroll Runs"])
 adjustments_router = APIRouter(prefix="/payroll/adjustments", tags=["Payroll — One-off pay"])
 holds_router = APIRouter(prefix="/payroll/holds", tags=["Payroll — Salary holds"])
+overtime_router = APIRouter(prefix="/payroll/overtime-policies", tags=["Payroll — Overtime"])
 overrides_router = APIRouter(
     prefix="/payroll/statutory-overrides", tags=["Payroll — Statutory overrides"]
 )
@@ -1360,4 +1364,60 @@ def clear_statutory_override(
     ),
 ):
     StatutoryOverrideService(db).clear(user, employee_id)
+    return Response(status_code=204)
+
+
+# --- Overtime policies (phase 8, package 8.8) ---
+
+
+@overtime_router.get("", response_model=list[OvertimePolicyOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_overtime_policies(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.overtime", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return OvertimePolicyService(db).list_policies(user.company_id)
+
+
+@overtime_router.post("", response_model=OvertimePolicyOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_overtime_policy(
+    request: Request,
+    data: OvertimePolicyWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.overtime", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return OvertimePolicyService(db).create(user, data)
+
+
+@overtime_router.put("/{policy_id}", response_model=OvertimePolicyOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_overtime_policy(
+    request: Request,
+    policy_id: uuid.UUID,
+    data: OvertimePolicyWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.overtime", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return OvertimePolicyService(db).update(user, policy_id, data)
+
+
+@overtime_router.delete("/{policy_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_overtime_policy(
+    request: Request,
+    policy_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.overtime", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    OvertimePolicyService(db).delete(user, policy_id)
     return Response(status_code=204)

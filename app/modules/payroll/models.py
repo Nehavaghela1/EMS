@@ -756,3 +756,43 @@ class EmployeeStatutoryOverride(TenantBase):
     pt_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     tax_regime: Mapped[str | None] = mapped_column(String(10), nullable=True)
     note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class OvertimePolicy(TenantBase):
+    """RLS: Yes. A named overtime rule set (phase 8, package 8.8; ws_phase8_answers.md 2):
+    `multiplier` times the hourly rate of `wage_base` (basic / basic_da /
+    basic_da_retaining / gross), for the employees of `group_id`. A policy without a group
+    is the company default (one at most). An employee gets the active policy with the
+    lowest `priority` whose group they are in, else the company default, else no
+    overtime pay; never a sum of two."""
+
+    __tablename__ = "overtime_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "wage_base IN ('basic', 'basic_da', 'basic_da_retaining', 'gross')",
+            name="ck_overtime_policies_wage_base",
+        ),
+        CheckConstraint("multiplier IN (1.0, 1.5, 2.0)", name="ck_overtime_policies_multiplier"),
+        Index(
+            "uq_overtime_policies_company_default",
+            "company_id",
+            unique=True,
+            postgresql_where=text("group_id IS NULL AND deleted_at IS NULL"),
+        ),
+        Index(
+            "uq_overtime_policies_company_lower_name",
+            "company_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    multiplier: Mapped[Decimal] = mapped_column(SANumeric(3, 1), nullable=False)
+    wage_base: Mapped[str] = mapped_column(String(30), nullable=False)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
+    priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=100)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
