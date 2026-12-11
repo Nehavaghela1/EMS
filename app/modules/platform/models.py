@@ -378,3 +378,43 @@ class ApprovalRequestStep(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+# --- Templates (phase 5) ---
+
+
+class MessageTemplate(TenantBase):
+    """RLS: Yes. A company's own wording for one template in
+    ``app/core/template_catalogue.py``. No row means the shipped default applies;
+    resetting a template deletes the row."""
+
+    __tablename__ = "message_templates"
+    __table_args__ = (Index("uq_message_templates_company_key", "company_id", "key", unique=True),)
+
+    key: Mapped[str] = mapped_column(String(100), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class NotificationPreference(TenantBase):
+    """RLS: Yes. A company's switches for one (event, recipient) of the notification
+    registry (``app/core/notification_events.py``). No row means on, as always."""
+
+    __tablename__ = "notification_preferences"
+    __table_args__ = (
+        Index(
+            "uq_notification_preferences_company_event_recipient",
+            "company_id",
+            "event",
+            "recipient",
+            unique=True,
+        ),
+    )
+
+    event: Mapped[str] = mapped_column(String(100), nullable=False)
+    recipient: Mapped[str] = mapped_column(String(30), nullable=False)
+    in_app: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    email: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))

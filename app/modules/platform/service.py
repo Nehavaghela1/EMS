@@ -80,6 +80,8 @@ from app.modules.platform.schemas import (
     CompanyStatsItem,
     EmployeeDocumentResponse,
     GlobalSearchResponse,
+    NotificationEventOut,
+    NotificationSwitchOut,
     PayrollMonthStats,
     PlatformHealthStats,
     PlatformStatsOverview,
@@ -96,6 +98,8 @@ from app.modules.platform.schemas import (
     RegionResponse,
     SearchResultItem,
     SignedUrlResponse,
+    TemplateOut,
+    TemplatePreviewOut,
 )
 from app.modules.time_leave.repository import LeaveTypeRepository
 
@@ -476,9 +480,17 @@ class NotificationService:
         action_url: str | None = None,
         entity_type: str | None = None,
         entity_id: uuid.UUID | None = None,
-    ) -> Notification:
+        recipient: str | None = None,
+    ) -> Notification | None:
         """Create+flush only (Spec 6.7) — called from inside the mutating
-        service's own transaction, which commits once at the end."""
+        service's own transaction, which commits once at the end.
+
+        Phase 5: the notification registry is asked first. An event the company
+        switched off for this recipient is not created (returns None). ``recipient``
+        names which of the event's recipients this is (employee, manager, mentor...);
+        it defaults to the event's first."""
+        if not NotificationRegistry(self.db).enabled(company_id, type, recipient, "in_app"):
+            return None
         clean_url = _clean_action_url(action_url)
         return self.repo.create(
             company_id=company_id,
@@ -2218,3 +2230,242 @@ class ApprovalInboxService:
         )
         self.db.commit()
         return ApprovalDecisionOut(id=request.id, outcome=outcome, status=request.status.value)
+
+
+# --- Template engine (phase 5, package 5.1) ---
+
+
+def _text_to_html(text: str) -> str:
+    """Escaped paragraphs in the same wrapper every EMS email uses."""
+    import html as html_lib
+
+    from app.core.email_templates import _wrap_html
+
+    paragraphs = [p for p in text.split("\n\n") if p.strip()]
+    body = "".join("<p>" + html_lib.escape(p).replace("\n", "<br>") + "</p>" for p in paragraphs)
+    return _wrap_html(body)
+
+
+class TemplateService:
+    """Renders a template for a company, and backs the Templates screen. A template the
+    company never edited renders through ``fallback`` (the hand-written email it always
+    sent); a company's own wording is filled from the same values."""
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import TemplateRepository
+
+        self.db = db
+        self.repo = TemplateRepository(db)
+
+    @staticmethod
+    def _spec(key: str) -> Any:
+        from app.core.template_catalogue import TEMPLATES
+
+        spec = TEMPLATES.get(key)
+        if spec is None:
+            raise NotFoundError("Template not found.")
+        return spec
+
+    def render(
+        self,
+        company_id: uuid.UUID,
+        key: str,
+        values: dict[str, str],
+        fallback: Any,
+    ) -> tuple[str, str, str]:
+        """(subject, text, html). ``fallback()`` gives today's email when the company
+        has not reworded this template."""
+        from app.core.template_catalogue import render_text
+
+        self._spec(key)
+        row = self.repo.get(company_id, key)
+        if row is None:
+            return fallback()
+        text = render_text(row.body, values)
+        return render_text(row.subject, values).replace("\n", " "), text, _text_to_html(text)
+
+    def _out(self, spec: Any, row: Any) -> TemplateOut:
+        from app.modules.platform.schemas import MergeFieldOut, TemplateOut
+
+        return TemplateOut(
+            key=spec.key,
+            label=spec.label,
+            description=spec.description,
+            kind=spec.kind,
+            fields=[
+                MergeFieldOut(name=f.name, description=f.description, sample=f.sample)
+                for f in spec.fields
+            ],
+            subject=row.subject if row else spec.default_subject,
+            body=row.body if row else spec.default_body,
+            default_subject=spec.default_subject,
+            default_body=spec.default_body,
+            is_custom=row is not None,
+        )
+
+    def list_templates(self, company_id: uuid.UUID) -> list[TemplateOut]:
+        from app.core.template_catalogue import TEMPLATES
+
+        rows = {r.key: r for r in self.repo.all(company_id)}
+        return [self._out(spec, rows.get(key)) for key, spec in TEMPLATES.items()]
+
+    def get_template(self, company_id: uuid.UUID, key: str) -> TemplateOut:
+        return self._out(self._spec(key), self.repo.get(company_id, key))
+
+    def save_template(self, actor: User, key: str, data: Any) -> TemplateOut:
+        from app.core.template_catalogue import unknown_fields
+
+        spec = self._spec(key)
+        unknown = unknown_fields(spec, data.subject, data.body)
+        if unknown:
+            raise ValidationError(
+                "These merge fields do not exist for this template: " + ", ".join(unknown) + ".",
+                details={"fields": unknown},
+            )
+        row = self.repo.save(actor.company_id, key, data.subject.strip(), data.body, actor.id)
+        AuditService(self.db).record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="TEMPLATE_SAVED",
+            entity_type="message_template",
+            entity_id=row.id,
+            details={"key": key},
+        )
+        self.db.commit()
+        return self._out(spec, row)
+
+    def reset_template(self, actor: User, key: str) -> TemplateOut:
+        spec = self._spec(key)
+        if self.repo.get(actor.company_id, key) is not None:
+            self.repo.delete(actor.company_id, key)
+            AuditService(self.db).record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="TEMPLATE_RESET",
+                entity_type="message_template",
+                entity_id=None,
+                details={"key": key},
+            )
+            self.db.commit()
+        return self._out(spec, None)
+
+    def preview(self, company_id: uuid.UUID, key: str, data: Any) -> TemplatePreviewOut:
+        """Render unsaved wording with the sample values, for the editor."""
+        from app.core.template_catalogue import render_text, sample_values, unknown_fields
+
+        spec = self._spec(key)
+        unknown = unknown_fields(spec, data.subject, data.body)
+        if unknown:
+            raise ValidationError(
+                "These merge fields do not exist for this template: " + ", ".join(unknown) + ".",
+                details={"fields": unknown},
+            )
+        values = sample_values(spec)
+        text = render_text(data.body, values)
+        return TemplatePreviewOut(
+            subject=render_text(data.subject, values), text=text, html=_text_to_html(text)
+        )
+
+
+# --- Notification registry (phase 5, package 5.2) ---
+
+
+class NotificationRegistry:
+    """Answers whether a company sends one event to one recipient, in app or by email,
+    and backs the Notifications screen. No stored row means on, as the product always
+    behaved. Switches are read once per instance."""
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import NotificationPreferenceRepository
+
+        self.db = db
+        self.repo = NotificationPreferenceRepository(db)
+        self._cache: dict[uuid.UUID, dict[tuple[str, str], Any]] = {}
+
+    def _prefs(self, company_id: uuid.UUID) -> dict[tuple[str, str], Any]:
+        if company_id not in self._cache:
+            self._cache[company_id] = {(r.event, r.recipient): r for r in self.repo.all(company_id)}
+        return self._cache[company_id]
+
+    def enabled(
+        self, company_id: uuid.UUID, event: str, recipient: str | None, channel: str
+    ) -> bool:
+        from app.core.notification_events import EVENTS
+
+        spec = EVENTS.get(event)
+        if spec is None:
+            return True  # not in the registry: a test keeps this from happening
+        if channel == "in_app" and not spec.in_app:
+            return False
+        if channel == "email" and not spec.has_email:
+            return False
+        row = self._prefs(company_id).get((event, recipient or spec.recipients[0]))
+        return row is None or bool(getattr(row, channel))
+
+    def list_events(self, company_id: uuid.UUID) -> list[NotificationEventOut]:
+        from app.core.notification_events import EVENTS
+
+        prefs = self._prefs(company_id)
+        out = []
+        for spec in EVENTS.values():
+            switches = []
+            for who in spec.recipients:
+                row = prefs.get((spec.key, who))
+                switches.append(
+                    NotificationSwitchOut(
+                        recipient=who,
+                        in_app=spec.in_app and (row is None or row.in_app),
+                        email=spec.has_email and (row is None or row.email),
+                    )
+                )
+            out.append(
+                NotificationEventOut(
+                    key=spec.key,
+                    module=spec.module,
+                    label=spec.label,
+                    has_in_app=spec.in_app,
+                    has_email=spec.has_email,
+                    email_template=spec.email_template,
+                    switches=switches,
+                )
+            )
+        return out
+
+    def update(self, actor: User, data: Any) -> list[NotificationEventOut]:
+        from app.core.notification_events import EVENTS
+
+        seen: set[tuple[str, str]] = set()
+        for change in data.changes:
+            spec = EVENTS.get(change.event)
+            if spec is None:
+                raise ValidationError(f"Unknown notification: {change.event}.")
+            if change.recipient not in spec.recipients:
+                raise ValidationError(f"{spec.label} does not go to {change.recipient}.")
+            if (change.event, change.recipient) in seen:
+                raise ValidationError("Each notification and recipient may appear only once.")
+            seen.add((change.event, change.recipient))
+        changed = []
+        for change in data.changes:
+            spec = EVENTS[change.event]
+            in_app = change.in_app if spec.in_app else True
+            email = change.email if spec.has_email else True
+            self.repo.save(actor.company_id, change.event, change.recipient, in_app, email)
+            changed.append(
+                {
+                    "event": change.event,
+                    "recipient": change.recipient,
+                    "in_app": in_app,
+                    "email": email,
+                }
+            )
+        AuditService(self.db).record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="NOTIFICATIONS_UPDATED",
+            entity_type="company",
+            entity_id=actor.company_id,
+            details={"changes": changed},
+        )
+        self.db.commit()
+        self._cache.pop(actor.company_id, None)
+        return self.list_events(actor.company_id)

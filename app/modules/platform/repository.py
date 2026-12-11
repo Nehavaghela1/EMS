@@ -31,7 +31,9 @@ from app.modules.platform.models import (
     EmployeeDocument,
     FileObject,
     IndustryPreset,
+    MessageTemplate,
     Notification,
+    NotificationPreference,
     RateChangeDraft,
     RateReminderLog,
     RateSource,
@@ -1757,3 +1759,82 @@ class ApprovalRepository:
             )
             is not None
         )
+
+
+class TemplateRepository:
+    """Company template overrides (phase 5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get(self, company_id: uuid.UUID, key: str) -> MessageTemplate | None:
+        return self.db.scalar(
+            select(MessageTemplate).where(
+                MessageTemplate.company_id == company_id, MessageTemplate.key == key
+            )
+        )
+
+    def all(self, company_id: uuid.UUID) -> list[MessageTemplate]:
+        return list(
+            self.db.scalars(select(MessageTemplate).where(MessageTemplate.company_id == company_id))
+        )
+
+    def save(
+        self, company_id: uuid.UUID, key: str, subject: str, body: str, user_id: uuid.UUID
+    ) -> MessageTemplate:
+        row = self.get(company_id, key)
+        if row is None:
+            row = MessageTemplate(company_id=company_id, key=key, subject=subject, body=body)
+            self.db.add(row)
+        row.subject, row.body, row.updated_by = subject, body, user_id
+        self.db.flush()
+        return row
+
+    def delete(self, company_id: uuid.UUID, key: str) -> None:
+        self.db.execute(
+            delete(MessageTemplate).where(
+                MessageTemplate.company_id == company_id, MessageTemplate.key == key
+            )
+        )
+
+
+class NotificationPreferenceRepository:
+    """A company's notification switches (phase 5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def all(self, company_id: uuid.UUID) -> list[NotificationPreference]:
+        return list(
+            self.db.scalars(
+                select(NotificationPreference).where(
+                    NotificationPreference.company_id == company_id
+                )
+            )
+        )
+
+    def get(
+        self, company_id: uuid.UUID, event: str, recipient: str
+    ) -> NotificationPreference | None:
+        return self.db.scalar(
+            select(NotificationPreference).where(
+                NotificationPreference.company_id == company_id,
+                NotificationPreference.event == event,
+                NotificationPreference.recipient == recipient,
+            )
+        )
+
+    def save(
+        self, company_id: uuid.UUID, event: str, recipient: str, in_app: bool, email: bool
+    ) -> None:
+        row = self.get(company_id, event, recipient)
+        if in_app and email:
+            if row is not None:  # back to the default: no row
+                self.db.delete(row)
+            self.db.flush()
+            return
+        if row is None:
+            row = NotificationPreference(company_id=company_id, event=event, recipient=recipient)
+            self.db.add(row)
+        row.in_app, row.email = in_app, email
+        self.db.flush()

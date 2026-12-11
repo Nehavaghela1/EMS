@@ -460,3 +460,76 @@ export async function decideApproval(
   const { data } = await apiClient.post(`/approvals/${id}/decision`, { approve, comment });
   return data;
 }
+
+// ── Templates and notifications (Spec 10.2e, 10.2f, phase 5) ─────────────────
+
+export interface MergeField {
+  name: string;
+  description: string;
+  sample: string;
+}
+
+export interface MessageTemplate {
+  key: string;
+  label: string;
+  description: string;
+  kind: string;
+  fields: MergeField[];
+  subject: string;
+  body: string;
+  default_subject: string;
+  default_body: string;
+  is_custom: boolean;
+}
+
+export async function listTemplates(): Promise<MessageTemplate[]> {
+  const { data } = await apiClient.get<MessageTemplate[]>("/templates");
+  return data;
+}
+
+export async function saveTemplate(key: string, subject: string, body: string): Promise<MessageTemplate> {
+  const { data } = await apiClient.put<MessageTemplate>(`/templates/${key}`, { subject, body });
+  return data;
+}
+
+export async function resetTemplate(key: string): Promise<MessageTemplate> {
+  const { data } = await apiClient.delete<MessageTemplate>(`/templates/${key}`);
+  return data;
+}
+
+export async function previewTemplate(
+  key: string,
+  subject: string,
+  body: string,
+): Promise<{ subject: string; text: string; html: string }> {
+  const { data } = await apiClient.post(`/templates/${key}/preview`, { subject, body });
+  return data;
+}
+
+export interface NotificationSwitch {
+  recipient: string;
+  in_app: boolean;
+  email: boolean;
+}
+
+export interface NotificationEvent {
+  key: string;
+  module: string;
+  label: string;
+  has_in_app: boolean;
+  has_email: boolean;
+  email_template: string | null;
+  switches: NotificationSwitch[];
+}
+
+export async function listNotificationEvents(): Promise<NotificationEvent[]> {
+  const { data } = await apiClient.get<NotificationEvent[]>("/notification-events");
+  return data;
+}
+
+export async function saveNotificationSwitches(
+  changes: { event: string; recipient: string; in_app: boolean; email: boolean }[],
+): Promise<NotificationEvent[]> {
+  const { data } = await apiClient.put<NotificationEvent[]>("/notification-events", { changes });
+  return data;
+}

@@ -1,3 +1,4 @@
+import functools
 import logging
 import uuid
 from calendar import monthrange
@@ -2575,17 +2576,50 @@ class PayrollRunService:
                 continue
 
             # Format email figures and queue
-            subject, text_body, html_body = payslip_email(
-                first_name=emp.first_name,
-                month_name=month_name,
-                year=run.year,
-                pay_period=pay_period,
-                pay_date=pay_date,
-                gross_pay=Decimal(str(item.gross_salary)),
-                deductions=Decimal(str(item.total_deductions)),
-                net_pay=Decimal(str(item.net_salary)),
-                currency=currency,
-                payslip_url=payslip_url,
+            from app.modules.platform.service import NotificationRegistry, TemplateService
+
+            if not NotificationRegistry(self.db).enabled(
+                run.company_id, "payslip_ready", "employee", "email"
+            ):
+                recipients.append(
+                    SendPayslipsRecipientResult(
+                        employee_id=emp_id,
+                        status="skipped",
+                        reason="Payslip emails are switched off for this company",
+                    )
+                )
+                continue
+
+            gross = Decimal(str(item.gross_salary))
+            deductions = Decimal(str(item.total_deductions))
+            net = Decimal(str(item.net_salary))
+            subject, text_body, html_body = TemplateService(self.db).render(
+                run.company_id,
+                "payroll.payslip_ready",
+                {
+                    "employee.first_name": emp.first_name,
+                    "payslip.month": month_name,
+                    "payslip.year": str(run.year),
+                    "payslip.pay_period": pay_period,
+                    "payslip.pay_date": pay_date,
+                    "payslip.gross_pay": f"{currency} {gross:.2f}",
+                    "payslip.deductions": f"{currency} {deductions:.2f}",
+                    "payslip.net_pay": f"{currency} {net:.2f}",
+                    "payslip.link": payslip_url,
+                },
+                fallback=functools.partial(
+                    payslip_email,
+                    first_name=emp.first_name,
+                    month_name=month_name,
+                    year=run.year,
+                    pay_period=pay_period,
+                    pay_date=pay_date,
+                    gross_pay=gross,
+                    deductions=deductions,
+                    net_pay=net,
+                    currency=currency,
+                    payslip_url=payslip_url,
+                ),
             )
 
             send_email_task.delay(

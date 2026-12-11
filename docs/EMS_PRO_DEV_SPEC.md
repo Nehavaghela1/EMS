@@ -1693,6 +1693,44 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 - Cancelling a pending leave cancels its request.
 - A record put back to pending by hand reopens its request.
 
+### 10.2e Templates — 5 routes (added in phase 5)
+
+**Catalogue.** Every message a company may reword is listed in the closed catalogue `app/core/template_catalogue.py`: today the leave decision email and the payslip-ready email, plus the letters from 6.4. Each entry has its merge fields, each with a description and a sample value.
+
+**Storage.** A company's wording is a row in `message_templates` (RLS). With no row, the product sends exactly the email it always did. Resetting a template deletes the row.
+
+**Merge fields.** Written `{{ employee.first_name }}`.
+- They are filled by plain lookup, never by evaluating code.
+- Values are HTML-escaped in the HTML part.
+- Saving a template that names a field not listed for it returns 422.
+
+**Permission key:** `platform.templates`. Owner and HR admin have `configure`.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/templates` | `platform.templates` view | Every template with its fields, the current subject and body, the defaults, and `is_custom`. |
+| 2 | GET | `/templates/{key}` | view | One template. An unknown key returns 404. |
+| 3 | PUT | `/templates/{key}` | configure | `{subject, body}`. Returns 422 for an unknown merge field. Audited as `TEMPLATE_SAVED`. 30/min. |
+| 4 | DELETE | `/templates/{key}` | configure | Puts the shipped default back. Audited as `TEMPLATE_RESET`. |
+| 5 | POST | `/templates/{key}/preview` | configure | Renders unsaved wording with the sample values. Nothing is saved. |
+
+### 10.2f Notification registry — 2 routes (added in phase 5)
+
+**Catalogue.** Every event EMS Pro notifies about is listed in `app/core/notification_events.py`: its module, a label, the recipients the product sends it to, whether it has an in-app notification and an email, and the template the email uses. A test keeps the list closed both ways against the code.
+
+**Storage.** A company's switches are rows in `notification_preferences` (RLS), one per (event, recipient), each with `in_app` and `email`. With no row, everything is on, as it always was.
+
+**How switches apply.**
+- `NotificationService.notify(..., recipient=)` checks the registry first. A switched-off event isn't created.
+- The leave decision and payslip emails check the same switches.
+
+**Permission key:** `platform.notifications_config`. Owner and HR admin have `configure`.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/notification-events` | view | Every event with its recipients and their current in-app and email switches. |
+| 2 | PUT | `/notification-events` | configure | `{changes: [{event, recipient, in_app, email}]}`. Returns 422 for an unknown event, a recipient the event doesn't go to, or the same pair twice. Switching back on removes the row. Audited as `NOTIFICATIONS_UPDATED`. |
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |

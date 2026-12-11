@@ -2654,12 +2654,33 @@ class LeaveService:
         since deciding a leave only happens after the employee already has
         a working account (or, for HR applying on someone's behalf, is at
         least reachable at their work address either way)."""
-        subject, text_body, html_body = leave_decision_email(
-            first_name=employee.first_name,
-            status=status,
-            start_date=leave.start_date.isoformat(),
-            end_date=leave.end_date.isoformat(),
-            rejection_reason=rejection_reason,
+        from app.modules.identity.repository import CompanyRepository
+        from app.modules.platform.service import NotificationRegistry, TemplateService
+
+        decision = status if status in ("approved", "cancelled") else "rejected"
+        if not NotificationRegistry(self.db).enabled(
+            leave.company_id, f"leave_{decision}", "employee", "email"
+        ):
+            return
+        company = CompanyRepository(self.db).get_by_id(leave.company_id)
+        subject, text_body, html_body = TemplateService(self.db).render(
+            leave.company_id,
+            "leave.decision",
+            {
+                "employee.first_name": employee.first_name,
+                "company.name": company.name if company else "",
+                "leave.decision": decision,
+                "leave.start_date": leave.start_date.isoformat(),
+                "leave.end_date": leave.end_date.isoformat(),
+                "leave.rejection_reason": rejection_reason or "",
+            },
+            fallback=lambda: leave_decision_email(
+                first_name=employee.first_name,
+                status=status,
+                start_date=leave.start_date.isoformat(),
+                end_date=leave.end_date.isoformat(),
+                rejection_reason=rejection_reason,
+            ),
         )
         send_email_task.delay(
             to=employee.email, subject=subject, text_body=text_body, html_body=html_body

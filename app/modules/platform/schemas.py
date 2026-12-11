@@ -558,3 +558,72 @@ class ApprovalDecisionOut(BaseModel):
     id: uuid.UUID
     outcome: str  # approved, rejected or advanced
     status: str
+
+
+# --- Templates (phase 5) ---
+
+
+class MergeFieldOut(BaseModel):
+    name: str
+    description: str
+    sample: str
+
+
+class TemplateOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    kind: str
+    fields: list[MergeFieldOut]
+    subject: str
+    body: str
+    default_subject: str
+    default_body: str
+    is_custom: bool
+
+
+class TemplateWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=20000)
+
+
+class TemplatePreviewOut(BaseModel):
+    subject: str
+    text: str
+    html: str
+
+
+# --- Notification registry (phase 5) ---
+
+
+class NotificationSwitchOut(BaseModel):
+    recipient: str
+    in_app: bool
+    email: bool
+
+
+class NotificationEventOut(BaseModel):
+    key: str
+    module: str
+    label: str
+    has_in_app: bool
+    has_email: bool
+    email_template: str | None
+    switches: list[NotificationSwitchOut]
+
+
+class NotificationSwitchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event: str = Field(min_length=1, max_length=100)
+    recipient: str = Field(min_length=1, max_length=30)
+    in_app: bool
+    email: bool
+
+
+class NotificationSwitchesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    changes: list[NotificationSwitchIn] = Field(min_length=1, max_length=200)
