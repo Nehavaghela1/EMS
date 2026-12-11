@@ -1,6 +1,6 @@
 import uuid
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from fastapi.responses import FileResponse
@@ -50,6 +50,8 @@ from app.modules.payroll.schemas import (
     PayrollRunResponse,
     PtSlabPutRequest,
     PtSlabResponse,
+    RaiseProposalCreate,
+    RaiseProposalOut,
     ReimbursementCreateRequest,
     ReimbursementResponse,
     ReimbursementReviewRequest,
@@ -85,6 +87,7 @@ from app.modules.payroll.service import (
     PayrollRunService,
     PayslipService,
     PtSlabService,
+    RaiseService,
     ReimbursementService,
     SalaryCertificateService,
     SalaryStructureService,
@@ -582,6 +585,7 @@ payroll_runs_router = APIRouter(prefix="/payroll/runs", tags=["Payroll — Payro
 adjustments_router = APIRouter(prefix="/payroll/adjustments", tags=["Payroll — One-off pay"])
 holds_router = APIRouter(prefix="/payroll/holds", tags=["Payroll — Salary holds"])
 overtime_router = APIRouter(prefix="/payroll/overtime-policies", tags=["Payroll — Overtime"])
+raises_router = APIRouter(prefix="/payroll/raises", tags=["Payroll — Raises"])
 overrides_router = APIRouter(
     prefix="/payroll/statutory-overrides", tags=["Payroll — Statutory overrides"]
 )
@@ -1421,3 +1425,58 @@ def delete_overtime_policy(
 ):
     OvertimePolicyService(db).delete(user, policy_id)
     return Response(status_code=204)
+
+
+# --- Raises (phase 9, package 9.1; spec 10.6c) ---
+
+
+@raises_router.post("", response_model=RaiseProposalOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def propose_raise(
+    request: Request,
+    data: RaiseProposalCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.raises", PermissionLevel.operate, PermissionScope.team)
+    ),
+):
+    return RaiseService(db).propose(user, data)
+
+
+@raises_router.get("", response_model=list[RaiseProposalOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_raises(
+    request: Request,
+    status: Literal["pending", "approved", "rejected", "cancelled"] | None = None,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.raises", PermissionLevel.view, PermissionScope.team)
+    ),
+):
+    return RaiseService(db).list(user, status)
+
+
+@raises_router.get("/{proposal_id}", response_model=RaiseProposalOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_raise(
+    request: Request,
+    proposal_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.raises", PermissionLevel.view, PermissionScope.team)
+    ),
+):
+    return RaiseService(db).get(user, proposal_id)
+
+
+@raises_router.post("/{proposal_id}/cancel", response_model=RaiseProposalOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def cancel_raise(
+    request: Request,
+    proposal_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.raises", PermissionLevel.operate, PermissionScope.team)
+    ),
+):
+    return RaiseService(db).cancel(user, proposal_id)

@@ -68,6 +68,7 @@ from app.modules.payroll.models import (
     ReimbursementStatus,
     SalaryComponent,
     SalaryComponentType,
+    SalaryRevisionProposal,
     SalaryStructure,
     StatutoryConfig,
     StatutoryRate,
@@ -115,6 +116,8 @@ from app.modules.payroll.schemas import (
     PayrollRunAttendanceUnlockRequest,
     PayrollRunCreateRequest,
     PtSlabPutRequest,
+    RaiseProposalCreate,
+    RaiseProposalOut,
     ReadinessCheck,
     ReadinessItem,
     ReimbursementCreateRequest,
@@ -5508,3 +5511,302 @@ class OvertimePolicyService:
             entity_id=row.id,
             details={"name": row.name, "multiplier": row.multiplier, "wage_base": row.wage_base},
         )
+
+
+# --- Raises (phase 9, package 9.1) ---
+
+
+class RaiseService:
+    """A raise goes through the approval engine (form ``salary_revision``) and, once
+    approved, becomes a salary revision through ``EmployeeSalaryService.assign_salary``:
+    same structure, the proposed CTC, from ``effective_from``. Existing money is never
+    changed: a start in a month an approved or paid run already covers is refused when
+    proposed, and again when approved (by assign_salary itself)."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import RaiseRepository
+
+        self.db = db
+        self.repo = RaiseRepository(db)
+        self.salaries = EmployeeSalaryRepository(db)
+        self.structures = SalaryStructureRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.items = PayrollItemRepository(db)
+        self.audit = AuditService(db)
+
+    # -- who sees what ----------------------------------------------------------
+
+    def _sees_amounts(self, user: User) -> bool:
+        from app.core.permissions import has_permission
+        from app.modules.identity.models import PermissionLevel, PermissionScope
+
+        return has_permission(
+            self.db,
+            company_id=user.company_id,
+            role=user.role,
+            key="payroll.salary",
+            required=PermissionLevel.view,
+            scope=PermissionScope.company,
+        )
+
+    def _team_ids(self, user: User) -> list[uuid.UUID] | None:
+        """None = the whole company (HR level); else the caller's direct reports."""
+        if user.role in HR_LEVEL_ROLES:
+            return None
+        me = self.employees.get_by_user_id(user.company_id, user.id)
+        if me is None:
+            return []
+        return self.repo.direct_report_ids(user.company_id, me.id)
+
+    def _employee_in_reach(self, user: User, employee_id: uuid.UUID) -> Employee:
+        employee = self.employees.get_by_id_any_status(employee_id, user.company_id)
+        team = self._team_ids(user)
+        if employee is None or (team is not None and employee.id not in team):
+            raise NotFoundError("Employee not found.")
+        return employee
+
+    def _out(self, row: SalaryRevisionProposal, user: User) -> RaiseProposalOut:
+        employee = self.employees.get_by_id_any_status(row.employee_id, row.company_id)
+        amounts = self._sees_amounts(user)
+        return RaiseProposalOut(
+            id=row.id,
+            employee_id=row.employee_id,
+            employee_name=" ".join(p for p in (employee.first_name, employee.last_name) if p)
+            if employee
+            else "",
+            employee_code=employee.employee_code if employee else "",
+            summary_id=row.summary_id,
+            increment_percent=row.increment_percent,
+            current_ctc=row.current_ctc if amounts else None,
+            proposed_ctc=row.proposed_ctc if amounts else None,
+            effective_from=row.effective_from,
+            reason=row.reason,
+            status=row.status,
+            proposed_by=row.proposed_by,
+            created_at=row.created_at,
+            decided_at=row.decided_at,
+            salary_id=row.salary_id,
+        )
+
+    # -- the amounts ------------------------------------------------------------
+
+    def _round_to(self, company_id: uuid.UUID) -> Decimal:
+        from app.modules.identity.service import SettingsService
+
+        return Decimal(str(SettingsService(self.db).value(company_id, "payroll.raise_round_to")))
+
+    def _amounts(
+        self, company_id: uuid.UUID, current: Decimal, percent: Decimal | None, ctc: Decimal | None
+    ) -> tuple[Decimal, Decimal]:
+        cent = Decimal("0.01")
+        if ctc is None:
+            assert percent is not None
+            step = self._round_to(company_id)
+            raw = current * (Decimal(100) + percent) / Decimal(100)
+            ctc = ((raw / step).quantize(Decimal(1), rounding=ROUND_HALF_UP) * step).quantize(
+                cent, rounding=ROUND_HALF_UP
+            )
+        else:
+            ctc = ctc.quantize(cent, rounding=ROUND_HALF_UP)
+        if ctc <= current:
+            raise ValidationError("A raise must give a CTC above the current one.")
+        percent = ((ctc - current) * Decimal(100) / current).quantize(cent, rounding=ROUND_HALF_UP)
+        return ctc, percent
+
+    def _check_start(self, company_id: uuid.UUID, employee_id: uuid.UUID, start: date) -> None:
+        paid = self.items.first_released_month_from(
+            employee_id, company_id, start.year, start.month
+        )
+        if paid is not None:
+            raise ConflictError(
+                f"This employee has already been paid for {paid[1]:02d}/{paid[0]} by an approved "
+                "or paid payroll run. Choose a start date after that month."
+            )
+
+    # -- proposing --------------------------------------------------------------
+
+    def propose(self, user: User, data: RaiseProposalCreate) -> RaiseProposalOut:
+        from app.modules.platform.service import ApprovalEngine
+
+        company_id = user.company_id
+        employee = self._employee_in_reach(user, data.employee_id)
+        if data.proposed_ctc is not None and not self._sees_amounts(user):
+            # Someone who may not see salaries proposes in percent only: answers to CTC
+            # guesses ("must be above the current one") would reveal the salary.
+            raise ForbiddenError("Propose this raise in percent; you cannot see salaries.")
+        if not employee.is_active:
+            raise ConflictError("This employee is not active.")
+        if self.repo.pending_for(company_id, employee.id) is not None:
+            raise ConflictError("This employee already has a raise waiting for approval.")
+
+        percent = data.increment_percent
+        if data.summary_id is not None:
+            summary = self.repo.summary(company_id, data.summary_id)
+            if summary is None or summary.employee_id != employee.id:
+                raise NotFoundError("Appraisal summary not found.")
+            if percent is None and data.proposed_ctc is None:
+                if (
+                    not summary.salary_revision_recommended
+                    or not summary.recommended_increment_percent
+                ):
+                    raise ValidationError(
+                        "This appraisal recommends no raise; give a percent or a new CTC."
+                    )
+                percent = Decimal(summary.recommended_increment_percent)
+
+        base = self.salaries.get_open_ended(employee.id, company_id)
+        if base is None:
+            raise ConflictError("This employee has no salary to raise. Assign one first.")
+        if data.effective_from <= base.effective_from:
+            raise ValidationError(
+                f"A raise must start after the current salary's start ({base.effective_from})."
+            )
+        self._check_start(company_id, employee.id, data.effective_from)
+        ctc, percent = self._amounts(company_id, base.ctc, percent, data.proposed_ctc)
+        structure = self.structures.get_by_id(base.structure_id, company_id)
+        if structure is None:
+            raise ConflictError("The current salary structure no longer exists.")
+        check_ctc_covers_earnings(
+            [c for c in structure.components if c.type == SalaryComponentType.earning], ctc
+        )
+
+        row = SalaryRevisionProposal(
+            company_id=company_id,
+            employee_id=employee.id,
+            base_salary_id=base.id,
+            summary_id=data.summary_id,
+            current_ctc=base.ctc,
+            increment_percent=percent,
+            proposed_ctc=ctc,
+            effective_from=data.effective_from,
+            reason=data.reason,
+            status="pending",
+            proposed_by=user.id,
+        )
+        self.repo.add(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=user,
+            action="RAISE_PROPOSED",
+            entity_type="salary_revision_proposal",
+            entity_id=row.id,
+            details={
+                "employee_id": str(employee.id),
+                "increment_percent": str(percent),
+                "effective_from": data.effective_from.isoformat(),
+            },
+        )
+        ApprovalEngine(self.db).start(company_id, "salary_revision", row.id, employee)
+        self.db.commit()
+        return self._out(row, user)
+
+    # -- reading ----------------------------------------------------------------
+
+    def list(self, user: User, status: str | None) -> list[RaiseProposalOut]:
+        rows = self.repo.list_proposals(
+            user.company_id, employee_ids=self._team_ids(user), status=status
+        )
+        return [self._out(r, user) for r in rows]
+
+    def get(self, user: User, proposal_id: uuid.UUID) -> RaiseProposalOut:
+        row = self.repo.get(user.company_id, proposal_id)
+        if row is None:
+            raise NotFoundError("Raise proposal not found.")
+        self._employee_in_reach(user, row.employee_id)
+        return self._out(row, user)
+
+    def summary_text(self, row: SalaryRevisionProposal) -> str:
+        """For the approval inbox: never an amount, since an approver may not see salaries."""
+        return f"Raise of {row.increment_percent}% from {row.effective_from.isoformat()}"
+
+    # -- cancelling -------------------------------------------------------------
+
+    def cancel(self, user: User, proposal_id: uuid.UUID) -> RaiseProposalOut:
+        from app.modules.platform.repository import ApprovalRepository
+        from app.modules.platform.service import ApprovalEngine
+
+        row = self.repo.get(user.company_id, proposal_id, lock=True)
+        if row is None:
+            raise NotFoundError("Raise proposal not found.")
+        self._employee_in_reach(user, row.employee_id)
+        if row.proposed_by != user.id and user.role not in HR_LEVEL_ROLES:
+            raise ForbiddenError("Only whoever proposed this raise, or HR, can cancel it.")
+        if row.status != "pending":
+            raise ConflictError(f"This raise is already {row.status}.")
+        request = ApprovalRepository(self.db).get_for_entity(
+            user.company_id, "salary_revision", row.id, lock=True
+        )
+        if request is not None:
+            ApprovalEngine(self.db).cancel(request, user.id)
+        row.status = "cancelled"
+        row.decided_at = utcnow()
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="RAISE_CANCELLED",
+            entity_type="salary_revision_proposal",
+            entity_id=row.id,
+            details={"employee_id": str(row.employee_id)},
+        )
+        self.db.commit()
+        return self._out(row, user)
+
+    # -- the approval engine's result -------------------------------------------
+
+    def check_decider(self, user: User, proposal_id: uuid.UUID) -> None:
+        """Whoever proposed a raise does not also approve it (the owner excepted)."""
+        row = self.repo.get(user.company_id, proposal_id)
+        if row is not None and row.proposed_by == user.id and user.role != UserRole.owner:
+            raise ForbiddenError("You proposed this raise; someone else decides it.")
+
+    def finish(
+        self, company_id: uuid.UUID, proposal_id: uuid.UUID, approved: bool, actor: User
+    ) -> None:
+        """Called by the approval inbox once the request is settled. Approved: the salary
+        revision is written now (the caller's commit is part of assign_salary's)."""
+        row = self.repo.get(company_id, proposal_id, lock=True)
+        if row is None or row.status != "pending":
+            return
+        row.decided_at = utcnow()
+        if not approved:
+            row.status = "rejected"
+            self.audit.record(
+                company_id=company_id,
+                actor=actor,
+                action="RAISE_REJECTED",
+                entity_type="salary_revision_proposal",
+                entity_id=row.id,
+                details={"employee_id": str(row.employee_id)},
+            )
+            return
+        base = self.salaries.get_open_ended(row.employee_id, company_id)
+        if base is None or base.id != row.base_salary_id:
+            raise ConflictError(
+                "The employee's salary changed after this raise was proposed. "
+                "Reject it and propose again from the current salary."
+            )
+        row.status = "approved"
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="RAISE_APPROVED",
+            entity_type="salary_revision_proposal",
+            entity_id=row.id,
+            details={
+                "employee_id": str(row.employee_id),
+                "increment_percent": str(row.increment_percent),
+            },
+        )
+        salary, *_ = EmployeeSalaryService(self.db).assign_salary(
+            company_id,
+            row.employee_id,
+            SalaryAssignRequest(
+                structure_id=base.structure_id,
+                ctc=row.proposed_ctc,
+                hourly_rate=base.hourly_rate,
+                effective_from=row.effective_from,
+                revision_reason=f"Raise {row.increment_percent}%: {row.reason}",
+            ),
+            actor,
+        )
+        row.salary_id = salary.id

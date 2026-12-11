@@ -2148,7 +2148,7 @@ class ApprovalFlowService:
 
 #: Forms whose decisions are taken in the Approvals inbox (package 4.3). Leave and
 #: attendance corrections keep their own screens and routes, which run the engine.
-INBOX_FORMS = ("profile_change",)
+INBOX_FORMS = ("profile_change", "salary_revision")
 
 
 class ApprovalInboxService:
@@ -2170,6 +2170,12 @@ class ApprovalInboxService:
 
             row = ProfileChangeRepository(self.db).get(request.company_id, request.entity_id)
             return ProfileChangeService(self.db).summary(row) if row else "Profile change"
+        if request.form == "salary_revision":
+            from app.modules.payroll.repository import RaiseRepository
+            from app.modules.payroll.service import RaiseService
+
+            raise_row = RaiseRepository(self.db).get(request.company_id, request.entity_id)
+            return RaiseService(self.db).summary_text(raise_row) if raise_row else "Raise"
         return request.form
 
     def inbox(self, user: User) -> list[ApprovalInboxItem]:
@@ -2209,12 +2215,25 @@ class ApprovalInboxService:
             raise NotFoundError("Request not found.")
         if request.form not in INBOX_FORMS:
             raise ConflictError("Decide this request from its own screen.")
+        if request.form == "salary_revision":
+            from app.modules.payroll.service import RaiseService
+
+            RaiseService(self.db).check_decider(user, request.entity_id)
         outcome = self.engine.decide(user, request, data.approve, data.comment)
         if outcome in (ApprovalOutcome.APPROVED, ApprovalOutcome.REJECTED):
             if request.form == "profile_change":
                 from app.modules.hr.service import ProfileChangeService
 
                 ProfileChangeService(self.db).finish(
+                    request.company_id,
+                    request.entity_id,
+                    outcome == ApprovalOutcome.APPROVED,
+                    user,
+                )
+            elif request.form == "salary_revision":
+                from app.modules.payroll.service import RaiseService
+
+                RaiseService(self.db).finish(
                     request.company_id,
                     request.entity_id,
                     outcome == ApprovalOutcome.APPROVED,

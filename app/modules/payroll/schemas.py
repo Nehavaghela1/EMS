@@ -1047,3 +1047,57 @@ class OvertimePolicyOut(BaseModel):
     group_id: uuid.UUID | None
     priority: int
     is_active: bool
+
+
+# --- Raises (phase 9, package 9.1) ---
+
+
+class RaiseProposalCreate(BaseModel):
+    """Propose a raise: a percent, or the new CTC; from an appraisal summary the percent
+    defaults to its recommendation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID
+    effective_from: date
+    reason: str = Field(min_length=1, max_length=240)
+    increment_percent: Decimal | None = Field(default=None, gt=0, le=200, decimal_places=2)
+    proposed_ctc: Decimal | None = Field(default=None, gt=0, le=_MAX_MONEY, decimal_places=2)
+    summary_id: uuid.UUID | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A reason is required.")
+        return value
+
+    @model_validator(mode="after")
+    def _one_amount(self) -> "RaiseProposalCreate":
+        if self.increment_percent is not None and self.proposed_ctc is not None:
+            raise ValueError("Give a percent or a new CTC, not both.")
+        if self.increment_percent is None and self.proposed_ctc is None and not self.summary_id:
+            raise ValueError("Give a percent or a new CTC.")
+        return self
+
+
+class RaiseProposalOut(BaseModel):
+    """Amounts (`current_ctc`, `proposed_ctc`) are present only for someone who may see
+    salaries; everyone else sees the percent."""
+
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_name: str
+    employee_code: str
+    summary_id: uuid.UUID | None
+    increment_percent: Decimal
+    current_ctc: Decimal | None = None
+    proposed_ctc: Decimal | None = None
+    effective_from: date
+    reason: str
+    status: str
+    proposed_by: uuid.UUID
+    created_at: datetime
+    decided_at: datetime | None
+    salary_id: uuid.UUID | None

@@ -43,6 +43,12 @@ _FORMS = (
         description="An employee asks to change a profile field they cannot edit directly.",
         default_levels=_CHAIN,
     ),
+    ApprovalForm(
+        key="salary_revision",
+        label="Raises",
+        description="A raise proposed for an employee, from an appraisal or on its own.",
+        default_levels=_CHAIN,
+    ),
 )
 
 FORMS: Mapping[str, ApprovalForm] = {f.key: f for f in _FORMS}

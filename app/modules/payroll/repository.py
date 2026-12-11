@@ -26,6 +26,7 @@ from app.modules.payroll.models import (
     ReimbursementStatus,
     ReimbursementType,
     SalaryComponent,
+    SalaryRevisionProposal,
     SalaryStructure,
     StatutoryConfig,
     StatutoryRate,
@@ -1554,3 +1555,83 @@ class OvertimePolicyRepository:
             .group_by(TimeEntry.employee_id)
         ).all()
         return {emp_id: Decimal(str(hours)) for emp_id, hours in rows if hours}
+
+
+class RaiseRepository:
+    """Raise proposals (phase 9, package 9.1). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: SalaryRevisionProposal) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def get(
+        self, company_id: uuid.UUID, proposal_id: uuid.UUID, *, lock: bool = False
+    ) -> SalaryRevisionProposal | None:
+        stmt = select(SalaryRevisionProposal).where(
+            SalaryRevisionProposal.company_id == company_id,
+            SalaryRevisionProposal.id == proposal_id,
+            SalaryRevisionProposal.deleted_at.is_(None),
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
+
+    def pending_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> SalaryRevisionProposal | None:
+        return self.db.scalar(
+            select(SalaryRevisionProposal).where(
+                SalaryRevisionProposal.company_id == company_id,
+                SalaryRevisionProposal.employee_id == employee_id,
+                SalaryRevisionProposal.status == "pending",
+                SalaryRevisionProposal.deleted_at.is_(None),
+            )
+        )
+
+    def list_proposals(
+        self,
+        company_id: uuid.UUID,
+        *,
+        employee_ids: list[uuid.UUID] | None,
+        status: str | None,
+    ) -> list[SalaryRevisionProposal]:
+        stmt = select(SalaryRevisionProposal).where(
+            SalaryRevisionProposal.company_id == company_id,
+            SalaryRevisionProposal.deleted_at.is_(None),
+        )
+        if employee_ids is not None:
+            stmt = stmt.where(SalaryRevisionProposal.employee_id.in_(employee_ids))
+        if status is not None:
+            stmt = stmt.where(SalaryRevisionProposal.status == status)
+        return list(
+            self.db.scalars(
+                stmt.order_by(
+                    SalaryRevisionProposal.created_at.desc(), SalaryRevisionProposal.id
+                ).limit(500)
+            ).all()
+        )
+
+    def direct_report_ids(self, company_id: uuid.UUID, manager_id: uuid.UUID) -> list[uuid.UUID]:
+        from app.modules.hr.models import Employee
+
+        return list(
+            self.db.scalars(
+                select(Employee.id).where(
+                    Employee.company_id == company_id,
+                    Employee.reporting_manager_id == manager_id,
+                )
+            ).all()
+        )
+
+    def summary(self, company_id: uuid.UUID, summary_id: uuid.UUID) -> Any:
+        from app.modules.performance.models import PerformanceSummary
+
+        return self.db.scalar(
+            select(PerformanceSummary).where(
+                PerformanceSummary.company_id == company_id,
+                PerformanceSummary.id == summary_id,
+            )
+        )

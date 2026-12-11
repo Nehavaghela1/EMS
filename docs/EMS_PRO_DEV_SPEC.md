@@ -2180,6 +2180,26 @@ A department with live sub-departments can't be deleted (409). `GET /departments
 
 *5.6 / 5.7 notes:* a claim needs a receipt (`file_object_id`: a pdf, png or jpg the claimant uploaded); list filters are `status`, `employee_id`, `month`, `year`. `GET /payroll/statutory-config?reveal=true` (owner / hr_admin only) returns the plain payout account number, writes a `PAYOUT_ACCOUNT_REVEALED` audit row every time and is limited to 5 per minute per user; without `reveal` the number is masked as `********1234`. A platform `super_admin` never sees or changes the payout fields.
 
+### 10.6c Raises — 4 routes (added in phase 9, package 9.1)
+
+A raise is a proposal that goes through the approval engine (form `salary_revision`, "Raises", default flow = the employee's reporting chain, HR can always decide) and, once approved, becomes a salary revision through route 83's assignment rules: same structure, the proposed CTC, from `effective_from`; the salary in force closes the day before.
+
+- **Amount:** a percent or a new CTC. A percent gives `current × (100 + %) / 100` rounded half-up to the company setting `payroll.raise_round_to` (1, 10 or 100 rupees, default 1); a CTC gives its percent (2 decimals). The new CTC must be above the current one and must still fit the structure.
+- **From an appraisal:** `summary_id` links a finalized performance summary of the same employee; with no amount given, its `recommended_increment_percent` is used (422 if it recommends none).
+- **Never changes existing money:** a start date in, or before, a month an approved or paid run has paid the employee for is refused (409) when proposed and again when approved. A raise starts after the current salary's start. If the salary changed after the proposal, approving is refused (409): propose again.
+- **Who:** permission `payroll.raises` — HR level for anyone, a manager for their direct reports (anyone else 404); employees none. Whoever proposed a raise does not decide it (the owner excepted). One pending raise per employee. The proposer or HR may cancel a pending raise.
+- **What is shown:** `current_ctc` and `proposed_ctc` only to someone who may see salaries (`payroll.salary` view, company scope); everyone else, and the approval inbox, sees the percent and the start date. Someone who may not see salaries proposes in percent only (a `proposed_ctc` from them is 403), so CTC guesses cannot reveal a salary.
+- **Audit:** `RAISE_PROPOSED`, `RAISE_APPROVED`, `RAISE_REJECTED`, `RAISE_CANCELLED`, and the revision's own `EMPLOYEE_SALARY_ASSIGNED`.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | POST | `/payroll/raises` | `payroll.raises` operate, team | `employee_id`, `effective_from`, `reason`, and `increment_percent` or `proposed_ctc` (or neither with `summary_id`). 30/min |
+| 2 | GET | `/payroll/raises` | `payroll.raises` view, team | The caller's reach, newest first; `?status=`. 60/min |
+| 3 | GET | `/payroll/raises/{id}` | `payroll.raises` view, team | One raise. 60/min |
+| 4 | POST | `/payroll/raises/{id}/cancel` | `payroll.raises` operate, team | Cancel a pending raise (proposer or HR); its approval request is cancelled. 30/min |
+
+Decisions go through the approval inbox (`POST /approvals/{id}/decision`, 10.2d).
+
 ### 10.7 Projects — 21 routes
 
 | # | Method | Path | Access | Description |

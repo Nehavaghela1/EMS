@@ -47,6 +47,7 @@ import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
 import { PayrollInputsPage } from "../modules/payroll/pages/PayrollInputsPage";
 import { OvertimePage } from "../modules/settings/pages/OvertimePage";
 import { SecurityPage } from "../modules/identity/pages/SecurityPage";
+import { RaisesPage } from "../modules/payroll/pages/RaisesPage";
 import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
 import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
 import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
@@ -497,6 +498,14 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <OvertimePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/payroll/raises"
+        element={
+          <Protected roles={["hr_admin", "owner", "manager"]}>
+            <RaisesPage />
           </Protected>
         }
       />

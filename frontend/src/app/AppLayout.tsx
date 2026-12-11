@@ -103,6 +103,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: "/payroll/documents", label: "Documents", roles: ["employee", "manager", "hr_admin", "owner"] },
       { to: "/payroll/run", label: "Pay Runs", roles: ["hr_admin", "owner"] },
       { to: "/payroll/setup", label: "Payroll Setup", roles: ["hr_admin", "owner"] },
+      { to: "/payroll/raises", label: "Raises", roles: ["hr_admin", "owner", "manager"] },
       { to: "/payroll/reimbursements", label: "Reimbursements", roles: ["employee", "manager", "hr_admin", "owner"] },
     ],
     icon: (active) => (
@@ -357,6 +358,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { label: "Attendance", icon: "🕐", to: "/attendance", roles: ALL_ROLES },
     { label: "Pay Runs", icon: "💰", to: "/payroll/run", roles: ["hr_admin", "owner"] },
     { label: "Payroll Inputs", icon: "🧮", to: "/payroll/inputs", roles: ["hr_admin", "owner"] },
+    { label: "Raises", icon: "📈", to: "/payroll/raises", roles: ["hr_admin", "owner", "manager"] },
     { label: "Overtime", icon: "⏰", to: "/settings/overtime", roles: ["hr_admin", "owner"] },
     { label: "My Payslips", icon: "🧾", to: "/payroll/payslip", roles: ALL_ROLES },
     { label: "Performance Goals", icon: "🎯", to: "/performance/goals", roles: ALL_ROLES },

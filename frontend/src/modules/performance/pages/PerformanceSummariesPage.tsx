@@ -134,6 +134,7 @@ export function PerformanceSummariesPage() {
     finalized_at: string | null;
     reviewed_by_name: string | null;
     status: "finalized" | "pending";
+    summary_id: string | null;
   }
 
   const tableRows: SummaryTableRow[] = employees.map((emp) => {
@@ -150,6 +151,7 @@ export function PerformanceSummariesPage() {
         finalized_at: s.finalized_at,
         reviewed_by_name: s.reviewed_by_name || s.reviewed_by,
         status: "finalized",
+        summary_id: s.id,
       };
     }
     return {
@@ -162,6 +164,7 @@ export function PerformanceSummariesPage() {
       finalized_at: null,
       reviewed_by_name: null,
       status: "pending",
+      summary_id: null,
     };
   });
 
@@ -650,6 +653,16 @@ export function PerformanceSummariesPage() {
                     >
                       {row.status === "finalized" ? "View Summary →" : "Review →"}
                     </Link>
+                    {row.salary_revision_recommended && row.summary_id && (
+                      <Link
+                        to={`/payroll/raises?employee=${row.employee_id}&summary=${row.summary_id}`}
+                        className="btn btn-sm btn-ghost"
+                        style={{ fontSize: "0.75rem" }}
+                        aria-label={`Propose raise for ${row.employee_name}`}
+                      >
+                        Propose raise
+                      </Link>
+                    )}
                   </td>
                 </tr>
               ))}

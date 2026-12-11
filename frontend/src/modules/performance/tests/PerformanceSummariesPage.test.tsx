@@ -129,5 +129,13 @@ describe("PerformanceSummariesPage", () => {
       expect(screen.getByText("Jane Manager")).toBeInTheDocument();
       expect(screen.getAllByText("Pending").length).toBeGreaterThan(0);
     });
+
+    // 9.2: a finalised summary that recommends a raise links to the Raises screen with
+    // the employee and the appraisal filled in; a pending one has no such link.
+    expect(screen.getByRole("link", { name: "Propose raise for Alice Smith" })).toHaveAttribute(
+      "href",
+      "/payroll/raises?employee=emp-1&summary=summ-1"
+    );
+    expect(screen.queryByRole("link", { name: "Propose raise for Bob Jones" })).not.toBeInTheDocument();
   });
 });
