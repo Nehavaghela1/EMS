@@ -63,6 +63,8 @@ COMPANY_ROUTES = {
     ("GET", f"{P}/runs"),
     ("GET", f"{P}/runs/readiness"),
     ("GET", f"{P}/adjustments"),
+    ("POST", f"{P}/adjustments/work-out"),
+    ("PUT", f"{P}/adjustments/{{adjustment_id}}"),
     ("GET", f"{P}/holds"),
     ("GET", f"{P}/statutory-overrides"),
     ("PUT", f"{P}/statutory-overrides/{{employee_id}}"),

@@ -655,7 +655,9 @@ class PayrollAdjustment(TenantBase):
     __tablename__ = "payroll_adjustments"
     __table_args__ = (
         CheckConstraint("kind IN ('earning', 'deduction')", name="ck_payroll_adjustments_kind"),
-        CheckConstraint("status IN ('pending', 'included')", name="ck_payroll_adjustments_status"),
+        CheckConstraint(
+            "status IN ('pending', 'included', 'dismissed')", name="ck_payroll_adjustments_status"
+        ),
         CheckConstraint("amount > 0", name="ck_payroll_adjustments_amount_positive"),
         Index("ix_payroll_adjustments_company_month", "company_id", "month"),
         Index("ix_payroll_adjustments_employee", "employee_id"),
@@ -678,6 +680,18 @@ class PayrollAdjustment(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("leave_balances.id"), nullable=True
     )
     days: Mapped[Decimal | None] = mapped_column(SANumeric(5, 1), nullable=True)
+    # 8.7 / 8.8: lines the system works out itself. `auto_source` is lop_correction or
+    # overtime; a correction keeps the paid item it corrects and the change in loss-of-pay
+    # days. HR may overwrite the amount (`amount_overridden`) or dismiss the line
+    # (status `dismissed`), and a dismissed line is never made again.
+    auto_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    source_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("payroll_items.id", ondelete="SET NULL"), nullable=True
+    )
+    lop_delta: Mapped[Decimal | None] = mapped_column(SANumeric(5, 1), nullable=True)
+    amount_overridden: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

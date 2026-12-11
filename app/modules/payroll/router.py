@@ -27,6 +27,7 @@ from app.modules.payroll.models import (
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
     MIN_SALARY_DATE,
+    AdjustmentAmount,
     AdjustmentCreate,
     AdjustmentOut,
     AnnualEarningsResponse,
@@ -68,6 +69,7 @@ from app.modules.payroll.schemas import (
     TaxSlabPostRequest,
     TaxSlabResponse,
     TaxWorksheetResponse,
+    WorkOutRequest,
 )
 from app.modules.payroll.service import (
     AnnualEarningsService,
@@ -1225,6 +1227,34 @@ def add_payroll_adjustment(
     ),
 ):
     return PayrollAdjustmentService(db).create(user, data)
+
+
+@adjustments_router.post("/work-out", response_model=list[AdjustmentOut])
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def work_out_payroll_lines(
+    request: Request,
+    data: WorkOutRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """8.7 / 8.8: work out the month's corrections and overtime now."""
+    return PayrollAdjustmentService(db).work_out(user, data.year, data.month)
+
+
+@adjustments_router.put("/{adjustment_id}", response_model=AdjustmentOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def overwrite_payroll_adjustment(
+    request: Request,
+    adjustment_id: uuid.UUID,
+    data: AdjustmentAmount,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return PayrollAdjustmentService(db).overwrite_amount(user, adjustment_id, data.amount)
 
 
 @adjustments_router.delete("/{adjustment_id}", status_code=204)

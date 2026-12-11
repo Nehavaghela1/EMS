@@ -937,6 +937,9 @@ class AdjustmentOut(BaseModel):
     status: str
     payroll_run_id: uuid.UUID | None
     days: Decimal | None
+    auto_source: str | None = None
+    lop_delta: Decimal | None = None
+    amount_overridden: bool = False
 
 
 # --- Salary holds (phase 8, package 8.4) ---
@@ -988,3 +991,18 @@ class StatutoryOverrideOut(StatutoryOverrideWrite):
     model_config = ConfigDict(from_attributes=True)
 
     employee_id: uuid.UUID
+
+
+class AdjustmentAmount(BaseModel):
+    """8.7 / 8.8: HR overwrites the amount of a pending line."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    amount: Decimal = Field(gt=Decimal("0"), le=Decimal("99999999.99"), decimal_places=2)
+
+
+class WorkOutRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)

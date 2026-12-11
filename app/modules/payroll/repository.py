@@ -1317,6 +1317,60 @@ class PayrollAdjustmentRepository:
 
         return self.db.get(LeaveBalance, balance_id, with_for_update=True)
 
+    def settled_lop_delta(self, item_id: uuid.UUID) -> Decimal:
+        """Loss-of-pay days already corrected for a paid item: lines taken into a run, and
+        lines HR dismissed (8.7)."""
+        total = self.db.scalar(
+            select(func.coalesce(func.sum(PayrollAdjustment.lop_delta), 0)).where(
+                PayrollAdjustment.source_item_id == item_id,
+                PayrollAdjustment.status.in_(["included", "dismissed"]),
+                PayrollAdjustment.deleted_at.is_(None),
+            )
+        )
+        return Decimal(total or 0)
+
+    def pending_auto(
+        self,
+        company_id: uuid.UUID,
+        auto_source: str,
+        *,
+        source_item_id: uuid.UUID | None = None,
+        employee_id: uuid.UUID | None = None,
+        month: date | None = None,
+    ) -> PayrollAdjustment | None:
+        stmt = select(PayrollAdjustment).where(
+            PayrollAdjustment.company_id == company_id,
+            PayrollAdjustment.auto_source == auto_source,
+            PayrollAdjustment.status == "pending",
+            PayrollAdjustment.deleted_at.is_(None),
+        )
+        if source_item_id is not None:
+            stmt = stmt.where(PayrollAdjustment.source_item_id == source_item_id)
+        if employee_id is not None:
+            stmt = stmt.where(PayrollAdjustment.employee_id == employee_id)
+        if month is not None:
+            stmt = stmt.where(PayrollAdjustment.month == month)
+        return self.db.scalar(stmt.with_for_update())
+
+    def dismissed_auto(
+        self, company_id: uuid.UUID, auto_source: str, employee_id: uuid.UUID, month: date
+    ) -> bool:
+        return (
+            self.db.scalar(
+                select(PayrollAdjustment.id)
+                .where(
+                    PayrollAdjustment.company_id == company_id,
+                    PayrollAdjustment.auto_source == auto_source,
+                    PayrollAdjustment.employee_id == employee_id,
+                    PayrollAdjustment.month == month,
+                    PayrollAdjustment.status.in_(["dismissed", "included"]),
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
     def unpaid_encashments(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[tuple]:
         """(balance, days still to pay): encashed year-end days not paid and not already in
         a run that waits for approval."""

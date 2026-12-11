@@ -55,6 +55,8 @@ ROUTES = [
     ("POST", "/api/v1/leave-year/change", {"start_month": 1}, 5),
     ("POST", "/api/v1/payroll/adjustments", ADJUSTMENT, 30),
     ("DELETE", f"/api/v1/payroll/adjustments/{X}", None, 30),
+    ("POST", "/api/v1/payroll/adjustments/work-out", {"month": 1, "year": 2030}, 10),
+    ("PUT", f"/api/v1/payroll/adjustments/{X}", {"amount": "1.00"}, 30),
     ("POST", "/api/v1/payroll/holds", HOLD, 30),
     ("POST", f"/api/v1/payroll/holds/{X}/release", None, 30),
     ("PUT", f"/api/v1/payroll/statutory-overrides/{X}", {"pf_enabled": False}, 30),
