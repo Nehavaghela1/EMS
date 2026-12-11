@@ -378,7 +378,12 @@ def test_E9_the_approvals_api(client, db, company_a, company_b, chain):
             .order_by(AuditLog.created_at)
         )
     ]
-    assert actions == ["APPROVAL_FLOW_CREATED", "APPROVAL_FLOW_UPDATED", "APPROVAL_FLOW_DELETED"]
+    # All three rows share one test transaction, so created_at is equal: compare without order.
+    assert sorted(actions) == [
+        "APPROVAL_FLOW_CREATED",
+        "APPROVAL_FLOW_DELETED",
+        "APPROVAL_FLOW_UPDATED",
+    ]
 
 
 def test_E10_a_group_used_by_a_flow_cannot_be_deleted(client, company_a):
