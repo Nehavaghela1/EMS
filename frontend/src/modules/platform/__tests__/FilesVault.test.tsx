@@ -1,3 +1,4 @@
+import { AxiosError, type AxiosResponse } from "axios";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -30,10 +31,12 @@ vi.mock("../../hr/api", async () => {
   return { ...actual, listEmployees: vi.fn() };
 });
 
+/** A real AxiosError, as the network layer throws it (the page reads it with parseApiError). */
 function apiError(status: number, body: object): Error {
-  return Object.assign(new Error(`Request failed with status code ${status}`), {
-    response: { status, data: body },
-  });
+  return new AxiosError(`Request failed with status code ${status}`, "ERR_BAD_REQUEST", undefined, undefined, {
+    status,
+    data: body,
+  } as AxiosResponse);
 }
 
 describe("Sub-feature 3.3: project documents (ProjectDetailPage)", () => {
@@ -206,7 +209,7 @@ describe("Sub-feature 3.3: project documents (ProjectDetailPage)", () => {
   it("shows the validation message when the upload is rejected with 422", async () => {
     const user = userEvent.setup();
     vi.mocked(ProjectsApi.uploadProjectDocument).mockRejectedValue(
-      apiError(422, { error: { details: { errors: [{ msg: "File type not allowed." }] } } })
+      apiError(422, { error: { code: "validation_error", message: "The request body failed validation.", details: { errors: [{ msg: "File type not allowed." }] }, request_id: "r" } })
     );
 
     await openDocumentsTab(user);

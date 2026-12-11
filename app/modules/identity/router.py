@@ -55,6 +55,7 @@ from app.modules.identity.schemas import (
     PermissionMatrixResponse,
     PermissionMatrixUpdateRequest,
     ResetPasswordRequest,
+    SessionResponse,
     SettingsResponse,
     SettingsUpdateRequest,
     SwitchWorkspaceRequest,
@@ -72,6 +73,7 @@ from app.modules.identity.service import (
     MfaService,
     PermissionMatrixService,
     RoleChangeService,
+    SessionService,
     SettingsService,
 )
 from app.modules.platform.service import AuditService
@@ -251,6 +253,27 @@ def logout_all(
 ):
     AuthService(db).logout_all(user.id)
     response.delete_cookie(REFRESH_COOKIE_NAME, path=REFRESH_COOKIE_PATH)
+
+
+@router.get("/sessions", response_model=list[SessionResponse])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_sessions(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return SessionService(db).list_sessions(user, request.cookies.get(REFRESH_COOKIE_NAME))
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def sign_out_session(
+    request: Request,
+    session_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    SessionService(db).sign_out(user, session_id)
 
 
 @router.get("/me", response_model=MeResponse)

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { CodeField, MfaSecretPanel, RecoveryCodesPanel } from "../components/MfaParts";
+import { SessionsCard } from "../components/SessionsCard";
 import {
   confirmMfa,
   disableMfa,
@@ -143,6 +144,8 @@ export function SecurityPage() {
           )}
         </div>
       )}
+
+      <SessionsCard />
     </div>
   );
 }

@@ -487,7 +487,7 @@ export function MyGoalsPage() {
                       </td>
                       <td onDoubleClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-1">
-                          {Boolean(g.self_rating) ? (
+                          {g.self_rating ? (
                             <span title="Locked: self-review submitted">
                               {g.progress ?? 0}%
                             </span>

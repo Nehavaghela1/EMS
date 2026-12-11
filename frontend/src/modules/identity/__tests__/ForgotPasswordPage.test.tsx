@@ -124,4 +124,26 @@ describe('Sub-feature 1.4: ForgotPasswordPage', () => {
       expect(screen.getByText('Invalid or expired code.')).toBeInTheDocument()
     })
   })
+
+  it('1.10: carries an optional company code through both steps', async () => {
+    const user = userEvent.setup()
+    const forgot = vi.spyOn(apiModule, 'forgotPassword').mockResolvedValueOnce({ message: 'Sent.' } as any)
+    const reset = vi.spyOn(apiModule, 'resetPassword').mockResolvedValueOnce(undefined)
+    renderForgotPasswordPage()
+    await user.type(screen.getByLabelText(/email/i), 'user@example.com')
+    await user.type(screen.getByLabelText(/company code/i), ' ACME-1234 ')
+    await user.click(screen.getByRole('button', { name: /send reset code/i }))
+    expect(forgot).toHaveBeenCalledWith('user@example.com', 'ACME-1234')
+    await user.type(await screen.findByLabelText(/reset code/i), '123456')
+    await user.type(screen.getByLabelText(/new password/i), 'NewPassword123!')
+    await user.click(screen.getByRole('button', { name: /reset password/i }))
+    await waitFor(() =>
+      expect(reset).toHaveBeenCalledWith({
+        email: 'user@example.com',
+        otp: '123456',
+        new_password: 'NewPassword123!',
+        company_code: 'ACME-1234',
+      })
+    )
+  })
 })

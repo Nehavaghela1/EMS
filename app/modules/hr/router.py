@@ -69,6 +69,7 @@ from app.modules.hr.schemas import (
     LetterRequestCreate,
     LetterTypeOut,
     ManagerSearchResponse,
+    OrgChartPerson,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
     ProfileChangeCreate,
@@ -600,6 +601,18 @@ def download_employee_export(
     )
 
 
+@employees_router.get("/org-chart", response_model=list[OrgChartPerson])
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def get_org_chart(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    return EmployeeService(db).org_chart(user.company_id)
+
+
 @employees_router.get("/clearance-queue", response_model=Page[ClearanceQueueItemResponse])
 @limiter.limit("30/minute", key_func=get_user_or_ip_key)
 def get_clearance_queue(
@@ -704,6 +717,21 @@ def get_employee(
 ):
     employee = EmployeeService(db).get_employee(user.company_id, employee_id, user)
     return _build_full_employee_response(db, employee, viewer_user=user)
+
+
+@employees_router.get(
+    "/{employee_id}/probation-decisions", response_model=list[ProbationDecisionResponse]
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_probation_history(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.team)
+    ),
+):
+    return EmployeeService(db).probation_history(user.company_id, employee_id, user)
 
 
 @employees_router.get("/{employee_id}/career-history", response_model=list[CareerEventOut])

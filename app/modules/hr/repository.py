@@ -25,6 +25,7 @@ from app.modules.hr.models import (
     GroupMemberMode,
     InvitationStatus,
     LetterRequest,
+    ProbationDecision,
     ProfileChangeRequest,
     ProfileChangeStatus,
     ResignationStatus,
@@ -1084,3 +1085,33 @@ class ClearanceChecklistRepository:
     def delete_tick(self, tick: EmployeeClearanceTick) -> None:
         self.db.delete(tick)
         self.db.flush()
+
+
+class OrgChartRepository:
+    """The org chart and probation history (package 1.10). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def active_people(self, company_id: uuid.UUID) -> list[tuple[Employee, str | None]]:
+        rows = self.db.execute(
+            select(Employee, Department.name)
+            .outerjoin(Department, Department.id == Employee.department_id)
+            .where(Employee.company_id == company_id, Employee.is_active.is_(True))
+            .order_by(Employee.first_name, Employee.last_name)
+        ).all()
+        return [(row[0], row[1]) for row in rows]
+
+    def probation_decisions(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[ProbationDecision]:
+        return list(
+            self.db.scalars(
+                select(ProbationDecision)
+                .where(
+                    ProbationDecision.company_id == company_id,
+                    ProbationDecision.employee_id == employee_id,
+                )
+                .order_by(ProbationDecision.decided_at.desc())
+            ).all()
+        )

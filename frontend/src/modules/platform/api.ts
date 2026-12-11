@@ -125,9 +125,41 @@ export async function uploadFile(file: File): Promise<{ file_object_id: string; 
   return data;
 }
 
-export async function attachEmployeeDocument(payload: { employee_id: string; file_object_id: string; document_type: string; name: string }): Promise<EmployeeDocument> {
-  const { data } = await apiClient.post<EmployeeDocument>("/documents", payload);
+export const DOCUMENT_TYPES: Record<string, string> = {
+  id_proof: "ID proof",
+  address_proof: "Address proof",
+  kyc: "KYC",
+  offer_letter: "Offer letter",
+  contract: "Contract",
+  certificate: "Certificate",
+  passport: "Passport",
+  other: "Other",
+};
+
+/** The file types and size the server accepts for any upload (pdf, jpg, jpeg, png, docx; 25 MB). */
+export const UPLOAD_ACCEPT = ".pdf,.jpg,.jpeg,.png,.docx";
+export const UPLOAD_HINT = "PDF, JPG, PNG or DOCX, up to 25 MB";
+
+export async function uploadEmployeeDocument(
+  employeeId: string,
+  input: { file: File; document_type: string; name: string },
+): Promise<EmployeeDocument> {
+  const formData = new FormData();
+  formData.append("file", input.file);
+  formData.append("document_type", input.document_type);
+  formData.append("name", input.name);
+  const { data } = await apiClient.post<EmployeeDocument>(`/documents/${employeeId}`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
   return data;
+}
+
+export function downloadEmployeeDocument(employeeId: string, documentId: string, fallback: string): Promise<void> {
+  return saveCsv(`/documents/${employeeId}/${documentId}/download`, fallback);
+}
+
+export async function deleteEmployeeDocument(employeeId: string, documentId: string): Promise<void> {
+  await apiClient.delete(`/documents/${employeeId}/${documentId}`);
 }
 
 export interface NotificationItem {
@@ -193,12 +225,15 @@ export interface AuditLogListResponse {
   has_next: boolean;
 }
 
-export async function fetchAuditLogs(params?: {
+export interface AuditLogFilters {
   action?: string;
   actor_email?: string;
   entity_type?: string;
-  start_date?: string;
-  end_date?: string;
+  date_from?: string;
+  date_to?: string;
+}
+
+export async function fetchAuditLogs(params?: AuditLogFilters & {
   page?: number;
   limit?: number;
 }): Promise<AuditLogListResponse> {
@@ -206,22 +241,13 @@ export async function fetchAuditLogs(params?: {
   return data;
 }
 
-export async function requestAuditLogExport(payload?: {
-  action?: string;
-  actor_email?: string;
-  entity_type?: string;
-  start_date?: string;
-  end_date?: string;
-}): Promise<{ job_id: string }> {
+export async function requestAuditLogExport(payload?: AuditLogFilters): Promise<{ job_id: string }> {
   const { data } = await apiClient.post<{ job_id: string }>("/audit-logs/export", payload);
   return data;
 }
 
-export async function downloadAuditLogExport(exportId: string): Promise<Blob> {
-  const response = await apiClient.get<Blob>(`/audit-logs/export/${exportId}/download`, {
-    responseType: "blob",
-  });
-  return response.data;
+export function downloadAuditLogExport(exportId: string): Promise<void> {
+  return saveCsv(`/audit-logs/export/${exportId}/download`, "audit-log.csv");
 }
 
 export interface JobStatusResponse {

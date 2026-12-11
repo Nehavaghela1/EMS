@@ -1,11 +1,13 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { createLocation, type CompanyLocationCreate } from "../../identity/api";
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { createLocation, listLocations, updateLocation, type CompanyLocationCreate } from "../../identity/api";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 
+/** Add or (1.10) edit a work location, country included. The head office is chosen on the list. */
 export function LocationFormPage() {
   const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,6 +27,33 @@ export function LocationFormPage() {
   });
 
   const [locating, setLocating] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+    listLocations()
+      .then((all) => {
+        const loc = all.find((l) => l.id === id);
+        if (!loc) {
+          setError("Location not found.");
+          return;
+        }
+        setFormData({
+          name: loc.name,
+          code: loc.code,
+          address_line1: loc.address_line1 ?? "",
+          city: loc.city ?? "",
+          state: loc.state ?? "",
+          country: loc.country,
+          postal_code: loc.postal_code ?? "",
+          is_primary: loc.is_primary,
+          latitude: loc.latitude ?? undefined,
+          longitude: loc.longitude ?? undefined,
+          geofence_radius_meters: loc.geofence_radius_meters ?? 150,
+          is_remote_exempt: loc.is_remote_exempt ?? false,
+        });
+      })
+      .catch((err) => setError(parseApiError(err).message));
+  }, [id]);
 
   const handleGetCurrentLocation = () => {
     if (!navigator.geolocation) {
@@ -54,7 +83,14 @@ export function LocationFormPage() {
     setIsSubmitting(true);
     setError(null);
     try {
-      await createLocation(formData);
+      if (id) {
+        // The head office moves only through "Set as head office" on the list.
+        const { is_primary: _ignored, ...changes } = formData;
+        void _ignored;
+        await updateLocation(id, changes);
+      } else {
+        await createLocation(formData);
+      }
       navigate("/settings/locations");
     } catch (err) {
       setError(parseApiError(err).message);
@@ -65,7 +101,7 @@ export function LocationFormPage() {
   return (
     <div className="flex flex-col h-full bg-slate-50">
       <PageHeader
-        title="Add New Location"
+        title={id ? "Edit Location" : "Add New Location"}
         action={
           <button
             onClick={() => navigate("/settings/locations")}
@@ -92,8 +128,9 @@ export function LocationFormPage() {
             </div>
             <div className="p-6 grid grid-cols-2 gap-6">
               <div className="col-span-2 sm:col-span-1">
-                <label className="block text-sm font-medium text-slate-700 mb-2">Location Name *</label>
+                <label htmlFor="loc_name" className="block text-sm font-medium text-slate-700 mb-2">Location Name *</label>
                 <input
+                  id="loc_name"
                   type="text"
                   required
                   value={formData.name}
@@ -113,6 +150,7 @@ export function LocationFormPage() {
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all uppercase"
                 />
               </div>
+{!id && (
               <div className="col-span-2 flex items-center gap-3">
                 <input
                   type="checkbox"
@@ -125,6 +163,7 @@ export function LocationFormPage() {
                   This is the Head Office (Primary Location)
                 </label>
               </div>
+              )}
             </div>
           </div>
 
@@ -173,8 +212,9 @@ export function LocationFormPage() {
                 />
               </div>
               <div className="col-span-2 sm:col-span-1">
-                <label className="block text-sm font-medium text-slate-700 mb-2">Country (2-letter code)</label>
+                <label htmlFor="loc_country" className="block text-sm font-medium text-slate-700 mb-2">Country (2-letter code)</label>
                 <input
+                  id="loc_country"
                   type="text"
                   maxLength={2}
                   placeholder="IN"

@@ -88,8 +88,8 @@ export function NotificationBell() {
       const data = await fetchNotifications(false, 15);
       setNotifications(data.items);
       setUnreadCount(data.unread_count);
-    } catch (err) {
-      // Silently catch in polling
+    } catch {
+      // A failed poll keeps the last list; the next poll tries again (no toast every 30 s).
     }
   };
 
@@ -132,7 +132,7 @@ export function NotificationBell() {
           prev.map((item) => (item.id === n.id ? { ...item, is_read: true } : item))
         );
         setUnreadCount((c) => Math.max(0, c - 1));
-      } catch (err) {
+      } catch {
         // Continue navigation
       }
     }

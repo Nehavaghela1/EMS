@@ -55,6 +55,7 @@ export interface Employee {
   employment_type: EmploymentType;
   hire_date: string;
   probation_end_date: string | null;
+  probation_status?: string;
   notice_period_days?: number;
   attendance_pay_mode?: string | null;
   is_active: boolean;
@@ -354,8 +355,9 @@ export interface TerminationInput {
   termination_date: string;
   reason: string;
   reason_code?: string;
-  severance_pay?: number;
-  notice_pay_in_lieu?: number;
+  /** Money as exact decimal text (e.g. "15000.50"); never a float. */
+  severance_pay?: string;
+  notice_pay_in_lieu?: string;
   notes?: string;
 }
 
@@ -404,6 +406,19 @@ export interface FnFSettlement {
 export async function submitResignation(employeeId: string, input: ResignationSubmitInput): Promise<Employee> {
   const { data } = await apiClient.post<Employee>(`/employees/${employeeId}/resignation`, input);
   return data;
+}
+
+/** Withdraw a resignation (1.10): the employee while it is pending; HR also after approval. */
+export async function withdrawResignation(employeeId: string): Promise<Employee> {
+  const { data } = await apiClient.post<Employee>(`/employees/${employeeId}/resignation/withdraw`);
+  return data;
+}
+
+/** "Exit scheduled" before the last working day of an approved exit, "Exited" from it on. */
+export function exitStage(e: Pick<Employee, "resignation_status" | "last_working_date">, today = new Date()): "scheduled" | "exited" | null {
+  if (e.resignation_status !== "approved" || !e.last_working_date) return null;
+  const iso = today.toISOString().slice(0, 10);
+  return e.last_working_date > iso ? "scheduled" : "exited";
 }
 
 export async function approveResignation(employeeId: string, input: ResignationApproveInput): Promise<Employee> {
@@ -721,5 +736,55 @@ export async function tickChecklistItem(
     `/employees/${employeeId}/clearance-checklist/${itemId}`,
     { ticked },
   );
+  return data;
+}
+
+// --- Org chart and probation history (package 1.10) ---
+
+export interface OrgChartPerson {
+  id: string;
+  name: string;
+  position: string | null;
+  department: string | null;
+  reporting_manager_id: string | null;
+}
+
+export async function getOrgChart(): Promise<OrgChartPerson[]> {
+  const { data } = await apiClient.get<OrgChartPerson[]>("/employees/org-chart");
+  return data;
+}
+
+export interface ProbationDecision {
+  id: string;
+  employee_id: string;
+  outcome: string;
+  previous_end_date: string;
+  new_end_date: string | null;
+  reason: string | null;
+  decided_by: string;
+  decided_at: string;
+}
+
+export async function getProbationHistory(employeeId: string): Promise<ProbationDecision[]> {
+  const { data } = await apiClient.get<ProbationDecision[]>(`/employees/${employeeId}/probation-decisions`);
+  return data;
+}
+
+// --- Clearance queue (package 1.10, closes the 2.6 gap) ---
+
+export interface ClearanceQueueItem {
+  id: string;
+  employee_code: string;
+  name: string;
+  department_name: string | null;
+  last_working_date: string | null;
+  it_clearance: boolean;
+  hr_clearance: boolean;
+  finance_clearance: boolean;
+  own_clearance_flag: boolean;
+}
+
+export async function listClearanceQueue(page = 1): Promise<Page<ClearanceQueueItem>> {
+  const { data } = await apiClient.get<Page<ClearanceQueueItem>>("/employees/clearance-queue", { params: { page, limit: 50 } });
   return data;
 }

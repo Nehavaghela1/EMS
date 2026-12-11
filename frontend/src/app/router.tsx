@@ -47,6 +47,10 @@ import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
 import { PayrollInputsPage } from "../modules/payroll/pages/PayrollInputsPage";
 import { OvertimePage } from "../modules/settings/pages/OvertimePage";
 import { SecurityPage } from "../modules/identity/pages/SecurityPage";
+import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
+import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
+import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
+import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
@@ -385,6 +389,30 @@ export function AppRouter() {
         }
       />
       <Route
+        path="/settings/audit-log"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <AuditLogPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/exits/clearance"
+        element={
+          <Protected roles={["hr_admin", "owner", "manager"]}>
+            <ClearanceQueuePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/org-chart"
+        element={
+          <Protected roles={ALL_COMPANY_ROLES}>
+            <OrgChartPage />
+          </Protected>
+        }
+      />
+      <Route
         path="/settings/security"
         element={
           <Protected roles={[...ALL_COMPANY_ROLES, "super_admin"]}>
@@ -397,6 +425,14 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <LocationListPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/announcements"
+        element={
+          <Protected roles={ALL_COMPANY_ROLES}>
+            <AnnouncementsPage />
           </Protected>
         }
       />
@@ -530,6 +566,14 @@ export function AppRouter() {
       />
       <Route
         path="/settings/locations/new"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <LocationFormPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/locations/:id/edit"
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <LocationFormPage />

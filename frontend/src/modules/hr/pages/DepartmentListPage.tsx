@@ -209,16 +209,16 @@ function DepartmentForm({
     try {
       if (initial) {
         await updateDepartment(initial.id, {
-          name,
-          description: description || null,
+          name: parsed.data.name,
+          description: parsed.data.description || null,
           ...(code.trim() !== (initial.code ?? "") ? { code: code.trim() || null } : {}),
           ...(parentId !== (initial.parent_id ?? "") ? { parent_id: parentId || null } : {}),
         });
         notify("Department updated.");
       } else {
         await createDepartment({
-          name,
-          description: description || undefined,
+          name: parsed.data.name,
+          description: parsed.data.description || undefined,
           ...(code.trim() ? { code: code.trim() } : {}),
           ...(parentId ? { parent_id: parentId } : {}),
         });

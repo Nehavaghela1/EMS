@@ -1345,3 +1345,14 @@ class ChecklistTick(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ticked: bool
+
+
+class OrgChartPerson(BaseModel):
+    """One person on the org chart (1.10): what the directory already shows everyone,
+    plus who they report to. No email, code, salary or personal data."""
+
+    id: uuid.UUID
+    name: str
+    position: str | None
+    department: str | None
+    reporting_manager_id: uuid.UUID | None

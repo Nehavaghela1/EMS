@@ -2780,3 +2780,45 @@ class MfaService:
         )
         self.db.commit()
         return codes
+
+
+class SessionService:
+    """Your own signed-in devices (1.10): each live refresh token is one device. The
+    one this request came from is marked `current`. Signing one out revokes it;
+    someone else's, or an unknown id, is 404."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.token_repo = RefreshTokenRepository(db)
+
+    def list_sessions(self, user: User, raw_cookie: str | None) -> list[dict[str, Any]]:
+        current = hash_token(raw_cookie) if raw_cookie else None
+        now = utcnow()
+        tokens = [t for t in self.token_repo.get_active_by_user(user.id) if t.expires_at > now]
+        tokens.sort(key=lambda t: t.created_at, reverse=True)
+        return [
+            {
+                "id": t.id,
+                "device_info": t.device_info,
+                "ip_address": str(t.ip_address) if t.ip_address else None,
+                "signed_in_at": t.created_at,
+                "expires_at": t.expires_at,
+                "current": t.token_hash == current,
+            }
+            for t in tokens
+        ]
+
+    def sign_out(self, user: User, session_id: uuid.UUID) -> None:
+        token = self.token_repo.get_by_id(session_id)
+        if token is None or token.user_id != user.id or token.is_revoked:
+            raise NotFoundError("Session not found.")
+        self.token_repo.revoke(token)
+        AuditService(self.db).record(
+            company_id=user.company_id,
+            actor=user,
+            action="SESSION_SIGNED_OUT",
+            entity_type="user",
+            entity_id=user.id,
+            details={"session_id": str(session_id)},
+        )
+        self.db.commit()
