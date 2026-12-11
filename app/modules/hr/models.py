@@ -374,3 +374,104 @@ class ProbationDecision(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class GroupMatch(str, enum.Enum):
+    """How a group's conditions combine."""
+
+    all = "all"
+    any = "any"
+
+
+class GroupMemberMode(str, enum.Enum):
+    """A named person is added to the group whatever the conditions say, or kept out."""
+
+    include = "include"
+    exclude = "exclude"
+
+
+class EmployeeGroup(TenantBase):
+    """RLS: Yes. A saved audience (phase 3): "sales, full time, Ahmedabad office".
+
+    Members are the active employees who match the conditions (all or any of them),
+    plus the people named with ``include``, minus the people named with ``exclude``.
+    A group with no conditions matches nobody by conditions, so an empty group is
+    never "everyone" by accident.
+
+    ``system_key`` marks a group the product keeps itself (for example
+    ``department:<id>`` for an announcement posted to a department). Companies cannot
+    edit or delete those.
+    """
+
+    __tablename__ = "employee_groups"
+    __table_args__ = (
+        Index(
+            "uq_employee_groups_company_name",
+            "company_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "uq_employee_groups_company_system_key",
+            "company_id",
+            "system_key",
+            unique=True,
+            postgresql_where=text("system_key IS NOT NULL AND deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    match: Mapped[GroupMatch] = mapped_column(
+        Enum(GroupMatch, name="group_match"),
+        nullable=False,
+        default=GroupMatch.all,
+        server_default=text("'all'"),
+    )
+    system_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class EmployeeGroupCondition(TenantBase):
+    """RLS: Yes. One condition of a group: ``field`` ``operator`` ``values``, for
+    example department in [A, B]. Values are stored as text (ids, enum values)."""
+
+    __tablename__ = "employee_group_conditions"
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("employee_groups.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    field: Mapped[str] = mapped_column(String(50), nullable=False)
+    operator: Mapped[str] = mapped_column(String(20), nullable=False)
+    values: Mapped[list] = mapped_column(JSONB, nullable=False)
+    position: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+
+
+class EmployeeGroupMember(TenantBase):
+    """RLS: Yes. A person named directly on a group, to include or to exclude."""
+
+    __tablename__ = "employee_group_members"
+    __table_args__ = (
+        Index("uq_employee_group_members_group_employee", "group_id", "employee_id", unique=True),
+    )
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("employee_groups.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    mode: Mapped[GroupMemberMode] = mapped_column(
+        Enum(GroupMemberMode, name="group_member_mode"), nullable=False
+    )

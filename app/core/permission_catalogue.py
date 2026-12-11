@@ -70,6 +70,14 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
         },
     ),
+    "hr.groups": (
+        "Groups: saved audiences used across the product",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
     "hr.departments": (
         "Departments and their heads",
         {

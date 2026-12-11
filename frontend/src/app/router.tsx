@@ -38,6 +38,8 @@ import { LocationListPage } from "../modules/settings/pages/LocationListPage";
 import { LocationFormPage } from "../modules/settings/pages/LocationFormPage";
 import { RolesPermissionsPage } from "../modules/settings/pages/RolesPermissionsPage";
 import { CompanyLocalePage } from "../modules/settings/pages/CompanyLocalePage";
+import { GroupsPage } from "../modules/settings/pages/GroupsPage";
+import { PostAnnouncementPage } from "../modules/platform/pages/PostAnnouncementPage";
 import { RequireAuth } from "../shared/components/RequireAuth";
 import { RoleGuard } from "../shared/components/RoleGuard";
 import { PublicOnly } from "../shared/components/PublicOnly";
@@ -374,6 +376,22 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <LocationListPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/announcements/new"
+        element={
+          <Protected roles={["hr_admin", "owner", "manager"]}>
+            <PostAnnouncementPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/groups"
+        element={
+          <Protected roles={["hr_admin", "owner", "manager"]}>
+            <GroupsPage />
           </Protected>
         }
       />

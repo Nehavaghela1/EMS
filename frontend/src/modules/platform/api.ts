@@ -54,6 +54,7 @@ export interface Announcement {
   content: string;
   target_role: string;
   department_id?: string | null;
+  group_id?: string | null;
   created_by?: string;
   expires_at?: string;
   created_at: string;
@@ -69,6 +70,7 @@ export async function createAnnouncement(payload: {
   content: string;
   target_role?: string;
   department_id?: string | null;
+  group_id?: string | null;
   expires_at?: string;
 }): Promise<Announcement> {
   const { data } = await apiClient.post<Announcement>("/announcements", payload);

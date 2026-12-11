@@ -187,6 +187,14 @@ POLICY: dict[tuple[str, str], Any] = {
     # asks the matrix itself (view to see it, its change level to change it).
     ("GET", "/api/v1/companies/me/settings"): AUTHENTICATED,
     ("PUT", "/api/v1/companies/me/settings"): AUTHENTICATED,
+    # Phase 3: groups. HR level manages them; a manager may read them.
+    ("GET", "/api/v1/groups"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("POST", "/api/v1/groups"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/groups/preview"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/groups/{group_id}"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("PUT", "/api/v1/groups/{group_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/groups/{group_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/groups/{group_id}/members"): ROLES(UserRole.hr_admin, UserRole.manager),
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,

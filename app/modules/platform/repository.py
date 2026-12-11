@@ -694,6 +694,7 @@ class AnnouncementRepository:
         target_role: str,
         expires_at: datetime | None,
         department_id: uuid.UUID | None = None,
+        group_id: uuid.UUID | None = None,
     ) -> Announcement:
         announcement = Announcement(
             company_id=company_id,
@@ -703,17 +704,19 @@ class AnnouncementRepository:
             target_role=target_role,
             expires_at=expires_at,
             department_id=department_id,
+            group_id=group_id,
         )
         self.db.add(announcement)
         self.db.flush()
         return announcement
 
-    def list_active(
-        self,
-        company_id: uuid.UUID,
-        user: User,
-        caller_department_id: uuid.UUID | None = None,
-    ) -> list[Announcement]:
+    def list_active(self, company_id: uuid.UUID, user: User) -> list[Announcement]:
+        """Live posts the caller could see before group membership is checked: every post
+        for HR level; for anyone else, untargeted posts for everyone or their role, and
+        targeted posts whose group is live and whose department (if any) is not deleted.
+        The service then keeps only the targeted posts whose group holds the caller."""
+        from app.modules.hr.models import EmployeeGroup
+
         now = datetime.now(UTC)
         stmt = select(Announcement).where(
             Announcement.company_id == company_id,
@@ -721,20 +724,32 @@ class AnnouncementRepository:
             (Announcement.expires_at.is_(None) | (Announcement.expires_at > now)),
         )
         if user.role not in HR_LEVEL_ROLES:
-            stmt = stmt.outerjoin(
-                Department,
-                (Department.id == Announcement.department_id) & (Department.deleted_at.is_(None)),
-            ).where(Announcement.department_id.is_(None) | Department.id.is_not(None))
-            role_cond = Announcement.department_id.is_(None) & (
-                (Announcement.target_role == "all") | (Announcement.target_role == user.role.value)
+            stmt = (
+                stmt.outerjoin(
+                    Department,
+                    (Department.id == Announcement.department_id)
+                    & (Department.deleted_at.is_(None)),
+                )
+                .outerjoin(
+                    EmployeeGroup,
+                    (EmployeeGroup.id == Announcement.group_id)
+                    & (EmployeeGroup.deleted_at.is_(None)),
+                )
+                .where(Announcement.department_id.is_(None) | Department.id.is_not(None))
+                .where(Announcement.group_id.is_(None) | EmployeeGroup.id.is_not(None))
             )
-            if caller_department_id is not None:
-                dept_cond = Announcement.department_id == caller_department_id
-                stmt = stmt.where(role_cond | dept_cond)
-            else:
-                stmt = stmt.where(role_cond)
+            untargeted = (
+                Announcement.group_id.is_(None)
+                & Announcement.department_id.is_(None)
+                & (
+                    (Announcement.target_role == "all")
+                    | (Announcement.target_role == user.role.value)
+                )
+            )
+            targeted = Announcement.group_id.is_not(None) | Announcement.department_id.is_not(None)
+            stmt = stmt.where(untargeted | targeted)
 
-        stmt = stmt.order_by(Announcement.created_at.desc()).limit(100)
+        stmt = stmt.order_by(Announcement.created_at.desc()).limit(500)
         return list(self.db.scalars(stmt))
 
     def get_by_id(self, company_id: uuid.UUID, announcement_id: uuid.UUID) -> Announcement | None:

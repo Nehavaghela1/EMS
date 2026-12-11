@@ -19,7 +19,7 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.masking import mask_tail
-from app.core.pagination import PageParams
+from app.core.pagination import Page, PageParams
 from app.core.regions import DEFAULT_COUNTRY
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
@@ -27,7 +27,10 @@ from app.core.time import utcnow
 from app.modules.hr.models import (
     Department,
     Employee,
+    EmployeeGroup,
     EmploymentType,
+    GroupMatch,
+    GroupMemberMode,
     InvitationStatus,
     ProbationDecision,
     ResignationStatus,
@@ -36,6 +39,7 @@ from app.modules.hr.repository import (
     DepartmentRepository,
     EmployeeRepository,
     EmployeeSectionRepository,
+    GroupRepository,
 )
 from app.modules.hr.schemas import (
     DepartmentCreateRequest,
@@ -44,6 +48,13 @@ from app.modules.hr.schemas import (
     EmployeeUpdateRequest,
     FnFClearanceUpdateRequest,
     FnFSettlementResponse,
+    GroupConditionOut,
+    GroupDefinition,
+    GroupListItem,
+    GroupMemberOut,
+    GroupMemberPreview,
+    GroupResponse,
+    GroupWriteRequest,
     ProbationDecisionRequest,
     ResignationApproveRequest,
     ResignationSubmitRequest,
@@ -2621,3 +2632,270 @@ class EmployeeSectionService:
         )
         self.db.commit()
         return entry
+
+
+Condition = tuple[str, str, list[str]]
+NamedPerson = tuple[uuid.UUID, GroupMemberMode]
+
+#: Condition fields whose values are ids, and where the ids must exist in the company.
+_GROUP_ID_FIELDS = {"department", "location", "reporting_manager"}
+
+
+def _display_name(employee: Employee) -> str:
+    return " ".join(p for p in (employee.first_name, employee.last_name) if p)
+
+
+class GroupService:
+    """Saved audiences (phase 3, package 3.1). A group's members are the company's active
+    employees matching its conditions (all or any), plus the people named to include,
+    minus the people named to exclude. ``member_ids`` and ``is_member`` are the engine
+    other modules use; the rest is the Groups screen."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = GroupRepository(db)
+        self.audit = AuditService(db)
+
+    # -- validation --------------------------------------------------------
+
+    def _clean(
+        self, company_id: uuid.UUID, definition: GroupDefinition
+    ) -> tuple[list[Condition], list[NamedPerson]]:
+        conditions: list[Condition] = []
+        for c in definition.conditions:
+            values: list[str] = []
+            for raw in c.values:
+                v = raw.strip()
+                if not v or len(v) > 150:
+                    raise ValidationError(f"Each {c.field} value must be 1 to 150 characters.")
+                if v not in values:
+                    values.append(v)
+            if c.field in _GROUP_ID_FIELDS:
+                try:
+                    ids = {uuid.UUID(v) for v in values}
+                except ValueError as exc:
+                    raise ValidationError(f"Every {c.field} value must be an id.") from exc
+                found = {
+                    "department": self.repo.departments_exist,
+                    "location": self.repo.locations_exist,
+                    "reporting_manager": self.repo.employees_exist,
+                }[c.field](company_id, ids)
+                if ids - found:
+                    raise ValidationError(f"Unknown {c.field.replace('_', ' ')} in a condition.")
+                values = [str(uuid.UUID(v)) for v in values]
+            elif c.field == "employment_type":
+                allowed = {t.value for t in EmploymentType}
+                if set(values) - allowed:
+                    raise ValidationError(
+                        f"Employment type must be one of: {', '.join(sorted(allowed))}."
+                    )
+            conditions.append((c.field, c.operator, values))
+
+        seen: set[uuid.UUID] = set()
+        named: list[NamedPerson] = []
+        for m in definition.members:
+            if m.employee_id in seen:
+                raise ValidationError("Each person may be named on a group only once.")
+            seen.add(m.employee_id)
+            named.append((m.employee_id, m.mode))
+        if seen - self.repo.employees_exist(company_id, seen):
+            raise ValidationError("Unknown employee named on the group.")
+        return conditions, named
+
+    def _definition(self, group: EmployeeGroup) -> tuple[list[Condition], list[NamedPerson]]:
+        conditions = [(c.field, c.operator, list(c.values)) for c in self.repo.conditions(group.id)]
+        named = [(m.employee_id, m.mode) for m in self.repo.members(group.id)]
+        return conditions, named
+
+    def _where(self, group: EmployeeGroup):
+        conditions, named = self._definition(group)
+        return self.repo.member_filter(group.company_id, group.match, conditions, named)
+
+    def _get(self, company_id: uuid.UUID, group_id: uuid.UUID) -> EmployeeGroup:
+        group = self.repo.get(company_id, group_id)
+        if group is None:
+            raise NotFoundError("Group not found.")
+        return group
+
+    # -- the engine --------------------------------------------------------
+
+    def member_ids(self, company_id: uuid.UUID, group_id: uuid.UUID) -> set[uuid.UUID]:
+        """Every active employee in the group right now."""
+        return self.repo.member_ids(self._where(self._get(company_id, group_id)))
+
+    def is_member(self, company_id: uuid.UUID, group_id: uuid.UUID, employee_id: uuid.UUID) -> bool:
+        """Whether one employee is in the group right now."""
+        return employee_id in self.member_ids(company_id, group_id)
+
+    # -- the screen --------------------------------------------------------
+
+    def _response(self, group: EmployeeGroup) -> GroupResponse:
+        conditions, named = self._definition(group)
+        people = {
+            e.id: e for e in self.repo.employees_by_ids(group.company_id, [e for e, _ in named])
+        }
+        return GroupResponse(
+            id=group.id,
+            name=group.name,
+            description=group.description,
+            match=group.match,
+            is_system=group.system_key is not None,
+            member_count=self.repo.count_members(
+                self.repo.member_filter(group.company_id, group.match, conditions, named)
+            ),
+            conditions=[GroupConditionOut(field=f, operator=o, values=v) for f, o, v in conditions],
+            members=[
+                GroupMemberOut(
+                    employee_id=eid,
+                    mode=mode,
+                    name=_display_name(people[eid]) if eid in people else "",
+                    employee_code=people[eid].employee_code if eid in people else "",
+                )
+                for eid, mode in named
+            ],
+            created_at=group.created_at,
+            updated_at=group.updated_at,
+        )
+
+    def list_groups(self, company_id: uuid.UUID) -> list[GroupListItem]:
+        return [
+            GroupListItem(
+                id=g.id,
+                name=g.name,
+                description=g.description,
+                match=g.match,
+                is_system=g.system_key is not None,
+                member_count=self.repo.count_members(self._where(g)),
+            )
+            for g in self.repo.list_groups(company_id)
+        ]
+
+    def get_group(self, company_id: uuid.UUID, group_id: uuid.UUID) -> GroupResponse:
+        return self._response(self._get(company_id, group_id))
+
+    def _page(self, where, page_params: PageParams) -> Page[GroupMemberPreview]:
+        rows, total, pages = self.repo.page_members(where, page_params)
+        return Page[GroupMemberPreview](
+            items=[
+                GroupMemberPreview(
+                    id=e.id,
+                    employee_code=e.employee_code,
+                    name=_display_name(e),
+                    department_id=e.department_id,
+                    position=e.position,
+                )
+                for e in rows
+            ],
+            page=page_params.page,
+            limit=page_params.limit,
+            total=total,
+            pages=pages,
+            has_next=page_params.page < pages,
+        )
+
+    def list_members(
+        self, company_id: uuid.UUID, group_id: uuid.UUID, page_params: PageParams
+    ) -> Page[GroupMemberPreview]:
+        return self._page(self._where(self._get(company_id, group_id)), page_params)
+
+    def preview(
+        self, company_id: uuid.UUID, definition: GroupDefinition, page_params: PageParams
+    ) -> Page[GroupMemberPreview]:
+        """Who an unsaved definition would match, for the screen's live preview."""
+        conditions, named = self._clean(company_id, definition)
+        where = self.repo.member_filter(company_id, definition.match, conditions, named)
+        return self._page(where, page_params)
+
+    def _audit(self, actor: User, action: str, group: EmployeeGroup, count: int) -> None:
+        conditions, named = self._definition(group)
+        self.audit.record(
+            company_id=group.company_id,
+            actor=actor,
+            action=action,
+            entity_type="employee_group",
+            entity_id=group.id,
+            details={
+                "name": group.name,
+                "match": group.match.value,
+                "conditions": len(conditions),
+                "named_people": len(named),
+                "member_count": count,
+            },
+        )
+
+    def create_group(self, actor: User, data: GroupWriteRequest) -> GroupResponse:
+        company_id = actor.company_id
+        conditions, named = self._clean(company_id, data)
+        if self.repo.name_taken(company_id, data.name):
+            raise ConflictError("A group with this name already exists.")
+        group = self.repo.add(
+            EmployeeGroup(
+                company_id=company_id,
+                name=data.name,
+                description=data.description,
+                match=data.match,
+                created_by=actor.id,
+            )
+        )
+        self.repo.replace_definition(group, conditions, named)
+        response = self._response(group)
+        self._audit(actor, "GROUP_CREATED", group, response.member_count)
+        self.db.commit()
+        return self._response(group)
+
+    def update_group(
+        self, actor: User, group_id: uuid.UUID, data: GroupWriteRequest
+    ) -> GroupResponse:
+        group = self._get(actor.company_id, group_id)
+        if group.system_key is not None:
+            raise ConflictError("This group is kept by EMS Pro and cannot be changed.")
+        conditions, named = self._clean(actor.company_id, data)
+        if self.repo.name_taken(actor.company_id, data.name, exclude_id=group.id):
+            raise ConflictError("A group with this name already exists.")
+        group.name, group.description, group.match = data.name, data.description, data.match
+        self.repo.replace_definition(group, conditions, named)
+        response = self._response(group)
+        self._audit(actor, "GROUP_UPDATED", group, response.member_count)
+        self.db.commit()
+        return self._response(group)
+
+    def _in_use(self, group: EmployeeGroup) -> str | None:
+        """What still uses the group, if anything (announcements since 3.3)."""
+        count = self.repo.announcements_using(group.company_id, group.id)
+        if count:
+            return f"{count} announcement{'s' if count != 1 else ''}"
+        return None
+
+    def department_group(self, company_id: uuid.UUID, department: Department) -> EmployeeGroup:
+        """The product-kept group for one department (system_key ``department:<id>``,
+        one condition: department in [id]). Created the first time it is needed; the
+        caller commits."""
+        key = f"department:{department.id}"
+        group = self.repo.get_by_system_key(company_id, key)
+        if group is not None:
+            return group
+        name = f"Department: {department.name}"[:140]
+        if self.repo.name_taken(company_id, name):
+            name = f"{name} ({str(department.id)[:8]})"
+        group = self.repo.add(
+            EmployeeGroup(company_id=company_id, name=name, match=GroupMatch.all, system_key=key)
+        )
+        self.repo.replace_definition(group, [("department", "in", [str(department.id)])], [])
+        return group
+
+    def get_active(self, company_id: uuid.UUID, group_id: uuid.UUID) -> EmployeeGroup:
+        """A group a caller names (for example as an announcement's audience); 404 when
+        it is not this company's."""
+        return self._get(company_id, group_id)
+
+    def delete_group(self, actor: User, group_id: uuid.UUID) -> None:
+        group = self._get(actor.company_id, group_id)
+        if group.system_key is not None:
+            raise ConflictError("This group is kept by EMS Pro and cannot be deleted.")
+        user = self._in_use(group)
+        if user is not None:
+            raise ConflictError(f"This group is still used by {user}.")
+        count = self.repo.count_members(self._where(group))
+        self.repo.soft_delete(group)
+        self._audit(actor, "GROUP_DELETED", group, count)
+        self.db.commit()

@@ -50,6 +50,11 @@ from app.modules.hr.schemas import (
     FnFHRClearanceResponse,
     FnFITClearanceResponse,
     FnFSettlementResponse,
+    GroupDefinition,
+    GroupListItem,
+    GroupMemberPreview,
+    GroupResponse,
+    GroupWriteRequest,
     ManagerSearchResponse,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
@@ -61,6 +66,7 @@ from app.modules.hr.service import (
     DepartmentService,
     EmployeeSectionService,
     EmployeeService,
+    GroupService,
 )
 from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User, UserRole
 from app.modules.platform.service import AuditService
@@ -68,6 +74,7 @@ from app.workers.celery_app import celery_app
 
 departments_router = APIRouter(prefix="/departments", tags=["Departments"])
 employees_router = APIRouter(prefix="/employees", tags=["Employees"])
+groups_router = APIRouter(prefix="/groups", tags=["Groups"])
 
 
 def _to_department_response(department: Department, employee_count: int) -> DepartmentResponse:
@@ -977,3 +984,100 @@ def unverify_experience_entry(
         user.company_id, employee_id, "experience", entry_id, verified=False, actor=user
     )
     return EmployeeExperienceResponse.model_validate(entry).model_dump(mode="json")
+
+
+# --- Groups (phase 3, package 3.1) ---
+
+
+@groups_router.get("", response_model=list[GroupListItem])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_groups(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.groups", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return GroupService(db).list_groups(user.company_id)
+
+
+@groups_router.post("", response_model=GroupResponse, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_group(
+    request: Request,
+    data: GroupWriteRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.groups", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return GroupService(db).create_group(user, data)
+
+
+@groups_router.post("/preview", response_model=Page[GroupMemberPreview])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def preview_group(
+    request: Request,
+    data: GroupDefinition,
+    params: PageParams = Depends(page_params),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.groups", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return GroupService(db).preview(user.company_id, data, params)
+
+
+@groups_router.get("/{group_id}", response_model=GroupResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_group(
+    request: Request,
+    group_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.groups", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return GroupService(db).get_group(user.company_id, group_id)
+
+
+@groups_router.put("/{group_id}", response_model=GroupResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_group(
+    request: Request,
+    group_id: uuid.UUID,
+    data: GroupWriteRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.groups", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return GroupService(db).update_group(user, group_id, data)
+
+
+@groups_router.delete("/{group_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_group(
+    request: Request,
+    group_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.groups", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    GroupService(db).delete_group(user, group_id)
+    return Response(status_code=204)
+
+
+@groups_router.get("/{group_id}/members", response_model=Page[GroupMemberPreview])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_group_members(
+    request: Request,
+    group_id: uuid.UUID,
+    params: PageParams = Depends(page_params),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.groups", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return GroupService(db).list_members(user.company_id, group_id, params)

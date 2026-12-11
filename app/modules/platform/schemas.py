@@ -100,6 +100,7 @@ class AnnouncementCreate(BaseModel):
     content: str = Field(..., min_length=1)
     target_role: str = Field("all", pattern="^(all|employee|manager|hr_admin)$")
     department_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
     expires_at: datetime | None = None
 
     model_config = {"extra": "forbid"}
@@ -152,6 +153,7 @@ class AnnouncementResponse(BaseModel):
     content: str
     target_role: str
     department_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
     created_by: uuid.UUID | None = None
     expires_at: datetime | None = None
     created_at: datetime
