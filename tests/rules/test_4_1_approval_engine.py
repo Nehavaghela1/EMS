@@ -318,7 +318,12 @@ def test_E8_turnaround_reminds_once_then_escalates(db, company_a, chain):
 def test_E9_the_approvals_api(client, db, company_a, company_b, chain):
     hr = company_a.hr_headers
     forms = client.get(FORMS, headers=hr).json()
-    assert {f["key"] for f in forms} == {"leave", "regularization", "profile_change"}
+    assert {f["key"] for f in forms} == {
+        "leave",
+        "regularization",
+        "profile_change",
+        "salary_revision",
+    }
     leave = next(f for f in forms if f["key"] == "leave")
     assert leave["default_levels"] == [
         {"kind": "reporting_chain", "role": None, "employee_id": None, "employee_name": None}

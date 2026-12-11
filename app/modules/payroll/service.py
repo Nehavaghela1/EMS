@@ -5630,6 +5630,10 @@ class RaiseService:
 
         company_id = user.company_id
         employee = self._employee_in_reach(user, data.employee_id)
+        if data.proposed_ctc is not None and not self._sees_amounts(user):
+            # Someone who may not see salaries proposes in percent only: answers to CTC
+            # guesses ("must be above the current one") would reveal the salary.
+            raise ForbiddenError("Propose this raise in percent; you cannot see salaries.")
         if not employee.is_active:
             raise ConflictError("This employee is not active.")
         if self.repo.pending_for(company_id, employee.id) is not None:

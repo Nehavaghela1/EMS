@@ -287,6 +287,8 @@ def test_A6_who_may_do_what(client: TestClient, db: Session, world):
     assert [r["id"] for r in listed] == [resp.json()["id"]]
     assert listed[0]["proposed_ctc"] is None
 
+    # A manager cannot see salaries, so cannot probe them with CTC guesses.
+    assert _propose(client, mgr, w["emp"]["id"], proposed_ctc="900000.00").status_code == 403
     assert _propose(client, w["emp"]["h"], w["emp"]["id"], increment_percent="5").status_code == 403
     assert client.get(RAISES, headers=w["emp"]["h"]).status_code == 403
 

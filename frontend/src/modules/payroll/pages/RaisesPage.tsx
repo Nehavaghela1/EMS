@@ -1,0 +1,195 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
+import { PageHeader } from "../../../shared/components/PageHeader";
+import { parseApiError } from "../../../shared/api/errors";
+import { useAuth } from "../../../app/auth-context";
+import { listEmployees, type Employee } from "../../hr/api";
+import { cancelRaise, listRaises, proposeRaise, type RaiseProposal, type RaiseStatus } from "../api";
+
+/**
+ * Raises (phase 9, package 9.2). Propose a raise in percent or as a new CTC; it goes to
+ * the approvers in the approval inbox and, once approved, becomes the employee's new
+ * salary from the start date. Opened from an appraisal summary, the employee and the
+ * appraisal are filled in and the appraisal's recommended percent is used.
+ */
+
+const STATUS_LABEL: Record<RaiseStatus, string> = {
+  pending: "Waiting for approval",
+  approved: "Approved",
+  rejected: "Rejected",
+  cancelled: "Cancelled",
+};
+
+function money(value: string | null): string {
+  if (value === null) return "—";
+  return `₹${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
+}
+
+export function RaisesPage() {
+  const { user } = useAuth();
+  const [params] = useSearchParams();
+  const isHr = user?.role === "hr_admin" || user?.role === "owner";
+  const [rows, setRows] = useState<RaiseProposal[] | null>(null);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employeeId, setEmployeeId] = useState(params.get("employee") ?? "");
+  const summaryId = params.get("summary") ?? "";
+  const [mode, setMode] = useState<"percent" | "ctc">("percent");
+  const [amount, setAmount] = useState("");
+  const [start, setStart] = useState("");
+  const [reason, setReason] = useState(summaryId ? "Annual appraisal" : "");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function reload() {
+    try {
+      setRows(await listRaises());
+    } catch (err) {
+      setError(parseApiError(err).message);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+    listEmployees({ page: 1, limit: 100 })
+      .then((page) => setEmployees(page.items))
+      .catch(() => setEmployees([]));
+  }, []);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    const value = amount.trim();
+    try {
+      await proposeRaise({
+        employee_id: employeeId,
+        effective_from: start,
+        reason: reason.trim(),
+        ...(summaryId ? { summary_id: summaryId } : {}),
+        ...(value ? (mode === "percent" ? { increment_percent: value } : { proposed_ctc: value }) : {}),
+      });
+      setNotice("Raise proposed. It is waiting for approval.");
+      setAmount("");
+      await reload();
+    } catch (err) {
+      setError(parseApiError(err).message);
+    }
+  }
+
+  async function cancel(id: string) {
+    setError(null);
+    try {
+      await cancelRaise(id);
+      await reload();
+    } catch (err) {
+      setError(parseApiError(err).message);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <PageHeader title="Raises" />
+      {error && (
+        <div role="alert" className="alert alert-error">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="alert alert-success">
+          {notice}
+        </div>
+      )}
+
+      <form className="card stack" onSubmit={submit}>
+        <h2>Propose a raise</h2>
+        {summaryId && <p className="text-sm">From an appraisal: leave the amount empty to use its recommended percent.</p>}
+        <div className="row" style={{ gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div className="field">
+            <label htmlFor="raise_employee">Employee</label>
+            <select id="raise_employee" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} required>
+              <option value="">Select</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.first_name} {emp.last_name ?? ""} ({emp.employee_code})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="raise_mode">Raise as</label>
+            <select id="raise_mode" value={mode} onChange={(e) => setMode(e.target.value as "percent" | "ctc")}>
+              <option value="percent">Percent</option>
+              {isHr && <option value="ctc">New yearly CTC</option>}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="raise_amount">{mode === "percent" ? "Percent" : "New CTC (₹)"}</label>
+            <input
+              id="raise_amount"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required={!summaryId}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="raise_start">Starts on</label>
+            <input id="raise_start" type="date" value={start} onChange={(e) => setStart(e.target.value)} required />
+          </div>
+          <div className="field" style={{ minWidth: 240 }}>
+            <label htmlFor="raise_reason">Reason</label>
+            <input id="raise_reason" maxLength={240} value={reason} onChange={(e) => setReason(e.target.value)} required />
+          </div>
+          <button className="btn btn-primary" type="submit">
+            Propose
+          </button>
+        </div>
+      </form>
+
+      {rows && rows.length === 0 && <p>No raises yet.</p>}
+      {rows && rows.length > 0 && (
+        <div className="card">
+          <table className="table" aria-label="Raises">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th style={{ textAlign: "right" }}>Raise</th>
+                {isHr && <th style={{ textAlign: "right" }}>Current CTC</th>}
+                {isHr && <th style={{ textAlign: "right" }}>New CTC</th>}
+                <th>Starts on</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    {r.employee_name} <span className="text-sm">{r.employee_code}</span>
+                  </td>
+                  <td style={{ textAlign: "right" }}>{r.increment_percent}%</td>
+                  {isHr && <td style={{ textAlign: "right" }}>{money(r.current_ctc)}</td>}
+                  {isHr && <td style={{ textAlign: "right" }}>{money(r.proposed_ctc)}</td>}
+                  <td>{new Date(r.effective_from).toLocaleDateString()}</td>
+                  <td>{STATUS_LABEL[r.status]}</td>
+                  <td>
+                    {r.status === "pending" && (isHr || r.proposed_by === user?.id) && (
+                      <button
+                        type="button"
+                        className="btn btn-link"
+                        aria-label={`Cancel the raise for ${r.employee_name}`}
+                        onClick={() => void cancel(r.id)}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

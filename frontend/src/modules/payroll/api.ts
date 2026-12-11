@@ -1017,3 +1017,51 @@ export async function updateOvertimePolicy(id: string, input: OvertimePolicyInpu
 export async function deleteOvertimePolicy(id: string): Promise<void> {
   await apiClient.delete(`/payroll/overtime-policies/${id}`);
 }
+
+// --- Raises (phase 9, package 9.1/9.2) ---
+
+export type RaiseStatus = "pending" | "approved" | "rejected" | "cancelled";
+
+/** `current_ctc` / `proposed_ctc` are present only for someone who may see salaries. */
+export interface RaiseProposal {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  employee_code: string;
+  summary_id: string | null;
+  increment_percent: string;
+  current_ctc: string | null;
+  proposed_ctc: string | null;
+  effective_from: string;
+  reason: string;
+  status: RaiseStatus;
+  proposed_by: string;
+  created_at: string;
+  decided_at: string | null;
+  salary_id: string | null;
+}
+
+export interface RaiseProposalInput {
+  employee_id: string;
+  effective_from: string;
+  reason: string;
+  /** Exact decimal text, e.g. "7.50"; or `proposed_ctc` instead; or neither with `summary_id`. */
+  increment_percent?: string;
+  proposed_ctc?: string;
+  summary_id?: string;
+}
+
+export async function listRaises(status?: RaiseStatus): Promise<RaiseProposal[]> {
+  const { data } = await apiClient.get<RaiseProposal[]>("/payroll/raises", { params: status ? { status } : {} });
+  return data;
+}
+
+export async function proposeRaise(input: RaiseProposalInput): Promise<RaiseProposal> {
+  const { data } = await apiClient.post<RaiseProposal>("/payroll/raises", input);
+  return data;
+}
+
+export async function cancelRaise(id: string): Promise<RaiseProposal> {
+  const { data } = await apiClient.post<RaiseProposal>(`/payroll/raises/${id}/cancel`);
+  return data;
+}

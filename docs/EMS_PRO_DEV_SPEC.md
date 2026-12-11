@@ -2188,7 +2188,7 @@ A raise is a proposal that goes through the approval engine (form `salary_revisi
 - **From an appraisal:** `summary_id` links a finalized performance summary of the same employee; with no amount given, its `recommended_increment_percent` is used (422 if it recommends none).
 - **Never changes existing money:** a start date in, or before, a month an approved or paid run has paid the employee for is refused (409) when proposed and again when approved. A raise starts after the current salary's start. If the salary changed after the proposal, approving is refused (409): propose again.
 - **Who:** permission `payroll.raises` — HR level for anyone, a manager for their direct reports (anyone else 404); employees none. Whoever proposed a raise does not decide it (the owner excepted). One pending raise per employee. The proposer or HR may cancel a pending raise.
-- **What is shown:** `current_ctc` and `proposed_ctc` only to someone who may see salaries (`payroll.salary` view, company scope); everyone else, and the approval inbox, sees the percent and the start date.
+- **What is shown:** `current_ctc` and `proposed_ctc` only to someone who may see salaries (`payroll.salary` view, company scope); everyone else, and the approval inbox, sees the percent and the start date. Someone who may not see salaries proposes in percent only (a `proposed_ctc` from them is 403), so CTC guesses cannot reveal a salary.
 - **Audit:** `RAISE_PROPOSED`, `RAISE_APPROVED`, `RAISE_REJECTED`, `RAISE_CANCELLED`, and the revision's own `EMPLOYEE_SALARY_ASSIGNED`.
 
 | # | Method | Path | Access | Description |
