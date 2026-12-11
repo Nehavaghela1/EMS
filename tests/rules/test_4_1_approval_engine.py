@@ -323,6 +323,8 @@ def test_E9_the_approvals_api(client, db, company_a, company_b, chain):
         "regularization",
         "profile_change",
         "salary_revision",
+        "goal",
+        "timesheet",
     }
     leave = next(f for f in forms if f["key"] == "leave")
     assert leave["default_levels"] == [

@@ -1770,15 +1770,44 @@ class ProjectService:
         from app.modules.hr.models import Employee
 
         target_emp = self.repo.db.get(Employee, entry.employee_id)
-        # Rule 5: Reporting manager, HR, or Owner approves; employee cannot self-approve (403)
-        if not target_emp or not can_approve_for(
-            self.repo.db, actor, target_emp, allow_owner_super_admin_self=False
-        ):
-            raise ForbiddenError("Not authorized to approve this request.")
+        refused = ForbiddenError("Not authorized to approve this request.")
+        # Rule 5: nobody approves their own time, the owner included.
+        if not target_emp or target_emp.user_id == actor.id:
+            raise refused
 
-        # Rule 6: If already approved or rejected -> ConflictError 409
+        # Rule 6: If already approved or rejected -> ConflictError 409 (to an approver)
         if entry.status in ("approved", "rejected"):
+            if not can_approve_for(
+                self.repo.db, actor, target_emp, allow_owner_super_admin_self=False
+            ):
+                raise refused
             raise ConflictError(f"Time entry is already {entry.status}.")
+
+        # Phase 9 (9.3): who decides comes from the approval engine (form ``timesheet``;
+        # the shipped flow is the reporting chain plus HR, the rule before the engine).
+        from app.modules.platform.service import ApprovalEngine, ApprovalOutcome
+        from app.modules.time_leave.service import approval_request_for
+
+        request = approval_request_for(
+            self.repo.db, company_id, "timesheet", entry.id, target_emp, pending=True
+        )
+        engine = ApprovalEngine(self.repo.db)
+        if request is None or not engine.may_act(actor, request):
+            raise refused
+        outcome = engine.decide(
+            actor, request, status == "approved", (rejection_reason or "").strip() or None
+        )
+        if outcome == ApprovalOutcome.ADVANCED:
+            self.audit.record(
+                company_id=company_id,
+                actor=actor,
+                action="time_entry_approval_advanced",
+                entity_type="time_entry",
+                entity_id=entry.id,
+                details={"level": request.current_level},
+            )
+            self.repo.db.commit()
+            return TimeEntryResponse.model_validate(entry)
 
         if status == "approved" and entry.is_overtime:
             salary = (

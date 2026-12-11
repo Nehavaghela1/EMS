@@ -1684,6 +1684,8 @@ Tables: `employee_groups`, `employee_group_conditions`, `employee_group_members`
 
 **Forms.** Anything that can go through approval is listed in the closed catalogue `app/core/approval_forms.py`: `leave`, `regularization` and `profile_change`. Each form ships a default flow that reproduces the rule from before the engine: one `reporting_chain` level (any active manager up the requester's chain), and HR level can always decide.
 
+Added in phase 9: `salary_revision` (raises, 10.6c; reporting chain), `goal` (package 9.3; one **`reporting_manager`** level, because only the direct manager approved goals before), and `timesheet` (package 9.3; reporting chain). Goals and timesheet entries are still decided on their own screens (`POST /performance/goals/{id}/approve|reject`, `POST /projects/time-entries/{id}/approve`): the engine request is started the first time a pending one is decided, an approval at a level that is not the last leaves it pending and is audited (`PERFORMANCE_GOAL_APPROVAL_ADVANCED`, `time_entry_approval_advanced`), and the refusal messages are those from before the engine. Nobody approves their own time entry, the owner included. A goal that is not pending (for example rejecting an approved one) follows the old rule without the engine.
+
 **Flows.** A company can configure its own flows per form (table `approval_flows` and its levels). A flow can target a group, and the first flow by `position` whose group holds the requester is the one used.
 
 **Level kinds:**

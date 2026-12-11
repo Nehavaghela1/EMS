@@ -44,6 +44,18 @@ _FORMS = (
         default_levels=_CHAIN,
     ),
     ApprovalForm(
+        key="goal",
+        label="Goals",
+        description="An employee sends a performance goal for approval.",
+        default_levels=({"kind": "reporting_manager", "role": None, "employee_id": None},),
+    ),
+    ApprovalForm(
+        key="timesheet",
+        label="Timesheet entries",
+        description="An employee logs time on a project.",
+        default_levels=_CHAIN,
+    ),
+    ApprovalForm(
         key="salary_revision",
         label="Raises",
         description="A raise proposed for an employee, from an appraisal or on its own.",

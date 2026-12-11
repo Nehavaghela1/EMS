@@ -624,6 +624,58 @@ class PerformanceService:
 
         raise ForbiddenError("You do not have permission to approve or reject goals.")
 
+    def _goal_request(
+        self, company_id: uuid.UUID, goal: PerformanceGoal, target: Employee, actor: User
+    ) -> Any:
+        """The approval-engine request deciding this goal (phase 9, package 9.3; form
+        ``goal``), locked, started the first time a pending goal is decided. Who may decide
+        comes from the company's flow for goals; the shipped one is the direct reporting
+        manager, plus HR, exactly the rule before the engine, with the same messages."""
+        from app.modules.platform.service import ApprovalEngine
+        from app.modules.time_leave.service import approval_request_for
+
+        request = approval_request_for(
+            self.db,
+            company_id,
+            "goal",
+            goal.id,
+            target,
+            pending=goal.approval_status == GoalApproval.pending_approval,
+        )
+        if request is None or not ApprovalEngine(self.db).may_act(actor, request):
+            # The rule's own messages for anyone it refuses; someone it would accept but
+            # the company's flow does not name gets the general refusal.
+            self._verify_goal_approval_authority(company_id, actor, target)
+            if request is not None:
+                raise ForbiddenError("You are not an approver of this goal.")
+        return request
+
+    def _goal_decision(
+        self, actor: User, goal: PerformanceGoal, request: Any, approve: bool, comment: str | None
+    ) -> bool:
+        """Record the decision in the engine. True when the goal is settled now; False when
+        it moved on to the next approval level (nothing else changes yet)."""
+        from app.modules.platform.models import ApprovalStatus
+        from app.modules.platform.service import ApprovalEngine, ApprovalOutcome
+
+        if request is None or request.status != ApprovalStatus.pending:
+            # Only a goal waiting for approval goes through the engine; any other change
+            # follows the rule it always did.
+            return True
+        outcome = ApprovalEngine(self.db).decide(actor, request, approve, comment)
+        if outcome == ApprovalOutcome.ADVANCED:
+            self.audit.record(
+                company_id=goal.company_id,
+                actor=actor,
+                action="PERFORMANCE_GOAL_APPROVAL_ADVANCED",
+                entity_type="performance_goal",
+                entity_id=goal.id,
+                details={"level": request.current_level},
+            )
+            self.db.commit()
+            return False
+        return True
+
     def send_goal_for_approval(
         self, company_id: uuid.UUID, goal_id: uuid.UUID, actor: User
     ) -> PerformanceGoal:
@@ -687,10 +739,10 @@ class PerformanceService:
         if target_emp is None:
             raise NotFoundError("Employee profile not found.")
 
-        self._verify_goal_approval_authority(company_id, actor, target_emp)
-
         if goal.approval_status == GoalApproval.approved:
+            self._verify_goal_approval_authority(company_id, actor, target_emp)
             raise ConflictError("Goal is already approved.")
+        request = self._goal_request(company_id, goal, target_emp, actor)
 
         # 7C: Validate the 100% cap at APPROVAL time, not creation time
         emp_goals = self.goal_repo.list_by_employee_and_cycle(
@@ -710,6 +762,8 @@ class PerformanceService:
                 f"Currently approved: {approved_sum}%, goal weightage: {goal.weightage}%"
             )
 
+        if not self._goal_decision(actor, goal, request, True, None):
+            return goal
         goal.approval_status = GoalApproval.approved
         goal.rejection_reason = None
         self.goal_repo.update(goal)
@@ -748,7 +802,7 @@ class PerformanceService:
         if target_emp is None:
             raise NotFoundError("Employee profile not found.")
 
-        self._verify_goal_approval_authority(company_id, actor, target_emp)
+        request = self._goal_request(company_id, goal, target_emp, actor)
 
         cleaned_reason = (reason or "").strip()
         if not cleaned_reason:
@@ -757,6 +811,8 @@ class PerformanceService:
                 details={"field": "reason"},
             )
 
+        if not self._goal_decision(actor, goal, request, False, cleaned_reason):
+            return goal
         goal.approval_status = GoalApproval.rejected
         goal.rejection_reason = cleaned_reason
         self.goal_repo.update(goal)
