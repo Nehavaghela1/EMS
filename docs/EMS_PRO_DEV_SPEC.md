@@ -1412,6 +1412,18 @@ Step 4 is the reason `replaced_by_id` exists. Without reuse detection, a stolen 
 - While locked, return `423 Locked` with the unlock time.
 - Rate limiting (below) is a separate, IP-based layer — lockout protects one account, rate limiting protects the endpoint.
 
+### 9.4a Two-step sign-in (MFA, package 1.11)
+
+A second check after the password: a six-digit code from an authenticator app (TOTP, RFC 6238: SHA-1, 30-second steps, one step of clock drift either way; `app/core/totp.py`, standard library only), or a one-time recovery code. No SMS.
+
+- **Enrol:** `start` makes a new secret, stored encrypted (9.6, column `users.mfa_secret`) as pending, and shows it once as a key and an `otpauth://` link. The first right code turns it on and returns **10 recovery codes**, shown once; only their hashes are stored (`users.mfa_recovery_hashes`).
+- **Login:** with MFA on, a right password returns **no access token and no refresh cookie**, only `{mfa_required: true, mfa_token}`. The `mfa_token` is a 5-minute JWT of type `mfa` with a purpose (`mfa_verify` or `mfa_setup`); it is never accepted as an access token, and an access token is never accepted as an `mfa_token`. `POST /auth/mfa/verify` with the code (or a recovery code) then gives the tokens exactly as login does, and `LOGIN_SUCCEEDED` is audited with `mfa: true`. Without MFA the login body is unchanged.
+- **No replay:** a code whose step is at or before the last accepted step (`users.mfa_last_step`) is refused, including the code used to turn it on.
+- **Lockout:** a wrong code or recovery code counts as a failed sign-in attempt (9.4); `failed_attempts` is cleared only once the second step passes, so codes cannot be guessed without limit.
+- **Company setting `security.mfa_policy`** (`optional` | `required`, default `optional`; changed by the owner only, through `company.permissions` configure). When `required`, someone not enrolled gets `{mfa_setup_required: true, mfa_token}` at login and at invitation activation, sets it up through `/auth/mfa/setup/start` and `/auth/mfa/setup/confirm`, and only then receives tokens. While required, it cannot be turned off. The platform admin is never held by a company's setting.
+- **Turning off** and **new recovery codes** need a current code (turning off also takes a recovery code). Old recovery codes stop working when new ones are made.
+- **Audit:** `MFA_ENABLED`, `MFA_DISABLED`, `MFA_RECOVERY_CODE_USED`, `MFA_RECOVERY_CODES_REPLACED`. The secret, codes and recovery codes are never logged or audited.
+
 ### 9.5 Rate limiting
 
 `slowapi` with Redis storage, so limits hold across multiple API processes.
@@ -1571,6 +1583,21 @@ The assignment explicitly requires search, filtering, sorting and pagination. Im
 | 16 | POST | `/companies/{id}/reject` | SA | Reject with a required reason |
 | 17 | GET | `/companies/me` | Auth | The caller's own company profile |
 | 18 | PUT | `/companies/me` | HR | Update own company profile |
+
+### 10.2k Two-step sign-in — 8 routes (added in phase 1, package 1.11; rules in 9.4a)
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | POST | `/auth/mfa/verify` | Public + `mfa_token` | `mfa_token` + `code` or `recovery_code` (exactly one) → access token + refresh cookie. 10/min |
+| 2 | POST | `/auth/mfa/setup/start` | Public + set-up `mfa_token` | Required by the company, not yet enrolled: new secret + `otpauth_uri`. 10/min |
+| 3 | POST | `/auth/mfa/setup/confirm` | Public + set-up `mfa_token` | First code → turns it on; access token, refresh cookie and `recovery_codes`. 10/min |
+| 4 | GET | `/auth/mfa` | Auth | `enabled`, `enabled_at`, `required`, `recovery_codes_left`. 60/min |
+| 5 | POST | `/auth/mfa/start` | Auth | New pending secret + `otpauth_uri`; 409 when already on. 10/min |
+| 6 | POST | `/auth/mfa/confirm` | Auth | First code → on; `recovery_codes`. 10/min |
+| 7 | POST | `/auth/mfa/disable` | Auth | `code` or `recovery_code`; 409 while the company requires it. 10/min |
+| 8 | POST | `/auth/mfa/recovery-codes` | Auth | `code` → 10 new recovery codes, old ones stop working. 5/min |
+
+`POST /auth/login` and `POST /auth/activate` answer either the token body or `{mfa_required | mfa_setup_required: true, mfa_token}` with no cookie (9.4a).
 
 ### 10.2a Roles and permissions — 2 routes (added in phase 1, package 1.9)
 

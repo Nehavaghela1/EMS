@@ -1,3 +1,4 @@
+import type { LoginResult } from "./mfa";
 import { apiClient } from "../../app/api-client";
 import type { Page } from "../../shared/api/pagination";
 
@@ -140,8 +141,9 @@ export interface TokenResponse {
   token_type: string;
 }
 
-export async function activateAccount(input: ActivateAccountInput): Promise<TokenResponse> {
-  const { data } = await apiClient.post<TokenResponse>("/auth/activate", input);
+/** Tokens, or (1.11) a set-up step when the company requires two-step sign-in. */
+export async function activateAccount(input: ActivateAccountInput): Promise<LoginResult> {
+  const { data } = await apiClient.post<LoginResult>("/auth/activate", input);
   return data;
 }
 

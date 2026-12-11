@@ -326,6 +326,19 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="hr.employees",
         change_level=PermissionLevel.operate,
     ),
+    # -- phase 1 (1.11): multi-factor authentication -----------------------------
+    SettingSpec(
+        key="security.mfa_policy",
+        section="security",
+        label="Two-step sign-in",
+        description="Optional: people may turn on an authenticator app. Required: everyone "
+        "must set one up at their next sign-in.",
+        type=SettingType.choice,
+        default="optional",
+        choices=("optional", "required"),
+        permission="company.permissions",
+        change_level=PermissionLevel.configure,
+    ),
     # -- phase 6 (6.2): employee code format ----------------------------------
     SettingSpec(
         key="hr.employee_code_prefix",

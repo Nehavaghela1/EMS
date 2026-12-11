@@ -480,6 +480,82 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class LoginResponse(BaseModel):
+    """The login answer (1.11). Without a second step it is exactly TokenResponse;
+    with one, there is no access token yet, only a short-lived `mfa_token` for the
+    next call (verify, or set up when the company requires it). Empty fields are
+    left out of the JSON."""
+
+    access_token: str | None = None
+    token_type: str = "bearer"
+    mfa_required: bool | None = None
+    mfa_setup_required: bool | None = None
+    mfa_token: str | None = None
+
+
+_CODE = r"^\d{6}$"
+
+
+class MfaVerifyRequest(BaseModel):
+    mfa_token: str = Field(min_length=1, max_length=4096)
+    code: str | None = Field(default=None, pattern=_CODE)
+    recovery_code: str | None = Field(default=None, min_length=8, max_length=20)
+
+    @model_validator(mode="after")
+    def _one_of(self) -> "MfaVerifyRequest":
+        if bool(self.code) == bool(self.recovery_code):
+            raise ValueError("Give either the six-digit code or a recovery code.")
+        return self
+
+
+class MfaSetupTokenRequest(BaseModel):
+    mfa_token: str = Field(min_length=1, max_length=4096)
+
+
+class MfaSetupConfirmTokenRequest(MfaSetupTokenRequest):
+    code: str = Field(pattern=_CODE)
+
+
+class MfaCodeRequest(BaseModel):
+    code: str = Field(pattern=_CODE)
+
+
+class MfaDisableRequest(BaseModel):
+    code: str | None = Field(default=None, pattern=_CODE)
+    recovery_code: str | None = Field(default=None, min_length=8, max_length=20)
+
+    @model_validator(mode="after")
+    def _one_of(self) -> "MfaDisableRequest":
+        if bool(self.code) == bool(self.recovery_code):
+            raise ValueError("Give either the six-digit code or a recovery code.")
+        return self
+
+
+class MfaSetupStartResponse(BaseModel):
+    """The new secret, shown once so it can go into the authenticator app (as the QR
+    code made from `otpauth_uri`, or typed in)."""
+
+    secret: str
+    otpauth_uri: str
+
+
+class MfaRecoveryCodesResponse(BaseModel):
+    recovery_codes: list[str]
+
+
+class MfaSetupCompleteResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    recovery_codes: list[str]
+
+
+class MfaStatusResponse(BaseModel):
+    enabled: bool
+    enabled_at: datetime | None
+    required: bool
+    recovery_codes_left: int
+
+
 # User
 class UserResponse(BaseModel):
     id: uuid.UUID

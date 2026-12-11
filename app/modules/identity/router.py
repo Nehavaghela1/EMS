@@ -40,7 +40,17 @@ from app.modules.identity.schemas import (
     CreateWorkspaceResponse,
     ForgotPasswordRequest,
     LoginRequest,
+    LoginResponse,
     MeResponse,
+    MfaCodeRequest,
+    MfaDisableRequest,
+    MfaRecoveryCodesResponse,
+    MfaSetupCompleteResponse,
+    MfaSetupConfirmTokenRequest,
+    MfaSetupStartResponse,
+    MfaSetupTokenRequest,
+    MfaStatusResponse,
+    MfaVerifyRequest,
     NoticePeriodDefaults,
     PermissionMatrixResponse,
     PermissionMatrixUpdateRequest,
@@ -59,6 +69,7 @@ from app.modules.identity.service import (
     AuthService,
     CompanyService,
     LocationService,
+    MfaService,
     PermissionMatrixService,
     RoleChangeService,
     SettingsService,
@@ -87,7 +98,7 @@ def _set_refresh_cookie(response: Response, raw_refresh: str) -> None:
     )
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=LoginResponse, response_model_exclude_none=True)
 @limiter.limit("10/minute")  # Spec 9.5 — blocks credential-stuffing
 def login(
     data: LoginRequest,
@@ -96,8 +107,107 @@ def login(
     db: Session = Depends(get_db),
 ):
     result, raw_refresh = AuthService(db).login(data, device_info=request.headers.get("user-agent"))
-    _set_refresh_cookie(response, raw_refresh)  # httpOnly cookie — never in the JSON body (9.2)
+    if raw_refresh is not None:  # no cookie until a second step (1.11) is passed
+        _set_refresh_cookie(response, raw_refresh)  # httpOnly cookie — never in the JSON body (9.2)
     return result
+
+
+# --- Two-step sign-in (1.11) -------------------------------------------------
+
+
+@router.post("/mfa/verify", response_model=TokenResponse)
+@limiter.limit("10/minute")
+def mfa_verify(
+    data: MfaVerifyRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    result, raw_refresh = MfaService(db).verify_login(
+        data.mfa_token, data.code, data.recovery_code, request.headers.get("user-agent")
+    )
+    _set_refresh_cookie(response, raw_refresh)
+    return result
+
+
+@router.post("/mfa/setup/start", response_model=MfaSetupStartResponse)
+@limiter.limit("10/minute")
+def mfa_setup_start_at_login(
+    data: MfaSetupTokenRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    result, _ = MfaService(db).setup_at_login(data.mfa_token, "start", None, None)
+    return result
+
+
+@router.post("/mfa/setup/confirm", response_model=MfaSetupCompleteResponse)
+@limiter.limit("10/minute")
+def mfa_setup_confirm_at_login(
+    data: MfaSetupConfirmTokenRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    result, raw_refresh = MfaService(db).setup_at_login(
+        data.mfa_token, "confirm", data.code, request.headers.get("user-agent")
+    )
+    if raw_refresh is not None:
+        _set_refresh_cookie(response, raw_refresh)
+    return result
+
+
+@router.get("/mfa", response_model=MfaStatusResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def mfa_status(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return MfaService(db).status(user)
+
+
+@router.post("/mfa/start", response_model=MfaSetupStartResponse)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def mfa_start(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return MfaService(db).start(user)
+
+
+@router.post("/mfa/confirm", response_model=MfaRecoveryCodesResponse)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def mfa_confirm(
+    data: MfaCodeRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return {"recovery_codes": MfaService(db).confirm_signed_in(user, data.code)}
+
+
+@router.post("/mfa/disable", status_code=204)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def mfa_disable(
+    data: MfaDisableRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    MfaService(db).disable(user, data.code, data.recovery_code)
+
+
+@router.post("/mfa/recovery-codes", response_model=MfaRecoveryCodesResponse)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+def mfa_recovery_codes(
+    data: MfaCodeRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return {"recovery_codes": MfaService(db).new_recovery_codes(user, data.code)}
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -275,7 +385,7 @@ def preview_activation(token: str, request: Request, db: Session = Depends(get_d
     )
 
 
-@router.post("/activate", response_model=TokenResponse)
+@router.post("/activate", response_model=LoginResponse, response_model_exclude_none=True)
 @limiter.limit("10/minute")
 def activate(
     data: ActivateAccountRequest,
@@ -284,7 +394,8 @@ def activate(
     db: Session = Depends(get_db),
 ):
     result, raw_refresh = AuthService(db).activate_employee(data)
-    _set_refresh_cookie(response, raw_refresh)
+    if raw_refresh is not None:
+        _set_refresh_cookie(response, raw_refresh)
     return result
 
 

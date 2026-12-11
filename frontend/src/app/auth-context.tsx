@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient, setAccessToken, setOnSessionExpired } from "./api-client";
+import { challengeFrom, type LoginResult, type MfaChallenge } from "../modules/identity/mfa";
 
 export type UserRole = "owner" | "employee" | "manager" | "hr_admin" | "super_admin";
 
@@ -41,7 +42,9 @@ type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 export interface AuthContextValue {
   status: AuthStatus;
   user: CurrentUser | null;
-  login: (email: string, password: string, companyCode?: string) => Promise<void>;
+  /** Resolves with a second step (1.11) when the account or the company needs one; the
+   * session starts only after `establishSession` with the token that step gives. */
+  login: (email: string, password: string, companyCode?: string) => Promise<MfaChallenge | null | void>;
   /** `POST /auth/activate` (route 11) already logs the caller in and
    * returns the same token shape login() does (Spec 10.2) — this adopts
    * an access token already obtained elsewhere instead of calling
@@ -157,12 +160,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (email: string, password: string, companyCode?: string) => {
-      const { data } = await apiClient.post<TokenResponse>("/auth/login", {
+      const { data } = await apiClient.post<LoginResult>("/auth/login", {
         email,
         password,
         company_code: companyCode || undefined,
       });
+      const challenge = challengeFrom(data);
+      if (challenge || !data.access_token) return challenge;
       await establishSession(data.access_token);
+      return null;
     },
     [establishSession],
   );

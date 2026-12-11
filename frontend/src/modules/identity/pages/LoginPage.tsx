@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../../app/auth-context";
 import { parseApiError, type ParsedApiError } from "../../../shared/api/errors";
 import { PasswordInput } from "../../../shared/components/PasswordInput";
+import { MfaChallengeStep } from "../components/MfaParts";
+import type { MfaChallenge } from "../mfa";
 
 interface LocationState {
   from?: string;
@@ -26,7 +28,7 @@ function formatLoginError(error: ParsedApiError): string {
 }
 
 export function LoginPage() {
-  const { login, sessionExpired } = useAuth();
+  const { login, establishSession, sessionExpired } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const locationState = location.state as LocationState | null;
@@ -37,15 +39,23 @@ export function LoginPage() {
   const [companies, setCompanies] = useState<string[] | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ParsedApiError | null>(null);
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
+
+  function goOn() {
+    navigate(locationState?.from ?? "/dashboard", { replace: true });
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      await login(email, password, companyCode || undefined);
-      const dest = locationState?.from ?? "/dashboard";
-      navigate(dest, { replace: true });
+      const next = await login(email, password, companyCode || undefined);
+      if (next) {
+        setChallenge(next);
+        return;
+      }
+      goOn();
     } catch (err) {
       const parsed = parseApiError(err);
       setError(parsed);
@@ -58,6 +68,20 @@ export function LoginPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (challenge) {
+    return (
+      <div className="center-screen">
+        <MfaChallengeStep
+          challenge={challenge}
+          onSignedIn={async (accessToken) => {
+            await establishSession(accessToken);
+            goOn();
+          }}
+        />
+      </div>
+    );
   }
 
   return (
