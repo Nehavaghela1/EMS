@@ -1,6 +1,6 @@
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,15 +16,22 @@ from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.modules.hr.models import Department, Employee, EmploymentType
 from app.modules.hr.schemas import (
+    AttritionReport,
     BulkActionRequest,
     BulkActionResponse,
+    CareerEventOut,
+    ChecklistItemCreate,
+    ChecklistItemOut,
+    ChecklistTick,
     ClearanceQueueItemResponse,
     DepartmentCreateRequest,
     DepartmentResponse,
+    DepartmentTreeNode,
     DepartmentUpdateRequest,
     EmployeeAddressCreate,
     EmployeeAddressResponse,
     EmployeeAddressUpdate,
+    EmployeeChecklistItemOut,
     EmployeeCreateRequest,
     EmployeeCreateResponse,
     EmployeeEducationCreate,
@@ -45,6 +52,7 @@ from app.modules.hr.schemas import (
     EmployeeSkillResponse,
     EmployeeSkillUpdate,
     EmployeeUpdateRequest,
+    ExitReasonOut,
     FnFClearanceUpdateRequest,
     FnFFinanceClearanceResponse,
     FnFHRClearanceResponse,
@@ -55,6 +63,11 @@ from app.modules.hr.schemas import (
     GroupMemberPreview,
     GroupResponse,
     GroupWriteRequest,
+    LetterIssueDirect,
+    LetterOut,
+    LetterReject,
+    LetterRequestCreate,
+    LetterTypeOut,
     ManagerSearchResponse,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
@@ -65,10 +78,12 @@ from app.modules.hr.schemas import (
     TerminationRequest,
 )
 from app.modules.hr.service import (
+    ClearanceChecklistService,
     DepartmentService,
     EmployeeSectionService,
     EmployeeService,
     GroupService,
+    LetterService,
     ProfileChangeService,
 )
 from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User, UserRole
@@ -79,18 +94,33 @@ departments_router = APIRouter(prefix="/departments", tags=["Departments"])
 employees_router = APIRouter(prefix="/employees", tags=["Employees"])
 groups_router = APIRouter(prefix="/groups", tags=["Groups"])
 profile_changes_router = APIRouter(prefix="/profile-changes", tags=["Profile changes"])
+letters_router = APIRouter(prefix="/letters", tags=["Letters"])
+clearance_checklist_router = APIRouter(prefix="/clearance-checklist", tags=["Exit"])
 
 
 def _to_department_response(department: Department, employee_count: int) -> DepartmentResponse:
     return DepartmentResponse(
         id=department.id,
         name=department.name,
+        code=department.code,
+        parent_id=department.parent_id,
         description=department.description,
         head_employee_id=department.head_employee_id,
         clearance_function=department.clearance_function,
         employee_count=employee_count,
         created_at=department.created_at,
     )
+
+
+@departments_router.get("/tree", response_model=list[DepartmentTreeNode])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def department_tree(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.departments", PermissionLevel.view)),
+):
+    """6.1: every live department nested under its parent."""
+    return DepartmentService(db).tree(user.company_id)
 
 
 @departments_router.get("", response_model=Page[DepartmentResponse])
@@ -399,9 +429,19 @@ def _build_full_employee_response(
     system_role = None
     if employee.user_id:
         system_role = db.scalar(select(User.role).where(User.id == employee.user_id))
-    return _to_employee_response(
+    resp = _to_employee_response(
         employee, company_map, manager, system_role, viewer_user=viewer_user
     )
+    if employee.second_reporting_manager_id:
+        second = db.scalar(
+            select(Employee).where(
+                Employee.id == employee.second_reporting_manager_id,
+                Employee.deleted_at.is_(None),
+            )
+        )
+        if second:
+            resp.second_manager_name = f"{second.first_name} {second.last_name or ''}".strip()
+    return resp
 
 
 # ── Bulk Actions & Export (Spec 2.4) ──────────────────────────
@@ -599,6 +639,63 @@ def reactivate_employee(
     return _build_full_employee_response(db, employee, viewer_user=user)
 
 
+@employees_router.get("/exit-reasons", response_model=list[ExitReasonOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_exit_reasons(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.employee_edit", PermissionLevel.view)),
+):
+    return EmployeeService(db).exit_reasons(user.company_id)
+
+
+@employees_router.get("/reports/attrition", response_model=AttritionReport)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def attrition_report(
+    request: Request,
+    date_from: date = Query(...),
+    date_to: date = Query(...),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.attrition_report", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return EmployeeService(db).attrition(user.company_id, date_from, date_to)
+
+
+@employees_router.get(
+    "/{employee_id}/clearance-checklist", response_model=list[EmployeeChecklistItemOut]
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_employee_clearance_checklist(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.clearance", PermissionLevel.view, PermissionScope.team)
+    ),
+):
+    return ClearanceChecklistService(db).for_employee(user, employee_id)
+
+
+@employees_router.put(
+    "/{employee_id}/clearance-checklist/{item_id}",
+    response_model=list[EmployeeChecklistItemOut],
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def tick_clearance_item(
+    request: Request,
+    employee_id: uuid.UUID,
+    item_id: uuid.UUID,
+    data: ChecklistTick,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.clearance", PermissionLevel.operate, PermissionScope.team)
+    ),
+):
+    return ClearanceChecklistService(db).set_tick(user, employee_id, item_id, data.ticked)
+
+
 @employees_router.get("/{employee_id}", response_model=EmployeeResponse)
 def get_employee(
     employee_id: uuid.UUID,
@@ -607,6 +704,17 @@ def get_employee(
 ):
     employee = EmployeeService(db).get_employee(user.company_id, employee_id, user)
     return _build_full_employee_response(db, employee, viewer_user=user)
+
+
+@employees_router.get("/{employee_id}/career-history", response_model=list[CareerEventOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_career_history(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.employee_edit", PermissionLevel.view)),
+):
+    return EmployeeService(db).career_history(user.company_id, employee_id, user)
 
 
 @employees_router.put("/{employee_id}", response_model=EmployeeResponse)
@@ -1120,3 +1228,165 @@ def cancel_profile_change(
     user: User = Depends(require_permission("hr.profile_changes", PermissionLevel.operate)),
 ):
     return ProfileChangeService(db).cancel(user, request_id)
+
+
+# --- Letters (phase 6, package 6.4) ---
+
+
+@letters_router.get("/types", response_model=list[LetterTypeOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_letter_types(
+    request: Request,
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.view)),
+):
+    return LetterService.types()
+
+
+@letters_router.post("", response_model=LetterOut, status_code=201)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def request_letter(
+    request: Request,
+    data: LetterRequestCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.operate)),
+):
+    return LetterService(db).request(user, data)
+
+
+@letters_router.get("", response_model=list[LetterOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_my_letters(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.view)),
+):
+    return LetterService(db).list_mine(user)
+
+
+@letters_router.post("/{letter_id}/cancel", response_model=LetterOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def cancel_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.operate)),
+):
+    return LetterService(db).cancel(user, letter_id)
+
+
+@letters_router.get("/{letter_id}/pdf")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def download_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.letters", PermissionLevel.view)),
+):
+    from app.core.letter_pdf import letter_pdf
+
+    row, company_name = LetterService(db).letter_for_download(user, letter_id)
+    content = letter_pdf(company_name, row.subject or "", row.body or "")
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="letter-{row.letter_type}.pdf"'},
+    )
+
+
+@letters_router.get("/requests", response_model=list[LetterOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_letter_requests(
+    request: Request,
+    status: str | None = Query(None, pattern="^(pending|issued|rejected|cancelled)$"),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return LetterService(db).list_all(user, status)
+
+
+@letters_router.post("/requests/{letter_id}/issue", response_model=LetterOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def issue_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return LetterService(db).issue(user, letter_id)
+
+
+@letters_router.post("/requests/{letter_id}/reject", response_model=LetterOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reject_letter(
+    request: Request,
+    letter_id: uuid.UUID,
+    data: LetterReject,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return LetterService(db).reject(user, letter_id, data.reason)
+
+
+@letters_router.post("/issue", response_model=LetterOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def issue_letter_directly(
+    request: Request,
+    data: LetterIssueDirect,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.letters_issue", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return LetterService(db).issue_direct(user, data)
+
+
+# --- Exit clearance checklist (phase 6, offboarding) ---
+
+
+@clearance_checklist_router.get("", response_model=list[ChecklistItemOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_clearance_items(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.clearance_checklist", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return ClearanceChecklistService(db).list_items(user.company_id)
+
+
+@clearance_checklist_router.post("", response_model=ChecklistItemOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def add_clearance_item(
+    request: Request,
+    data: ChecklistItemCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    return ClearanceChecklistService(db).add_item(user, data)
+
+
+@clearance_checklist_router.delete("/{item_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def remove_clearance_item(
+    request: Request,
+    item_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    ClearanceChecklistService(db).remove_item(user, item_id)
+    return Response(status_code=204)

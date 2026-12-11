@@ -44,8 +44,20 @@ class Department(TenantBase):
             "clearance_function IN ('it', 'finance', 'hr')",
             name="ck_departments_clearance_function",
         ),
+        Index(
+            "uq_departments_company_lower_code",
+            "company_id",
+            text("lower(code)"),
+            unique=True,
+            postgresql_where=text("code IS NOT NULL AND deleted_at IS NULL"),
+        ),
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+    # Phase 6 (6.1): a short code (HR, ENG-BLR) and a parent, for the department tree.
+    code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     clearance_function: Mapped[Literal["it", "finance", "hr"] | None] = mapped_column(
         String(20), nullable=True
@@ -147,6 +159,12 @@ class Employee(TenantBase):
     reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=True
     )
+    # Phase 6 (6.3): an optional second (dotted-line) reporting manager.
+    second_reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("employees.id", name="fk_employees_second_reporting_manager_id_employees"),
+        nullable=True,
+    )
     employment_type: Mapped[EmploymentType] = mapped_column(
         Enum(EmploymentType, name="employment_type"),
         nullable=False,
@@ -188,6 +206,8 @@ class Employee(TenantBase):
     )
     resignation_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     resignation_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Exit reason from the fixed list (app/core/exit_reasons.py), for attrition reports.
+    exit_reason_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     last_working_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     notice_waived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     notice_recovery_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -504,3 +524,131 @@ class ProfileChangeRequest(TenantBase):
         Enum(ProfileChangeStatus, name="profile_change_status"), nullable=False
     )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+LETTER_TYPES = ("experience", "relieving", "bonafide", "address_proof")
+LETTER_STATUSES = ("pending", "issued", "rejected", "cancelled")
+
+
+class LetterRequest(TenantBase):
+    """RLS: Yes. A letter an employee asked for, or HR issued (phase 6, package 6.4).
+    The text is rendered from the company's template when the letter is issued and
+    kept here, so an issued letter never changes when the template is edited later."""
+
+    __tablename__ = "letter_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "letter_type IN ('experience', 'relieving', 'bonafide', 'address_proof')",
+            name="ck_letter_requests_type",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'issued', 'rejected', 'cancelled')",
+            name="ck_letter_requests_status",
+        ),
+        Index("ix_letter_requests_employee", "company_id", "employee_id"),
+        Index(
+            "uq_letter_requests_one_pending",
+            "employee_id",
+            "letter_type",
+            unique=True,
+            postgresql_where=text("status = 'pending' AND deleted_at IS NULL"),
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    letter_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    purpose: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+CAREER_FIELDS = ("position", "level", "department", "location")
+
+
+class EmployeeCareerEvent(TenantBase):
+    """RLS: Yes. One row each time an employee's position, level, department or work
+    location changes (phase 6, package 6.5), and one per field set when they join.
+    ``old_label``/``new_label`` keep the name as it was then (a department renamed later
+    still shows its old name here); ``old_ref``/``new_ref`` keep the department or
+    location id. Written by the service in the same commit as the change; never edited."""
+
+    __tablename__ = "employee_career_events"
+    __table_args__ = (
+        CheckConstraint(
+            "field IN ('position', 'level', 'department', 'location')",
+            name="ck_employee_career_events_field",
+        ),
+        Index("ix_employee_career_events_employee", "company_id", "employee_id"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    field: Mapped[str] = mapped_column(String(20), nullable=False)
+    old_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    new_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    old_ref: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    new_ref: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    effective_date: Mapped[date] = mapped_column(Date, nullable=False)
+    changed_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class ClearanceChecklistItem(TenantBase):
+    """RLS: Yes. One item on a company's exit clearance checklist (phase 6, offboarding),
+    for one clearance function (it, finance or hr). With no items for a function, its
+    clearance is a plain sign-off as before; with items, every item must be ticked for
+    the employee before that clearance can be signed off."""
+
+    __tablename__ = "clearance_checklist_items"
+    __table_args__ = (
+        CheckConstraint(
+            "function IN ('it', 'finance', 'hr')", name="ck_clearance_checklist_items_function"
+        ),
+        Index("ix_clearance_checklist_items_company_function", "company_id", "function"),
+    )
+
+    function: Mapped[str] = mapped_column(String(20), nullable=False)
+    label: Mapped[str] = mapped_column(String(200), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class EmployeeClearanceTick(TenantBase):
+    """RLS: Yes. A checklist item ticked for one leaving employee, by whom and when."""
+
+    __tablename__ = "employee_clearance_ticks"
+    __table_args__ = (
+        Index(
+            "uq_employee_clearance_ticks_employee_item",
+            "employee_id",
+            "item_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index("ix_employee_clearance_ticks_company_employee", "company_id", "employee_id"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("clearance_checklist_items.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ticked_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    ticked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

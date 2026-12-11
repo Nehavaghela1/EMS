@@ -7,9 +7,12 @@ from sqlalchemy.orm import Session
 from app.core.pagination import PageParams, paginate, resolve_sort
 from app.core.time import utcnow
 from app.modules.hr.models import (
+    ClearanceChecklistItem,
     Department,
     Employee,
     EmployeeAddress,
+    EmployeeCareerEvent,
+    EmployeeClearanceTick,
     EmployeeEducation,
     EmployeeEmergencyContact,
     EmployeeExperience,
@@ -21,6 +24,7 @@ from app.modules.hr.models import (
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
+    LetterRequest,
     ProfileChangeRequest,
     ProfileChangeStatus,
     ResignationStatus,
@@ -53,6 +57,51 @@ class DepartmentRepository:
                 Department.deleted_at.is_(None),
             )
         )
+
+    def get_by_code(self, company_id: uuid.UUID, code: str) -> Department | None:
+        return self.db.scalar(
+            select(Department).where(
+                Department.company_id == company_id,
+                func.lower(Department.code) == code.lower(),
+                Department.deleted_at.is_(None),
+            )
+        )
+
+    def all_active(self, company_id: uuid.UUID) -> list[Department]:
+        return list(
+            self.db.scalars(
+                select(Department)
+                .where(Department.company_id == company_id, Department.deleted_at.is_(None))
+                .order_by(func.lower(Department.name))
+            )
+        )
+
+    def count_active_children(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(Department)
+                .where(
+                    Department.company_id == company_id,
+                    Department.parent_id == department_id,
+                    Department.deleted_at.is_(None),
+                )
+            )
+            or 0
+        )
+
+    def employee_counts_all(self, company_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        rows = self.db.execute(
+            select(Employee.department_id, func.count())
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.is_active.is_(True),
+                Employee.department_id.is_not(None),
+            )
+            .group_by(Employee.department_id)
+        ).all()
+        return {dept_id: int(n) for dept_id, n in rows}
 
     def list_departments(
         self,
@@ -151,6 +200,44 @@ class EmployeeRepository:
 
     def __init__(self, db: Session):
         self.db = db
+
+    def employee_code_taken(self, company_id: uuid.UUID, code: str) -> bool:
+        return (
+            self.db.scalar(
+                select(Employee.id)
+                .where(Employee.company_id == company_id, Employee.employee_code == code)
+                .limit(1)
+            )
+            is not None
+        )
+
+    def exit_counts_by_reason(
+        self, company_id: uuid.UUID, date_from: Any, date_to: Any
+    ) -> dict[str | None, int]:
+        """Approved exits whose last working day is in the range, by exit reason code."""
+        rows = self.db.execute(
+            select(Employee.exit_reason_code, func.count())
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.resignation_status == ResignationStatus.approved,
+                Employee.last_working_date >= date_from,
+                Employee.last_working_date <= date_to,
+            )
+            .group_by(Employee.exit_reason_code)
+        ).all()
+        return {code: int(n) for code, n in rows}
+
+    def get_by_code(self, company_id: uuid.UUID, code: str) -> Employee | None:
+        """An active employee by their employee code, ignoring case (6.6 import)."""
+        return self.db.scalar(
+            select(Employee).where(
+                Employee.company_id == company_id,
+                func.lower(Employee.employee_code) == code.strip().lower(),
+                Employee.deleted_at.is_(None),
+                Employee.is_active.is_(True),
+            )
+        )
 
     def get_by_id(self, employee_id: uuid.UUID, company_id: uuid.UUID) -> Employee | None:
         """The visibility gate for a single-record lookup (routes 21-23, 26):
@@ -838,3 +925,162 @@ class ProfileChangeRepository:
                 ProfileChangeRequest.deleted_at.is_(None),
             )
         )
+
+
+class LetterRepository:
+    """Letter requests (phase 6, package 6.4). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: LetterRequest) -> LetterRequest:
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+    def get(
+        self, company_id: uuid.UUID, letter_id: uuid.UUID, *, lock: bool = False
+    ) -> LetterRequest | None:
+        stmt = select(LetterRequest).where(
+            LetterRequest.id == letter_id,
+            LetterRequest.company_id == company_id,
+            LetterRequest.deleted_at.is_(None),
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
+
+    def pending_exists(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, letter_type: str
+    ) -> bool:
+        return (
+            self.db.scalar(
+                select(LetterRequest.id)
+                .where(
+                    LetterRequest.company_id == company_id,
+                    LetterRequest.employee_id == employee_id,
+                    LetterRequest.letter_type == letter_type,
+                    LetterRequest.status == "pending",
+                    LetterRequest.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    def list(
+        self,
+        company_id: uuid.UUID,
+        *,
+        employee_id: uuid.UUID | None = None,
+        status: str | None = None,
+    ) -> list[tuple[LetterRequest, Employee]]:
+        stmt = (
+            select(LetterRequest, Employee)
+            .join(Employee, Employee.id == LetterRequest.employee_id)
+            .where(
+                LetterRequest.company_id == company_id,
+                LetterRequest.deleted_at.is_(None),
+            )
+            .order_by(LetterRequest.created_at.desc())
+            .limit(500)
+        )
+        if employee_id is not None:
+            stmt = stmt.where(LetterRequest.employee_id == employee_id)
+        if status is not None:
+            stmt = stmt.where(LetterRequest.status == status)
+        return [(row, emp) for row, emp in self.db.execute(stmt).all()]
+
+
+class CareerRepository:
+    """Career history (phase 6, package 6.5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: EmployeeCareerEvent) -> None:
+        self.db.add(row)
+
+    def for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[EmployeeCareerEvent]:
+        return list(
+            self.db.scalars(
+                select(EmployeeCareerEvent)
+                .where(
+                    EmployeeCareerEvent.company_id == company_id,
+                    EmployeeCareerEvent.employee_id == employee_id,
+                    EmployeeCareerEvent.deleted_at.is_(None),
+                )
+                .order_by(
+                    EmployeeCareerEvent.effective_date.desc(),
+                    EmployeeCareerEvent.created_at.desc(),
+                )
+            ).all()
+        )
+
+
+class ClearanceChecklistRepository:
+    """Exit clearance checklists (phase 6, offboarding). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def items(
+        self, company_id: uuid.UUID, function: str | None = None
+    ) -> list[ClearanceChecklistItem]:
+        stmt = select(ClearanceChecklistItem).where(
+            ClearanceChecklistItem.company_id == company_id,
+            ClearanceChecklistItem.deleted_at.is_(None),
+        )
+        if function is not None:
+            stmt = stmt.where(ClearanceChecklistItem.function == function)
+        return list(
+            self.db.scalars(
+                stmt.order_by(
+                    ClearanceChecklistItem.function,
+                    ClearanceChecklistItem.position,
+                    ClearanceChecklistItem.created_at,
+                )
+            ).all()
+        )
+
+    def get_item(self, company_id: uuid.UUID, item_id: uuid.UUID) -> ClearanceChecklistItem | None:
+        return self.db.scalar(
+            select(ClearanceChecklistItem).where(
+                ClearanceChecklistItem.id == item_id,
+                ClearanceChecklistItem.company_id == company_id,
+                ClearanceChecklistItem.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: Any) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def ticks(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[EmployeeClearanceTick]:
+        return list(
+            self.db.scalars(
+                select(EmployeeClearanceTick).where(
+                    EmployeeClearanceTick.company_id == company_id,
+                    EmployeeClearanceTick.employee_id == employee_id,
+                    EmployeeClearanceTick.deleted_at.is_(None),
+                )
+            ).all()
+        )
+
+    def get_tick(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, item_id: uuid.UUID
+    ) -> EmployeeClearanceTick | None:
+        return self.db.scalar(
+            select(EmployeeClearanceTick).where(
+                EmployeeClearanceTick.company_id == company_id,
+                EmployeeClearanceTick.employee_id == employee_id,
+                EmployeeClearanceTick.item_id == item_id,
+                EmployeeClearanceTick.deleted_at.is_(None),
+            )
+        )
+
+    def delete_tick(self, tick: EmployeeClearanceTick) -> None:
+        self.db.delete(tick)
+        self.db.flush()

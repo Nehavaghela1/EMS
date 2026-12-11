@@ -1,0 +1,120 @@
+import { useEffect, useState } from "react";
+import { PageHeader } from "../../../shared/components/PageHeader";
+import { parseApiError } from "../../../shared/api/errors";
+import {
+  addChecklistItem,
+  listChecklistItems,
+  removeChecklistItem,
+  type ChecklistItem,
+  type ClearanceFunction,
+} from "../../hr/api";
+
+/**
+ * Exit clearance checklist (phase 6, offboarding). The items each clearance (IT, finance,
+ * HR) must tick for a leaving employee before it can be signed off. A clearance with no
+ * items stays a plain sign-off.
+ */
+
+const FUNCTIONS: { key: ClearanceFunction; label: string }[] = [
+  { key: "it", label: "IT" },
+  { key: "finance", label: "Finance" },
+  { key: "hr", label: "HR" },
+];
+
+export function ClearanceChecklistPage() {
+  const [items, setItems] = useState<ChecklistItem[] | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  async function reload() {
+    setItems(await listChecklistItems());
+  }
+
+  useEffect(() => {
+    reload().catch((err: unknown) => setError(parseApiError(err).message));
+  }, []);
+
+  async function act(fn: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await fn();
+      await reload();
+    } catch (err: unknown) {
+      setError(parseApiError(err).message);
+    }
+  }
+
+  return (
+    <div className="flex flex-col h-full bg-white">
+      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
+        <PageHeader title="Exit clearance checklist" />
+      </div>
+      <div className="px-8 py-6 flex-1 overflow-auto max-w-3xl">
+        {error && (
+          <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
+            {error}
+          </p>
+        )}
+        <p className="mb-6 text-sm text-slate-500">
+          Each clearance can be signed off only after every item on its list is ticked for the
+          leaving employee. A clearance with no items is a plain sign-off.
+        </p>
+        {items === null
+          ? !error && <p className="text-slate-400">Loading…</p>
+          : FUNCTIONS.map((f) => {
+              const mine = items.filter((i) => i.function === f.key);
+              const draft = drafts[f.key] ?? "";
+              return (
+                <section key={f.key} aria-labelledby={`cl-${f.key}`} className="mb-8">
+                  <h2 id={`cl-${f.key}`} className="text-base font-semibold text-slate-900 mb-2">
+                    {f.label} clearance
+                  </h2>
+                  {mine.length === 0 ? (
+                    <p className="text-sm text-slate-500 mb-2">No items: a plain sign-off.</p>
+                  ) : (
+                    <ul className="mb-2 divide-y divide-slate-100 border-y border-slate-200">
+                      {mine.map((i) => (
+                        <li key={i.id} className="py-2 flex justify-between text-sm">
+                          <span>{i.label}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${i.label}`}
+                            onClick={() => act(() => removeChecklistItem(i.id))}
+                            className="text-slate-500 hover:underline"
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="flex gap-2">
+                    <input
+                      aria-label={`New ${f.label} item`}
+                      value={draft}
+                      maxLength={200}
+                      onChange={(e) => setDrafts((d) => ({ ...d, [f.key]: e.target.value }))}
+                      placeholder="For example: Laptop returned"
+                      className="flex-1 border border-slate-300 rounded-md px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      disabled={!draft.trim()}
+                      onClick={() =>
+                        act(async () => {
+                          await addChecklistItem(f.key, draft.trim());
+                          setDrafts((d) => ({ ...d, [f.key]: "" }));
+                        })
+                      }
+                      className="px-3 py-2 bg-indigo-600 text-white text-sm rounded-md disabled:opacity-50"
+                    >
+                      Add to {f.label}
+                    </button>
+                  </div>
+                </section>
+              );
+            })}
+      </div>
+    </div>
+  );
+}

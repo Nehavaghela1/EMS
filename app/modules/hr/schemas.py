@@ -28,6 +28,8 @@ from app.modules.hr.models import (
 class DepartmentCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,20}$")
+    parent_id: uuid.UUID | None = None
     name: str = Field(..., max_length=150)
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
@@ -45,6 +47,8 @@ class DepartmentCreateRequest(BaseModel):
 class DepartmentUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,20}$")
+    parent_id: uuid.UUID | None = None
     name: str | None = Field(default=None, max_length=150)
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
@@ -64,6 +68,8 @@ class DepartmentUpdateRequest(BaseModel):
 class DepartmentResponse(BaseModel):
     id: uuid.UUID
     name: str
+    code: str | None = None
+    parent_id: uuid.UUID | None = None
     description: str | None
     head_employee_id: uuid.UUID | None
     clearance_function: Literal["it", "finance", "hr"] | None = None
@@ -95,6 +101,7 @@ class EmployeeCreateRequest(BaseModel):
     position: str | None = Field(default=None, max_length=150)
     level: Literal["L1", "L2", "L3"] | None = None
     reporting_manager_id: uuid.UUID | None = None
+    second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType = EmploymentType.full_time
     hire_date: date
     probation_end_date: date | None = None
@@ -185,6 +192,7 @@ class EmployeeUpdateRequest(BaseModel):
     position: str | None = Field(default=None, max_length=150)
     level: Literal["L1", "L2", "L3"] | None = None
     reporting_manager_id: uuid.UUID | None = None
+    second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType | None = None
     hire_date: date | None = None
     probation_end_date: date | None = None
@@ -309,6 +317,7 @@ class EmployeeResponse(BaseModel):
     position: str | None
     level: str | None
     reporting_manager_id: uuid.UUID | None
+    second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType
     hire_date: date
     probation_end_date: date | None
@@ -321,6 +330,7 @@ class EmployeeResponse(BaseModel):
     resignation_status: str
     resignation_date: date | None = None
     resignation_reason: str | None = None
+    exit_reason_code: str | None = None
     last_working_date: date | None = None
     notice_waived: bool = False
     notice_recovery_days: int = 0
@@ -341,6 +351,7 @@ class EmployeeResponse(BaseModel):
     manager_name: str | None = None
     manager_email: str | None = None
     manager_position: str | None = None
+    second_manager_name: str | None = None
     pan_last3: str | None = None
     created_at: datetime
 
@@ -387,6 +398,7 @@ class ResignationSubmitRequest(BaseModel):
     resignation_date: date
     last_working_date: date
     reason: str | None = None
+    reason_code: str | None = Field(default=None, max_length=40)
 
     @field_validator("reason", mode="before")
     @classmethod
@@ -415,6 +427,7 @@ class TerminationRequest(BaseModel):
 
     termination_date: date
     reason: str = Field(..., max_length=255)
+    reason_code: str | None = Field(default=None, max_length=40)
     severance_pay: Decimal = Field(
         default=Decimal("0.00"), ge=Decimal("0.00"), le=Decimal("99999999999.99")
     )
@@ -1187,3 +1200,148 @@ class ProfileChangeOut(BaseModel):
     status: ProfileChangeStatus
     created_at: datetime
     decided_at: datetime | None
+
+
+class DepartmentTreeNode(BaseModel):
+    """One department in the tree (6.1), with its sub-departments."""
+
+    id: uuid.UUID
+    name: str
+    code: str | None
+    head_employee_id: uuid.UUID | None
+    employee_count: int
+    children: list["DepartmentTreeNode"]
+
+
+# --- Letters (phase 6, package 6.4) ---
+
+LetterType = Literal["experience", "relieving", "bonafide", "address_proof"]
+
+
+class LetterRequestCreate(BaseModel):
+    """An employee asks for a letter for themselves."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    letter_type: LetterType
+    purpose: str | None = Field(default=None, max_length=300)
+
+    @field_validator("purpose")
+    @classmethod
+    def _strip_purpose(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        return v or None
+
+
+class LetterIssueDirect(LetterRequestCreate):
+    """HR issues a letter for an employee without a request (for example a relieving
+    letter for someone who has already left)."""
+
+    employee_id: uuid.UUID
+
+
+class LetterReject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip_reason(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A reason is required.")
+        return v
+
+
+class LetterOut(BaseModel):
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_name: str
+    employee_code: str | None
+    letter_type: LetterType
+    purpose: str | None
+    status: str
+    created_at: datetime
+    decided_at: datetime | None
+    rejection_reason: str | None
+    subject: str | None
+    body: str | None
+
+
+class LetterTypeOut(BaseModel):
+    key: LetterType
+    label: str
+    needs_purpose: bool
+    for_former_employees: bool
+
+
+class CareerEventOut(BaseModel):
+    """One change in an employee's career history (6.5). For a department or location
+    the values are the names as they were at the time."""
+
+    field: Literal["position", "level", "department", "location"]
+    old_value: str | None
+    new_value: str | None
+    effective_date: date
+    recorded_at: datetime
+
+
+class ExitReasonOut(BaseModel):
+    code: str
+    kind: Literal["voluntary", "involuntary"]
+    label: str
+
+
+class AttritionRow(BaseModel):
+    code: str | None  # None: exits recorded without a reason from the list
+    label: str
+    kind: str | None
+    count: int
+
+
+class AttritionReport(BaseModel):
+    date_from: date
+    date_to: date
+    total: int
+    by_reason: list[AttritionRow]
+
+
+# --- Exit clearance checklists (phase 6, offboarding) ---
+
+ClearanceFunction = Literal["it", "finance", "hr"]
+
+
+class ChecklistItemCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    function: ClearanceFunction
+    label: str = Field(min_length=1, max_length=200)
+
+    @field_validator("label")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A label is required.")
+        return v
+
+
+class ChecklistItemOut(BaseModel):
+    id: uuid.UUID
+    function: ClearanceFunction
+    label: str
+
+
+class EmployeeChecklistItemOut(BaseModel):
+    item_id: uuid.UUID
+    function: ClearanceFunction
+    label: str
+    ticked: bool
+    ticked_at: datetime | None
+
+
+class ChecklistTick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticked: bool

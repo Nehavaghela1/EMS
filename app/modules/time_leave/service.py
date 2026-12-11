@@ -1709,6 +1709,41 @@ class HolidayService:
     def list_holidays(self, company_id: uuid.UUID, year: int) -> list[Holiday]:
         return self.repo.list_by_year(company_id, year)
 
+    def import_row(
+        self, company_id: uuid.UUID, row: dict[str, str | None], actor: User
+    ) -> uuid.UUID:
+        """Bulk import (6.6): one CSV row, through the same rules as the create route."""
+        optional = (row.get("optional") or "no").strip().lower()
+        if optional not in ("yes", "no", "true", "false", "1", "0"):
+            raise ValidationError("optional must be yes or no.")
+        department_id = None
+        if row.get("department_code"):
+            dept = self.department_repo.get_by_code(company_id, row["department_code"] or "")
+            if dept is None:
+                raise ValidationError(f"No department has the code {row['department_code']}.")
+            department_id = dept.id
+        data = HolidayCreateRequest(
+            name=row.get("name") or "",
+            date=row.get("date"),  # type: ignore[arg-type]
+            is_optional=optional in ("yes", "true", "1"),
+            applies_to_department_id=department_id,
+        )
+        return self.create_holiday(company_id, data, actor).id
+
+    def export_rows(self, company_id: uuid.UUID, year: int) -> list[dict[str, str | None]]:
+        codes = {d.id: d.code for d in self.department_repo.all_active(company_id)}
+        return [
+            {
+                "name": h.name,
+                "date": h.date.isoformat(),
+                "optional": "yes" if h.is_optional else "no",
+                "department_code": codes.get(h.applies_to_department_id)
+                if h.applies_to_department_id
+                else None,
+            }
+            for h in self.repo.list_by_year(company_id, year)
+        ]
+
     def create_holiday(
         self, company_id: uuid.UUID, data: HolidayCreateRequest, actor: User
     ) -> Holiday:

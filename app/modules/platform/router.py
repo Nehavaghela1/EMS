@@ -23,11 +23,12 @@ from app.core.exceptions import (
     PayloadTooLargeError,
     ValidationError,
 )
+from app.core.import_catalogue import MAX_IMPORT_BYTES
 from app.core.jobs import authorize_export_job
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.roles import HR_LEVEL_ROLES
-from app.core.upload_validation import validate_document_upload
+from app.core.upload_validation import read_upload_file_capped, validate_document_upload
 from app.db.session import get_db
 from app.modules.hr.repository import EmployeeRepository
 from app.modules.identity.models import PermissionLevel, PermissionScope, User
@@ -52,6 +53,8 @@ from app.modules.platform.schemas import (
     EmployeeDocumentResponse,
     FileUploadResponse,
     GlobalSearchResponse,
+    ImportFormOut,
+    ImportResultOut,
     JobQueuedResponse,
     JobStatusResponse,
     MarkAllReadResponse,
@@ -88,6 +91,7 @@ from app.modules.platform.service import (
     EmployeeDocumentService,
     FileService,
     GlobalSearchService,
+    ImportExportService,
     IndustryPresetService,
     NotificationRegistry,
     NotificationService,
@@ -1260,3 +1264,146 @@ def update_notification_events(
     ),
 ):
     return NotificationRegistry(db).update(user, data)
+
+
+# --- Bulk import and export (phase 6, package 6.6; Spec 10.2h) ---
+
+imports_router = APIRouter(prefix="/imports", tags=["Import and export"])
+_COMPANY = PermissionScope.company
+
+
+def _csv_response(content: bytes, filename: str) -> Response:
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@imports_router.get("/forms", response_model=list[ImportFormOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_import_forms(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("platform.import_export", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return ImportExportService(db).forms(user)
+
+
+@imports_router.get("/departments/template")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def departments_template(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.import_departments", PermissionLevel.view, _COMPANY)
+    ),
+):
+    return _csv_response(
+        ImportExportService(db).template("departments"), "departments-template.csv"
+    )
+
+
+@imports_router.post("/departments", response_model=ImportResultOut)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+async def departments_import(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "hr.import_departments", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    content = await read_upload_file_capped(file, max_bytes=MAX_IMPORT_BYTES, request=request)
+    return ImportExportService(db).run_import(user, "departments", content)
+
+
+@imports_router.get("/departments/export")
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def departments_export(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "hr.export_departments", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    content = ImportExportService(db).export(user, "departments", None)
+    return _csv_response(content, "departments.csv")
+
+
+@imports_router.get("/holidays/template")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def holidays_template(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "time_leave.import_holidays", PermissionLevel.view, PermissionScope.company
+        )
+    ),
+):
+    content = ImportExportService(db).template("holidays")
+    return _csv_response(content, "holidays-template.csv")
+
+
+@imports_router.post("/holidays", response_model=ImportResultOut)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+async def holidays_import(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "time_leave.import_holidays", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    content = await read_upload_file_capped(file, max_bytes=MAX_IMPORT_BYTES, request=request)
+    return ImportExportService(db).run_import(user, "holidays", content)
+
+
+@imports_router.get("/holidays/export")
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def holidays_export(
+    request: Request,
+    year: int | None = Query(None, ge=2000, le=2100),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "time_leave.export_holidays", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    content = ImportExportService(db).export(user, "holidays", year)
+    return _csv_response(content, "holidays.csv")
+
+
+@imports_router.get("/employees/template")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def employees_template(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.import_employees", PermissionLevel.view, _COMPANY)),
+):
+    content = ImportExportService(db).template("employees")
+    return _csv_response(content, "employees-template.csv")
+
+
+@imports_router.post("/employees", response_model=ImportResultOut)
+@limiter.limit("5/minute", key_func=get_user_or_ip_key)
+async def employees_import(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.import_employees", PermissionLevel.operate, _COMPANY)
+    ),
+):
+    content = await read_upload_file_capped(file, max_bytes=MAX_IMPORT_BYTES, request=request)
+    return ImportExportService(db).run_import(user, "employees", content)

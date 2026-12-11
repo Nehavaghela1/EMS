@@ -781,6 +781,7 @@ Delete is **blocked** when any active employee references the department — ret
 | position | VARCHAR(150) NULL | Job title |
 | level | VARCHAR(10) NULL | `L1`..`L5`, drives default salary structure |
 | reporting_manager_id | UUID NULL FK employees(id) | Self-reference; must be same company |
+| second_reporting_manager_id | UUID NULL FK employees(id) | Dotted-line manager (package 6.3). Same company, active, not the employee, not the first manager. The loop check covers both links. Leave and attendance approvals still follow the first manager only. |
 | employment_type | ENUM(`full_time`,`part_time`,`contract`,`intern`) DEFAULT `full_time` | |
 | hire_date | DATE NOT NULL | |
 | probation_end_date | DATE NULL | |
@@ -1730,6 +1731,121 @@ The setting `hr.profile_fields_needing_approval` lists which contact fields go t
 |---|---|---|---|---|
 | 1 | GET | `/notification-events` | view | Every event with its recipients and their current in-app and email switches. |
 | 2 | PUT | `/notification-events` | configure | `{changes: [{event, recipient, in_app, email}]}`. Returns 422 for an unknown event, a recipient the event doesn't go to, or the same pair twice. Switching back on removes the row. Audited as `NOTIFICATIONS_UPDATED`. |
+
+### 10.2g Letters — 9 routes (added in phase 6, package 6.4)
+
+**Letter types.** `experience`, `relieving`, `bonafide`, `address_proof`. Each one's wording is the template `letter.<type>` (10.2e). The shipped defaults are standard Indian-format drafts, and a company edits them on the Templates screen.
+
+**Table.** `letter_requests` (RLS). Each row has the employee, the type, the purpose, a status (`pending`, `issued`, `rejected` or `cancelled`), who decided and when, the rejection reason, and the issued `subject` and `body`.
+
+**Rules.**
+- The text is rendered when the letter is issued and stored. An issued letter never changes when the template is edited later.
+- Experience and relieving letters only for someone whose `last_working_date` has passed (422). Bonafide and address proof only for current employees, and they need a purpose (422).
+- Address proof uses the employee's current address; with none it is 422.
+- One pending request per employee and type (409).
+- The PDF (`app/core/letter_pdf.py`, reportlab) only for the employee and HR; anyone else gets 404. It is 409 until issued.
+- The employee is notified on issue (`letter_issued`) and rejection (`letter_rejected`).
+- Audited as `LETTER_REQUESTED`, `LETTER_ISSUED`, `LETTER_REJECTED` and `LETTER_CANCELLED`.
+
+**Permission keys:** `hr.letters` (every role `operate`, own) and `hr.letters_issue` (owner and HR admin `operate`, company).
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/letters/types` | `hr.letters` view | The four types, which need a purpose, and which are for former employees. |
+| 2 | POST | `/letters` | `hr.letters` operate | `{letter_type, purpose}` for yourself. 10/min. |
+| 3 | GET | `/letters` | `hr.letters` view | Your own letters. |
+| 4 | POST | `/letters/{id}/cancel` | `hr.letters` operate | Your own pending request. |
+| 5 | GET | `/letters/{id}/pdf` | `hr.letters` view | The issued letter, for the employee or HR. |
+| 6 | GET | `/letters/requests?status=` | `hr.letters_issue` view | Every request in the company. |
+| 7 | POST | `/letters/requests/{id}/issue` | `hr.letters_issue` operate | Renders and stores the letter. |
+| 8 | POST | `/letters/requests/{id}/reject` | `hr.letters_issue` operate | `{reason}` is required. |
+| 9 | POST | `/letters/issue` | `hr.letters_issue` operate | `{employee_id, letter_type, purpose}`. Issues straight away, for example a relieving letter for someone who has left. |
+
+### 10.2h Bulk import and export — 9 routes (added in phase 6, package 6.6)
+
+**Catalogue.** `app/core/import_catalogue.py` lists each form: its CSV columns (name, label, required, hint, example), the column that must be unique inside one file, and its import and export permission keys. Today the forms are departments, holidays and employees.
+- Adding a form takes three things: one catalogue entry, `import_row` (and `export_rows`) on the service that owns the data, and its routes.
+- `import_row` reuses that service's own create rules, so an imported row passes exactly the checks of one added by hand.
+- Employees are exported by the existing directory export (2.4, `hr.employee_export`).
+
+**Import.**
+- Takes a UTF-8 CSV up to 1 MB (413) and 1,000 rows (422).
+- The header must contain every required column and no unknown one (422, with `details.missing` and `details.unknown`).
+- Each row runs in its own transaction. A failed row is reported as `{row: line number, errors: [...]}` and the others are imported.
+- Returns `{rows, imported, failed}`. Audited as `BULK_IMPORT` with counts only.
+
+**Export.** A CSV with the template's columns. Cells are passed through `csv_safe_cell`. Audited as `BULK_EXPORT`.
+
+**Permission keys** (owner and HR admin `operate`, company): `platform.import_export` (the list of forms), `hr.import_departments`, `hr.export_departments`, `hr.import_employees`, `time_leave.import_holidays` and `time_leave.export_holidays`. Import and export are separate keys per form, so the Roles and permissions grid controls them separately.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/imports/forms` | `platform.import_export` view | The forms this user may import or export, with their columns and `can_import`/`can_export`. |
+| 2–3 | GET, POST | `/imports/departments/template`, `/imports/departments` | `hr.import_departments` | Template and import. Columns: name, code, parent_code, description. Import is limited to 5/min. |
+| 4 | GET | `/imports/departments/export` | `hr.export_departments` | CSV. |
+| 5–6 | GET, POST | `/imports/holidays/template`, `/imports/holidays` | `time_leave.import_holidays` | Columns: name, date, optional (yes/no), department_code. |
+| 7 | GET | `/imports/holidays/export?year=` | `time_leave.export_holidays` | CSV for one year (default: this year). |
+| 8–9 | GET, POST | `/imports/employees/template`, `/imports/employees` | `hr.import_employees` | Columns: first_name, last_name, email, hire_date, phone, department_code, location, position, level, employment_type, reporting_manager_code. Each employee is invited as when added by hand. |
+
+**Exit reasons (phase 6, offboarding).**
+
+The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.
+
+Settings:
+- `hr.exit_reasons` (choices; default all): which reasons the company offers.
+- `hr.exit_reason_required` (boolean; default false): whether a reason is required.
+
+Rules:
+- Resignation and termination take an optional `reason_code`.
+- A resignation takes a voluntary reason and a termination an involuntary one. A reason that is not offered, or of the wrong kind, is 422. With `hr.exit_reason_required` on, a missing reason is 422.
+- Withdrawing or rejecting a resignation clears the reason.
+
+Routes:
+- `GET /employees/exit-reasons` (`hr.employee_edit` view) lists the reasons offered.
+- `GET /employees/reports/attrition?date_from&date_to` (`hr.attrition_report`; owner and HR admin) counts approved exits whose last working day is in the range, by reason. Exits without a reason are counted under `code: null`.
+
+**Exit clearance checklists (phase 6, offboarding).**
+
+Two new tables, both RLS:
+- `clearance_checklist_items`: a company's items per clearance function (`it`, `finance`, `hr`).
+- `employee_clearance_ticks`: the items ticked for one leaving employee, with who ticked them and when.
+
+Rules:
+- With items for a function, `PUT /employees/{id}/fnf/clearance` setting that clearance to true returns 409 until every item is ticked. `details.missing` lists the labels still unticked.
+- With no items, the sign-off works exactly as before.
+- Who may tick an item: whoever may sign that clearance, which means HR level, or a manager of a department whose `clearance_function` matches.
+- Nobody ticks their own checklist (403).
+- Ticks apply only to an approved exit that is not settled (409).
+- An item cannot be unticked once its clearance is signed off (409).
+- Audited as `CLEARANCE_ITEM_ADDED`, `CLEARANCE_ITEM_REMOVED`, `CLEARANCE_ITEM_TICKED` and `CLEARANCE_ITEM_UNTICKED`.
+
+Routes:
+
+| Method | Path | Access |
+|---|---|---|
+| GET | `/clearance-checklist` | `hr.clearance_checklist` view (owner and HR admin) |
+| POST | `/clearance-checklist` | `hr.clearance_checklist` configure. Body `{function, label}`. |
+| DELETE | `/clearance-checklist/{item_id}` | `hr.clearance_checklist` configure. A soft delete. |
+| GET | `/employees/{id}/clearance-checklist` | `hr.clearance` view. Returns only the items of the functions the viewer may sign. |
+| PUT | `/employees/{id}/clearance-checklist/{item_id}` | `hr.clearance` operate. Body `{ticked}`. |
+
+**Career history (phase 6, package 6.5).**
+
+The table `employee_career_events` (RLS) gets one row each time an employee's position, level, department or work location changes, plus one per field set when they join (dated the hire date).
+- Changes are dated today (UTC).
+- Each row keeps the old and new names as they were then, and the department or location ids.
+- It is written by `EmployeeService` in the same commit as the change, and never edited.
+- History starts with this release; earlier changes were never stored.
+
+`GET /employees/{employee_id}/career-history` (`hr.employee_edit` view) returns the rows newest first. The same people who can see the employee can see it: HR, the employee and their manager.
+
+**Departments: code and parent (phase 6, package 6.1).**
+
+Departments gain two optional fields:
+- `code`: 1 to 20 characters, letters, digits, `-` or `_`, stored in upper case, unique per company ignoring case (409).
+- `parent_id`: must be a live department of the same company (400). No loops are allowed, so a department can't be its own parent or sit under its own sub-department (422).
+
+A department with live sub-departments can't be deleted (409). `GET /departments/tree` (`hr.departments` view) returns every live department nested under its parent, with employee counts.
 
 ### 10.3 Core HR — 24 routes
 

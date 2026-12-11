@@ -28,6 +28,8 @@ dependencies = [
     # The scheduled rate-source page check (5.9) fetches government pages with it.
     "httpx==0.28.1",
     "sentry-sdk>=2.0.0",
+    # PDFs: payslips (5.5, app/modules/payroll/pdf_export.py) and letters (6.4).
+    "reportlab==5.1.2",
 ]
 
 [project.optional-dependencies]

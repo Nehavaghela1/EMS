@@ -757,4 +757,85 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("PUT", "/api/v1/notification-events"): RouteRequirement(
         "platform.notifications_config", PermissionLevel.configure, PermissionScope.company
     ),
+    ("GET", "/api/v1/departments/tree"): RouteRequirement(
+        "hr.departments", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/letters/types"): RouteRequirement(
+        "hr.letters", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/letters"): RouteRequirement(
+        "hr.letters", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/letters"): RouteRequirement(
+        "hr.letters", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/letters/{letter_id}/cancel"): RouteRequirement(
+        "hr.letters", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/letters/{letter_id}/pdf"): RouteRequirement(
+        "hr.letters", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/letters/requests"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/letters/requests/{letter_id}/issue"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/letters/requests/{letter_id}/reject"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/letters/issue"): RouteRequirement(
+        "hr.letters_issue", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/{employee_id}/career-history"): RouteRequirement(
+        "hr.employee_edit", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/imports/forms"): RouteRequirement(
+        "platform.import_export", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/departments/template"): RouteRequirement(
+        "hr.import_departments", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/imports/departments"): RouteRequirement(
+        "hr.import_departments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/departments/export"): RouteRequirement(
+        "hr.export_departments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/holidays/template"): RouteRequirement(
+        "time_leave.import_holidays", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/imports/holidays"): RouteRequirement(
+        "time_leave.import_holidays", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/holidays/export"): RouteRequirement(
+        "time_leave.export_holidays", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/imports/employees/template"): RouteRequirement(
+        "hr.import_employees", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/imports/employees"): RouteRequirement(
+        "hr.import_employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/exit-reasons"): RouteRequirement(
+        "hr.employee_edit", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/employees/reports/attrition"): RouteRequirement(
+        "hr.attrition_report", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/{employee_id}/clearance-checklist"): RouteRequirement(
+        "hr.clearance", PermissionLevel.view, PermissionScope.team
+    ),
+    ("PUT", "/api/v1/employees/{employee_id}/clearance-checklist/{item_id}"): RouteRequirement(
+        "hr.clearance", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("GET", "/api/v1/clearance-checklist"): RouteRequirement(
+        "hr.clearance_checklist", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/clearance-checklist"): RouteRequirement(
+        "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/clearance-checklist/{item_id}"): RouteRequirement(
+        "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
+    ),
 }

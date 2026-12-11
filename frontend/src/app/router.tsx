@@ -42,8 +42,12 @@ import { GroupsPage } from "../modules/settings/pages/GroupsPage";
 import { ApprovalsPage } from "../modules/settings/pages/ApprovalsPage";
 import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
 import { TemplatesPage } from "../modules/settings/pages/TemplatesPage";
+import { ImportExportPage } from "../modules/settings/pages/ImportExportPage";
+import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
+import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
+import { LetterRequestsPage } from "../modules/hr/pages/LetterRequestsPage";
 import { PostAnnouncementPage } from "../modules/platform/pages/PostAnnouncementPage";
 import { RequireAuth } from "../shared/components/RequireAuth";
 import { RoleGuard } from "../shared/components/RoleGuard";
@@ -401,6 +405,22 @@ export function AppRouter() {
         }
       />
       <Route
+        path="/letters"
+        element={
+          <Protected roles={ALL_COMPANY_ROLES}>
+            <MyLettersPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/letters/requests"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <LetterRequestsPage />
+          </Protected>
+        }
+      />
+      <Route
         path="/profile/changes"
         element={
           <Protected roles={ALL_COMPANY_ROLES}>
@@ -413,6 +433,22 @@ export function AppRouter() {
         element={
           <Protected roles={["hr_admin", "owner"]}>
             <NotificationsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/clearance-checklist"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <ClearanceChecklistPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/import-export"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <ImportExportPage />
           </Protected>
         }
       />

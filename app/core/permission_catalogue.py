@@ -147,6 +147,78 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
         },
     ),
+    "platform.import_export": (
+        "The bulk import and export screen",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.import_departments": (
+        "Import departments",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.export_departments": (
+        "Export departments",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.import_employees": (
+        "Import employees",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "time_leave.import_holidays": (
+        "Import holidays",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "time_leave.export_holidays": (
+        "Export holidays",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.attrition_report": (
+        "Attrition report by exit reason",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "hr.clearance_checklist": (
+        "The exit clearance checklist",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "hr.letters": (
+        "Ask for and download your own letters",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "hr.letters_issue": (
+        "Issue and reject letters",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "hr.profile_sections": (
         "Profile sections: skills, education, experience and the rest",
         {

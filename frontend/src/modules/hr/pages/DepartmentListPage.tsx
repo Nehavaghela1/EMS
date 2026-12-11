@@ -57,6 +57,12 @@ export function DepartmentListPage() {
 
   const columns: DataTableColumn<Department>[] = [
     { key: "name", label: "Name", sortable: true, render: (d) => d.name },
+    { key: "code", label: "Code", render: (d) => d.code ?? "—" },
+    {
+      key: "parent",
+      label: "Part of",
+      render: (d) => departmentsQuery.data?.items.find((x) => x.id === d.parent_id)?.name ?? "—",
+    },
     { key: "description", label: "Description", render: (d) => d.description ?? "—" },
     {
       key: "employee_count",
@@ -178,6 +184,12 @@ function DepartmentForm({
   const { notify } = useToast();
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
+  const [code, setCode] = useState(initial?.code ?? "");
+  const [parentId, setParentId] = useState(initial?.parent_id ?? "");
+  const parents = useQuery({
+    queryKey: ["departments", "all-for-parent"],
+    queryFn: () => listDepartments({ page: 1, limit: 100 }),
+  });
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -196,10 +208,20 @@ function DepartmentForm({
     setSubmitting(true);
     try {
       if (initial) {
-        await updateDepartment(initial.id, { name, description: description || null });
+        await updateDepartment(initial.id, {
+          name,
+          description: description || null,
+          ...(code.trim() !== (initial.code ?? "") ? { code: code.trim() || null } : {}),
+          ...(parentId !== (initial.parent_id ?? "") ? { parent_id: parentId || null } : {}),
+        });
         notify("Department updated.");
       } else {
-        await createDepartment({ name, description: description || undefined });
+        await createDepartment({
+          name,
+          description: description || undefined,
+          ...(code.trim() ? { code: code.trim() } : {}),
+          ...(parentId ? { parent_id: parentId } : {}),
+        });
         notify("Department created.");
       }
       onDone();
@@ -217,6 +239,23 @@ function DepartmentForm({
         <label>Name</label>
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         {fieldError && <span className="field-error">{fieldError}</span>}
+      </div>
+      <div className="field">
+        <label htmlFor="dept-code">Code</label>
+        <input id="dept-code" value={code} maxLength={20} onChange={(e) => setCode(e.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="dept-parent">Part of</label>
+        <select id="dept-parent" value={parentId} onChange={(e) => setParentId(e.target.value)}>
+          <option value="">No parent (top level)</option>
+          {(parents.data?.items ?? [])
+            .filter((d) => d.id !== initial?.id)
+            .map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+        </select>
       </div>
       <div className="field">
         <label>Description</label>

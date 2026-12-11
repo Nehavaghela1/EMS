@@ -207,6 +207,26 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/profile-changes"): AUTHENTICATED,
     ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,
+    # Phase 6: bulk import and export. HR level.
+    ("GET", "/api/v1/imports/forms"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/departments/template"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/imports/departments"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/departments/export"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/holidays/template"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/imports/holidays"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/holidays/export"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/imports/employees/template"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/imports/employees"): ROLES(UserRole.hr_admin),
+    # Phase 6: letters. Everyone asks for their own; HR level issues.
+    ("GET", "/api/v1/letters/types"): AUTHENTICATED,
+    ("POST", "/api/v1/letters"): AUTHENTICATED,
+    ("GET", "/api/v1/letters"): AUTHENTICATED,
+    ("POST", "/api/v1/letters/{letter_id}/cancel"): AUTHENTICATED,
+    ("GET", "/api/v1/letters/{letter_id}/pdf"): AUTHENTICATED,
+    ("GET", "/api/v1/letters/requests"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/letters/requests/{letter_id}/issue"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/letters/requests/{letter_id}/reject"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/letters/issue"): ROLES(UserRole.hr_admin),
     # Phase 5: templates. HR level edits them.
     ("GET", "/api/v1/templates"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/templates/{key}"): ROLES(UserRole.hr_admin),
@@ -215,6 +235,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/templates/{key}/preview"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/notification-events"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/notification-events"): ROLES(UserRole.hr_admin),
+    # Phase 6
+    ("GET", "/api/v1/departments/tree"): AUTHENTICATED,
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,
@@ -260,6 +282,18 @@ POLICY: dict[tuple[str, str], Any] = {
     ),
     ("DELETE", "/api/v1/employees/{employee_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/employees/{employee_id}"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/{employee_id}/clearance-checklist"): ROLES(
+        UserRole.hr_admin, UserRole.manager
+    ),
+    ("PUT", "/api/v1/employees/{employee_id}/clearance-checklist/{item_id}"): ROLES(
+        UserRole.hr_admin, UserRole.manager
+    ),
+    ("GET", "/api/v1/clearance-checklist"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/clearance-checklist"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/clearance-checklist/{item_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/employees/exit-reasons"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/reports/attrition"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/employees/{employee_id}/career-history"): AUTHENTICATED,
     ("PUT", "/api/v1/employees/{employee_id}"): AUTHENTICATED,
     ("POST", "/api/v1/employees/{employee_id}/pan/reveal"): AUTHENTICATED,
     ("GET", "/api/v1/employees/{employee_id}/{section}"): AUTHENTICATED,

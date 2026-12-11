@@ -25,30 +25,45 @@ from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
 from app.core.time import utcnow
 from app.modules.hr.models import (
+    ClearanceChecklistItem,
     Department,
     Employee,
+    EmployeeCareerEvent,
+    EmployeeClearanceTick,
     EmployeeGroup,
     EmploymentType,
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
+    LetterRequest,
     ProbationDecision,
     ProfileChangeRequest,
     ProfileChangeStatus,
     ResignationStatus,
 )
 from app.modules.hr.repository import (
+    CareerRepository,
+    ClearanceChecklistRepository,
     DepartmentRepository,
     EmployeeRepository,
     EmployeeSectionRepository,
     GroupRepository,
+    LetterRepository,
     ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
+    AttritionReport,
+    AttritionRow,
+    CareerEventOut,
+    ChecklistItemCreate,
+    ChecklistItemOut,
     DepartmentCreateRequest,
+    DepartmentTreeNode,
     DepartmentUpdateRequest,
+    EmployeeChecklistItemOut,
     EmployeeCreateRequest,
     EmployeeUpdateRequest,
+    ExitReasonOut,
     FnFClearanceUpdateRequest,
     FnFSettlementResponse,
     GroupConditionOut,
@@ -58,6 +73,10 @@ from app.modules.hr.schemas import (
     GroupMemberPreview,
     GroupResponse,
     GroupWriteRequest,
+    LetterIssueDirect,
+    LetterOut,
+    LetterRequestCreate,
+    LetterTypeOut,
     ProbationDecisionRequest,
     ProfileChangeCreate,
     ProfileChangeOut,
@@ -65,7 +84,13 @@ from app.modules.hr.schemas import (
     ResignationSubmitRequest,
     TerminationRequest,
 )
-from app.modules.identity.models import RefreshToken, User, UserRole
+from app.modules.identity.models import (
+    PermissionLevel,
+    PermissionScope,
+    RefreshToken,
+    User,
+    UserRole,
+)
 from app.modules.identity.repository import (
     CompanyLocationRepository,
     CompanyRepository,
@@ -76,6 +101,15 @@ from app.modules.platform.service import AuditService, DashboardService, jsonabl
 from app.workers.tasks.email import send_email_task
 
 logger = logging.getLogger("app")
+
+
+#: Career history (6.5): the employee columns it follows, and the name each is shown as.
+_CAREER_COLUMNS = {
+    "position": "position",
+    "level": "level",
+    "department_id": "department",
+    "location_id": "location",
+}
 
 
 class InvalidReferenceError(AppError):
@@ -129,6 +163,102 @@ class DepartmentService:
                 details={"field": "head_employee_id"},
             )
 
+    def _validate_code(
+        self, company_id: uuid.UUID, code: str | None, own_id: uuid.UUID | None = None
+    ) -> str | None:
+        if code is None:
+            return None
+        code = code.strip().upper()
+        existing = self.repo.get_by_code(company_id, code)
+        if existing is not None and existing.id != own_id:
+            raise ConflictError("A department with this code already exists.")
+        return code
+
+    def _validate_parent(
+        self, company_id: uuid.UUID, parent_id: uuid.UUID | None, own_id: uuid.UUID | None = None
+    ) -> None:
+        """The parent must be a live department of this company, and a department can
+        never end up under itself (no loops in the tree)."""
+        if parent_id is None:
+            return
+        if parent_id == own_id:
+            raise ValidationError(
+                "A department cannot be its own parent.", details={"field": "parent_id"}
+            )
+        parent = self.repo.get_by_id(parent_id, company_id)
+        if parent is None:
+            raise InvalidReferenceError(
+                "Parent department not found.", details={"field": "parent_id"}
+            )
+        seen: set[uuid.UUID] = set()
+        current: Department | None = parent
+        while current is not None and current.parent_id is not None:
+            if current.parent_id == own_id:
+                raise ValidationError(
+                    "That would put the department under one of its own sub-departments.",
+                    details={"field": "parent_id"},
+                )
+            if current.parent_id in seen or len(seen) > 100:
+                break
+            seen.add(current.parent_id)
+            current = self.repo.get_by_id(current.parent_id, company_id)
+
+    def tree(self, company_id: uuid.UUID) -> list[DepartmentTreeNode]:
+        """Every live department, nested under its parent; top-level ones first."""
+        departments = self.repo.all_active(company_id)
+        counts = self.repo.employee_counts_all(company_id)
+        live = {d.id for d in departments}
+        nodes = {
+            d.id: DepartmentTreeNode(
+                id=d.id,
+                name=d.name,
+                code=d.code,
+                head_employee_id=d.head_employee_id,
+                employee_count=counts.get(d.id, 0),
+                children=[],
+            )
+            for d in departments
+        }
+        roots: list[DepartmentTreeNode] = []
+        for d in departments:
+            if d.parent_id in live:
+                nodes[d.parent_id].children.append(nodes[d.id])
+            else:
+                roots.append(nodes[d.id])
+        return roots
+
+    def import_row(
+        self, company_id: uuid.UUID, row: dict[str, str | None], actor: User
+    ) -> uuid.UUID:
+        """Bulk import (6.6): one CSV row, through the same rules as the create route."""
+        parent_id = None
+        if row.get("parent_code"):
+            parent = self.repo.get_by_code(company_id, row["parent_code"] or "")
+            if parent is None:
+                raise ValidationError(f"No department has the code {row['parent_code']}.")
+            parent_id = parent.id
+        data = DepartmentCreateRequest(
+            name=row.get("name") or "",
+            code=row.get("code"),
+            parent_id=parent_id,
+            description=row.get("description"),
+        )
+        department, _ = self.create_department(company_id, data, actor)
+        return department.id
+
+    def export_rows(self, company_id: uuid.UUID) -> list[dict[str, str | None]]:
+        departments = self.repo.all_active(company_id)
+        codes = {d.id: d.code for d in departments}
+        return [
+            {
+                "name": d.name,
+                "code": d.code,
+                "parent_code": codes.get(d.parent_id) if d.parent_id else None,
+                "description": d.description,
+            }
+            for d in departments
+        ]
+
     def create_department(
         self, company_id: uuid.UUID, data: DepartmentCreateRequest, actor: User | None = None
     ) -> tuple[Department, int]:
@@ -137,6 +267,8 @@ class DepartmentService:
             raise ConflictError("A department with this name already exists.")
 
         self._validate_head_employee(company_id, data.head_employee_id)
+        code = self._validate_code(company_id, data.code)
+        self._validate_parent(company_id, data.parent_id)
 
         try:
             department = self.repo.create(
@@ -145,6 +277,8 @@ class DepartmentService:
                 description=data.description,
                 head_employee_id=data.head_employee_id,
                 clearance_function=data.clearance_function,
+                code=code,
+                parent_id=data.parent_id,
             )
             self.audit.record(
                 company_id=company_id,
@@ -191,6 +325,10 @@ class DepartmentService:
 
         if "head_employee_id" in updates:
             self._validate_head_employee(company_id, updates["head_employee_id"])
+        if "code" in updates:
+            updates["code"] = self._validate_code(company_id, updates["code"], department.id)
+        if "parent_id" in updates:
+            self._validate_parent(company_id, updates["parent_id"], department.id)
 
         diff = {}
         for field, new_value in updates.items():
@@ -231,6 +369,13 @@ class DepartmentService:
             raise ConflictError(
                 f"Cannot delete a department with {count} active employee(s) assigned.",
                 details={"employee_count": count},
+            )
+        children = self.repo.count_active_children(company_id, department_id)
+        if children > 0:
+            raise ConflictError(
+                f"Cannot delete a department with {children} sub-department(s). "
+                "Move or delete them first.",
+                details={"child_count": children},
             )
         self.repo.soft_delete(department)
         self.audit.record(
@@ -294,6 +439,25 @@ class EmployeeService:
         self.user_repo = UserRepository(db)
         self.audit = AuditService(db)
 
+    def _next_employee_code(self, company_id: uuid.UUID) -> str:
+        """The next code in the company's format (6.2: prefix, separator and digits are
+        company settings; an empty prefix means the company code). The number comes from
+        the company's race-safe counter. A code already in use (possible after a format
+        change) is skipped. Codes already issued never change."""
+        from app.modules.identity.service import SettingsService
+
+        values = SettingsService(self.db).values(company_id)
+        separator = values["hr.employee_code_separator"]
+        separator = "" if separator == "none" else separator
+        digits = int(values["hr.employee_code_digits"])
+        for _ in range(1000):
+            seq, company_code = self.company_repo.increment_employee_seq(company_id)
+            prefix = values["hr.employee_code_prefix"] or company_code
+            code = f"{prefix}{separator}{seq:0{digits}d}"
+            if not self.repo.employee_code_taken(company_id, code):
+                return code
+        raise ConflictError("Could not find a free employee code. Check the code format.")
+
     def _get_or_404(self, company_id: uuid.UUID | None, employee_id: uuid.UUID) -> Employee:
         if company_id is None:
             # Platform admin direct lookup by employee_id across companies
@@ -330,32 +494,41 @@ class EmployeeService:
         manager_id: uuid.UUID | None,
         *,
         self_id: uuid.UUID | None = None,
+        field: str = "reporting_manager_id",
     ) -> None:
         if manager_id is None:
             return
         if self_id is not None and manager_id == self_id:
             raise InvalidReferenceError(
                 "An employee cannot be their own reporting manager.",
-                details={"field": "reporting_manager_id"},
+                details={"field": field},
             )
         mgr = self.repo.get_by_id_any_status(manager_id, company_id)
         if mgr is None or not mgr.is_active or mgr.deleted_at is not None:
             raise InvalidReferenceError(
                 "The specified reporting manager does not exist or is inactive.",
-                details={"field": "reporting_manager_id"},
+                details={"field": field},
             )
-        # Anti-cycle check: traverse candidate manager's reporting hierarchy upwards
+        # Anti-cycle check (6.3: over both manager links): nobody above the candidate,
+        # through either their manager or their second manager, may be this employee.
         if self_id is not None:
-            curr: Employee | None = mgr
-            visited = {self_id}
-            while curr and curr.reporting_manager_id:
-                if curr.reporting_manager_id in visited:
-                    raise InvalidReferenceError(
-                        "Setting this manager would create a circular reporting hierarchy.",
-                        details={"field": "reporting_manager_id"},
-                    )
-                visited.add(curr.reporting_manager_id)
-                curr = self.repo.get_by_id_any_status(curr.reporting_manager_id, company_id)
+            frontier = [mgr]
+            seen: set[uuid.UUID] = {mgr.id}
+            while frontier and len(seen) < 500:
+                curr = frontier.pop()
+                for up in (curr.reporting_manager_id, curr.second_reporting_manager_id):
+                    if up is None:
+                        continue
+                    if up == self_id:
+                        raise InvalidReferenceError(
+                            "Setting this manager would create a circular reporting hierarchy.",
+                            details={"field": field},
+                        )
+                    if up not in seen:
+                        seen.add(up)
+                        nxt = self.repo.get_by_id_any_status(up, company_id)
+                        if nxt is not None:
+                            frontier.append(nxt)
 
     def search_managers(
         self,
@@ -492,9 +665,19 @@ class EmployeeService:
         self._validate_department(company_id, data.department_id)
         self._validate_location(company_id, data.location_id)
         self._validate_manager(company_id, data.reporting_manager_id)
+        self._validate_manager(
+            company_id, data.second_reporting_manager_id, field="second_reporting_manager_id"
+        )
+        if (
+            data.second_reporting_manager_id is not None
+            and data.second_reporting_manager_id == data.reporting_manager_id
+        ):
+            raise InvalidReferenceError(
+                "The second reporting manager must be someone other than the first.",
+                details={"field": "second_reporting_manager_id"},
+            )
 
-        seq, company_code = self.company_repo.increment_employee_seq(company_id)
-        employee_code = f"{company_code}-{seq:04d}"
+        employee_code = self._next_employee_code(company_id)
 
         # Company notice defaults come from the settings registry (package 2.2).
         from app.modules.identity.service import CompanyService
@@ -515,6 +698,7 @@ class EmployeeService:
             position=data.position,
             level=data.level,
             reporting_manager_id=data.reporting_manager_id,
+            second_reporting_manager_id=data.second_reporting_manager_id,
             employment_type=data.employment_type,
             hire_date=data.hire_date,
             probation_end_date=data.probation_end_date,
@@ -531,6 +715,7 @@ class EmployeeService:
             activation_token_hash=hash_token(raw_token),
             activation_expires_at=utcnow() + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
         )
+        self._record_career(company_id, employee, {}, actor, data.hire_date)
         self.audit.record(
             company_id=company_id,
             actor=actor,
@@ -543,6 +728,140 @@ class EmployeeService:
         DashboardService.invalidate_company_dashboards(company_id)
         sent_to = self._send_activation_email(company_id, employee, raw_token)
         return employee, sent_to
+
+    def import_row(
+        self, company_id: uuid.UUID, row: dict[str, str | None], actor: User
+    ) -> uuid.UUID:
+        """Bulk import (6.6): one CSV row. Codes and names are turned into ids, then the
+        row goes through ``create_employee``, the same rules and invitation as by hand."""
+        refs: dict[str, Any] = {}
+        if row.get("department_code"):
+            dept = self.department_repo.get_by_code(company_id, row["department_code"] or "")
+            if dept is None:
+                raise ValidationError(f"No department has the code {row['department_code']}.")
+            refs["department_id"] = dept.id
+        if row.get("location"):
+            name = row["location"] or ""
+            loc = self.location_repo.get_by_name_lower(
+                company_id, name
+            ) or self.location_repo.get_by_code_lower(company_id, name)
+            if loc is None:
+                raise ValidationError(f"No work location is called {name}.")
+            refs["location_id"] = loc.id
+        if row.get("reporting_manager_code"):
+            manager = self.repo.get_by_code(company_id, row["reporting_manager_code"] or "")
+            if manager is None:
+                raise ValidationError(
+                    f"No active employee has the code {row['reporting_manager_code']}."
+                )
+            refs["reporting_manager_id"] = manager.id
+        fields = {
+            k: row.get(k)
+            for k in (
+                "first_name",
+                "last_name",
+                "email",
+                "hire_date",
+                "phone",
+                "position",
+                "level",
+                "employment_type",
+            )
+            if row.get(k)
+        }
+        data = EmployeeCreateRequest.model_validate({**fields, **refs})
+        employee, _ = self.create_employee(company_id, data, actor)
+        return employee.id
+
+    def exit_reasons(self, company_id: uuid.UUID) -> list[ExitReasonOut]:
+        """The exit reasons this company offers, for the resignation and termination forms."""
+        from app.core.exit_reasons import EXIT_REASONS
+        from app.modules.identity.service import SettingsService
+
+        offered = set(SettingsService(self.db).value(company_id, "hr.exit_reasons"))
+        return [
+            ExitReasonOut(code=code, kind=kind, label=label)  # type: ignore[arg-type]
+            for code, (kind, label) in EXIT_REASONS.items()
+            if code in offered
+        ]
+
+    def attrition(self, company_id: uuid.UUID, date_from: Any, date_to: Any) -> AttritionReport:
+        """Exits whose last working day falls in the range, counted by exit reason."""
+        from app.core.exit_reasons import EXIT_REASONS
+
+        if date_to < date_from:
+            raise ValidationError("date_to must be on or after date_from.")
+        counts = self.repo.exit_counts_by_reason(company_id, date_from, date_to)
+        rows = []
+        for code, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0] or "")):
+            kind, label = EXIT_REASONS.get(code or "", (None, "No reason given"))
+            rows.append(AttritionRow(code=code, label=label, kind=kind, count=n))
+        return AttritionReport(
+            date_from=date_from,
+            date_to=date_to,
+            total=sum(counts.values()),
+            by_reason=rows,
+        )
+
+    def _career_label(self, company_id: uuid.UUID, column: str, value: Any) -> str | None:
+        if value is None:
+            return None
+        if column == "department_id":
+            dept = self.department_repo.get_by_id(value, company_id)
+            return dept.name if dept else None
+        if column == "location_id":
+            loc = self.location_repo.get_by_id(value, company_id)
+            return loc.name if loc else None
+        return str(value)
+
+    def _record_career(
+        self,
+        company_id: uuid.UUID,
+        employee: Employee,
+        before: dict[str, Any],
+        actor: User,
+        effective: Any,
+    ) -> None:
+        """Career history (6.5): one row per changed position, level, department or
+        location, in the caller's transaction. ``before`` empty means the employee is
+        new: a row for each field that is set."""
+        repo = CareerRepository(self.db)
+        for column, field in _CAREER_COLUMNS.items():
+            old, new = before.get(column), getattr(employee, column)
+            if old == new:
+                continue
+            is_ref = column in ("department_id", "location_id")
+            repo.add(
+                EmployeeCareerEvent(
+                    company_id=company_id,
+                    employee_id=employee.id,
+                    field=field,
+                    old_label=self._career_label(company_id, column, old),
+                    new_label=self._career_label(company_id, column, new),
+                    old_ref=old if is_ref else None,
+                    new_ref=new if is_ref else None,
+                    effective_date=effective,
+                    changed_by=actor.id,
+                    # The real clock, not the transaction's: orders same-day rows.
+                    created_at=utcnow(),
+                )
+            )
+
+    def career_history(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User
+    ) -> list[CareerEventOut]:
+        """Who can see the employee can see their career history (route 22 rules)."""
+        employee = self.get_employee(company_id, employee_id, current_user)
+        return [
+            CareerEventOut(
+                field=row.field,  # type: ignore[arg-type]
+                old_value=row.old_label,
+                new_value=row.new_label,
+                effective_date=row.effective_date,
+                recorded_at=row.created_at,
+            )
+            for row in CareerRepository(self.db).for_employee(company_id, employee.id)
+        ]
 
     def get_my_employee_record(self, company_id: uuid.UUID, current_user: User) -> Employee:
         """Route 21."""
@@ -665,6 +984,20 @@ class EmployeeService:
             and updates["reporting_manager_id"] != employee.reporting_manager_id
         ):
             self._validate_manager(company_id, updates["reporting_manager_id"], self_id=employee.id)
+        if "second_reporting_manager_id" in updates:
+            self._validate_manager(
+                company_id,
+                updates["second_reporting_manager_id"],
+                self_id=employee.id,
+                field="second_reporting_manager_id",
+            )
+        first = updates.get("reporting_manager_id", employee.reporting_manager_id)
+        second = updates.get("second_reporting_manager_id", employee.second_reporting_manager_id)
+        if second is not None and second == first:
+            raise InvalidReferenceError(
+                "The second reporting manager must be someone other than the first.",
+                details={"field": "second_reporting_manager_id"},
+            )
 
         # Compute real changes only
         diff: dict[str, dict[str, Any]] = {}
@@ -712,7 +1045,9 @@ class EmployeeService:
 
         # Apply updates if any real changes exist
         if real_updates:
+            career_before = {f: getattr(employee, f) for f in _CAREER_COLUMNS}
             self.repo.update(employee, **real_updates)
+            self._record_career(company_id, employee, career_before, current_user, utcnow().date())
 
             # If work email changed and employee has a linked user,
             # update users.email and revoke refresh tokens
@@ -1357,11 +1692,13 @@ class EmployeeService:
         )
         shortfall_days = max(0, notice_required - served_days)
 
+        check_exit_reason(self.db, company_id, data.reason_code, "voluntary")
         self.repo.update(
             employee,
             resignation_status=ResignationStatus.submitted,
             resignation_date=data.resignation_date,
             resignation_reason=data.reason,
+            exit_reason_code=data.reason_code,
             last_working_date=data.last_working_date,
             separation_type="voluntary",
             notice_recovery_days=shortfall_days,
@@ -1432,6 +1769,7 @@ class EmployeeService:
             resignation_status=ResignationStatus.none,
             resignation_date=None,
             resignation_reason=None,
+            exit_reason_code=None,
             last_working_date=None,
             notice_waived=False,
             notice_recovery_days=0,
@@ -1543,7 +1881,10 @@ class EmployeeService:
         if not data.approved:
             # A rejected resignation schedules no exit, so its last working date goes.
             self.repo.update(
-                employee, resignation_status=ResignationStatus.rejected, last_working_date=None
+                employee,
+                resignation_status=ResignationStatus.rejected,
+                last_working_date=None,
+                exit_reason_code=None,
             )
             self.audit.record(
                 company_id=company_id,
@@ -1637,11 +1978,13 @@ class EmployeeService:
         total_severance = Decimal(str(data.severance_pay)) + Decimal(str(data.notice_pay_in_lieu))
 
         is_immediate = data.termination_date == today
+        check_exit_reason(self.db, company_id, data.reason_code, "involuntary")
         self.repo.update(
             employee,
             resignation_status=ResignationStatus.approved,
             separation_type="involuntary",
             termination_reason=data.reason,
+            exit_reason_code=data.reason_code,
             termination_notes=data.notes,
             last_working_date=data.termination_date,
             severance_pay=total_severance,
@@ -2139,6 +2482,8 @@ class EmployeeService:
                 raise ForbiddenError(
                     "Only IT Department Managers or HR Admin/Owner can sign off IT asset clearance."
                 )
+            if data.it_clearance:
+                ClearanceChecklistService(self.db).require_complete(company_id, employee.id, "it")
             updates["it_clearance"] = data.it_clearance
             signoffs["it"] = {
                 "by": str(actor.id),
@@ -2154,6 +2499,8 @@ class EmployeeService:
                     "Only HR Department Managers or HR Admin/Owner can sign off HR policy "
                     "clearance."
                 )
+            if data.hr_clearance:
+                ClearanceChecklistService(self.db).require_complete(company_id, employee.id, "hr")
             updates["hr_clearance"] = data.hr_clearance
             signoffs["hr"] = {
                 "by": str(actor.id),
@@ -2168,6 +2515,10 @@ class EmployeeService:
                 raise ForbiddenError(
                     "Only Finance & Accounts Managers or HR Admin/Owner can sign off Finance "
                     "clearance."
+                )
+            if data.finance_clearance:
+                ClearanceChecklistService(self.db).require_complete(
+                    company_id, employee.id, "finance"
                 )
             updates["finance_clearance"] = data.finance_clearance
             signoffs["finance"] = {
@@ -2917,6 +3268,25 @@ class GroupService:
         self.db.commit()
 
 
+def check_exit_reason(db: Session, company_id: uuid.UUID, code: str | None, kind: str) -> None:
+    """Exit reasons (phase 6): the code must be one the company offers, of the right kind
+    (a resignation takes a voluntary reason, a termination an involuntary one); when the
+    company requires a reason, one must be given. 422 otherwise."""
+    from app.core.exit_reasons import EXIT_REASONS
+    from app.modules.identity.service import SettingsService
+
+    settings_service = SettingsService(db)
+    if code is None:
+        if settings_service.value(company_id, "hr.exit_reason_required"):
+            raise ValidationError(
+                "Choose an exit reason from the list.", details={"field": "reason_code"}
+            )
+        return
+    offered = set(settings_service.value(company_id, "hr.exit_reasons"))
+    if code not in offered or EXIT_REASONS.get(code, ("", ""))[0] != kind:
+        raise ValidationError("That exit reason is not offered.", details={"field": "reason_code"})
+
+
 def fields_needing_approval(db: Session, company_id: uuid.UUID) -> set[str]:
     """The company's setting ``hr.profile_fields_needing_approval`` (phase 4)."""
     from app.modules.identity.service import SettingsService
@@ -3080,4 +3450,503 @@ class ProfileChangeService:
                 action_url="/profile/changes",
                 entity_type="profile_change_request",
                 entity_id=row.id,
+            )
+
+
+# --- Letters (phase 6, package 6.4) ---
+
+_LETTER_LABELS = {
+    "experience": "Experience certificate",
+    "relieving": "Relieving letter",
+    "bonafide": "Bonafide certificate",
+    "address_proof": "Address proof letter",
+}
+#: Letters for someone who has left (their last working day has passed).
+_FORMER_EMPLOYEE_LETTERS = frozenset({"experience", "relieving"})
+#: Letters that say what they are for.
+_PURPOSE_LETTERS = frozenset({"bonafide", "address_proof"})
+
+
+def _letter_date(value: Any) -> str:
+    return value.strftime("%d %b %Y") if value else ""
+
+
+class LetterService:
+    """Letter requests (phase 6, package 6.4). An employee asks for a letter; HR issues
+    it from the company's template (Templates screen, ``letter.<type>``) or rejects it.
+    HR may also issue one directly, for example for someone who has already left. The
+    text is rendered once, at issue, and stored: an issued letter never changes."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = LetterRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.sections = EmployeeSectionRepository(db)
+        self.companies = CompanyRepository(db)
+        self.audit = AuditService(db)
+
+    @staticmethod
+    def types() -> list[LetterTypeOut]:
+        return [
+            LetterTypeOut(
+                key=key,  # type: ignore[arg-type]
+                label=label,
+                needs_purpose=key in _PURPOSE_LETTERS,
+                for_former_employees=key in _FORMER_EMPLOYEE_LETTERS,
+            )
+            for key, label in _LETTER_LABELS.items()
+        ]
+
+    @staticmethod
+    def _out(row: LetterRequest, employee: Employee) -> LetterOut:
+        return LetterOut(
+            id=row.id,
+            employee_id=row.employee_id,
+            employee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
+            employee_code=employee.employee_code,
+            letter_type=row.letter_type,  # type: ignore[arg-type]
+            purpose=row.purpose,
+            status=row.status,
+            created_at=row.created_at,
+            decided_at=row.decided_at,
+            rejection_reason=row.rejection_reason,
+            subject=row.subject,
+            body=row.body,
+        )
+
+    def _own_employee(self, user: User) -> Employee:
+        employee = self.employees.get_by_user_id(user.company_id, user.id)
+        if employee is None:
+            raise NotFoundError("Employee record not found.")
+        return employee
+
+    def _is_hr(self, user: User) -> bool:
+        from app.core.permissions import has_permission
+
+        return has_permission(
+            self.db,
+            company_id=user.company_id,
+            role=user.role,
+            key="hr.letters_issue",
+            required=PermissionLevel.operate,
+            scope=PermissionScope.company,
+        )
+
+    def _check_allowed(self, employee: Employee, letter_type: str, purpose: str | None) -> None:
+        """The rules that decide whether a letter of this type fits this employee."""
+        today = utcnow().date()
+        has_left = employee.last_working_date is not None and employee.last_working_date <= today
+        if letter_type in _FORMER_EMPLOYEE_LETTERS and not has_left:
+            raise ValidationError(
+                f"A {_LETTER_LABELS[letter_type].lower()} is issued only on or after the "
+                "employee's last working day."
+            )
+        if letter_type not in _FORMER_EMPLOYEE_LETTERS and (has_left or not employee.is_active):
+            raise ValidationError(
+                f"A {_LETTER_LABELS[letter_type].lower()} is only for current employees."
+            )
+        if letter_type in _PURPOSE_LETTERS and not purpose:
+            raise ValidationError("Say what the letter is for.", details={"field": "purpose"})
+
+    def _render(self, user: User, employee: Employee, row: LetterRequest) -> tuple[str, str]:
+        from app.core.template_catalogue import TEMPLATES, render_text
+        from app.modules.platform.service import TemplateService
+
+        address = ""
+        if row.letter_type == "address_proof":
+            addr = self.sections.find_address_by_kind(employee.id, user.company_id, "current")
+            if addr is None:
+                raise ValidationError(
+                    "The employee has no current address on their profile. Add it first.",
+                    details={"field": "address"},
+                )
+            address = ", ".join(
+                p
+                for p in (
+                    addr.line1,
+                    addr.line2,
+                    addr.city,
+                    " ".join(x for x in (addr.state, addr.postal_code) if x),
+                    addr.country,
+                )
+                if p
+            )
+        company = self.companies.get_by_id(user.company_id)
+        issuer = self.employees.get_by_user_id(user.company_id, user.id)
+        department = (
+            DepartmentRepository(self.db).get_by_id(employee.department_id, user.company_id)
+            if employee.department_id
+            else None
+        )
+        values = {
+            "company.name": company.name if company else "",
+            "employee.full_name": f"{employee.first_name} {employee.last_name or ''}".strip(),
+            "employee.code": employee.employee_code or "",
+            "employee.position": employee.position or "",
+            "employee.department": department.name if department else "",
+            "employee.hire_date": _letter_date(employee.hire_date),
+            "employee.last_working_date": _letter_date(employee.last_working_date),
+            "employee.address": address,
+            "letter.date": _letter_date(utcnow().date()),
+            "letter.purpose": row.purpose or "",
+            "issuer.name": (
+                f"{issuer.first_name} {issuer.last_name or ''}".strip()
+                if issuer
+                else "Authorised Signatory"
+            ),
+            "issuer.position": (issuer.position or "") if issuer else "",
+        }
+        key = f"letter.{row.letter_type}"
+        spec = TEMPLATES[key]
+
+        def default() -> tuple[str, str, str]:
+            text = render_text(spec.default_body, values)
+            return render_text(spec.default_subject, values), text, ""
+
+        subject, body, _html = TemplateService(self.db).render(
+            user.company_id, key, values, default
+        )
+        return subject, body
+
+    def _issue(self, user: User, employee: Employee, row: LetterRequest) -> None:
+        row.subject, row.body = self._render(user, employee, row)
+        row.status = "issued"
+        row.decided_by = user.id
+        row.decided_at = utcnow()
+
+    def _notify(self, employee: Employee, row: LetterRequest, word: str, message: str) -> None:
+        from app.modules.platform.service import NotificationService
+
+        if employee.user_id is None:
+            return
+        NotificationService(self.db).notify(
+            company_id=employee.company_id,
+            user_id=employee.user_id,
+            type=f"letter_{word}",
+            title=f"Letter {word}",
+            message=message,
+            action_url="/letters",
+            entity_type="letter_request",
+            entity_id=row.id,
+        )
+
+    # --- employee ---
+
+    def request(self, user: User, data: LetterRequestCreate) -> LetterOut:
+        employee = self._own_employee(user)
+        if not employee.is_active:
+            raise NotFoundError("Employee record not found.")
+        self._check_allowed(employee, data.letter_type, data.purpose)
+        if self.repo.pending_exists(user.company_id, employee.id, data.letter_type):
+            raise ConflictError("You already have a pending request for this letter.")
+        row = self.repo.add(
+            LetterRequest(
+                company_id=user.company_id,
+                employee_id=employee.id,
+                letter_type=data.letter_type,
+                purpose=data.purpose,
+                status="pending",
+                requested_by=user.id,
+            )
+        )
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_REQUESTED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": data.letter_type},
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def list_mine(self, user: User) -> list[LetterOut]:
+        employee = self._own_employee(user)
+        return [
+            self._out(row, emp)
+            for row, emp in self.repo.list(user.company_id, employee_id=employee.id)
+        ]
+
+    def cancel(self, user: User, letter_id: uuid.UUID) -> LetterOut:
+        employee = self._own_employee(user)
+        row = self.repo.get(user.company_id, letter_id, lock=True)
+        if row is None or row.employee_id != employee.id:
+            raise NotFoundError("Letter request not found.")
+        if row.status != "pending":
+            raise ConflictError("Only a pending request can be cancelled.")
+        row.status = "cancelled"
+        row.decided_at = utcnow()
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_CANCELLED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type},
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def letter_for_download(self, user: User, letter_id: uuid.UUID) -> tuple[LetterRequest, str]:
+        """The issued letter and the company name, for its own employee or for HR.
+        Anyone else gets 404."""
+        row = self.repo.get(user.company_id, letter_id)
+        if row is None:
+            raise NotFoundError("Letter not found.")
+        if not self._is_hr(user):
+            own = self.employees.get_by_user_id(user.company_id, user.id)
+            if own is None or own.id != row.employee_id:
+                raise NotFoundError("Letter not found.")
+        if row.status != "issued":
+            raise ConflictError("This letter has not been issued.")
+        company = self.companies.get_by_id(user.company_id)
+        return row, company.name if company else ""
+
+    # --- HR ---
+
+    def list_all(self, user: User, status: str | None) -> list[LetterOut]:
+        return [self._out(row, emp) for row, emp in self.repo.list(user.company_id, status=status)]
+
+    def issue(self, user: User, letter_id: uuid.UUID) -> LetterOut:
+        row = self.repo.get(user.company_id, letter_id, lock=True)
+        if row is None:
+            raise NotFoundError("Letter request not found.")
+        if row.status != "pending":
+            raise ConflictError("Only a pending request can be issued.")
+        employee = self.employees.get_by_id_any_status(row.employee_id, user.company_id)
+        if employee is None:
+            raise NotFoundError("Letter request not found.")
+        self._check_allowed(employee, row.letter_type, row.purpose)
+        self._issue(user, employee, row)
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_ISSUED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type, "employee_id": str(employee.id)},
+        )
+        self._notify(
+            employee, row, "issued", f"Your {_LETTER_LABELS[row.letter_type].lower()} is ready."
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def issue_direct(self, user: User, data: LetterIssueDirect) -> LetterOut:
+        employee = self.employees.get_by_id_any_status(data.employee_id, user.company_id)
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        self._check_allowed(employee, data.letter_type, data.purpose)
+        row = LetterRequest(
+            company_id=user.company_id,
+            employee_id=employee.id,
+            letter_type=data.letter_type,
+            purpose=data.purpose,
+            status="pending",
+            requested_by=user.id,
+        )
+        self._issue(user, employee, row)
+        self.repo.add(row)
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_ISSUED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type, "employee_id": str(employee.id)},
+        )
+        self._notify(
+            employee, row, "issued", f"Your {_LETTER_LABELS[row.letter_type].lower()} is ready."
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+    def reject(self, user: User, letter_id: uuid.UUID, reason: str) -> LetterOut:
+        row = self.repo.get(user.company_id, letter_id, lock=True)
+        if row is None:
+            raise NotFoundError("Letter request not found.")
+        if row.status != "pending":
+            raise ConflictError("Only a pending request can be rejected.")
+        employee = self.employees.get_by_id_any_status(row.employee_id, user.company_id)
+        if employee is None:
+            raise NotFoundError("Letter request not found.")
+        row.status = "rejected"
+        row.rejection_reason = reason
+        row.decided_by = user.id
+        row.decided_at = utcnow()
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="LETTER_REJECTED",
+            entity_type="letter_request",
+            entity_id=row.id,
+            details={"letter_type": row.letter_type},
+        )
+        self._notify(
+            employee,
+            row,
+            "rejected",
+            f"Your request for a {_LETTER_LABELS[row.letter_type].lower()} was rejected.",
+        )
+        self.db.commit()
+        return self._out(row, employee)
+
+
+# --- Exit clearance checklists (phase 6, offboarding) ---
+
+_CLEARANCE_LABELS = {"it": "IT", "finance": "Finance", "hr": "HR"}
+
+
+class ClearanceChecklistService:
+    """A company's exit clearance checklist, per clearance function (it, finance, hr),
+    and the ticks for one leaving employee. With items for a function, that clearance can
+    only be signed off once every item is ticked; with none, it is a plain sign-off as
+    before. Whoever may sign a function's clearance may tick its items."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = ClearanceChecklistRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.departments = DepartmentRepository(db)
+        self.audit = AuditService(db)
+
+    def _may_sign(self, actor: User, function: str) -> bool:
+        if actor.role in HR_LEVEL_ROLES:
+            return True
+        if actor.role != UserRole.manager:
+            return False
+        own = self.employees.get_by_user_id(actor.company_id, actor.id)
+        if own is None or own.department_id is None:
+            return False
+        dept = self.departments.get_by_id(own.department_id, actor.company_id)
+        return dept is not None and dept.clearance_function == function
+
+    # --- the company's checklist ---
+
+    def list_items(self, company_id: uuid.UUID) -> list[ChecklistItemOut]:
+        return [
+            ChecklistItemOut(id=i.id, function=i.function, label=i.label)  # type: ignore[arg-type]
+            for i in self.repo.items(company_id)
+        ]
+
+    def add_item(self, actor: User, data: ChecklistItemCreate) -> ChecklistItemOut:
+        position = len(self.repo.items(actor.company_id, data.function))
+        item = ClearanceChecklistItem(
+            company_id=actor.company_id, function=data.function, label=data.label, position=position
+        )
+        self.repo.add(item)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="CLEARANCE_ITEM_ADDED",
+            entity_type="clearance_checklist_item",
+            entity_id=item.id,
+            details={"function": data.function, "label": data.label},
+        )
+        self.db.commit()
+        return ChecklistItemOut(id=item.id, function=data.function, label=data.label)
+
+    def remove_item(self, actor: User, item_id: uuid.UUID) -> None:
+        item = self.repo.get_item(actor.company_id, item_id)
+        if item is None:
+            raise NotFoundError("Checklist item not found.")
+        item.deleted_at = utcnow()
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="CLEARANCE_ITEM_REMOVED",
+            entity_type="clearance_checklist_item",
+            entity_id=item.id,
+            details={"function": item.function, "label": item.label},
+        )
+        self.db.commit()
+
+    # --- one employee ---
+
+    def _leaving_employee(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> Employee:
+        employee = self.employees.get_by_id_any_status(employee_id, company_id)
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        return employee
+
+    def for_employee(self, actor: User, employee_id: uuid.UUID) -> list[EmployeeChecklistItemOut]:
+        employee = self._leaving_employee(actor.company_id, employee_id)
+        functions = [f for f in _CLEARANCE_LABELS if self._may_sign(actor, f)]
+        if not functions:
+            raise ForbiddenError("Only those who sign off a clearance can see its checklist.")
+        ticks = {t.item_id: t for t in self.repo.ticks(actor.company_id, employee.id)}
+        return [
+            EmployeeChecklistItemOut(
+                item_id=i.id,
+                function=i.function,  # type: ignore[arg-type]
+                label=i.label,
+                ticked=i.id in ticks,
+                ticked_at=ticks[i.id].ticked_at if i.id in ticks else None,
+            )
+            for i in self.repo.items(actor.company_id)
+            if i.function in functions
+        ]
+
+    def set_tick(
+        self, actor: User, employee_id: uuid.UUID, item_id: uuid.UUID, ticked: bool
+    ) -> list[EmployeeChecklistItemOut]:
+        employee = self.employees.get_by_id_for_update(
+            employee_id, actor.company_id, allow_inactive=True
+        )
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        item = self.repo.get_item(actor.company_id, item_id)
+        if item is None:
+            raise NotFoundError("Checklist item not found.")
+        if not self._may_sign(actor, item.function):
+            raise ForbiddenError(
+                f"Only those who sign off {_CLEARANCE_LABELS[item.function]} clearance can "
+                "tick its checklist."
+            )
+        own = self.employees.get_by_user_id(actor.company_id, actor.id)
+        if own is not None and own.id == employee.id:
+            raise ForbiddenError("You cannot tick your own clearance checklist.")
+        if employee.fnf_settled_at is not None:
+            raise ConflictError("Full-and-final settlement is already settled; changes are frozen.")
+        if employee.resignation_status != ResignationStatus.approved:
+            raise ConflictError("The checklist applies to employees with an approved exit.")
+        if not ticked and getattr(employee, f"{item.function}_clearance"):
+            raise ConflictError(
+                f"{_CLEARANCE_LABELS[item.function]} clearance is already signed off. Undo the "
+                "sign-off first."
+            )
+        tick = self.repo.get_tick(actor.company_id, employee.id, item.id)
+        if ticked and tick is None:
+            self.repo.add(
+                EmployeeClearanceTick(
+                    company_id=actor.company_id,
+                    employee_id=employee.id,
+                    item_id=item.id,
+                    ticked_by=actor.id,
+                    ticked_at=utcnow(),
+                )
+            )
+        elif not ticked and tick is not None:
+            self.repo.delete_tick(tick)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="CLEARANCE_ITEM_TICKED" if ticked else "CLEARANCE_ITEM_UNTICKED",
+            entity_type="employee",
+            entity_id=employee.id,
+            details={"item_id": str(item.id), "function": item.function},
+        )
+        self.db.commit()
+        return self.for_employee(actor, employee.id)
+
+    def require_complete(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, function: str
+    ) -> None:
+        """Called before a clearance is signed off: every item of that function ticked."""
+        ticked = {t.item_id for t in self.repo.ticks(company_id, employee_id)}
+        missing = [i.label for i in self.repo.items(company_id, function) if i.id not in ticked]
+        if missing:
+            raise ConflictError(
+                f"Tick every {_CLEARANCE_LABELS[function]} checklist item first.",
+                details={"missing": missing},
             )

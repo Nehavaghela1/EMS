@@ -2469,3 +2469,211 @@ class NotificationRegistry:
         self.db.commit()
         self._cache.pop(actor.company_id, None)
         return self.list_events(actor.company_id)
+
+
+# --- Bulk import and export engine (phase 6, package 6.6) ---
+
+
+def _import_handler(db: Session, form: str) -> Any:
+    """The service that owns a form's data; it has ``import_row`` (and ``export_rows``)."""
+    if form == "departments":
+        from app.modules.hr.service import DepartmentService
+
+        return DepartmentService(db)
+    if form == "employees":
+        from app.modules.hr.service import EmployeeService
+
+        return EmployeeService(db)
+    if form == "holidays":
+        from app.modules.time_leave.service import HolidayService
+
+        return HolidayService(db)
+    raise NotFoundError("Import form not found.")
+
+
+def _pydantic_messages(exc: PydanticValidationError) -> list[str]:
+    out = []
+    for err in exc.errors():
+        where = ".".join(str(p) for p in err.get("loc", ()) if p != "body")
+        message = str(err.get("msg", "invalid value")).removeprefix("Value error, ")
+        out.append(f"{where}: {message}" if where else message)
+    return out
+
+
+class ImportExportService:
+    """One engine for every form in ``app/core/import_catalogue.py``: a CSV template from
+    the form's columns, an import that checks each row with the owning service's own
+    create rules (a failed row is reported with its reasons, the rest are imported), and
+    a CSV export. Permission is per form, for import and export separately."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.audit = AuditService(db)
+
+    @staticmethod
+    def _form(key: str) -> Any:
+        from app.core.import_catalogue import FORMS
+
+        form = FORMS.get(key)
+        if form is None:
+            raise NotFoundError("Import form not found.")
+        return form
+
+    def _allowed(self, user: User, key: str | None) -> bool:
+        from app.core.permissions import has_permission
+        from app.modules.identity.models import PermissionLevel, PermissionScope
+
+        if key is None:
+            return False
+        return has_permission(
+            self.db,
+            company_id=user.company_id,
+            role=user.role,
+            key=key,
+            required=PermissionLevel.operate,
+            scope=PermissionScope.company,
+        )
+
+    def forms(self, user: User) -> list[Any]:
+        from app.core.import_catalogue import FORMS
+        from app.modules.platform.schemas import ImportColumnOut, ImportFormOut
+
+        out = []
+        for form in FORMS.values():
+            can_import = self._allowed(user, form.import_permission)
+            can_export = self._allowed(user, form.export_permission)
+            if not (can_import or can_export):
+                continue
+            out.append(
+                ImportFormOut(
+                    key=form.key,
+                    label=form.label,
+                    note=form.note,
+                    can_import=can_import,
+                    can_export=can_export,
+                    columns=[
+                        ImportColumnOut(
+                            name=c.name,
+                            label=c.label,
+                            required=c.required,
+                            hint=c.hint,
+                            example=c.example,
+                        )
+                        for c in form.columns
+                    ],
+                )
+            )
+        return out
+
+    def template(self, key: str) -> bytes:
+        import csv
+        import io
+
+        form = self._form(key)
+        buf = io.StringIO()
+        csv.writer(buf).writerow([c.name for c in form.columns])
+        return buf.getvalue().encode("utf-8-sig")
+
+    def run_import(self, user: User, key: str, content: bytes) -> Any:
+        import csv
+        import io
+
+        from app.core.exceptions import PayloadTooLargeError
+        from app.core.import_catalogue import MAX_IMPORT_BYTES, MAX_IMPORT_ROWS
+        from app.modules.platform.schemas import ImportResultOut, ImportRowError
+
+        form = self._form(key)
+        if len(content) > MAX_IMPORT_BYTES:
+            raise PayloadTooLargeError("The file is larger than 1 MB.")
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValidationError("The file must be a UTF-8 CSV.") from exc
+        reader = csv.DictReader(io.StringIO(text))
+        header = [h.strip() for h in (reader.fieldnames or [])]
+        known = {c.name for c in form.columns}
+        missing = sorted(c.name for c in form.columns if c.required and c.name not in header)
+        unknown = sorted(set(header) - known)
+        if missing or unknown:
+            raise ValidationError(
+                "The columns do not match the template.",
+                details={"missing": missing, "unknown": unknown},
+            )
+        rows = list(reader)
+        if not rows:
+            raise ValidationError("The file has no rows.")
+        if len(rows) > MAX_IMPORT_ROWS:
+            raise ValidationError(f"A file can have at most {MAX_IMPORT_ROWS} rows.")
+
+        handler = _import_handler(self.db, key)
+        imported = 0
+        failed: list[ImportRowError] = []
+        seen: set[str] = set()
+        for number, raw in enumerate(rows, start=2):  # row 1 is the header
+            row = {
+                (k or "").strip(): ((v or "").strip() or None)
+                for k, v in raw.items()
+                if k is not None
+            }
+            errors = [
+                f"{c.name}: required" for c in form.columns if c.required and not row.get(c.name)
+            ]
+            if not errors and form.unique_column:
+                value = (row.get(form.unique_column) or "").lower()
+                if value in seen:
+                    errors = [f"{form.unique_column}: appears earlier in the file"]
+                seen.add(value)
+            if not errors:
+                try:
+                    handler.import_row(user.company_id, row, user)
+                    imported += 1
+                    continue
+                except PydanticValidationError as exc:
+                    errors = _pydantic_messages(exc)
+                except AppError as exc:
+                    errors = [exc.message]
+                self.db.rollback()
+            failed.append(ImportRowError(row=number, errors=errors))
+
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="BULK_IMPORT",
+            entity_type="import",
+            entity_id=None,
+            details={"form": key, "rows": len(rows), "imported": imported, "failed": len(failed)},
+        )
+        self.db.commit()
+        return ImportResultOut(rows=len(rows), imported=imported, failed=failed)
+
+    def export(self, user: User, key: str, year: int | None) -> bytes:
+        import csv
+        import io
+
+        from app.core.csv_safety import csv_safe_cell
+
+        form = self._form(key)
+        if form.export_permission is None:
+            raise NotFoundError("Import form not found.")
+        handler = _import_handler(self.db, key)
+        rows = (
+            handler.export_rows(user.company_id, year or utcnow().year)
+            if key == "holidays"
+            else handler.export_rows(user.company_id)
+        )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        names = [c.name for c in form.columns]
+        writer.writerow(names)
+        for r in rows:
+            writer.writerow([csv_safe_cell(r.get(n)) for n in names])
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="BULK_EXPORT",
+            entity_type="import",
+            entity_id=None,
+            details={"form": key, "rows": len(rows)},
+        )
+        self.db.commit()
+        return buf.getvalue().encode("utf-8-sig")

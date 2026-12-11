@@ -7,6 +7,8 @@ export type InvitationStatus = "not_sent" | "sent" | "activated" | "expired";
 export interface Department {
   id: string;
   name: string;
+  code?: string | null;
+  parent_id?: string | null;
   description: string | null;
   head_employee_id: string | null;
   employee_count: number;
@@ -16,12 +18,16 @@ export interface Department {
 export interface DepartmentCreateInput {
   name: string;
   description?: string | null;
+  code?: string | null;
+  parent_id?: string | null;
 }
 
 export interface DepartmentUpdateInput {
   name?: string;
   description?: string | null;
   head_employee_id?: string | null;
+  code?: string | null;
+  parent_id?: string | null;
 }
 
 export interface Employee {
@@ -45,6 +51,7 @@ export interface Employee {
   position: string | null;
   level: string | null;
   reporting_manager_id: string | null;
+  second_reporting_manager_id?: string | null;
   employment_type: EmploymentType;
   hire_date: string;
   probation_end_date: string | null;
@@ -74,6 +81,7 @@ export interface Employee {
   manager_name?: string | null;
   manager_email?: string | null;
   manager_position?: string | null;
+  second_manager_name?: string | null;
   pan_last3?: string | null;
   created_at: string;
 }
@@ -94,6 +102,7 @@ export interface EmployeeCreateInput {
   position?: string | null;
   level?: string | null;
   reporting_manager_id?: string | null;
+  second_reporting_manager_id?: string | null;
   employment_type?: EmploymentType;
   hire_date: string;
   probation_end_date?: string | null;
@@ -118,6 +127,7 @@ export interface EmployeeUpdateInput {
   position?: string | null;
   level?: string | null;
   reporting_manager_id?: string | null;
+  second_reporting_manager_id?: string | null;
   employment_type?: EmploymentType;
   probation_end_date?: string | null;
   notice_period_days?: number;
@@ -330,6 +340,7 @@ export interface ResignationSubmitInput {
   resignation_date?: string;
   last_working_date?: string;
   reason?: string;
+  reason_code?: string;
 }
 
 export interface ResignationApproveInput {
@@ -342,6 +353,7 @@ export interface ResignationApproveInput {
 export interface TerminationInput {
   termination_date: string;
   reason: string;
+  reason_code?: string;
   severance_pay?: number;
   notice_pay_in_lieu?: number;
   notes?: string;
@@ -548,5 +560,166 @@ export async function requestProfileChange(
 
 export async function cancelProfileChange(id: string): Promise<ProfileChange> {
   const { data } = await apiClient.post<ProfileChange>(`/profile-changes/${id}/cancel`);
+  return data;
+}
+
+// --- Letters (phase 6, package 6.4) ---
+
+export type LetterType = "experience" | "relieving" | "bonafide" | "address_proof";
+
+export interface LetterTypeInfo {
+  key: LetterType;
+  label: string;
+  needs_purpose: boolean;
+  for_former_employees: boolean;
+}
+
+export interface Letter {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  employee_code: string | null;
+  letter_type: LetterType;
+  purpose: string | null;
+  status: "pending" | "issued" | "rejected" | "cancelled";
+  created_at: string;
+  decided_at: string | null;
+  rejection_reason: string | null;
+  subject: string | null;
+  body: string | null;
+}
+
+export async function listLetterTypes(): Promise<LetterTypeInfo[]> {
+  const { data } = await apiClient.get<LetterTypeInfo[]>("/letters/types");
+  return data;
+}
+
+export async function listMyLetters(): Promise<Letter[]> {
+  const { data } = await apiClient.get<Letter[]>("/letters");
+  return data;
+}
+
+export async function requestLetter(letter_type: LetterType, purpose: string | null): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>("/letters", { letter_type, purpose });
+  return data;
+}
+
+export async function cancelLetter(id: string): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>(`/letters/${id}/cancel`);
+  return data;
+}
+
+export async function listLetterRequests(status?: Letter["status"]): Promise<Letter[]> {
+  const { data } = await apiClient.get<Letter[]>("/letters/requests", { params: { status } });
+  return data;
+}
+
+export async function issueLetter(id: string): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>(`/letters/requests/${id}/issue`);
+  return data;
+}
+
+export async function rejectLetter(id: string, reason: string): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>(`/letters/requests/${id}/reject`, { reason });
+  return data;
+}
+
+export async function issueLetterDirectly(
+  employee_id: string,
+  letter_type: LetterType,
+  purpose: string | null,
+): Promise<Letter> {
+  const { data } = await apiClient.post<Letter>("/letters/issue", { employee_id, letter_type, purpose });
+  return data;
+}
+
+export async function downloadLetter(id: string): Promise<void> {
+  const response = await apiClient.get<Blob>(`/letters/${id}/pdf`, { responseType: "blob" });
+  const disposition = String(response.headers?.["content-disposition"] ?? "");
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const url = window.URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", match?.[1] ?? "letter.pdf");
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+// --- Career history (phase 6, package 6.5) ---
+
+export interface CareerEvent {
+  field: "position" | "level" | "department" | "location";
+  old_value: string | null;
+  new_value: string | null;
+  effective_date: string;
+  recorded_at: string;
+}
+
+export async function getCareerHistory(employeeId: string): Promise<CareerEvent[]> {
+  const { data } = await apiClient.get<CareerEvent[]>(`/employees/${employeeId}/career-history`);
+  return data;
+}
+
+// --- Exit reasons (phase 6, offboarding) ---
+
+export interface ExitReason {
+  code: string;
+  kind: "voluntary" | "involuntary";
+  label: string;
+}
+
+export async function listExitReasons(): Promise<ExitReason[]> {
+  const { data } = await apiClient.get<ExitReason[]>("/employees/exit-reasons");
+  return data;
+}
+
+// --- Exit clearance checklists (phase 6, offboarding) ---
+
+export type ClearanceFunction = "it" | "finance" | "hr";
+
+export interface ChecklistItem {
+  id: string;
+  function: ClearanceFunction;
+  label: string;
+}
+
+export interface EmployeeChecklistItem {
+  item_id: string;
+  function: ClearanceFunction;
+  label: string;
+  ticked: boolean;
+  ticked_at: string | null;
+}
+
+export async function listChecklistItems(): Promise<ChecklistItem[]> {
+  const { data } = await apiClient.get<ChecklistItem[]>("/clearance-checklist");
+  return data;
+}
+
+export async function addChecklistItem(fn: ClearanceFunction, label: string): Promise<ChecklistItem> {
+  const { data } = await apiClient.post<ChecklistItem>("/clearance-checklist", { function: fn, label });
+  return data;
+}
+
+export async function removeChecklistItem(id: string): Promise<void> {
+  await apiClient.delete(`/clearance-checklist/${id}`);
+}
+
+export async function getEmployeeChecklist(employeeId: string): Promise<EmployeeChecklistItem[]> {
+  const { data } = await apiClient.get<EmployeeChecklistItem[]>(`/employees/${employeeId}/clearance-checklist`);
+  return data;
+}
+
+export async function tickChecklistItem(
+  employeeId: string,
+  itemId: string,
+  ticked: boolean,
+): Promise<EmployeeChecklistItem[]> {
+  const { data } = await apiClient.put<EmployeeChecklistItem[]>(
+    `/employees/${employeeId}/clearance-checklist/${itemId}`,
+    { ticked },
+  );
   return data;
 }

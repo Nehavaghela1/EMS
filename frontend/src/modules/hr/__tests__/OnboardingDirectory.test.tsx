@@ -284,6 +284,36 @@ describe("Sub-feature 2.2: Onboarding & Directory Frontend", () => {
     expect(await screen.findByText(/Step 1 Complete:/i)).toBeInTheDocument();
   });
 
+  it("6.3: a second reporting manager can be picked and is sent with the new employee", async () => {
+    const user = userEvent.setup();
+    vi.mocked(HrApi.searchManagers).mockResolvedValue([
+      { id: "mgr-2", employee_code: "EMP-009", first_name: "Dotty", last_name: "Lane", email: "d@company.com" },
+    ]);
+    vi.mocked(HrApi.createEmployee).mockResolvedValueOnce({
+      ...sampleEmployees[0],
+      id: "emp-4",
+      invitation_status: "sent",
+      invite: { sent_to: "dan@company.com", expires_at: "2099-01-01T00:00:00Z" },
+    });
+    renderOnboardForm(hrUser);
+
+    await user.type(await screen.findByLabelText(/first name \*/i), "Dan");
+    await user.type(screen.getByLabelText(/work email \*/i), "dan@company.com");
+    await user.selectOptions(screen.getByLabelText(/department \*/i), "dept-1");
+    expect(screen.getByText(/Second Reporting Manager/i)).toBeInTheDocument();
+    const pickers = screen.getAllByPlaceholderText(/search candidate reporting manager/i);
+    await user.click(pickers[1]);
+    await user.click(await screen.findByText(/Dotty Lane/i));
+    await user.click(screen.getByRole("button", { name: /Create & Continue to Step 2/i }));
+
+    await waitFor(() => {
+      expect(HrApi.createEmployee).toHaveBeenCalledWith(
+        expect.objectContaining({ second_reporting_manager_id: "mgr-2" })
+      );
+    });
+    expect(vi.mocked(HrApi.createEmployee).mock.calls[0][0].reporting_manager_id).toBeUndefined();
+  });
+
   it("Rule 6: allows HR to resend invite for invited employees with action feedback", async () => {
     const user = userEvent.setup();
     vi.mocked(HrApi.bulkResendInviteEmployees).mockResolvedValueOnce({
