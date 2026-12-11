@@ -105,6 +105,7 @@ describe("PerformanceCyclesPage (6.1 Appraisal Cycles & 6.4 PIPs)", () => {
     });
     vi.mocked(api.getPerformanceReport).mockResolvedValue(mockReport);
     vi.mocked(api.listPIPs).mockResolvedValue(mockPips);
+    vi.mocked(hrApi.listGroups).mockResolvedValue([]);
     vi.mocked(hrApi.listEmployees).mockResolvedValue({
       items: [
         { id: "emp-1", full_name: "Alice Smith", employee_code: "EMP-001", is_active: true } as any,
@@ -173,6 +174,24 @@ describe("PerformanceCyclesPage (6.1 Appraisal Cycles & 6.4 PIPs)", () => {
 
     expect(screen.getByText("Create Performance Cycle")).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/FY 2026–27 Annual Review/i)).toBeInTheDocument();
+  });
+
+  it("9.4: a cycle can be for one group, sent with its group_id", async () => {
+    vi.mocked(hrApi.listGroups).mockResolvedValue([
+      { id: "g-sales", name: "Sales", description: null, match: "all", is_system: false, member_count: 12 },
+    ] as Awaited<ReturnType<typeof hrApi.listGroups>>);
+    vi.mocked(api.createPerformanceCycle).mockResolvedValue({} as api.PerformanceCycle);
+    renderComponent();
+    fireEvent.click(await screen.findByRole("button", { name: /\+ Create Cycle/i }));
+    const picker = screen.getByLabelText("Who takes part");
+    expect(picker).toHaveValue("");
+    await waitFor(() => expect(screen.getByRole("option", { name: "Sales (12)" })).toBeInTheDocument());
+    fireEvent.change(picker, { target: { value: "g-sales" } });
+    fireEvent.change(screen.getByPlaceholderText(/FY 2026–27 Annual Review/i), { target: { value: "Sales H2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.createPerformanceCycle).toHaveBeenCalledWith(expect.objectContaining({ name: "Sales H2", group_id: "g-sales" })),
+    );
   });
 
   it("switches to PIP tab, renders PIP list and displays active PIP records", async () => {

@@ -2146,6 +2146,9 @@ A department with live sub-departments can't be deleted (409). `GET /departments
 | 76 | POST | `/performance/summary/{employee_id}` | HR | Finalize; may flag a salary revision |
 | 77 | GET | `/performance/report` | HR | Company-wide distribution and completion rates |
 
+
+**A cycle for one group (phase 9, package 9.4).** `POST /performance/cycles` and `PUT /performance/cycles/{id}` take an optional `group_id` (a group from Settings → Groups, 10.2c; another company's is 404). Without one a cycle is for everyone, as before. With one, only the group's members (as they are at the time) take part: activation notifies only them; goals can be set (by anyone) only for them and a summary finalized only for them (409 for anyone else); the report counts only them. The group can be changed or cleared (null) only while the cycle is a draft (409 after). One active cycle per company stays the rule.
+
 ### 10.6 Payroll — 22 routes
 
 | # | Method | Path | Access | Description |
