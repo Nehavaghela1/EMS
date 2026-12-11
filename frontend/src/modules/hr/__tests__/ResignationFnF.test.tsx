@@ -381,4 +381,48 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
       "Exit details saved successfully. Employee status updated to Serving Notice."
     );
   });
+
+  it("1.10: a manager and the employee get the limited exit view, with no settlement numbers", async () => {
+    const user = userEvent.setup();
+    const managerUser: AuthContextModule.CurrentUser = {
+      ...hrUser,
+      id: "usr-mgr-1",
+      role: "manager",
+      employee: { id: "emp-mgr-1", employee_code: "M1", first_name: "Mona", last_name: "Lead", department_id: null, position: "Lead" },
+    };
+    for (const viewer of [managerUser, employeeUser]) {
+      const { unmount } = renderProfile(viewer, { ...approvedEmployee, reporting_manager_id: "emp-mgr-1" });
+      await user.click(await screen.findByRole("button", { name: /Resignation & FnF/i }));
+      expect(await screen.findByText("The settlement statement is visible to HR only.")).toBeInTheDocument();
+      expect(screen.queryByText(/Total Net FnF Payout/i)).not.toBeInTheDocument();
+      unmount();
+    }
+    expect(HrApi.getFnFSettlement).not.toHaveBeenCalled();
+  });
+
+  it("1.10: HR terminates with exact money text and the notes in their own field", async () => {
+    const user = userEvent.setup();
+    vi.mocked(HrApi.terminateEmployee).mockResolvedValue({ ...activeEmployee, resignation_status: "approved" });
+    renderProfile(hrUser, activeEmployee);
+    await user.click(await screen.findByRole("button", { name: /Resignation & FnF/i }));
+    await user.click(await screen.findByRole("button", { name: /Initiate Separation \/ Terminate/i }));
+    await user.clear(screen.getByLabelText("Effective Termination Date *"));
+    await user.type(screen.getByLabelText("Effective Termination Date *"), "2026-12-31");
+    await user.selectOptions(screen.getByLabelText("Termination Reason *"), "performance");
+    await user.clear(screen.getByLabelText("Severance Pay (₹)"));
+    await user.type(screen.getByLabelText("Severance Pay (₹)"), "15000.15");
+    await user.type(screen.getByLabelText("Confidential Notes / Documentation"), "  Case HR-12  ");
+    await user.click(screen.getByRole("button", { name: "Confirm Termination" }));
+    await waitFor(() =>
+      expect(HrApi.terminateEmployee).toHaveBeenCalledWith("emp-1", {
+        termination_date: "2026-12-31",
+        reason: "Performance",
+        reason_code: "performance",
+        severance_pay: "15000.15",
+        notice_pay_in_lieu: "0",
+        notes: "Case HR-12",
+      }),
+    );
+    expect(mockNotify).toHaveBeenCalledWith("Employee separation initiated successfully. Status updated.");
+  });
 });

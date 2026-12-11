@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth, type UserRole } from "./auth-context";
 import { useTimer } from "./timer-context";
 import { getUserWorkspaces, switchWorkspace, getMyCompany } from "../modules/identity/api";
-import { fetchDashboard } from "../modules/platform/api";
+import { fetchDashboard, globalSearch, type SearchResultItem } from "../modules/platform/api";
 import { NotificationBell } from "../shared/components/NotificationBell";
 import { CompanyLogo } from "../shared/components/CompanyLogo";
 
@@ -64,6 +64,17 @@ const NAV_SECTIONS: NavSection[] = [
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+      </svg>
+    ),
+  },
+  {
+    id: "org_chart",
+    label: "Org chart",
+    to: "/org-chart",
+    roles: ["employee", "manager", "hr_admin", "owner"],
+    icon: (active) => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/>
       </svg>
     ),
   },
@@ -287,6 +298,30 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [searchHits, setSearchHits] = useState<SearchResultItem[]>([]);
+
+  // Real results from GET /search (3.4): 2 to 100 characters, after a short pause in typing.
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (!searchOpen || q.length < 2 || q.length > 100 || user?.role === "super_admin") {
+      setSearchHits([]);
+      return;
+    }
+    let cancelled = false;
+    const handle = setTimeout(() => {
+      globalSearch(q)
+        .then((res) => {
+          if (!cancelled) setSearchHits(res.results);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchHits([]);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [searchQ, searchOpen, user?.role]);
 
   const openSearch = useCallback((initialQuery?: string) => {
     setSearchOpen(true);
@@ -328,6 +363,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { label: "Timesheets", icon: "⏱️", to: "/timesheets", roles: ALL_ROLES },
     { label: "Settings", icon: "⚙️", to: "/settings", roles: ALL_ROLES },
     { label: "Sign-in security", icon: "🔐", to: "/settings/security", roles: ALL_ROLES },
+    { label: "Org chart", icon: "🌳", to: "/org-chart", roles: ALL_ROLES },
+    { label: "Announcements", icon: "📢", to: "/announcements", roles: ALL_ROLES },
+    { label: "Exit clearance queue", icon: "🚪", to: "/exits/clearance", roles: ["hr_admin", "owner", "manager"] },
+    { label: "Audit log", icon: "📜", to: "/settings/audit-log", roles: ["hr_admin", "owner"] },
     { label: "Company & Locale", icon: "🏛️", to: "/settings/company", roles: ["hr_admin", "owner"] },
     { label: "Groups", icon: "👪", to: "/settings/groups", roles: ["hr_admin", "owner", "manager"] },
     { label: "Approvals", icon: "✅", to: "/settings/approvals", roles: ["hr_admin", "owner"] },
@@ -1963,6 +2002,41 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <span style={{ fontWeight: 600 }}>Search employee "{searchQ.trim()}" in directory</span>
                 <span style={{ marginLeft: "auto", fontSize: "0.72rem", color: "#16a34a", fontFamily: "monospace" }}>↵</span>
               </button>
+            )}
+            {searchHits.length > 0 && (
+              <ul aria-label="Search results" style={{ listStyle: "none", margin: 0, padding: 0, borderBottom: "1px solid #f1f5f9" }}>
+                {searchHits.map((hit) => {
+                  const body = (
+                    <>
+                      <span style={{ fontSize: "0.7rem", width: "52px", flexShrink: 0, color: "#64748b", textTransform: "uppercase" }}>{hit.type}</span>
+                      <span style={{ fontWeight: 500 }}>{hit.title}</span>
+                      {hit.subtitle && <span style={{ color: "#94a3b8", fontSize: "0.8rem" }}>{hit.subtitle}</span>}
+                    </>
+                  );
+                  const rowStyle = {
+                    width: "100%", textAlign: "left" as const, padding: "9px 16px", border: "none", background: "transparent",
+                    display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", color: "#374151",
+                  };
+                  return (
+                    <li key={`${hit.type}-${hit.id}`}>
+                      {hit.url ? (
+                        <button
+                          type="button"
+                          style={{ ...rowStyle, cursor: "pointer" }}
+                          onClick={() => {
+                            navigate(hit.url as string);
+                            setSearchOpen(false);
+                          }}
+                        >
+                          {body}
+                        </button>
+                      ) : (
+                        <div style={rowStyle}>{body}</div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             )}
             {filteredShortcuts.length === 0 && !searchQ.trim() ? (
               <div style={{ padding: "20px 16px", textAlign: "center", color: "#94a3b8", fontSize: "0.875rem" }}>

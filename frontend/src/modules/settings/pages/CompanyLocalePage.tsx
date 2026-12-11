@@ -37,6 +37,30 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     keys: ["attendance.weekend_days"],
   },
   {
+    id: "attendance_hours",
+    title: "Working hours",
+    description: "How a day's worked hours are counted, and what makes a full or half day.",
+    keys: [
+      "attendance.full_day_hours",
+      "attendance.half_day_hours_threshold",
+      "attendance.worked_hours_basis",
+      "attendance.pay_mode",
+    ],
+  },
+  {
+    id: "notice_period",
+    title: "Notice periods",
+    description: "The default notice period, in days, for new employees at each level.",
+    keys: ["hr.notice_period_days_l1", "hr.notice_period_days_l2", "hr.notice_period_days_l3"],
+  },
+  {
+    id: "security",
+    title: "Sign-in security",
+    description:
+      "Required: everyone must use a code from an authenticator app at sign-in; anyone not set up is asked to set it up at their next sign-in. Only the owner can change this.",
+    keys: ["security.mfa_policy"],
+  },
+  {
     id: "leave_year",
     title: "Leave year",
     description: "When leave balances start again each year.",
@@ -91,6 +115,12 @@ const MONTHS = [
 ];
 const CHOICE_LABELS: Record<string, string> = {
   first_last: "First name, then last name",
+  optional: "Optional (each person chooses)",
+  required: "Required for everyone",
+  intervals: "Sum of each check-in to check-out",
+  span: "First check-in to last check-out",
+  fixed: "Fixed monthly salary",
+  hourly_prorata: "Paid by hours worked",
   last_first: "Last name, then first name",
   calendar_days: "Calendar days in the month",
   working_days: "Working days in the month",

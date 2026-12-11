@@ -1056,3 +1056,14 @@ class SettingsUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: dict[str, Any] = Field(min_length=1, max_length=100)
+
+
+class SessionResponse(BaseModel):
+    """One signed-in device (1.10): a live refresh token, never the token itself."""
+
+    id: uuid.UUID
+    device_info: str | None
+    ip_address: str | None
+    signed_in_at: datetime
+    expires_at: datetime
+    current: bool

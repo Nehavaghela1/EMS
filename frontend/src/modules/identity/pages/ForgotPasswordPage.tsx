@@ -15,6 +15,8 @@ export function ForgotPasswordPage() {
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>("request");
   const [email, setEmail] = useState("");
+  // Only needed when the same email signs in at more than one company (1.10).
+  const [companyCode, setCompanyCode] = useState("");
   const [requestMessage, setRequestMessage] = useState<string | null>(null);
 
   const [otp, setOtp] = useState("");
@@ -36,7 +38,7 @@ export function ForgotPasswordPage() {
 
     setSubmitting(true);
     try {
-      const { message } = await forgotPassword(email.trim());
+      const { message } = await forgotPassword(email.trim(), companyCode.trim() || undefined);
       setRequestMessage(message);
       setStep("reset");
     } catch (err) {
@@ -67,7 +69,12 @@ export function ForgotPasswordPage() {
 
     setSubmitting(true);
     try {
-      await resetPassword({ email: email.trim(), otp: otp.trim(), new_password: newPassword });
+      await resetPassword({
+        email: email.trim(),
+        otp: otp.trim(),
+        new_password: newPassword,
+        company_code: companyCode.trim() || undefined,
+      });
       navigate("/login", { replace: true, state: { passwordReset: true } });
     } catch (err) {
       // Wrong code, expired code, and attempts-exhausted all come back as
@@ -105,6 +112,16 @@ export function ForgotPasswordPage() {
               onChange={(e) => setEmail(e.target.value)}
             />
             {fieldErrors.email && <span className="field-error">{fieldErrors.email}</span>}
+          </div>
+
+          <div className="field">
+            <label htmlFor="company_code">Company code (optional)</label>
+            <input
+              id="company_code"
+              value={companyCode}
+              onChange={(e) => setCompanyCode(e.target.value)}
+              placeholder="Only if you work at more than one company"
+            />
           </div>
 
           <button className="btn btn-primary" type="submit" disabled={submitting}>

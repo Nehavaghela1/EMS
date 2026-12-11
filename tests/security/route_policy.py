@@ -73,6 +73,8 @@ REFERENCE_READ_ROUTES: set[tuple[str, str]] = {
 
 AUTH_ROUTES: set[tuple[str, str]] = {
     ("GET", "/api/v1/auth/me"),
+    ("GET", "/api/v1/auth/sessions"),
+    ("DELETE", "/api/v1/auth/sessions/{session_id}"),
     ("GET", "/api/v1/auth/mfa"),
     ("POST", "/api/v1/auth/mfa/start"),
     ("POST", "/api/v1/auth/mfa/confirm"),
@@ -169,6 +171,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/auth/logout"): AUTHENTICATED,
     ("POST", "/api/v1/auth/logout-all"): AUTHENTICATED,
     ("GET", "/api/v1/auth/me"): AUTHENTICATED,
+    ("GET", "/api/v1/auth/sessions"): AUTHENTICATED,
+    ("DELETE", "/api/v1/auth/sessions/{session_id}"): AUTHENTICATED,
     ("GET", "/api/v1/auth/mfa"): AUTHENTICATED,
     ("POST", "/api/v1/auth/mfa/start"): AUTHENTICATED,
     ("POST", "/api/v1/auth/mfa/confirm"): AUTHENTICATED,
@@ -341,6 +345,10 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/employees/exit-reasons"): AUTHENTICATED,
     ("GET", "/api/v1/employees/reports/attrition"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/employees/{employee_id}/career-history"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/org-chart"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/{employee_id}/probation-decisions"): ROLES(
+        UserRole.hr_admin, UserRole.manager
+    ),
     ("PUT", "/api/v1/employees/{employee_id}"): AUTHENTICATED,
     ("POST", "/api/v1/employees/{employee_id}/pan/reveal"): AUTHENTICATED,
     ("GET", "/api/v1/employees/{employee_id}/{section}"): AUTHENTICATED,

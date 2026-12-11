@@ -49,6 +49,7 @@ from app.modules.hr.repository import (
     EmployeeSectionRepository,
     GroupRepository,
     LetterRepository,
+    OrgChartRepository,
     ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
@@ -77,6 +78,7 @@ from app.modules.hr.schemas import (
     LetterOut,
     LetterRequestCreate,
     LetterTypeOut,
+    OrgChartPerson,
     ProbationDecisionRequest,
     ProfileChangeCreate,
     ProfileChangeOut,
@@ -846,6 +848,35 @@ class EmployeeService:
                     created_at=utcnow(),
                 )
             )
+
+    def org_chart(self, company_id: uuid.UUID) -> list[OrgChartPerson]:
+        """Everyone active, with who they report to (1.10). A manager outside the active
+        set (left, or deactivated) is dropped, so the person shows at the top."""
+        people = OrgChartRepository(self.db).active_people(company_id)
+        active = {e.id for e, _ in people}
+        return [
+            OrgChartPerson(
+                id=e.id,
+                name=" ".join(p for p in (e.first_name, e.last_name) if p),
+                position=e.position,
+                department=dept,
+                reporting_manager_id=(
+                    e.reporting_manager_id if e.reporting_manager_id in active else None
+                ),
+            )
+            for e, dept in people
+        ]
+
+    def probation_history(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User
+    ) -> list[ProbationDecision]:
+        """HR sees anyone's; a manager only their reports'. Someone outside the caller's
+        reach is 404, the same as a missing employee."""
+        try:
+            employee = self.get_employee(company_id, employee_id, current_user)
+        except ForbiddenError as exc:
+            raise NotFoundError("Employee not found.") from exc
+        return OrgChartRepository(self.db).probation_decisions(company_id, employee.id)
 
     def career_history(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User

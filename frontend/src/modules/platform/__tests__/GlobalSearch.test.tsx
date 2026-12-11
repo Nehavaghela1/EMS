@@ -7,6 +7,7 @@ import { AppLayout } from "../../../app/AppLayout";
 import * as AuthContextModule from "../../../app/auth-context";
 import * as ToastContextModule from "../../../app/toast-context";
 import { TimerProvider } from "../../../app/timer-context";
+import * as platformApi from "../api";
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -145,5 +146,36 @@ describe("Sub-feature 3.4: Global Search Frontend", () => {
     await user.click(directoryBtn);
 
     expect(mockNavigate).toHaveBeenCalledWith("/employees?q=Alice%20Smith");
+  });
+
+  it("1.10: lists results from GET /search; a hit without a link is not clickable", async () => {
+    const user = userEvent.setup();
+    vi.mocked(platformApi.globalSearch).mockResolvedValue({
+      query: "ra",
+      total_results: 2,
+      results: [
+        { id: "e1", type: "employee", title: "Ravi Nair", subtitle: "Finance", url: "/employees/e1" },
+        { id: "e2", type: "employee", title: "Rani Das", subtitle: "Sales", url: null },
+      ],
+    });
+    renderLayout();
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    await user.type(await screen.findByPlaceholderText(/jump to a page/i), "ra");
+
+    const list = await screen.findByRole("list", { name: "Search results" });
+    expect(platformApi.globalSearch).toHaveBeenCalledWith("ra");
+    expect(list).toHaveTextContent("Rani Das");
+    expect(screen.queryByRole("button", { name: /rani das/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /ravi nair/i }));
+    expect(mockNavigate).toHaveBeenCalledWith("/employees/e1");
+  });
+
+  it("1.10: does not search for a single character", async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    await user.type(await screen.findByPlaceholderText(/jump to a page/i), "r");
+    await new Promise((r) => setTimeout(r, 350));
+    expect(platformApi.globalSearch).not.toHaveBeenCalled();
   });
 });

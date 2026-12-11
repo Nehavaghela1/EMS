@@ -180,4 +180,22 @@ describe("Package 2.3: CompanyLocalePage", () => {
     await user.click(screen.getByRole("button", { name: "Save 1 change" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/leave year cannot change/i);
   });
+
+  it("1.10/1.11: shows the notice periods and the two-step sign-in policy, and saves the policy", async () => {
+    vi.spyOn(apiModule, "getMyCompany").mockResolvedValueOnce(COMPANY);
+    vi.spyOn(apiModule, "getCompanySettings").mockResolvedValueOnce([
+      ...settings(true),
+      setting({ key: "hr.notice_period_days_l1", label: "Notice period, L1", type: "integer", value: 30, section: "notice_period" }),
+      setting({ key: "security.mfa_policy", label: "Two-step sign-in", choices: ["optional", "required"], value: "optional", section: "security" }),
+    ]);
+    const update = vi.spyOn(apiModule, "updateCompanySettings").mockResolvedValueOnce(settings(true));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Notice periods" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Notice period, L1")).toHaveValue("30");
+    expect(screen.getByRole("heading", { name: "Sign-in security" })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Two-step sign-in"), "Required for everyone");
+    await user.click(screen.getByRole("button", { name: "Save 1 change" }));
+    expect(update).toHaveBeenCalledWith({ "security.mfa_policy": "required" });
+  });
 });

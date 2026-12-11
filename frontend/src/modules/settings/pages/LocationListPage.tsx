@@ -1,25 +1,48 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { listLocations, type CompanyLocation } from "../../identity/api";
+import {
+  deactivateLocation,
+  listLocations,
+  reactivateLocation,
+  setHeadOffice,
+  type CompanyLocation,
+} from "../../identity/api";
 import { PageHeader } from "../../../shared/components/PageHeader";
+import { parseApiError } from "../../../shared/api/errors";
 
+/**
+ * Work locations. 1.10 adds edit, set as head office, and deactivate / reactivate. The
+ * head office cannot be deactivated (choose another head office first), so it has no
+ * deactivate button; the server refuses it either way.
+ */
 export function LocationListPage() {
   const [locations, setLocations] = useState<CompanyLocation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      setLocations(await listLocations());
+    } catch (err) {
+      setError(parseApiError(err).message);
+    } finally {
+      setIsLoading(false);
+    }
+  }
 
   useEffect(() => {
-    async function load() {
-      try {
-        const data = await listLocations();
-        setLocations(data);
-      } catch (error) {
-        console.error("Failed to load locations", error);
-      } finally {
-        setIsLoading(false);
-      }
-    }
-    load();
+    void load();
   }, []);
+
+  async function act(fn: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await fn();
+      await load();
+    } catch (err) {
+      setError(parseApiError(err).message);
+    }
+  }
 
   return (
     <div className="flex flex-col h-full bg-slate-50">
@@ -36,6 +59,11 @@ export function LocationListPage() {
       />
 
       <div className="p-8 flex-1 overflow-auto">
+        {error && (
+          <div role="alert" className="max-w-6xl mx-auto mb-4 p-4 rounded-xl bg-red-50 border border-red-100 text-red-600 text-sm">
+            {error}
+          </div>
+        )}
         <div className="max-w-6xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-medium">
@@ -44,18 +72,20 @@ export function LocationListPage() {
                 <th className="px-6 py-4">Code</th>
                 <th className="px-6 py-4">Address</th>
                 <th className="px-6 py-4">Primary</th>
+                <th className="px-6 py-4">Status</th>
+                <th className="px-6 py-4">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-8 text-center text-slate-400">
+                  <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
                     Loading locations...
                   </td>
                 </tr>
               ) : locations.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-12 text-center">
+                  <td colSpan={6} className="px-6 py-12 text-center">
                     <div style={{ fontSize: "2.5rem", marginBottom: "0.5rem" }}>🏢</div>
                     <p className="text-slate-500 font-medium">No locations found</p>
                     <p className="text-slate-400 mt-1">Get started by creating your first branch.</p>
@@ -87,6 +117,29 @@ export function LocationListPage() {
                       ) : (
                         <span className="text-slate-400 text-sm">—</span>
                       )}
+                    </td>
+                    <td className="px-6 py-4">{loc.is_active ? "Active" : "Inactive"}</td>
+                    <td className="px-6 py-4">
+                      <div className="flex gap-3 text-sm">
+                        <Link to={`/settings/locations/${loc.id}/edit`} aria-label={`Edit ${loc.name}`}>
+                          Edit
+                        </Link>
+                        {loc.is_active && !loc.is_primary && (
+                          <>
+                            <button type="button" onClick={() => void act(() => setHeadOffice(loc.id))}>
+                              Set as head office
+                            </button>
+                            <button type="button" aria-label={`Deactivate ${loc.name}`} onClick={() => void act(() => deactivateLocation(loc.id))}>
+                              Deactivate
+                            </button>
+                          </>
+                        )}
+                        {!loc.is_active && (
+                          <button type="button" aria-label={`Reactivate ${loc.name}`} onClick={() => void act(() => reactivateLocation(loc.id))}>
+                            Reactivate
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))

@@ -1599,6 +1599,17 @@ The assignment explicitly requires search, filtering, sorting and pagination. Im
 
 `POST /auth/login` and `POST /auth/activate` answer either the token body or `{mfa_required | mfa_setup_required: true, mfa_token}` with no cookie (9.4a).
 
+### 10.2l Screens batch — 4 routes (added in phase 1, package 1.10)
+
+Small read routes behind the 1.10 screens. All rate limited.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/auth/sessions` | Auth | Your own signed-in devices: each live (not revoked, not expired) refresh token as `id`, `device_info`, `ip_address`, `signed_in_at`, `expires_at`, `current` (the one this request's cookie belongs to). Never the token. 60/min |
+| 2 | DELETE | `/auth/sessions/{session_id}` | Auth | Sign one of your devices out (revokes that refresh token); someone else's or an unknown id is 404. Audited `SESSION_SIGNED_OUT`. 30/min |
+| 3 | GET | `/employees/org-chart` | `hr.employees` view, own scope (every company role) | Every active employee as `id`, `name`, `position`, `department`, `reporting_manager_id`. No email, code or personal data. A manager who is not active is dropped, so the person shows at the top. 30/min |
+| 4 | GET | `/employees/{employee_id}/probation-decisions` | `hr.employees` view, team scope | Every probation decision, newest first. HR sees anyone; a manager only their reports; anyone else is 404, the same as a missing employee. 60/min |
+
 ### 10.2a Roles and permissions — 2 routes (added in phase 1, package 1.9)
 
 Every company route is guarded by `require_permission(key, level, scope)`

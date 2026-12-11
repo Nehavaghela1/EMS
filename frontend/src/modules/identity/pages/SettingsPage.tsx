@@ -6,7 +6,7 @@ import { PasswordInput } from "../../../shared/components/PasswordInput";
 import { parseApiError, fieldErrorsFromDetails } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
-import { getMyEmployee, listDepartments, updateEmployee, submitResignation, listEmployees, listExitReasons, type Employee } from "../../hr/api";
+import { getMyEmployee, listDepartments, updateEmployee, submitResignation, listEmployees, listExitReasons, withdrawResignation, exitStage, type Employee } from "../../hr/api";
 import { changePassword, listAdministrators, updateUserRole, getMyCompany, updateMyCompany, type AdminUser } from "../api";
 import { changePasswordSchema } from "../schemas";
 
@@ -2310,6 +2310,20 @@ function EmployeeResignationSection({
   const voluntaryReasons = (exitReasonsQuery.data ?? []).filter((r) => r.kind === "voluntary");
 
   const status = employee.resignation_status ?? "none";
+  const [withdrawing, setWithdrawing] = useState(false);
+
+  async function withdraw() {
+    setWithdrawing(true);
+    try {
+      await withdrawResignation(employee.id);
+      notify("Resignation withdrawn.", "success");
+      onUpdated();
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
+    } finally {
+      setWithdrawing(false);
+    }
+  }
 
   const noticeDays = employee.notice_period_days || 30;
 
@@ -2402,7 +2416,9 @@ function EmployeeResignationSection({
           }}
         >
           {status === "approved"
-            ? "📋 Serving Notice / Separation Active"
+            ? exitStage(employee) === "exited"
+              ? "Exited"
+              : `Exit scheduled${employee.last_working_date ? ` for ${formatDisplayDate(employee.last_working_date)}` : ""}`
             : status === "submitted"
             ? "⏳ Resignation Pending Review"
             : "Active Employment"}
@@ -2443,6 +2459,11 @@ function EmployeeResignationSection({
           ) : (
             <span> HR and your manager are currently reviewing notice requirements and handover plans.</span>
           )}
+          <div style={{ marginTop: "8px" }}>
+            <button type="button" className="btn btn-outline" disabled={withdrawing} onClick={() => void withdraw()}>
+              {withdrawing ? "Withdrawing…" : "Withdraw resignation"}
+            </button>
+          </div>
         </div>
       )}
 

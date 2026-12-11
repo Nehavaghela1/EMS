@@ -139,7 +139,7 @@ export function TodayAttendanceCard({
           longitude: pos.coords.longitude,
           device_accuracy: pos.coords.accuracy,
         };
-      } catch (geoErr) {
+      } catch {
         // Geolocation denied or timed out; continue without coords
         // The backend will check if a geofence is mandatory for this employee's branch
       }

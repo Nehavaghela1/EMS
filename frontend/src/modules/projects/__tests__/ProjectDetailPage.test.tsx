@@ -15,6 +15,8 @@ import * as hrApi from "../../hr/api";
 import { ToastProvider } from "../../../app/toast-context";
 import { TimerProvider } from "../../../app/timer-context";
 import * as AuthContextModule from "../../../app/auth-context";
+import userEvent from "@testing-library/user-event";
+import { AxiosError, type AxiosResponse } from "axios";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -318,5 +320,31 @@ describe("ProjectDetailPage (Module 7.2 Tasks, 7.3 Milestones, 7.4 Members, 7.6 
       expect(screen.getByText("System_Architecture_Diagram.pdf")).toBeInTheDocument();
       expect(screen.getByText("Cloud architecture specifications")).toBeInTheDocument();
     });
+  });
+
+  it("1.10: the upload picker offers only the allowed types and shows the server's 422 and 413 messages", async () => {
+    const user = userEvent.setup();
+    setupAuth("hr_admin");
+    const reject = (status: number, message: string) =>
+      new AxiosError("x", "ERR_BAD_REQUEST", undefined, undefined, {
+        status,
+        data: { error: { code: "x", message, details: null, request_id: "r" } },
+      } as AxiosResponse);
+    vi.mocked(api.uploadProjectDocument)
+      .mockRejectedValueOnce(reject(422, "File type not allowed. Allowed: pdf, jpg, jpeg, png, docx."))
+      .mockRejectedValueOnce(reject(413, "File size exceeds maximum upload limit of 25 MB."));
+    renderComponent();
+    await user.click(await screen.findByText(/Documents & Files/i));
+    await user.click(await screen.findByRole("button", { name: /Upload Document/i }));
+
+    const picker = screen.getByLabelText(/Select File/);
+    expect(picker).toHaveAttribute("accept", ".pdf,.jpg,.jpeg,.png,.docx");
+    expect(screen.getByText("PDF, JPG, PNG or DOCX, up to 25 MB")).toBeInTheDocument();
+    await user.upload(picker, new File(["x"], "plan.pdf", { type: "application/pdf" }));
+    const submit = screen.getAllByRole("button", { name: "Upload Document" }).at(-1)!;
+    await user.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent("File type not allowed. Allowed: pdf, jpg, jpeg, png, docx.");
+    await user.click(submit);
+    expect(await screen.findByText("File size exceeds maximum upload limit of 25 MB.")).toBeInTheDocument();
   });
 });

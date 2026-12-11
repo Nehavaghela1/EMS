@@ -147,8 +147,11 @@ export async function activateAccount(input: ActivateAccountInput): Promise<Logi
   return data;
 }
 
-export async function forgotPassword(email: string): Promise<{ message: string }> {
-  const { data } = await apiClient.post<{ message: string }>("/auth/forgot-password", { email });
+export async function forgotPassword(email: string, companyCode?: string): Promise<{ message: string }> {
+  const { data } = await apiClient.post<{ message: string }>("/auth/forgot-password", {
+    email,
+    company_code: companyCode || undefined,
+  });
   return data;
 }
 
@@ -156,6 +159,7 @@ export interface ResetPasswordInput {
   email: string;
   otp: string;
   new_password: string;
+  company_code?: string;
 }
 
 export async function resetPassword(input: ResetPasswordInput): Promise<void> {
@@ -269,6 +273,7 @@ export interface CompanyLocation {
   longitude?: number | null;
   geofence_radius_meters?: number | null;
   is_remote_exempt?: boolean;
+  is_active: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -295,6 +300,24 @@ export async function listLocations(): Promise<CompanyLocation[]> {
 
 export async function createLocation(input: CompanyLocationCreate): Promise<CompanyLocation> {
   const { data } = await apiClient.post<CompanyLocation>("/companies/locations", input);
+  return data;
+}
+
+export async function updateLocation(id: string, input: Partial<CompanyLocationCreate>): Promise<CompanyLocation> {
+  const { data } = await apiClient.put<CompanyLocation>(`/companies/locations/${id}`, input);
+  return data;
+}
+
+export async function deactivateLocation(id: string): Promise<void> {
+  await apiClient.delete(`/companies/locations/${id}`);
+}
+
+export async function reactivateLocation(id: string): Promise<void> {
+  await apiClient.post(`/companies/locations/${id}/reactivate`);
+}
+
+export async function setHeadOffice(id: string): Promise<CompanyLocation> {
+  const { data } = await apiClient.post<CompanyLocation>(`/companies/locations/${id}/set-head-office`);
   return data;
 }
 

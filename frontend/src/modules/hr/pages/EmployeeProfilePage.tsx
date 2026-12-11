@@ -60,6 +60,8 @@ import {
 } from "../../time_leave/api";
 import { AttendanceCalendar } from "../../time_leave/components/AttendanceCalendar";
 import { apiClient } from "../../../app/api-client";
+import { EmployeeDocumentsCard } from "../components/EmployeeDocumentsCard";
+import { ProbationHistoryCard } from "../components/ProbationHistoryCard";
 
 
 interface InviteState {
@@ -85,7 +87,7 @@ export function EmployeeProfilePage() {
   const [busy, setBusy] = useState(false);
   const [resent, setResent] = useState<{ sent_to: string; expires_at: string } | null>(null);
   const [resendBusy, setResendBusy] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "salary" | "payslips" | "leave" | "attendance" | "exit">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "salary" | "payslips" | "leave" | "attendance" | "exit" | "documents" | "probation">("overview");
 
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -1050,6 +1052,30 @@ export function EmployeeProfilePage() {
                   </svg>
                 ),
               },
+              {
+                id: "documents",
+                label: "Documents",
+                svg: (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                  </svg>
+                ),
+              },
+              ...(isHr || user?.role === "manager"
+                ? [
+                    {
+                      id: "probation",
+                      label: "Probation",
+                      svg: (
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="10" />
+                          <polyline points="12 6 12 12 16 14" />
+                        </svg>
+                      ),
+                    },
+                  ]
+                : []),
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -1570,6 +1596,12 @@ export function EmployeeProfilePage() {
           <div className="card" style={{ padding: "1.5rem" }}>
             <AttendanceCalendar employeeId={e.id} employeeName={`${e.first_name} ${e.last_name || ""}`} />
           </div>
+        )}
+
+        {activeTab === "documents" && <EmployeeDocumentsCard employeeId={e.id} canManage={isHr} />}
+
+        {activeTab === "probation" && (
+          <ProbationHistoryCard employeeId={e.id} probationEndDate={e.probation_end_date} probationStatus={e.probation_status} />
         )}
 
         {/* TAB 6: RESIGNATION & FNF */}
@@ -3502,7 +3534,9 @@ function ResignationAndFnFCard({
   const fnfQuery = useQuery({
     queryKey: ["fnf", employee.id],
     queryFn: () => getFnFSettlement(employee.id),
-    enabled: isSeparated,
+    // Settlement amounts are HR-level only (the server refuses anyone else): managers get
+    // the limited exit view with no salary or settlement numbers (1.10).
+    enabled: isSeparated && isHr,
   });
 
   async function handleSubmitResignation(e: React.FormEvent) {
@@ -3565,10 +3599,12 @@ function ResignationAndFnFCard({
     try {
       await terminateEmployee(employee.id, {
         termination_date: termDate,
-        reason: reasonLabel(termReason) + (termNotes ? `: ${termNotes}` : ""),
+        reason: reasonLabel(termReason),
         reason_code: termReason || undefined,
-        severance_pay: parseFloat(severancePay) || 0,
-        notice_pay_in_lieu: parseFloat(noticePayInLieu) || 0,
+        // Money goes as the exact typed text; the server parses it as a Decimal (never float).
+        severance_pay: severancePay.trim() || "0",
+        notice_pay_in_lieu: noticePayInLieu.trim() || "0",
+        notes: termNotes.trim() || undefined,
       });
       notify("Employee separation initiated successfully. Status updated.");
       setShowTerminateModal(false);
@@ -4018,8 +4054,9 @@ function ResignationAndFnFCard({
 
               <div className="form-grid">
                 <div className="field">
-                  <label>Effective Termination Date *</label>
+                  <label htmlFor="term_date">Effective Termination Date *</label>
                   <input
+                    id="term_date"
                     type="date"
                     value={termDate}
                     onChange={(e) => setTermDate(e.target.value)}
@@ -4027,8 +4064,9 @@ function ResignationAndFnFCard({
                   />
                 </div>
                 <div className="field">
-                  <label>Termination Reason *</label>
+                  <label htmlFor="term_reason">Termination Reason *</label>
                   <select
+                    id="term_reason"
                     value={termReason}
                     onChange={(e) => setTermReason(e.target.value)}
                     required
@@ -4045,8 +4083,9 @@ function ResignationAndFnFCard({
 
               <div className="form-grid">
                 <div className="field">
-                  <label>Severance Pay (₹)</label>
+                  <label htmlFor="term_severance">Severance Pay (₹)</label>
                   <input
+                    id="term_severance"
                     type="number"
                     min="0"
                     step="0.01"
@@ -4056,8 +4095,9 @@ function ResignationAndFnFCard({
                   />
                 </div>
                 <div className="field">
-                  <label>Notice Pay in Lieu (₹)</label>
+                  <label htmlFor="term_notice_pay">Notice Pay in Lieu (₹)</label>
                   <input
+                    id="term_notice_pay"
                     type="number"
                     min="0"
                     step="0.01"
@@ -4069,8 +4109,9 @@ function ResignationAndFnFCard({
               </div>
 
               <div className="field">
-                <label>Confidential Notes / Documentation</label>
+                <label htmlFor="term_notes">Confidential Notes / Documentation</label>
                 <textarea
+                  id="term_notes"
                   rows={2}
                   value={termNotes}
                   onChange={(e) => setTermNotes(e.target.value)}
@@ -4293,6 +4334,7 @@ function ResignationAndFnFCard({
           </div>
 
           {/* FNF CALCULATION BREAKDOWN */}
+{isHr ? (
           <div>
             <div className="row-between mb-2">
               <h4 className="mb-0">Full-and-Final (FnF) Settlement Statement</h4>
@@ -4540,6 +4582,9 @@ function ResignationAndFnFCard({
               </div>
             )}
           </div>
+          ) : (
+            <p className="text-muted text-sm">The settlement statement is visible to HR only.</p>
+          )}
         </div>
       )}
 

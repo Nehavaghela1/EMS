@@ -194,7 +194,26 @@ describe("Sub-feature 2.1: Departments Frontend", () => {
     });
   });
 
-  it.todo("GAP: department name with surrounding spaces is sent trimmed (page sends the raw name)");
+  it("1.10: a name and description with surrounding spaces are sent trimmed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(HrApi.createDepartment).mockResolvedValueOnce({
+      id: "dept-4",
+      name: "Legal",
+      description: "Contracts",
+      head_employee_id: null,
+      employee_count: 0,
+      created_at: "2026-01-03T00:00:00Z",
+    });
+    renderPage(hrUser);
+    await user.click(await screen.findByRole("button", { name: /\+ new department/i }));
+    const form = screen.getByRole("button", { name: /create department/i }).closest("form")!;
+    await user.type(form.querySelector("input")!, "  Legal  ");
+    await user.type(form.querySelector("textarea")!, " Contracts ");
+    await user.click(screen.getByRole("button", { name: /create department/i }));
+    await waitFor(() =>
+      expect(HrApi.createDepartment).toHaveBeenCalledWith({ name: "Legal", description: "Contracts" }),
+    );
+  });
 
   it("Rule 6: blocks delete button with locked indicator when department has active employees", async () => {
     renderPage(hrUser);

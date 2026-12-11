@@ -18,6 +18,8 @@ import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
 import { useTimer } from "../../../app/timer-context";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
+import { parseApiError } from "../../../shared/api/errors";
+import { UPLOAD_ACCEPT, UPLOAD_HINT } from "../../platform/api";
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -56,6 +58,7 @@ export function ProjectDetailPage() {
   const [documents, setDocuments] = useState<ProjectDocument[]>([]);
   const [showDocModal, setShowDocModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [docDesc, setDocDesc] = useState("");
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
@@ -155,8 +158,8 @@ export function ProjectDetailPage() {
       setTimeLogs(timeRes);
       setEmployeeList(empRes.items || []);
       setDocuments(docRes);
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to load project details", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setLoading(false);
     }
@@ -221,8 +224,8 @@ export function ProjectDetailPage() {
       }
       setShowTaskModal(false);
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to save task", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setSubmittingTask(false);
     }
@@ -239,14 +242,9 @@ export function ProjectDetailPage() {
       setUploadFile(null);
       setDocDesc("");
       notify("Document uploaded successfully!", "success");
-    } catch (err: any) {
-      const errorMsg =
-        err?.response?.data?.error?.details?.errors?.[0]?.msg ||
-        err?.response?.data?.error?.message ||
-        err?.response?.data?.message ||
-        err?.message ||
-        "Failed to upload document. Please ensure the file is under 10MB.";
-      notify(errorMsg, "error");
+    } catch (err) {
+      // The server's own message: wrong type (422) or too large (413).
+      setUploadError(parseApiError(err).message);
     } finally {
       setUploadingDoc(false);
     }
@@ -260,8 +258,8 @@ export function ProjectDetailPage() {
       setDownloadingDocId(doc.id);
       await downloadProjectDocument(id, doc.id, doc.name);
       notify("Download started", "success");
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to download document", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setDownloadingDocId(null);
     }
@@ -273,8 +271,8 @@ export function ProjectDetailPage() {
       await deleteProjectDocument(id, docId);
       setDocuments(documents.filter((d) => d.id !== docId));
       notify("Document deleted", "info");
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || "Failed to delete document", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     }
   }
 
@@ -283,8 +281,8 @@ export function ProjectDetailPage() {
       await updateTask(taskId, { status: newStatus });
       notify("Task status updated", "success");
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to update status", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     }
   }
 
@@ -336,8 +334,8 @@ export function ProjectDetailPage() {
       }
       setShowMilestoneModal(false);
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to save milestone", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setSubmittingMs(false);
     }
@@ -376,8 +374,8 @@ export function ProjectDetailPage() {
       notify("Project updated successfully!", "success");
       setShowProjectEditModal(false);
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to update project", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setSubmittingProjectEdit(false);
     }
@@ -394,8 +392,8 @@ export function ProjectDetailPage() {
       setShowMemberModal(false);
       setMemberEmployeeId("");
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to add member", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setSubmittingMember(false);
     }
@@ -407,8 +405,8 @@ export function ProjectDetailPage() {
       await removeProjectMember(id, employeeId);
       notify("Member removed", "success");
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to remove member", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     }
   }
 
@@ -435,8 +433,8 @@ export function ProjectDetailPage() {
       setShowRateModal(false);
       setRateMember(null);
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to update member rate", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setSubmittingRate(false);
     }
@@ -472,8 +470,8 @@ export function ProjectDetailPage() {
       setLogTaskId("");
       setLogEmployeeId("");
       loadData();
-    } catch (err: any) {
-      notify(err?.response?.data?.error?.message || err?.message || "Failed to log time", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setSubmittingTime(false);
     }
@@ -486,8 +484,8 @@ export function ProjectDetailPage() {
       setLoadingComments(true);
       const res = await fetchTaskComments(task.id);
       setComments(res);
-    } catch (err: any) {
-      notify("Failed to load comments", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     } finally {
       setLoadingComments(false);
     }
@@ -502,8 +500,8 @@ export function ProjectDetailPage() {
       setNewComment("");
       const res = await fetchTaskComments(activeCommentTask.id);
       setComments(res);
-    } catch (err: any) {
-      notify("Failed to post comment", "error");
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
     }
   }
 
@@ -2653,29 +2651,29 @@ export function ProjectDetailPage() {
             </div>
             <form onSubmit={handleUploadDocument} className="stack gap-4">
               <div className="field">
-                <label>Select File *</label>
+                <label htmlFor="project_doc_file">Select File *</label>
                 <input
+                  id="project_doc_file"
                   type="file"
-                  accept=".pdf,.docx,.png,.jpg,.jpeg"
+                  accept={UPLOAD_ACCEPT}
                   onChange={(e) => {
-                    const file = e.target.files?.[0] || null;
-                    if (file && file.size > 10 * 1024 * 1024) {
-                      notify("File size exceeds the 10 MB limit for project documents.", "error");
-                      e.target.value = "";
-                      setUploadFile(null);
-                      return;
-                    }
-                    setUploadFile(file);
+                    setUploadError(null);
+                    setUploadFile(e.target.files?.[0] || null);
                   }}
-                  required
                 />
                 <span className="field-hint" style={{ fontSize: "0.75rem", display: "block", marginTop: "3px" }}>
-                  Supported formats: <strong>PDF, DOCX, PNG, JPG, JPEG</strong> up to <strong>25MB</strong>.
+                  {UPLOAD_HINT}
                 </span>
+                {uploadError && (
+                  <div role="alert" className="alert alert-error" style={{ marginTop: 6 }}>
+                    {uploadError}
+                  </div>
+                )}
               </div>
               <div className="field">
-                <label>Document Description / Notes (Optional)</label>
+                <label htmlFor="project_doc_desc">Document Description / Notes (Optional)</label>
                 <textarea
+                  id="project_doc_desc"
                   rows={2}
                   placeholder="e.g. System architecture diagram, Client contract, PRD..."
                   value={docDesc}

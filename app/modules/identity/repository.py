@@ -431,6 +431,9 @@ class RefreshTokenRepository:
         # step 4). Filtering it out here would silently hide exactly that signal.
         return self.db.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
 
+    def get_by_id(self, token_id: uuid.UUID) -> RefreshToken | None:
+        return self.db.get(RefreshToken, token_id)
+
     def get_active_by_user(self, user_id: uuid.UUID) -> list[RefreshToken]:
         return list(
             self.db.scalars(

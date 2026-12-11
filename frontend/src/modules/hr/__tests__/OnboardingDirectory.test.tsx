@@ -153,6 +153,7 @@ describe("Sub-feature 2.2: Onboarding & Directory Frontend", () => {
     vi.mocked(IdentityApi.listLocations).mockResolvedValue([
       {
         id: "loc-1",
+        is_active: true,
         name: "HQ Mumbai",
         code: "MUM",
         city: "Mumbai",
