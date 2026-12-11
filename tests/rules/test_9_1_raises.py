@@ -41,17 +41,39 @@ from app.modules.payroll.models import EmployeeSalary, SalaryRevisionProposal
 from app.modules.performance.models import CycleStatus, PerformanceCycle, PerformanceSummary
 from app.modules.platform.models import AuditLog
 from tests.conftest import TenantContext
-from tests.rules.test_5_4_payroll_runs import (  # noqa: F401  (world is a fixture)
+from tests.rules.test_5_4_payroll_runs import (
     RUNS,
     _extra_user,
     _filled_world,
     _make_run,
+    _month_back,
     _set_flags,
     _staff,
-    world,
+    _structure,
 )
 
 RAISES = "/api/v1/payroll/raises"
+
+
+@pytest.fixture
+def world(client: TestClient, db: Session, company_a: TenantContext) -> dict[str, Any]:
+    """The 5.4 payroll world: an employee and a manager on 600000 from 2024-01-01, and
+    two more HR-level users who can approve a run."""
+    year, month = _month_back()
+    hr2_h, _ = _extra_user(db, company_a.company_id, UserRole.hr_admin)
+    owner_h, _ = _extra_user(db, company_a.company_id, UserRole.owner)
+    structure_id = _structure(client, company_a.hr_headers)
+    return {
+        "ctx": company_a,
+        "year": year,
+        "month": month,
+        "structure_id": structure_id,
+        "hr1": company_a.hr_headers,
+        "hr2": hr2_h,
+        "owner": owner_h,
+        "emp": _staff(client, db, company_a, structure_id),
+        "manager": _staff(client, db, company_a, structure_id, UserRole.manager),
+    }
 
 
 @pytest.fixture(autouse=True)
