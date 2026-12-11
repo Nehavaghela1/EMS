@@ -731,7 +731,7 @@ Indexes: unique on `token_hash`, `ix_refresh_tokens_user_id`.
 | full_day_hours | NUMERIC(4,2) NOT NULL DEFAULT 8 | |
 | leave_year_type | ENUM(`calendar`,`financial`) NOT NULL DEFAULT `financial` | Which year `leave_balances.year` counts |
 | leave_year_start_month | SMALLINT NOT NULL DEFAULT 4 | 4 = April, for an Indian financial year |
-| payroll_working_days_basis | ENUM(`calendar_days`,`working_days`,`fixed_30`) NOT NULL DEFAULT `working_days` | The `working_days` input to the payslip engine (11.6) |
+| payroll_working_days_basis | ENUM(`calendar_days`,`working_days`,`fixed_30`) NOT NULL DEFAULT `calendar_days` | **A per-company setting** (registry key `payroll.working_days_basis`): what a month's salary is divided by for unpaid days, either the calendar days in the month, the working days in the month (after weekends and holidays), or a fixed 30. Each company picks one. The default for a new company is `calendar_days`, the more common practice in India. It is the `working_days` input to the payslip engine (11.6). |
 
 Seeded with defaults when a company is approved.
 
@@ -1584,14 +1584,18 @@ exists). super_admin holds no company permission.
 The screen's own key is `company.permissions`: owner `configure`, HR admin `view`,
 manager and employee none. Two rules keep a company from locking itself out or
 escalating itself: the **owner column is fixed** (always the catalogue default),
-and **nobody changes their own role's cells**. Only `own`, `team` and `company`
+**nobody changes their own role's cells**, and **only the owner changes the
+`company.permissions` row** for any role. The owner may delegate the screen (raise
+HR admin to `configure` on `company.permissions`); the delegate can then change
+every other key but cannot pass the power on, which would otherwise be a two-step
+route to full access. Only `own`, `team` and `company`
 may be set, because no service narrows records by department or location yet.
 Cells set from this screen are always `direct`.
 
 | # | Method | Path | Access | Description |
 |---|---|---|---|---|
 | 1 | GET | `/companies/me/permissions` | `company.permissions` view | The whole matrix for the caller's company: `roles`, the settable `scopes`, `can_edit`, and one row per catalogue key (`key`, `area`, `description`) with a cell per company role: current `level` and `scope`, `default_level`, `default_scope`, `is_custom`, `editable`. 30/min per user. |
-| 2 | PUT | `/companies/me/permissions` | `company.permissions` configure | `{"changes": [{key, role, level, scope}]}`, 1 to 500 cells. All-or-nothing 422: unknown key, a non-company role, the owner column, the caller's own role, a scope other than own/team/company, the same cell twice, extra fields. A cell set back to its default deletes the stored row; an unchanged cell is skipped. One `PERMISSIONS_UPDATED` audit row per save listing each changed cell's `from` and `to`. Returns the matrix. 30/min per user. |
+| 2 | PUT | `/companies/me/permissions` | `company.permissions` configure | `{"changes": [{key, role, level, scope}]}`, 1 to 500 cells. All-or-nothing 422: unknown key, a non-company role, the owner column, the caller's own role, the `company.permissions` row when the caller is not the owner, a scope other than own/team/company, the same cell twice, extra fields. A cell set back to its default deletes the stored row; an unchanged cell is skipped. One `PERMISSIONS_UPDATED` audit row per save listing each changed cell's `from` and `to`. Returns the matrix. 30/min per user. |
 
 ### 10.2b Settings registry — 2 routes (added in phase 2)
 

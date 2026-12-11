@@ -67,7 +67,7 @@ Open for Neha: none.
 
 ## Package 1.7 — payroll routes switched to the matrix
 PR: #117   Branch: pkg/1.7-payroll (stacked on pkg/1.6-time-leave)
-Gate: GATE_RESULT
+Gate: PASSED (full suite 2465 passed, 1 skipped, TZ=UTC, on its own test DB and Redis index; two earlier runs each had 1 failure from a concurrent pytest session sharing Redis)
 
 Built: all 47 payroll router company routes use `require_permission`, each with exactly its recorded requirement, including the 21 that reached the bare guard through `get_company_user`. The 4 platform payroll routes and the 3 reference reads (`require_platform_role` / `require_role`) are not company routes and keep their guards.
 Decided:
@@ -95,10 +95,11 @@ Built: `require_company_role` and `get_company_user` are deleted; `require_permi
 Decided:
 - Who edits: owner configures, HR admin views, manager and employee none (narrow by default; see question 1).
 - The owner column is fixed and nobody changes their own role's cells, so a company can neither lock itself out nor escalate itself.
+- Only the owner changes the `company.permissions` row (Neha, on #119). The owner can delegate the screen by raising HR admin to configure on it; the delegate can then edit every other key but cannot grant anyone configure on `company.permissions`. Without this a delegated HR admin could give a manager configure there, and that manager could then raise HR admin: two steps to full access.
 - Only own, team and company scopes are settable: no service narrows records by department or location yet. Screen cells are always `direct`; `request` waits for the approval engine (phase 4).
 - A cell set back to its default deletes the override row; unchanged cells are skipped; one `PERMISSIONS_UPDATED` audit row per save lists each changed cell's from and to. Both routes 30/min per user.
 - The 876-cell proof stays pinned to the 219 phase-1 routes in `ROUTE_PERMISSIONS`; routes added after phase 1 go in `ADDED_ROUTE_PERMISSIONS`. The live-guard reading test became `test_the_old_guard_is_gone`.
 - An earlier, unpushed 1.9 (`pkg/1.9-remove-old-guard`, `pkg/1.9b-permissions-screen`) gave HR admin configure with no own-role rule, accepted department/location scopes and audited unchanged cells. Superseded; its screen and spec section were reused and tightened.
 - The matrix decides whether a route opens. Services still apply their own role rules to which records come back, so widening a grant may not show more records until those services read the matrix too.
-Tests: `tests/rules/test_1_9_roles_permissions.py` (R1 to R10, 18 cases). Written after the code in this package, so there is no pre-code red; load-bearing shown by mutation instead. Frontend `RolesPermissionsPage.test.tsx` (7): mutation "ignore the server's editable flag" → 2 FAILED, reverted.
-Open for Neha: question 1 in `reports/phase1_questions.md`.
+Tests: `tests/rules/test_1_9_roles_permissions.py` (R1 to R11, 19 cases). R11 mutation: the owner-only check removed → FAILED with `assert 200 == 422`; reverted. Written after the code in this package, so there is no pre-code red; load-bearing shown by mutation instead. Frontend `RolesPermissionsPage.test.tsx` (7): mutation "ignore the server's editable flag" → 2 FAILED, reverted.
+Open for Neha: none (question 1 answered).
