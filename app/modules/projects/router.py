@@ -11,6 +11,8 @@ from app.core.roles import HR_OR_MANAGER_ROLES
 from app.modules.identity.models import PermissionLevel, PermissionScope, User, UserRole
 from app.modules.projects.schemas import (
     MemberRateUpdate,
+    MembersFromGroupIn,
+    MembersFromGroupOut,
     MilestoneCreate,
     MilestoneResponse,
     MilestoneUpdate,
@@ -464,6 +466,22 @@ def add_project_member(
 ):
     service = ProjectService(db)
     return service.add_member(current_user.company_id, project_id, data, actor=current_user)
+
+
+@router.post("/{project_id}/members/from-group", response_model=MembersFromGroupOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def add_project_members_from_group(
+    request: Request,
+    project_id: UUID,
+    data: MembersFromGroupIn,
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.members", PermissionLevel.operate, PermissionScope.team)
+    ),
+):
+    return ProjectService(db).add_members_from_group(
+        current_user.company_id, project_id, data, actor=current_user
+    )
 
 
 @router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])

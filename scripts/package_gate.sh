@@ -32,7 +32,8 @@ git diff --cached --name-only | grep -qx 'dump.rdb'; [ $? -ne 0 ]; chk $?
 
 if [ "${1:-}" = "--full" ]; then
   step "full suite, TZ=UTC"
-  TZ=UTC pytest -q -rs 2>&1 | tail -3
+  # -rfs: name any failing test in the summary (a one-off failure must be findable).
+  TZ=UTC pytest -q -rfs 2>&1 | grep -E "^(FAILED|ERROR|SKIPPED)|passed|failed"
   chk ${PIPESTATUS[0]}
 fi
 

@@ -218,6 +218,7 @@ describe("ProjectDetailPage (Module 7.2 Tasks, 7.3 Milestones, 7.4 Members, 7.6 
     vi.mocked(api.fetchProjectDocuments).mockResolvedValue(mockDocuments);
     vi.mocked(api.fetchTaskComments).mockResolvedValue(mockComments);
     vi.mocked(hrApi.listEmployees).mockResolvedValue({ items: [], total: 0, page: 1, limit: 100, pages: 1 } as any);
+    vi.mocked(hrApi.listGroups).mockResolvedValue([]);
   });
 
   it("7.7 Project Summary & Financials: displays progress and health indicators for HR admin", async () => {
@@ -346,5 +347,23 @@ describe("ProjectDetailPage (Module 7.2 Tasks, 7.3 Milestones, 7.4 Members, 7.6 
     expect(await screen.findByRole("alert")).toHaveTextContent("File type not allowed. Allowed: pdf, jpg, jpeg, png, docx.");
     await user.click(submit);
     expect(await screen.findByText("File size exceeds maximum upload limit of 25 MB.")).toBeInTheDocument();
+  });
+
+  it("9.5: adds a whole group to the project in one step", async () => {
+    const user = userEvent.setup();
+    setupAuth("hr_admin");
+    vi.mocked(hrApi.listGroups).mockResolvedValue([
+      { id: "g-dev", name: "Developers", description: null, match: "all", is_system: false, member_count: 4 },
+    ] as Awaited<ReturnType<typeof hrApi.listGroups>>);
+    vi.mocked(api.addProjectMembersFromGroup).mockResolvedValue({ added: ["e1", "e2", "e3"], already_members: 1 });
+    renderComponent();
+    await user.click(await screen.findByText(/Users & Team/i));
+    await user.click(await screen.findByRole("button", { name: /Assign Team Member/i }));
+    await user.selectOptions(screen.getByLabelText("Add"), "group");
+    await user.selectOptions(await screen.findByLabelText("Group *"), "g-dev");
+    await user.selectOptions(screen.getByDisplayValue("Contributor / Developer"), "lead");
+    await user.click(screen.getByRole("button", { name: "Assign Member" }));
+    expect(api.addProjectMembersFromGroup).toHaveBeenCalledWith("proj-1", "g-dev", "lead");
+    expect(await screen.findByText("3 added, 1 already on the project.")).toBeInTheDocument();
   });
 });

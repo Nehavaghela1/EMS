@@ -607,6 +607,73 @@ class ProjectService:
         )
 
     # --- Project Members ---
+    def _require_manages(self, project, actor: User | None) -> None:
+        """Who changes a project's members (9.5): HR level, the project's manager, or a
+        member with the manager role. Anyone else gets the 404 a project they may not
+        manage already gives them elsewhere."""
+        if actor is None or actor.role in (UserRole.hr_admin, UserRole.owner):
+            return
+        emp = self.repo.employee_for_user(project.company_id, actor.id)
+        if emp is not None:
+            if project.manager_id == emp.id:
+                return
+            mem = self.repo.get_member(project.company_id, project.id, emp.id)
+            if mem is not None and mem.role == "manager":
+                return
+        raise NotFoundError("Project not found.")
+
+    def add_members_from_group(
+        self, company_id: UUID, project_id: UUID, data: Any, actor: User
+    ) -> dict[str, Any]:
+        """9.5: every member of a group (Settings → Groups) who is not on the project yet
+        joins it with ``data.role`` and no billing rate; one audit row for the step."""
+        from app.modules.hr.service import GroupService
+
+        project = self.repo.get_project_by_id(company_id, project_id)
+        if not project:
+            raise NotFoundError("Project not found.")
+        self._require_manages(project, actor)
+        # 404 for a group that is not this company's (member_ids looks it up first).
+        group_ids = GroupService(self.repo.db).member_ids(company_id, data.group_id)
+        added: list[str] = []
+        already = 0
+        for employee_id in sorted(group_ids, key=str):
+            if self.repo.get_member(company_id, project_id, employee_id):
+                already += 1
+                continue
+            self.repo.add_member(
+                company_id,
+                project_id,
+                ProjectMemberCreate(employee_id=employee_id, role=data.role, hourly_rate=None),
+            )
+            added.append(str(employee_id))
+            emp = self.repo.employee_by_id(company_id, employee_id)
+            if emp is not None and emp.user_id:
+                self.notifications.notify(
+                    company_id=company_id,
+                    user_id=emp.user_id,
+                    type="project_member_added",
+                    title="Added to Project",
+                    message=f"You have been added to project {project.name}.",
+                    entity_type="project",
+                    entity_id=project.id,
+                    action_url=f"/projects/{project.id}",
+                )
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="add_members_from_group",
+            entity_type="project",
+            entity_id=project.id,
+            details={
+                "group_id": str(data.group_id),
+                "added": len(added),
+                "already_members": already,
+            },
+        )
+        self.repo.db.commit()
+        return {"added": added, "already_members": already}
+
     def add_member(
         self,
         company_id: UUID | None,
@@ -619,6 +686,7 @@ class ProjectService:
         project = self.repo.get_project_by_id(company_id, project_id)
         if not project:
             raise NotFoundError("Project not found.")
+        self._require_manages(project, actor)
         p_cid = project.company_id
 
         # Rule 1: A member must be an active employee of the same company
@@ -813,6 +881,7 @@ class ProjectService:
         project = self.repo.get_project_by_id(company_id, project_id)
         if not project:
             raise NotFoundError("Project not found.")
+        self._require_manages(project, actor)
         member = self.repo.get_member(project.company_id, project_id, employee_id)
         if not member:
             raise NotFoundError("Project member not found.")

@@ -2231,6 +2231,9 @@ Decisions go through the approval inbox (`POST /approvals/{id}/decision`, 10.2d)
 | 119 | PUT | `/milestones/{id}` | Mgr, HR | Update status / completion |
 | 120 | GET | `/projects/{id}/report` | Mgr, HR | Completion %, overdue tasks, hours by member, budget vs actual |
 
+
+**Projects on groups (phase 9, package 9.5).** `POST /projects/{id}/members/from-group` `{group_id, role: member|lead}` adds every member of a group (Settings → Groups, 10.2c; another company's is 404) who is not on the project yet, with no billing rate (rates stay per person, HR only), and answers `{added: [employee ids], already_members: n}`. Each new member is notified; one audit row `add_members_from_group` records the group and both counts. 30/min. **Who changes members** (this route, and adding or removing one member): HR level, the project's manager, or a member with the manager role; any other manager gets 404, as for a project they cannot manage (before 9.5 any manager could add or remove members on any project).
+
 ### 10.8 Platform — 16 routes
 
 | # | Method | Path | Access | Description |

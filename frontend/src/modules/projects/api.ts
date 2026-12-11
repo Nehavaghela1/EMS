@@ -53,6 +53,19 @@ export async function addProjectMember(projectId: string, employeeId: string, ro
   return res.data;
 }
 
+/** 9.5: everyone in a group (Settings → Groups) who is not on the project yet. */
+export async function addProjectMembersFromGroup(
+  projectId: string,
+  groupId: string,
+  role: string,
+): Promise<{ added: string[]; already_members: number }> {
+  const res = await apiClient.post<{ added: string[]; already_members: number }>(
+    `/projects/${projectId}/members/from-group`,
+    { group_id: groupId, role },
+  );
+  return res.data;
+}
+
 export async function removeProjectMember(projectId: string, employeeId: string): Promise<void> {
   await apiClient.delete<void>(`/projects/${projectId}/members/${employeeId}`);
 }
