@@ -66,6 +66,8 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
       "payroll.gate_pending_reimbursements",
       "payroll.gate_exits_without_fnf",
       "payroll.gate_missing_salary",
+      "payroll.gate_auto_lines",
+      "payroll.lop_correction_months",
     ],
   },
   {

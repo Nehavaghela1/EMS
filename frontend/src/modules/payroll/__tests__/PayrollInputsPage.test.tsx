@@ -80,3 +80,29 @@ describe("Package 8.6: Payroll inputs", () => {
     expect(put).toHaveBeenCalledWith("e1", { pf_enabled: false, esi_enabled: null, pt_enabled: null, tax_regime: "old", note: null });
   });
 });
+
+describe("Packages 8.7 / 8.8: automatic lines in the run gate", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(hr, "listEmployees").mockResolvedValue({ items: [], total: 0, page: 1, limit: 200, pages: 0 } as unknown as Awaited<ReturnType<typeof hr.listEmployees>>);
+    vi.spyOn(payroll, "getPayrollReadiness").mockResolvedValue({ month: 11, year: 2026, ready: true, checks: [] });
+  });
+
+  it("HR works out the lines, changes an amount and dismisses one", async () => {
+    const user = userEvent.setup();
+    const line = (id: string, label: string) =>
+      ({ id, employee_id: "e1", month: "2026-11-01", kind: "earning", category: "arrears", label, amount: "1516.13", taxable: true, status: "pending", payroll_run_id: null, days: null, auto_source: "lop_correction" }) as payroll.PayrollAdjustment;
+    vi.spyOn(payroll, "workOutAutoLines").mockResolvedValue([line("a1", "Loss-of-pay correction 10/2026: -1.0 days"), line("a2", "Overtime: 4 h at 1.5x")]);
+    const overwrite = vi.spyOn(payroll, "overwriteAdjustment").mockResolvedValue(line("a1", "x"));
+    const dismiss = vi.spyOn(payroll, "removeAdjustment").mockResolvedValue();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Work out corrections and overtime" }));
+    const amount = await screen.findByLabelText("Amount for Loss-of-pay correction 10/2026: -1.0 days");
+    await user.clear(amount);
+    await user.type(amount, "1500.00");
+    await user.click(screen.getAllByRole("button", { name: "Set amount" })[0]);
+    expect(overwrite).toHaveBeenCalledWith("a1", "1500.00");
+    await user.click(screen.getAllByRole("button", { name: "Dismiss" })[1]);
+    expect(dismiss).toHaveBeenCalledWith("a2");
+  });
+});
