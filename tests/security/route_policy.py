@@ -207,6 +207,17 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/profile-changes"): AUTHENTICATED,
     ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,
+    # Phase 8: the payroll run gate.
+    ("GET", "/api/v1/payroll/statutory-overrides"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/payroll/statutory-overrides/{employee_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/payroll/statutory-overrides/{employee_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/holds"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/holds"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/holds/{hold_id}/release"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/adjustments"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/adjustments"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/payroll/adjustments/{adjustment_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/readiness"): ROLES(UserRole.hr_admin),
     # Phase 7: attendance policies. HR level.
     ("POST", "/api/v1/shifts/{shift_id}/assign-department"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/leave-year/change-preview"): ROLES(UserRole.hr_admin),

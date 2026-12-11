@@ -868,3 +868,123 @@ class SalaryCertificateResponse(BaseModel):
     signatory_name: str
     signatory_title: str
     issued_date: str
+
+
+# --- The payroll run gate (phase 8, package 8.1) ---
+
+
+class ReadinessItem(BaseModel):
+    employee_id: uuid.UUID | None
+    employee_name: str | None
+    detail: str
+
+
+class ReadinessCheck(BaseModel):
+    key: str
+    label: str
+    severity: Literal["block", "warn", "off"]
+    count: int
+    items: list[ReadinessItem]
+
+
+class PayrollReadiness(BaseModel):
+    month: int
+    year: int
+    ready: bool  # nothing blocks
+    checks: list[ReadinessCheck]
+
+
+# --- One-off pay lines (phase 8, package 8.3) ---
+
+EARNING_CATEGORIES = ("bonus", "arrears", "other_earning")
+DEDUCTION_CATEGORIES = ("recovery", "other_deduction")
+
+
+class AdjustmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
+    kind: Literal["earning", "deduction"]
+    category: Literal["bonus", "arrears", "other_earning", "recovery", "other_deduction"]
+    label: str = Field(min_length=1, max_length=100)
+    amount: Decimal = Field(gt=Decimal("0"), le=Decimal("99999999.99"), decimal_places=2)
+    taxable: bool = True
+
+    @model_validator(mode="after")
+    def _category_fits_kind(self) -> "AdjustmentCreate":
+        allowed = EARNING_CATEGORIES if self.kind == "earning" else DEDUCTION_CATEGORIES
+        if self.category not in allowed:
+            raise ValueError(f"A {self.kind} takes one of: {', '.join(allowed)}.")
+        self.label = self.label.strip()
+        if not self.label:
+            raise ValueError("A label is required.")
+        return self
+
+
+class AdjustmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    month: date
+    kind: str
+    category: str
+    label: str
+    amount: Decimal
+    taxable: bool
+    status: str
+    payroll_run_id: uuid.UUID | None
+    days: Decimal | None
+
+
+# --- Salary holds (phase 8, package 8.4) ---
+
+
+class HoldCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
+    reason: str = Field(min_length=1, max_length=300)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("A reason is required.")
+        return v
+
+
+class HoldOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    month: date
+    reason: str
+    released_at: datetime | None
+
+
+# --- Per-employee statutory overrides (phase 8, package 8.5) ---
+
+
+class StatutoryOverrideWrite(BaseModel):
+    """null follows the company."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pf_enabled: bool | None = None
+    esi_enabled: bool | None = None
+    pt_enabled: bool | None = None
+    tax_regime: Literal["old", "new"] | None = None
+    note: str | None = Field(default=None, max_length=300)
+
+
+class StatutoryOverrideOut(StatutoryOverrideWrite):
+    model_config = ConfigDict(from_attributes=True)
+
+    employee_id: uuid.UUID

@@ -55,6 +55,20 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     keys: ["hr.employee_code_prefix", "hr.employee_code_separator", "hr.employee_code_digits"],
   },
   {
+    id: "payroll_gate",
+    title: "Payroll run checks",
+    description: "Before a payroll run: what blocks it, what only warns, and what is not checked.",
+    keys: [
+      "payroll.gate_pending_leaves",
+      "payroll.gate_pending_regularizations",
+      "payroll.gate_attendance_not_settled",
+      "payroll.gate_unresolved_attendance",
+      "payroll.gate_pending_reimbursements",
+      "payroll.gate_exits_without_fnf",
+      "payroll.gate_missing_salary",
+    ],
+  },
+  {
     id: "exit",
     title: "Exit reasons",
     description: "The reasons offered when someone resigns or is terminated, for attrition reports.",
@@ -105,6 +119,9 @@ const CHOICE_LABELS: Record<string, string> = {
   contract_end: "End of contract",
   absconding: "Absconding",
   other_involuntary: "Other (termination)",
+  block: "Block the run",
+  warn: "Warn only",
+  off: "Do not check",
 };
 
 const PROFILE_FIELDS: { key: keyof UpdateMyCompanyInput & keyof CompanyResponse; label: string }[] = [

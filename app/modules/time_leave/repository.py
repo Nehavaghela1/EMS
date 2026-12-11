@@ -15,6 +15,7 @@ from app.modules.time_leave.models import (
     AttendancePolicy,
     AttendancePunch,
     AttendanceRegularizationRequest,
+    AttendanceSettlement,
     AttendanceSource,
     AttendanceStatus,
     EmployeeShift,
@@ -1130,6 +1131,15 @@ class AttendancePolicyRepository:
         if employee_id is not None:
             stmt = stmt.where(AttendancePenalty.employee_id == employee_id)
         return list(self.db.scalars(stmt.order_by(AttendancePenalty.created_at)).all())
+
+    def settlement(self, company_id: uuid.UUID, month: date) -> AttendanceSettlement | None:
+        return self.db.scalar(
+            select(AttendanceSettlement).where(
+                AttendanceSettlement.company_id == company_id,
+                AttendanceSettlement.month == month,
+                AttendanceSettlement.deleted_at.is_(None),
+            )
+        )
 
     def delete_penalty(self, row: AttendancePenalty) -> None:
         self.db.delete(row)

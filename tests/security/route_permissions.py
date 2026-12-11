@@ -877,4 +877,34 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/shifts/{shift_id}/assign-department"): RouteRequirement(
         "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.company
     ),
+    ("GET", "/api/v1/payroll/runs/readiness"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/adjustments"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/adjustments"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/adjustments/{adjustment_id}"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/holds"): RouteRequirement(
+        "payroll.holds", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/holds"): RouteRequirement(
+        "payroll.holds", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/holds/{hold_id}/release"): RouteRequirement(
+        "payroll.holds", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/statutory-overrides"): RouteRequirement(
+        "payroll.statutory_overrides", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/statutory-overrides/{employee_id}"): RouteRequirement(
+        "payroll.statutory_overrides", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/statutory-overrides/{employee_id}"): RouteRequirement(
+        "payroll.statutory_overrides", PermissionLevel.operate, PermissionScope.company
+    ),
 }

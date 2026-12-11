@@ -360,6 +360,10 @@ class LeaveBalance(TenantBase):
     allocated: Mapped[Decimal] = mapped_column(Numeric(5, 1), nullable=False)
     used: Mapped[Decimal] = mapped_column(Numeric(5, 1), nullable=False, default=Decimal("0"))
     encashed: Mapped[Decimal] = mapped_column(Numeric(5, 1), nullable=False, default=Decimal("0"))
+    # 8.3: how many of the encashed days payroll has already paid.
+    encashed_paid: Mapped[Decimal] = mapped_column(
+        Numeric(5, 1), nullable=False, default=Decimal("0"), server_default="0"
+    )
 
 
 class RegularizationStatus(str, enum.Enum):
@@ -520,3 +524,28 @@ class WorkCalendar(TenantBase):
     weekend_days: Mapped[list] = mapped_column(JSONB, nullable=False)
     saturday_off_weeks: Mapped[list] = mapped_column(JSONB, nullable=False)
     half_day_weekdays: Mapped[list] = mapped_column(JSONB, nullable=False)
+
+
+class AttendanceSettlement(TenantBase):
+    """RLS: Yes. A month whose attendance penalties were settled (phase 8, package 8.1):
+    the payroll run gate asks for it when the company has attendance policies. Settling
+    again updates the same row."""
+
+    __tablename__ = "attendance_settlements"
+    __table_args__ = (
+        Index(
+            "uq_attendance_settlements_company_month",
+            "company_id",
+            "month",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # first day of the month
+    settled_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    settled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    employees: Mapped[int] = mapped_column(Integer, nullable=False)
+    penalties: Mapped[int] = mapped_column(Integer, nullable=False)

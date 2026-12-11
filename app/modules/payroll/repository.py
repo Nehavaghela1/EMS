@@ -1,16 +1,20 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.pagination import PageParams, paginate
 from app.core.time import utcnow
-from app.modules.hr.models import Employee
+from app.modules.hr.models import Employee, EmploymentType
 from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
+    EmployeeStatutoryOverride,
+    PayrollAdjustment,
+    PayrollHold,
     PayrollItem,
     PayrollRun,
     PayrollRunPayment,
@@ -597,6 +601,23 @@ class PayrollRunRepository:
             .with_for_update()
         )
 
+    def leavers_in_month(self, company_id: uuid.UUID, start: date, end: date) -> list[Employee]:
+        """Inactive employees whose approved last working day is in the month (8.2)."""
+        from app.modules.hr.models import ResignationStatus
+
+        return list(
+            self.db.scalars(
+                select(Employee).where(
+                    Employee.company_id == company_id,
+                    Employee.deleted_at.is_(None),
+                    Employee.is_active.is_(False),
+                    Employee.resignation_status == ResignationStatus.approved,
+                    Employee.last_working_date >= start,
+                    Employee.last_working_date <= end,
+                )
+            ).all()
+        )
+
     def get_regular_run(self, company_id: uuid.UUID, month: int, year: int) -> PayrollRun | None:
         return self.db.scalar(
             select(PayrollRun).where(
@@ -1061,3 +1082,368 @@ class PayrollRunPaymentRepository:
                 .order_by(PayrollRunPayment.employee_code.asc(), PayrollRunPayment.id.asc())
             ).all()
         )
+
+    def for_employee(self, run_id: uuid.UUID, employee_id: uuid.UUID) -> PayrollRunPayment | None:
+        return self.db.scalar(
+            select(PayrollRunPayment).where(
+                PayrollRunPayment.payroll_run_id == run_id,
+                PayrollRunPayment.employee_id == employee_id,
+                PayrollRunPayment.deleted_at.is_(None),
+            )
+        )
+
+    def delete(self, line: PayrollRunPayment) -> None:
+        self.db.delete(line)
+        self.db.flush()
+
+
+class PayrollReadinessRepository:
+    """The payroll run gate's checks (phase 8, package 8.1). Queries only; each returns
+    (employee id, employee name, detail) rows for the month."""
+
+    LIMIT = 500
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    @staticmethod
+    def _name(e: Employee) -> str:
+        return f"{e.first_name} {e.last_name or ''}".strip()
+
+    def pending_leaves(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.time_leave.models import Leave, LeaveStatus
+
+        rows = self.db.execute(
+            select(Leave, Employee)
+            .join(Employee, Employee.id == Leave.employee_id)
+            .where(
+                Leave.company_id == company_id,
+                Leave.deleted_at.is_(None),
+                Leave.status == LeaveStatus.pending,
+                Leave.start_date <= end,
+                Leave.end_date >= start,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"{lv.start_date} to {lv.end_date}") for lv, e in rows]
+
+    def pending_regularizations(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.time_leave.models import (
+            Attendance,
+            AttendanceRegularizationRequest,
+            RegularizationStatus,
+        )
+
+        rows = self.db.execute(
+            select(Attendance, Employee)
+            .join(
+                AttendanceRegularizationRequest,
+                AttendanceRegularizationRequest.attendance_id == Attendance.id,
+            )
+            .join(Employee, Employee.id == Attendance.employee_id)
+            .where(
+                AttendanceRegularizationRequest.company_id == company_id,
+                AttendanceRegularizationRequest.status == RegularizationStatus.pending,
+                Attendance.date >= start,
+                Attendance.date <= end,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), str(a.date)) for a, e in rows]
+
+    def unresolved_attendance(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.time_leave.models import Attendance, AttendanceStatus
+
+        rows = self.db.execute(
+            select(Attendance, Employee)
+            .join(Employee, Employee.id == Attendance.employee_id)
+            .where(
+                Attendance.company_id == company_id,
+                Attendance.deleted_at.is_(None),
+                Attendance.status.in_(
+                    [AttendanceStatus.mispunch, AttendanceStatus.pending_regularization]
+                ),
+                Attendance.date >= start,
+                Attendance.date <= end,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"{a.date}: {a.status.value}") for a, e in rows]
+
+    def attendance_not_settled(self, company_id: uuid.UUID, start: date) -> bool:
+        from app.modules.time_leave.models import AttendancePolicy, AttendanceSettlement
+
+        has_policy = self.db.scalar(
+            select(AttendancePolicy.id)
+            .where(AttendancePolicy.company_id == company_id, AttendancePolicy.deleted_at.is_(None))
+            .limit(1)
+        )
+        if has_policy is None:
+            return False
+        settled = self.db.scalar(
+            select(AttendanceSettlement.id).where(
+                AttendanceSettlement.company_id == company_id,
+                AttendanceSettlement.month == start,
+                AttendanceSettlement.deleted_at.is_(None),
+            )
+        )
+        return settled is None
+
+    def pending_reimbursements(self, company_id: uuid.UUID, end: date) -> list[tuple]:
+        rows = self.db.execute(
+            select(Reimbursement, Employee)
+            .join(Employee, Employee.id == Reimbursement.employee_id)
+            .where(
+                Reimbursement.company_id == company_id,
+                Reimbursement.deleted_at.is_(None),
+                Reimbursement.status == ReimbursementStatus.pending,
+                Reimbursement.expense_date <= end,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"{r.expense_date}: {r.amount}") for r, e in rows]
+
+    def exits_without_fnf(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        from app.modules.hr.models import ResignationStatus
+
+        rows = self.db.scalars(
+            select(Employee)
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.resignation_status == ResignationStatus.approved,
+                Employee.last_working_date >= start,
+                Employee.last_working_date <= end,
+                Employee.fnf_settled_at.is_(None),
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), f"last day {e.last_working_date}") for e in rows]
+
+    def missing_salary(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        has_salary = (
+            select(EmployeeSalary.id)
+            .where(
+                EmployeeSalary.employee_id == Employee.id,
+                EmployeeSalary.deleted_at.is_(None),
+                EmployeeSalary.effective_from <= end,
+                or_(EmployeeSalary.effective_to.is_(None), EmployeeSalary.effective_to >= start),
+            )
+            .exists()
+        )
+        rows = self.db.scalars(
+            select(Employee)
+            .where(
+                Employee.company_id == company_id,
+                Employee.deleted_at.is_(None),
+                Employee.hire_date <= end,
+                or_(Employee.last_working_date.is_(None), Employee.last_working_date >= start),
+                or_(Employee.is_active.is_(True), Employee.last_working_date >= start),
+                # Contract staff and freelancers are paid by the hour, not by a salary.
+                Employee.employment_type.not_in(
+                    [EmploymentType.contract, EmploymentType.freelancer]
+                ),
+                ~has_salary,
+            )
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, self._name(e), "no salary") for e in rows]
+
+
+class PayrollAdjustmentRepository:
+    """One-off pay lines (phase 8, package 8.3). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: PayrollAdjustment) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def get(self, company_id: uuid.UUID, adjustment_id: uuid.UUID) -> PayrollAdjustment | None:
+        return self.db.scalar(
+            select(PayrollAdjustment).where(
+                PayrollAdjustment.id == adjustment_id,
+                PayrollAdjustment.company_id == company_id,
+                PayrollAdjustment.deleted_at.is_(None),
+            )
+        )
+
+    def list_month(
+        self, company_id: uuid.UUID, month: date, employee_id: uuid.UUID | None = None
+    ) -> list[PayrollAdjustment]:
+        stmt = select(PayrollAdjustment).where(
+            PayrollAdjustment.company_id == company_id,
+            PayrollAdjustment.month == month,
+            PayrollAdjustment.deleted_at.is_(None),
+        )
+        if employee_id is not None:
+            stmt = stmt.where(PayrollAdjustment.employee_id == employee_id)
+        return list(self.db.scalars(stmt.order_by(PayrollAdjustment.created_at)).all())
+
+    def pending_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, month: date
+    ) -> list[PayrollAdjustment]:
+        return list(
+            self.db.scalars(
+                select(PayrollAdjustment)
+                .where(
+                    PayrollAdjustment.company_id == company_id,
+                    PayrollAdjustment.employee_id == employee_id,
+                    PayrollAdjustment.month == month,
+                    PayrollAdjustment.status == "pending",
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+                .order_by(PayrollAdjustment.created_at)
+                .with_for_update()
+            ).all()
+        )
+
+    def for_run(self, run_id: uuid.UUID) -> list[PayrollAdjustment]:
+        return list(
+            self.db.scalars(
+                select(PayrollAdjustment).where(
+                    PayrollAdjustment.payroll_run_id == run_id,
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+            ).all()
+        )
+
+    def delete(self, row: PayrollAdjustment) -> None:
+        self.db.delete(row)
+
+    def leave_balance(self, balance_id: uuid.UUID) -> Any:
+        from app.modules.time_leave.models import LeaveBalance
+
+        return self.db.get(LeaveBalance, balance_id, with_for_update=True)
+
+    def unpaid_encashments(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[tuple]:
+        """(balance, days still to pay): encashed year-end days not paid and not already in
+        a run that waits for approval."""
+        from app.modules.time_leave.models import LeaveBalance
+
+        balances = self.db.scalars(
+            select(LeaveBalance)
+            .where(
+                LeaveBalance.company_id == company_id,
+                LeaveBalance.employee_id == employee_id,
+                LeaveBalance.deleted_at.is_(None),
+                LeaveBalance.encashed > LeaveBalance.encashed_paid,
+            )
+            .with_for_update()
+        ).all()
+        out = []
+        for balance in balances:
+            in_runs = self.db.scalar(
+                select(func.coalesce(func.sum(PayrollAdjustment.days), 0)).where(
+                    PayrollAdjustment.leave_balance_id == balance.id,
+                    PayrollAdjustment.status == "included",
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+            )
+            days = balance.encashed - balance.encashed_paid - Decimal(in_runs or 0)
+            if days > 0:
+                out.append((balance, days))
+        return out
+
+
+class PayrollHoldRepository:
+    """Salary holds (phase 8, package 8.4). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: PayrollHold) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def get(self, company_id: uuid.UUID, hold_id: uuid.UUID) -> PayrollHold | None:
+        return self.db.scalar(
+            select(PayrollHold).where(
+                PayrollHold.id == hold_id,
+                PayrollHold.company_id == company_id,
+                PayrollHold.deleted_at.is_(None),
+            )
+        )
+
+    def list_month(self, company_id: uuid.UUID, month: date) -> list[PayrollHold]:
+        return list(
+            self.db.scalars(
+                select(PayrollHold)
+                .where(
+                    PayrollHold.company_id == company_id,
+                    PayrollHold.month == month,
+                    PayrollHold.deleted_at.is_(None),
+                )
+                .order_by(PayrollHold.created_at)
+            ).all()
+        )
+
+    def find(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, month: date
+    ) -> PayrollHold | None:
+        return self.db.scalar(
+            select(PayrollHold).where(
+                PayrollHold.company_id == company_id,
+                PayrollHold.employee_id == employee_id,
+                PayrollHold.month == month,
+                PayrollHold.deleted_at.is_(None),
+            )
+        )
+
+    def items_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int
+    ) -> list[tuple[PayrollItem, PayrollRun]]:
+        """The employee's items in the month's runs (any status)."""
+        rows = self.db.execute(
+            select(PayrollItem, PayrollRun)
+            .join(PayrollRun, PayrollRun.id == PayrollItem.payroll_run_id)
+            .where(
+                PayrollItem.company_id == company_id,
+                PayrollItem.employee_id == employee_id,
+                PayrollItem.deleted_at.is_(None),
+                PayrollRun.deleted_at.is_(None),
+                PayrollRun.month == month,
+                PayrollRun.year == year,
+            )
+            .with_for_update(of=PayrollItem)
+        ).all()
+        return [(i, r) for i, r in rows]
+
+
+class StatutoryOverrideRepository:
+    """Per-employee statutory overrides (phase 8, package 8.5). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> EmployeeStatutoryOverride | None:
+        return self.db.scalar(
+            select(EmployeeStatutoryOverride).where(
+                EmployeeStatutoryOverride.company_id == company_id,
+                EmployeeStatutoryOverride.employee_id == employee_id,
+                EmployeeStatutoryOverride.deleted_at.is_(None),
+            )
+        )
+
+    def list_all(self, company_id: uuid.UUID) -> list[EmployeeStatutoryOverride]:
+        return list(
+            self.db.scalars(
+                select(EmployeeStatutoryOverride)
+                .where(
+                    EmployeeStatutoryOverride.company_id == company_id,
+                    EmployeeStatutoryOverride.deleted_at.is_(None),
+                )
+                .order_by(EmployeeStatutoryOverride.created_at)
+            ).all()
+        )
+
+    def add(self, row: EmployeeStatutoryOverride) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def delete(self, row: EmployeeStatutoryOverride) -> None:
+        self.db.delete(row)
+        self.db.flush()

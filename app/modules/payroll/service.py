@@ -80,6 +80,7 @@ from app.modules.payroll.payslip_engine import (
     ComponentSpec,
     EsiRateSpec,
     MissingRateError,
+    OneOffLine,
     PayslipInput,
     PfRateSpec,
     PTSlabSpec,
@@ -109,10 +110,13 @@ from app.modules.payroll.schemas import (
     BankAccountRequest,
     BankAccountResponse,
     PayrollPaymentRecordRequest,
+    PayrollReadiness,
     PayrollRunAttendanceRelockRequest,
     PayrollRunAttendanceUnlockRequest,
     PayrollRunCreateRequest,
     PtSlabPutRequest,
+    ReadinessCheck,
+    ReadinessItem,
     ReimbursementCreateRequest,
     ReimbursementReviewRequest,
     SalaryAssignRequest,
@@ -1006,6 +1010,7 @@ BANK_PAGE_URL = "/payroll/payslip"
 PAYMENT_EXCLUDED_NO_BANK = "no_bank_details"
 PAYMENT_EXCLUDED_NET_PAY = "net_pay_not_positive"
 PAYMENT_EXCLUDED_UNREADABLE = "bank_details_unreadable"
+PAYMENT_EXCLUDED_ON_HOLD = "salary_on_hold"  # 8.4
 NO_PAYMENT_LINES_MESSAGE = (
     "This run was approved before payment files existed, so it has no saved payment details; "
     "a file cannot be built for it."
@@ -1437,6 +1442,83 @@ class MonthRates:
     financial_year: str
 
 
+class PayrollReadinessService:
+    """The payroll run gate (phase 8, package 8.1): what must be cleared before a run.
+    Each check's severity is a company setting (``payroll.gate_<check>``): block, warn
+    or off. A run is refused (409) while any blocking check finds something."""
+
+    CHECKS = (
+        "pending_leaves",
+        "pending_regularizations",
+        "attendance_not_settled",
+        "unresolved_attendance",
+        "pending_reimbursements",
+        "exits_without_fnf",
+        "missing_salary",
+    )
+    SHOWN = 20
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import PayrollReadinessRepository
+
+        self.db = db
+        self.repo = PayrollReadinessRepository(db)
+
+    def check(self, company_id: uuid.UUID, month: int, year: int) -> PayrollReadiness:
+        from app.core.settings_catalogue import SETTINGS
+        from app.modules.identity.service import SettingsService
+
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        settings_service = SettingsService(self.db)
+        checks: list[ReadinessCheck] = []
+        for key in self.CHECKS:
+            setting = f"payroll.gate_{key}"
+            severity = settings_service.value(company_id, setting)
+            rows: list[tuple] = []
+            if severity != "off":
+                if key == "pending_leaves":
+                    rows = self.repo.pending_leaves(company_id, start, end)
+                elif key == "pending_regularizations":
+                    rows = self.repo.pending_regularizations(company_id, start, end)
+                elif key == "attendance_not_settled":
+                    if self.repo.attendance_not_settled(company_id, start):
+                        rows = [(None, None, f"Settle {month}/{year} on the Policies screen.")]
+                elif key == "unresolved_attendance":
+                    rows = self.repo.unresolved_attendance(company_id, start, end)
+                elif key == "pending_reimbursements":
+                    rows = self.repo.pending_reimbursements(company_id, end)
+                elif key == "exits_without_fnf":
+                    rows = self.repo.exits_without_fnf(company_id, start, end)
+                elif key == "missing_salary":
+                    rows = self.repo.missing_salary(company_id, start, end)
+            checks.append(
+                ReadinessCheck(
+                    key=key,
+                    label=SETTINGS[setting].label,
+                    severity=severity,
+                    count=len(rows),
+                    items=[
+                        ReadinessItem(employee_id=i, employee_name=n, detail=d)
+                        for i, n, d in rows[: self.SHOWN]
+                    ],
+                )
+            )
+        ready = not any(c.severity == "block" and c.count for c in checks)
+        return PayrollReadiness(month=month, year=year, ready=ready, checks=checks)
+
+    def require_ready(self, company_id: uuid.UUID, month: int, year: int) -> None:
+        result = self.check(company_id, month, year)
+        if not result.ready:
+            blocking = [c for c in result.checks if c.severity == "block" and c.count]
+            raise ConflictError(
+                "The payroll run is blocked: "
+                + "; ".join(f"{c.label} ({c.count})" for c in blocking)
+                + ".",
+                details={"checks": [c.key for c in blocking]},
+            )
+
+
 class PayrollRunService:
     """Routes 91-94 (Spec 10.6, Spec 11.9)."""
 
@@ -1444,8 +1526,14 @@ class PayrollRunService:
         self.db = db
         self.rate_repo = StatutoryRateRepository(db)
         self.repo = PayrollRunRepository(db)
+        from app.modules.time_leave.repository import AttendancePolicyRepository
+
+        self.penalty_repo = AttendancePolicyRepository(db)
         self.item_repo = PayrollItemRepository(db)
         self.reimbursement_repo = ReimbursementRepository(db)
+        from app.modules.payroll.repository import PayrollAdjustmentRepository
+
+        self.adjustment_repo = PayrollAdjustmentRepository(db)
         self.statutory_service = StatutoryConfigService(db)
         self.pt_repo = PtSlabRepository(db)
         self.tax_repo = TaxSlabRepository(db)
@@ -1490,6 +1578,9 @@ class PayrollRunService:
         country = self.statutory_service.company_country(company_id)
         if not is_payroll_ready(country):
             raise ConflictError(f"Payroll rules for {country_name(country)} are not available yet")
+
+        # 8.1: the run gate. Every blocking check must be clear.
+        PayrollReadinessService(self.db).require_ready(company_id, data.month, data.year)
 
         # 3. Check regular run uniqueness per company/month/year
         regular_message = f"A regular payroll run for {data.month}/{data.year} already exists."
@@ -1730,6 +1821,14 @@ class PayrollRunService:
             ):
                 skipped.append({"employee_id": str(emp.id), "reason": "not_employed_in_month"})
                 continue
+            # 8.2: a leaver whose settled full and final already paid this month's salary.
+            snapshot = emp.fnf_snapshot or {}
+            if (
+                emp.fnf_settled_at is not None
+                and Decimal(str(snapshot.get("unpaid_salary_amount", "0") or "0")) > 0
+            ):
+                skipped.append({"employee_id": str(emp.id), "reason": "paid_in_fnf"})
+                continue
 
             # Every salary row that overlaps the month (a raise that starts mid-month gives
             # two or more). The last one is the salary at the month end. With none, fall back to
@@ -1805,6 +1904,17 @@ class PayrollRunService:
             lop_days = summary.lop_days
             paid_leave_days = summary.paid_leave_days
             absent_days = summary.absent_days
+            lop_by_date = summary.lop_by_date
+            # 8.2: loss of pay from the month's settled attendance penalties (7.1), never
+            # more than the days still paid. It is charged on the last day employed.
+            penalty_lop = min(
+                self.penalty_repo.lop_days_for(company_id, emp.id, month_start),
+                max(_ZERO, working_days - lop_days - paid_leave_days),
+            )
+            if penalty_lop > 0:
+                lop_days += penalty_lop
+                charged_on = min(last_working_date or month_end, month_end)
+                lop_by_date = (*lop_by_date, (charged_on, penalty_lop))
             present_days = max(Decimal("0.0"), working_days - lop_days - paid_leave_days)
 
             # ── Reimbursements: approved, not yet locked to any run ───────────
@@ -1933,7 +2043,7 @@ class PayrollRunService:
                     component_specs,
                     month_start,
                     month_end,
-                    summary.lop_by_date,
+                    lop_by_date,
                 )
                 if len(month_salaries) > 1
                 else None
@@ -1942,14 +2052,20 @@ class PayrollRunService:
                 skipped.append({"employee_id": str(emp.id), "reason": "no_structure"})
                 continue
 
+            emp_statutory, emp_tax_slabs = self._employee_statutory(
+                company_id, emp.id, statutory_spec, tax_spec_list, fy_str, month_start
+            )
+            one_off_earnings, one_off_deductions = self._one_off_lines(
+                company_id, emp, run, month_start, salary_record, component_specs, data
+            )
             payslip_in = PayslipInput(
                 ctc_annual=salary_record.ctc,
                 components=component_specs,
                 segments=segments or None,
                 last_working_date=self._approved_last_working_date(emp),
-                statutory=statutory_spec,
+                statutory=emp_statutory,
                 pt_slabs=pt_spec_list,
-                tax_slabs=tax_spec_list,
+                tax_slabs=emp_tax_slabs,
                 month=data.month,
                 year=data.year,
                 financial_year=fy_str,
@@ -1964,9 +2080,19 @@ class PayrollRunService:
                 # reimbursement_amount fed to engine so net_salary is correct.
                 # Engine formula: net = earned_gross - deductions + reimbursement_amount
                 reimbursement_amount=reimbursement_amount,
+                # 8.3: the month's one-off lines, and year-end encashed leave to pay.
+                one_off_earnings=one_off_earnings,
+                one_off_deductions=one_off_deductions,
             )
 
             payslip_out = calculate_payslip(payslip_in)
+            if payslip_out.net_salary < 0:
+                name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                raise ConflictError(
+                    f"The one-off deductions for {name} are more than the month's pay. "
+                    "Reduce them and run again.",
+                    details={"employee_id": str(emp.id)},
+                )
 
             # ── Build snapshot JSON ──────────────────────────────────────────
             # earnings_json: only salary components from the structure.
@@ -2018,6 +2144,7 @@ class PayrollRunService:
                 paid_leave_days=paid_leave_days,
                 lop_days=lop_days,
                 reimbursement_amount=reimbursement_amount,
+                on_hold=self._held(company_id, emp.id, month_start),
                 salary_segments_json=[
                     {
                         "salary_id": s.salary_id,
@@ -2086,6 +2213,146 @@ class PayrollRunService:
         self.db.commit()
         return run
 
+    def _employee_statutory(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        company_spec: StatutoryConfigSpec,
+        company_slabs: list[TaxSlabSpec],
+        fy_str: str,
+        month_start: date,
+    ) -> tuple[StatutoryConfigSpec, list[TaxSlabSpec]]:
+        """8.5: the company's statutory switches with this employee's overrides applied, and
+        the tax slabs of their regime (loaded when it is not the company's)."""
+        from dataclasses import replace
+
+        from app.modules.payroll.repository import StatutoryOverrideRepository
+
+        override = StatutoryOverrideRepository(self.db).for_employee(company_id, employee_id)
+        if override is None:
+            return company_spec, company_slabs
+        spec = replace(
+            company_spec,
+            pf_enabled=company_spec.pf_enabled
+            if override.pf_enabled is None
+            else override.pf_enabled,
+            esi_enabled=company_spec.esi_enabled
+            if override.esi_enabled is None
+            else override.esi_enabled,
+            pt_enabled=company_spec.pt_enabled
+            if override.pt_enabled is None
+            else override.pt_enabled,
+            default_tax_regime=override.tax_regime or company_spec.default_tax_regime,
+        )
+        slabs = company_slabs
+        if spec.tds_enabled and spec.default_tax_regime != company_spec.default_tax_regime:
+            country = self.statutory_service.company_country(company_id)
+            rows = self.tax_repo.list_in_force(
+                country, fy_str, TaxRegime(spec.default_tax_regime), month_start
+            )
+            if not rows:
+                raise MissingRateError(
+                    f"No income-tax slabs for the {spec.default_tax_regime} regime, financial "
+                    f"year {fy_str}, are in force on {month_start}."
+                )
+            slabs = [
+                TaxSlabSpec(
+                    country=s.country,
+                    financial_year=s.financial_year,
+                    regime=s.regime.value,
+                    min_income=s.min_income,
+                    max_income=s.max_income,
+                    rate_percent=s.rate_percent,
+                    cess_percent=s.cess_percent,
+                    surcharge_rules=s.surcharge_rules,
+                )
+                for s in rows
+            ]
+        return spec, slabs
+
+    def _held(self, company_id: uuid.UUID, employee_id: uuid.UUID, month_start: date) -> bool:
+        """8.4: an unreleased hold on this employee's salary for the month."""
+        from app.modules.payroll.repository import PayrollHoldRepository
+
+        hold = PayrollHoldRepository(self.db).find(company_id, employee_id, month_start)
+        return hold is not None and hold.released_at is None
+
+    def _full_month_basic(
+        self, salary_record: EmployeeSalary, components: list[ComponentSpec], data: Any
+    ) -> Decimal:
+        """A full month's basic at this salary, as the full and final works it out: the
+        engine on a whole month with no statutory deductions; 40% of gross without BASIC."""
+        out = calculate_payslip(
+            PayslipInput(
+                ctc_annual=salary_record.ctc,
+                components=components,
+                statutory=StatutoryConfigSpec(
+                    pf_enabled=False, esi_enabled=False, pt_enabled=False, tds_enabled=False
+                ),
+                pt_slabs=[],
+                tax_slabs=[],
+                month=data.month,
+                year=data.year,
+                financial_year=f"{data.year}-{data.year + 1}",
+                working_days=Decimal("30"),
+                present_days=Decimal("30"),
+                paid_leave_days=Decimal("0"),
+                lop_days=Decimal("0"),
+            )
+        )
+        basic = next((e.amount for e in out.earnings if e.code == "BASIC"), None)
+        return basic if basic is not None else out.gross_salary * Decimal("0.40")
+
+    def _one_off_lines(
+        self,
+        company_id: uuid.UUID,
+        emp: Employee,
+        run: PayrollRun,
+        month_start: date,
+        salary_record: EmployeeSalary,
+        components: list[ComponentSpec],
+        data: Any,
+    ) -> tuple[list[OneOffLine], list[OneOffLine]]:
+        """8.3: the employee's pending one-off lines for the month, taken into this run, and
+        a leave-encashment line for year-end encashed days not paid yet (days x a full
+        month's basic / 30, the full-and-final convention)."""
+        from app.modules.payroll.models import PayrollAdjustment
+
+        rows = self.adjustment_repo.pending_for(company_id, emp.id, month_start)
+        for balance, days in self.adjustment_repo.unpaid_encashments(company_id, emp.id):
+            per_day = self._full_month_basic(salary_record, components, data) / Decimal("30")
+            amount = (days * per_day).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if amount <= 0:
+                continue
+            row = PayrollAdjustment(
+                company_id=company_id,
+                employee_id=emp.id,
+                month=month_start,
+                kind="earning",
+                category="leave_encashment",
+                label=f"Leave encashment ({days} days)",
+                amount=amount,
+                taxable=True,
+                status="pending",
+                leave_balance_id=balance.id,
+                days=days,
+            )
+            self.adjustment_repo.add(row)
+            rows.append(row)
+        earnings: list[OneOffLine] = []
+        deductions: list[OneOffLine] = []
+        for row in rows:
+            row.status = "included"
+            row.payroll_run_id = run.id
+            line = OneOffLine(
+                code=f"ADJ_{row.category.upper()}",
+                name=row.label,
+                amount=row.amount,
+                taxable=row.taxable,
+            )
+            (earnings if row.kind == "earning" else deductions).append(line)
+        return earnings, deductions
+
     def _select_employees(
         self,
         company_id: uuid.UUID,
@@ -2095,7 +2362,9 @@ class PayrollRunService:
         if data.employee_ids:
             employees: list[Employee] = []
             for eid in dict.fromkeys(data.employee_ids):  # one item per employee, in order
-                found = self.employee_repo.get_by_id(eid, company_id)
+                found = self.employee_repo.get_by_id(eid, company_id) or self._leaver_in_month(
+                    company_id, eid, data
+                )
                 if found is None:
                     skipped.append({"employee_id": str(eid), "reason": "employee_not_found"})
                 else:
@@ -2118,8 +2387,31 @@ class PayrollRunService:
             )
             employees.extend(batch)
             if page >= pages:
+                # 8.2: people who left during the month are inactive by now, but their final
+                # month is still paid by this run.
+                start = date(data.year, data.month, 1)
+                end = date(data.year, data.month, monthrange(data.year, data.month)[1])
+                seen = {e.id for e in employees}
+                employees.extend(
+                    e
+                    for e in self.repo.leavers_in_month(company_id, start, end)
+                    if e.id not in seen
+                )
                 return employees
             page += 1
+
+    def _leaver_in_month(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, data: PayrollRunCreateRequest
+    ) -> Employee | None:
+        """An inactive employee named in the run, whose approved last day is in the month."""
+        emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
+        if emp is None or emp.last_working_date is None:
+            return None
+        if emp.resignation_status != ResignationStatus.approved:
+            return None
+        if (emp.last_working_date.year, emp.last_working_date.month) != (data.year, data.month):
+            return None
+        return emp
 
     @staticmethod
     def _approved_last_working_date(emp: Employee) -> date | None:
@@ -2159,41 +2451,54 @@ class PayrollRunService:
         codes = self.payment_repo.employee_codes(company_id, employee_ids)
         banks = self.bank_repo.active_by_employee(company_id, employee_ids)
         for item in items:
-            amount = item.net_salary.quantize(_ONE_PAISA, rounding=ROUND_HALF_UP)
-            fields: dict[str, object] = {}
-            reason: str | None = None
-            bank = banks.get(item.employee_id)
-            if bank is None:
-                reason = PAYMENT_EXCLUDED_NO_BANK
-            elif amount <= 0:
-                reason = PAYMENT_EXCLUDED_NET_PAY
-            else:
-                try:
-                    number = decrypt_field(
-                        bank.account_number_enc,
-                        company_id=company_id,
-                        column=BANK_ACCOUNT_COLUMN,
-                    )
-                    fields = {
-                        "account_holder": bank.account_holder,
-                        "bank_name": bank.bank_name,
-                        "account_number_enc": encrypt_field(
-                            number, company_id=company_id, column=PAYMENT_ACCOUNT_COLUMN
-                        ),
-                        "account_last4": bank.account_last4,
-                        "ifsc_code": bank.ifsc_code,
-                    }
-                except AppError:
-                    reason = PAYMENT_EXCLUDED_UNREADABLE
-            self.payment_repo.create(
-                company_id=company_id,
-                payroll_run_id=run.id,
-                employee_id=item.employee_id,
-                employee_code=codes[item.employee_id],
-                amount=amount,
-                excluded_reason=reason,
-                **fields,
-            )
+            self._payment_line(run, company_id, item, codes, banks)
+
+    def _payment_line(
+        self,
+        run: PayrollRun,
+        company_id: uuid.UUID,
+        item: PayrollItem,
+        codes: dict[uuid.UUID, str],
+        banks: dict[uuid.UUID, Any],
+    ) -> None:
+        """One employee's payment line of an approved run (see `_snapshot_payments`)."""
+        amount = item.net_salary.quantize(_ONE_PAISA, rounding=ROUND_HALF_UP)
+        fields: dict[str, object] = {}
+        reason: str | None = None
+        bank = banks.get(item.employee_id)
+        if item.on_hold:
+            reason = PAYMENT_EXCLUDED_ON_HOLD
+        elif bank is None:
+            reason = PAYMENT_EXCLUDED_NO_BANK
+        elif amount <= 0:
+            reason = PAYMENT_EXCLUDED_NET_PAY
+        else:
+            try:
+                number = decrypt_field(
+                    bank.account_number_enc,
+                    company_id=company_id,
+                    column=BANK_ACCOUNT_COLUMN,
+                )
+                fields = {
+                    "account_holder": bank.account_holder,
+                    "bank_name": bank.bank_name,
+                    "account_number_enc": encrypt_field(
+                        number, company_id=company_id, column=PAYMENT_ACCOUNT_COLUMN
+                    ),
+                    "account_last4": bank.account_last4,
+                    "ifsc_code": bank.ifsc_code,
+                }
+            except AppError:
+                reason = PAYMENT_EXCLUDED_UNREADABLE
+        self.payment_repo.create(
+            company_id=company_id,
+            payroll_run_id=run.id,
+            employee_id=item.employee_id,
+            employee_code=codes[item.employee_id],
+            amount=amount,
+            excluded_reason=reason,
+            **fields,
+        )
 
     def approve_run(self, company_id: uuid.UUID, run_id: uuid.UUID, actor: User) -> PayrollRun:
 
@@ -2235,6 +2540,12 @@ class PayrollRunService:
 
         # The payment lines are saved in this same commit (5.8).
         self._snapshot_payments(run, company_id)
+        # 8.3: leave encashment paid by this run counts as paid on its balance.
+        for row in self.adjustment_repo.for_run(run.id):
+            if row.leave_balance_id is not None and row.days:
+                balance = self.adjustment_repo.leave_balance(row.leave_balance_id)
+                if balance is not None:
+                    balance.encashed_paid += row.days
 
         self.audit.record(
             company_id=company_id,
@@ -2295,6 +2606,11 @@ class PayrollRunService:
                     f"Payroll item {item.id} has already been paid and cannot be modified."
                 )
 
+            if p.status == "paid" and item.on_hold:
+                raise ConflictError(
+                    "This salary is on hold; release the hold before marking it paid.",
+                    details={"payroll_item_id": str(item.id)},
+                )
             if p.status == "paid":
                 paid_on = p.paid_on or today_utc
                 if paid_on > today_utc:
@@ -2695,6 +3011,15 @@ class PayrollRunService:
             )
             .values(added_to_payroll_run_id=None)
         )
+
+        # 8.3: one-off lines go back to pending; encashment lines the run made are removed.
+        for row in self.adjustment_repo.for_run(run.id):
+            if row.leave_balance_id is not None:
+                self.adjustment_repo.delete(row)
+            else:
+                row.status = "pending"
+                row.payroll_run_id = None
+        self.db.flush()
 
         # Delete the run (cascade deletes payroll items)
         self.repo.delete(run)
@@ -4534,3 +4859,232 @@ class SalaryCertificateService:
         clean_emp = cert.employee_name.replace(" ", "_")
         filename = f"Salary_Certificate_{clean_emp}.pdf"
         return pdf_bytes, filename
+
+
+# --- One-off pay lines (phase 8, package 8.3) ---
+
+
+class PayrollAdjustmentService:
+    """HR adds one-off earnings (bonus, arrears, other) and deductions (recovery, other)
+    for an employee's pay in a month; the month's next run takes them in."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import PayrollAdjustmentRepository
+
+        self.db = db
+        self.repo = PayrollAdjustmentRepository(db)
+        self.runs = PayrollRunRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def list_month(
+        self, company_id: uuid.UUID, year: int, month: int, employee_id: uuid.UUID | None
+    ) -> list[Any]:
+        return self.repo.list_month(company_id, date(year, month, 1), employee_id)
+
+    def create(self, actor: User, data: Any) -> Any:
+        from app.modules.payroll.models import PayrollAdjustment
+
+        if self.employees.get_by_id_any_status(data.employee_id, actor.company_id) is None:
+            raise NotFoundError("Employee not found.")
+        regular = self.runs.get_regular_run(actor.company_id, data.month, data.year)
+        if regular is not None and regular.status in (
+            PayrollRunStatus.approved,
+            PayrollRunStatus.paid,
+        ):
+            raise ConflictError(
+                "The regular payroll for that month is already approved; add it to a later month."
+            )
+        row = PayrollAdjustment(
+            company_id=actor.company_id,
+            employee_id=data.employee_id,
+            month=date(data.year, data.month, 1),
+            kind=data.kind,
+            category=data.category,
+            label=data.label,
+            amount=data.amount,
+            taxable=data.taxable if data.kind == "earning" else False,
+            status="pending",
+            created_by=actor.id,
+        )
+        self.repo.add(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="PAYROLL_ADJUSTMENT_ADDED",
+            entity_type="payroll_adjustment",
+            entity_id=row.id,
+            details={"kind": row.kind, "category": row.category, "month": row.month},
+        )
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, adjustment_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, adjustment_id)
+        if row is None:
+            raise NotFoundError("Adjustment not found.")
+        if row.status != "pending" or row.leave_balance_id is not None:
+            raise ConflictError("Only a pending line you added can be removed.")
+        self.repo.delete(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="PAYROLL_ADJUSTMENT_REMOVED",
+            entity_type="payroll_adjustment",
+            entity_id=row.id,
+            details={"kind": row.kind, "category": row.category},
+        )
+        self.db.commit()
+
+
+# --- Salary holds (phase 8, package 8.4) ---
+
+
+class PayrollHoldService:
+    """Hold one employee's salary for a month: before the run (the item is made on hold)
+    or after approval (until it is paid). A held item is left out of the payment file
+    and cannot be marked paid; releasing the hold puts it back."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import PayrollHoldRepository
+
+        self.db = db
+        self.repo = PayrollHoldRepository(db)
+        self.runs = PayrollRunService(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def list_month(self, company_id: uuid.UUID, year: int, month: int) -> list[Any]:
+        return self.repo.list_month(company_id, date(year, month, 1))
+
+    def _refresh_payment_lines(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, items: list[tuple]
+    ) -> None:
+        for item, run in items:
+            if run.status not in (PayrollRunStatus.approved, PayrollRunStatus.paid):
+                continue
+            line = self.runs.payment_repo.for_employee(run.id, employee_id)
+            if line is not None:
+                self.runs.payment_repo.delete(line)
+            codes = self.runs.payment_repo.employee_codes(company_id, [employee_id])
+            banks = self.runs.bank_repo.active_by_employee(company_id, [employee_id])
+            self.runs._payment_line(run, company_id, item, codes, banks)
+
+    def create(
+        self, actor: User, employee_id: uuid.UUID, year: int, month: int, reason: str
+    ) -> Any:
+        from app.modules.payroll.models import PayrollHold
+
+        company_id = actor.company_id
+        if self.employees.get_by_id_any_status(employee_id, company_id) is None:
+            raise NotFoundError("Employee not found.")
+        start = date(year, month, 1)
+        existing = self.repo.find(company_id, employee_id, start)
+        if existing is not None:
+            raise ConflictError("This salary already has a hold for that month.")
+        items = self.repo.items_for(company_id, employee_id, year, month)
+        if any(item.payment_status == "paid" for item, _ in items):
+            raise ConflictError("That month's salary is already paid; it cannot be held.")
+        row = PayrollHold(
+            company_id=company_id,
+            employee_id=employee_id,
+            month=start,
+            reason=reason,
+            created_by=actor.id,
+        )
+        self.repo.add(row)
+        for item, _ in items:
+            item.on_hold = True
+        self._refresh_payment_lines(company_id, employee_id, items)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="SALARY_HELD",
+            entity_type="payroll_hold",
+            entity_id=row.id,
+            details={"employee_id": str(employee_id), "month": start},
+        )
+        self.db.commit()
+        return row
+
+    def release(self, actor: User, hold_id: uuid.UUID) -> Any:
+        company_id = actor.company_id
+        row = self.repo.get(company_id, hold_id)
+        if row is None:
+            raise NotFoundError("Hold not found.")
+        if row.released_at is not None:
+            raise ConflictError("This hold is already released.")
+        row.released_at = utcnow()
+        row.released_by = actor.id
+        items = self.repo.items_for(company_id, row.employee_id, row.month.year, row.month.month)
+        for item, _ in items:
+            item.on_hold = False
+        self._refresh_payment_lines(company_id, row.employee_id, items)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="SALARY_HOLD_RELEASED",
+            entity_type="payroll_hold",
+            entity_id=row.id,
+            details={"employee_id": str(row.employee_id), "month": row.month},
+        )
+        self.db.commit()
+        return row
+
+
+# --- Per-employee statutory overrides (phase 8, package 8.5) ---
+
+
+class StatutoryOverrideService:
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import StatutoryOverrideRepository
+
+        self.db = db
+        self.repo = StatutoryOverrideRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def list_all(self, company_id: uuid.UUID) -> list[Any]:
+        return self.repo.list_all(company_id)
+
+    def put(self, actor: User, employee_id: uuid.UUID, data: Any) -> Any:
+        from app.modules.payroll.models import EmployeeStatutoryOverride
+
+        if self.employees.get_by_id_any_status(employee_id, actor.company_id) is None:
+            raise NotFoundError("Employee not found.")
+        row = self.repo.for_employee(actor.company_id, employee_id)
+        if row is None:
+            row = EmployeeStatutoryOverride(company_id=actor.company_id, employee_id=employee_id)
+            self.repo.add(row)
+        for field in ("pf_enabled", "esi_enabled", "pt_enabled", "tax_regime", "note"):
+            setattr(row, field, getattr(data, field))
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="STATUTORY_OVERRIDE_SET",
+            entity_type="employee",
+            entity_id=employee_id,
+            details={
+                "pf_enabled": data.pf_enabled,
+                "esi_enabled": data.esi_enabled,
+                "pt_enabled": data.pt_enabled,
+                "tax_regime": data.tax_regime,
+            },
+        )
+        self.db.commit()
+        return row
+
+    def clear(self, actor: User, employee_id: uuid.UUID) -> None:
+        row = self.repo.for_employee(actor.company_id, employee_id)
+        if row is None:
+            raise NotFoundError("No override for this employee.")
+        self.repo.delete(row)
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="STATUTORY_OVERRIDE_CLEARED",
+            entity_type="employee",
+            entity_id=employee_id,
+            details={},
+        )
+        self.db.commit()

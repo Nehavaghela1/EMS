@@ -321,6 +321,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { label: "Leave Requests", icon: "📋", to: "/leaves", roles: ALL_ROLES },
     { label: "Attendance", icon: "🕐", to: "/attendance", roles: ALL_ROLES },
     { label: "Pay Runs", icon: "💰", to: "/payroll/run", roles: ["hr_admin", "owner"] },
+    { label: "Payroll Inputs", icon: "🧮", to: "/payroll/inputs", roles: ["hr_admin", "owner"] },
     { label: "My Payslips", icon: "🧾", to: "/payroll/payslip", roles: ALL_ROLES },
     { label: "Performance Goals", icon: "🎯", to: "/performance/goals", roles: ALL_ROLES },
     { label: "Timesheets", icon: "⏱️", to: "/timesheets", roles: ALL_ROLES },

@@ -498,6 +498,10 @@ class PayrollItem(TenantBase):
     reimbursement_amount: Mapped[Decimal] = mapped_column(
         SANumeric(14, 2), nullable=False, default=Decimal("0.00")
     )
+    # 8.4: held salary: left out of the payment file and not payable until released.
+    on_hold: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # The salary rows this month was paid at: [{salary_id, from_date, to_date, days, ctc}].
     # More than one when a raise started mid-month (paid by days at the old and new CTC).
     salary_segments_json: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
@@ -639,3 +643,102 @@ class Reimbursement(TenantBase):
     added_to_payroll_run_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("payroll_runs.id"), nullable=True
     )
+
+
+class PayrollAdjustment(TenantBase):
+    """RLS: Yes. A one-off line for one employee's pay in one month (phase 8, package 8.3):
+    an earning (bonus, arrears, leave encashment, other) or a deduction (recovery, other).
+    ``pending`` until a run takes it in (``included``, with the run); deleting that run
+    puts it back to pending. Leave encashment rows are made by the run itself from
+    year-end encashed leave days (``leave_balance_id``, ``days``)."""
+
+    __tablename__ = "payroll_adjustments"
+    __table_args__ = (
+        CheckConstraint("kind IN ('earning', 'deduction')", name="ck_payroll_adjustments_kind"),
+        CheckConstraint("status IN ('pending', 'included')", name="ck_payroll_adjustments_status"),
+        CheckConstraint("amount > 0", name="ck_payroll_adjustments_amount_positive"),
+        Index("ix_payroll_adjustments_company_month", "company_id", "month"),
+        Index("ix_payroll_adjustments_employee", "employee_id"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # first day of the month
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    label: Mapped[str] = mapped_column(String(100), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    taxable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="pending")
+    payroll_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    leave_balance_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("leave_balances.id"), nullable=True
+    )
+    days: Mapped[Decimal | None] = mapped_column(SANumeric(5, 1), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class PayrollHold(TenantBase):
+    """RLS: Yes. One employee's salary held for one month (phase 8, package 8.4). The item
+    is still calculated but left out of the payment file, and cannot be marked paid, until
+    the hold is released."""
+
+    __tablename__ = "payroll_holds"
+    __table_args__ = (
+        Index(
+            "uq_payroll_holds_employee_month",
+            "employee_id",
+            "month",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index("ix_payroll_holds_company_month", "company_id", "month"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # first day of the month
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class EmployeeStatutoryOverride(TenantBase):
+    """RLS: Yes. Where one employee's statutory treatment differs from the company's
+    (phase 8, package 8.5): PF, ESI and professional tax switched on or off for them, and
+    their income-tax regime. NULL follows the company. Applies to runs made after it is
+    set; items already made never change."""
+
+    __tablename__ = "employee_statutory_overrides"
+    __table_args__ = (
+        Index(
+            "uq_employee_statutory_overrides_employee",
+            "employee_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        CheckConstraint(
+            "tax_regime IS NULL OR tax_regime IN ('old', 'new')",
+            name="ck_employee_statutory_overrides_regime",
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    pf_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    esi_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    pt_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    tax_regime: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)

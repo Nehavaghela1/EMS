@@ -1873,6 +1873,73 @@ Audited as `LEAVE_YEAR_CHANGED`, with the effect and counts.
 
 `POST /shifts/{id}/assign-department {department_id, effective_from, effective_to}` (`time_leave.shift_assignments` operate) assigns the shift to every active employee of the department. Anyone who already has a shift on those dates is skipped and listed. Audited as `SHIFT_ASSIGNED_TO_DEPARTMENT`.
 
+**The payroll run gate (phase 8, package 8.1).**
+
+`GET /payroll/runs/readiness?month&year` (`payroll.runs` operate) lists every check with its severity, the count found, and up to 20 people. `POST /payroll/runs` refuses with 409 while any blocking check finds something (`details.checks`).
+
+Each check's severity is a company setting, `payroll.gate_<check>`, set to `block`, `warn` or `off`:
+
+| Check | Default |
+|---|---|
+| `pending_leaves` | block |
+| `pending_regularizations` | block |
+| `attendance_not_settled` (only when the company has attendance policies; settling writes `attendance_settlements`, with RLS) | block |
+| `unresolved_attendance` (mispunch or pending_regularization days) | warn |
+| `pending_reimbursements` | warn |
+| `exits_without_fnf` | warn |
+| `missing_salary` (contract staff and freelancers excluded) | warn |
+
+**Leavers and penalties in the run (phase 8, package 8.2).**
+- **Leavers:** a run for the whole company also takes in inactive employees whose approved `last_working_date` is in the month, so their final days are paid by the run. Named `employee_ids` may include such a leaver too.
+- **Never paid twice:** a leaver whose settled full and final (`fnf_settled_at`, with `fnf_snapshot.unpaid_salary_amount` > 0) already paid the month is skipped as `paid_in_fnf`. The F&F's unpaid salary also counts a run still processing or awaiting approval as paying the month.
+- **Penalties:** the settled attendance-penalty `lop_days` of the month (7.1) are added to the item's loss of pay, capped at the days still paid, and charged on the last day employed.
+
+**One-off pay lines (phase 8, package 8.3).**
+
+**Table `payroll_adjustments` (RLS).** One row per one-off line, for one employee and one month:
+- An earning (`bonus`, `arrears`, `other_earning`, or the run's own `leave_encashment`) or a deduction (`recovery`, `other_deduction`).
+- `pending` until the month's next run takes it in (`included`, with `payroll_run_id`). Deleting the run puts it back to pending.
+
+**Engine (`OneOffLine`).**
+- One-off earnings join the gross after PF, ESI and professional tax; they are not part of those wages.
+- A taxable one enters the tax projection once, not multiplied by the months left.
+- One-off deductions come off last.
+- A run whose net pay would go below zero is refused (409).
+
+**Year-end encashed leave (7.3).** Paid by the next run: days × a full month's basic / 30, the full-and-final convention. Approving the run adds the days to `leave_balances.encashed_paid`, so they are paid once.
+
+**Routes** (permission key `payroll.adjustments`; owner and HR admin `operate`):
+- `GET /payroll/adjustments?month&year&employee_id`
+- `POST /payroll/adjustments`: returns 409 when the month's regular run is already approved.
+- `DELETE /payroll/adjustments/{id}`: only a pending line someone added.
+
+**Arrears from an earlier month** are entered as an `arrears` line. There is no automatic reversal of loss of pay; see the phase 8 report.
+
+**Salary holds (phase 8, package 8.4).**
+
+`payroll_holds` (RLS) holds one employee's salary for one month. There is one hold per employee and month.
+
+How a hold works:
+- **When it applies:** a hold placed before the run marks the item `on_hold`; a hold placed after approval marks the unpaid item at once. A salary already paid cannot be held (409).
+- **Effect on payment:** a held item is calculated as usual, but its payment line is excluded as `salary_on_hold`, and marking it paid is refused (409).
+- **Release:** releasing the hold clears the flag and rebuilds the payment line.
+- **Run status:** a run becomes `paid` only once every item, held ones included, is paid.
+
+Routes (`payroll.holds`; owner and HR admin `operate`):
+- `GET /payroll/holds?month&year`
+- `POST /payroll/holds {employee_id, month, year, reason}`
+- `POST /payroll/holds/{id}/release`
+
+Audited as `SALARY_HELD` and `SALARY_HOLD_RELEASED`.
+
+**Per-employee statutory overrides (phase 8, package 8.5).**
+- `employee_statutory_overrides` (RLS) holds one row per employee: `pf_enabled`, `esi_enabled`, `pt_enabled` and `tax_regime` (`old`/`new`). Null follows the company.
+- The run applies them on top of the company's statutory config. A different regime loads that regime's tax slabs for the month; if none are in force, the run returns 409.
+- Items already made never change.
+- Routes (`payroll.statutory_overrides`; owner and HR admin `operate`): `GET /payroll/statutory-overrides`, `PUT /payroll/statutory-overrides/{employee_id}`, `DELETE /payroll/statutory-overrides/{employee_id}`.
+- Audited as `STATUTORY_OVERRIDE_SET` and `STATUTORY_OVERRIDE_CLEARED`.
+- Not covered: a different professional-tax state per employee. The company's state applies, and that is a later step.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

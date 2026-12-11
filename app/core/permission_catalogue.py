@@ -293,6 +293,27 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
+    "payroll.adjustments": (
+        "One-off pay: bonus, arrears and recoveries",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "payroll.holds": (
+        "Holding and releasing an employee's salary",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "payroll.statutory_overrides": (
+        "PF, ESI, professional tax and tax regime for one employee",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "payroll.salary": (
         "Assigned salary and its history",
         {

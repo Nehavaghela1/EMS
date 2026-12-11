@@ -27,14 +27,19 @@ from app.modules.payroll.models import (
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
     MIN_SALARY_DATE,
+    AdjustmentCreate,
+    AdjustmentOut,
     AnnualEarningsResponse,
     BankAccountRequest,
     BankAccountResponse,
     EmployeeSalaryResponse,
+    HoldCreate,
+    HoldOut,
     PaymentExclusion,
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
     PayrollPaymentRecordResponse,
+    PayrollReadiness,
     PayrollRunAttendanceRelockRequest,
     PayrollRunAttendanceUnlockRequest,
     PayrollRunCreateRequest,
@@ -56,6 +61,8 @@ from app.modules.payroll.schemas import (
     SendPayslipsResponse,
     StatutoryConfigResponse,
     StatutoryConfigUpdateRequest,
+    StatutoryOverrideOut,
+    StatutoryOverrideWrite,
     StatutoryRateCreateRequest,
     StatutoryRateResponse,
     TaxSlabPostRequest,
@@ -67,6 +74,9 @@ from app.modules.payroll.service import (
     EmployeeBankAccountService,
     EmployeeSalaryService,
     PaymentFileService,
+    PayrollAdjustmentService,
+    PayrollHoldService,
+    PayrollReadinessService,
     PayrollRunService,
     PayslipService,
     PtSlabService,
@@ -74,6 +84,7 @@ from app.modules.payroll.service import (
     SalaryCertificateService,
     SalaryStructureService,
     StatutoryConfigService,
+    StatutoryOverrideService,
     StatutoryRateService,
     TaxSlabService,
     TaxWorksheetService,
@@ -563,6 +574,11 @@ def save_employee_bank_account(
 # --- Routes 91-94: payroll runs --------------------------------------------
 
 payroll_runs_router = APIRouter(prefix="/payroll/runs", tags=["Payroll — Payroll Runs"])
+adjustments_router = APIRouter(prefix="/payroll/adjustments", tags=["Payroll — One-off pay"])
+holds_router = APIRouter(prefix="/payroll/holds", tags=["Payroll — Salary holds"])
+overrides_router = APIRouter(
+    prefix="/payroll/statutory-overrides", tags=["Payroll — Statutory overrides"]
+)
 
 
 @payroll_runs_router.post("", response_model=PayrollRunResponse, status_code=202)
@@ -588,6 +604,21 @@ def create_payroll_run(
         actor=user,
     )
     return PayrollRunResponse.model_validate(run)
+
+
+@payroll_runs_router.get("/readiness", response_model=PayrollReadiness)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def payroll_run_readiness(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """Phase 8 (8.1): what must be cleared before a run for this month."""
+    return PayrollReadinessService(db).check(user.company_id, month, year)
 
 
 @payroll_runs_router.get("", response_model=Page[PayrollRunResponse])
@@ -1163,3 +1194,140 @@ def download_employee_salary_certificate_pdf(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- One-off pay lines (phase 8, package 8.3) ---
+
+
+@adjustments_router.get("", response_model=list[AdjustmentOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_payroll_adjustments(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    employee_id: uuid.UUID | None = Query(None),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PayrollAdjustmentService(db).list_month(user.company_id, year, month, employee_id)
+
+
+@adjustments_router.post("", response_model=AdjustmentOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def add_payroll_adjustment(
+    request: Request,
+    data: AdjustmentCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return PayrollAdjustmentService(db).create(user, data)
+
+
+@adjustments_router.delete("/{adjustment_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def remove_payroll_adjustment(
+    request: Request,
+    adjustment_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.adjustments", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    PayrollAdjustmentService(db).delete(user, adjustment_id)
+    return Response(status_code=204)
+
+
+# --- Salary holds (phase 8, package 8.4) ---
+
+
+@holds_router.get("", response_model=list[HoldOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_salary_holds(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.holds", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PayrollHoldService(db).list_month(user.company_id, year, month)
+
+
+@holds_router.post("", response_model=HoldOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def hold_salary(
+    request: Request,
+    data: HoldCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.holds", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return PayrollHoldService(db).create(user, data.employee_id, data.year, data.month, data.reason)
+
+
+@holds_router.post("/{hold_id}/release", response_model=HoldOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def release_salary_hold(
+    request: Request,
+    hold_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.holds", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return PayrollHoldService(db).release(user, hold_id)
+
+
+# --- Per-employee statutory overrides (phase 8, package 8.5) ---
+
+
+@overrides_router.get("", response_model=list[StatutoryOverrideOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_statutory_overrides(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_overrides", PermissionLevel.view, PermissionScope.company
+        )
+    ),
+):
+    return StatutoryOverrideService(db).list_all(user.company_id)
+
+
+@overrides_router.put("/{employee_id}", response_model=StatutoryOverrideOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def set_statutory_override(
+    request: Request,
+    employee_id: uuid.UUID,
+    data: StatutoryOverrideWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_overrides", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    return StatutoryOverrideService(db).put(user, employee_id, data)
+
+
+@overrides_router.delete("/{employee_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def clear_statutory_override(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "payroll.statutory_overrides", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    StatutoryOverrideService(db).clear(user, employee_id)
+    return Response(status_code=204)

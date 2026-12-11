@@ -38,6 +38,7 @@ from app.modules.time_leave.models import (
     AttendancePolicy,
     AttendancePunch,
     AttendanceRegularizationRequest,
+    AttendanceSettlement,
     AttendanceSource,
     AttendanceStatus,
     EmployeeShift,
@@ -3443,6 +3444,15 @@ class AttendancePolicyService:
                 )
                 self.repo.add(row)
                 created.append(row)
+        # 8.1: the payroll run gate looks for this record.
+        record = self.repo.settlement(company_id, start)
+        if record is None:
+            record = AttendanceSettlement(company_id=company_id, month=start)
+            self.db.add(record)
+        record.settled_by = actor.id
+        record.settled_at = utcnow()
+        record.employees = len(employees)
+        record.penalties = len(created)
         self.audit.record(
             company_id=company_id,
             actor=actor,
