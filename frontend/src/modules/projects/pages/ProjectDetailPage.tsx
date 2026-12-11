@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
   fetchProjectSummary, fetchTasks, createTask, updateTask,
-  fetchProjectMembers, addProjectMember, removeProjectMember, updateProjectMemberRate,
+  fetchProjectMembers, addProjectMember, addProjectMembersFromGroup, removeProjectMember, updateProjectMemberRate,
   fetchMilestones, createMilestone, updateMilestone, updateProject,
   fetchTaskComments, addTaskComment,
   fetchTimeEntries, createTimeEntry,
@@ -13,7 +13,7 @@ import type {
   ProjectMember, Milestone, MilestoneStatus, TaskComment, TimeEntry,
   ProjectDocument
 } from "../types";
-import { listEmployees, type Employee } from "../../hr/api";
+import { listEmployees, listGroups, type Employee, type GroupListItem } from "../../hr/api";
 import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
 import { useTimer } from "../../../app/timer-context";
@@ -118,6 +118,15 @@ export function ProjectDetailPage() {
   // Add Member Modal
   const [showMemberModal, setShowMemberModal] = useState(false);
   const [memberEmployeeId, setMemberEmployeeId] = useState("");
+  const [memberSource, setMemberSource] = useState<"person" | "group">("person");
+  const [memberGroupId, setMemberGroupId] = useState("");
+  const [groupList, setGroupList] = useState<GroupListItem[]>([]);
+  useEffect(() => {
+    if (!showMemberModal) return;
+    listGroups()
+      .then(setGroupList)
+      .catch(() => setGroupList([]));
+  }, [showMemberModal]);
   const [memberRole, setMemberRole] = useState<"lead" | "member">("member");
   const [submittingMember, setSubmittingMember] = useState(false);
 
@@ -384,7 +393,29 @@ export function ProjectDetailPage() {
   // Member Actions
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
-    if (!id || !memberEmployeeId) return;
+    if (!id) return;
+    if (memberSource === "group") {
+      if (!memberGroupId) return;
+      try {
+        setSubmittingMember(true);
+        const result = await addProjectMembersFromGroup(id, memberGroupId, memberRole);
+        notify(
+          `${result.added.length} added` +
+            (result.already_members ? `, ${result.already_members} already on the project` : "") +
+            ".",
+          "success",
+        );
+        setShowMemberModal(false);
+        setMemberGroupId("");
+        loadData();
+      } catch (err) {
+        notify(parseApiError(err).message, "error");
+      } finally {
+        setSubmittingMember(false);
+      }
+      return;
+    }
+    if (!memberEmployeeId) return;
     try {
       setSubmittingMember(true);
       await addProjectMember(id, memberEmployeeId, memberRole);
@@ -2190,6 +2221,27 @@ export function ProjectDetailPage() {
             </div>
             <form onSubmit={handleAddMember} className="stack gap-4">
               <div className="field">
+                <label htmlFor="member_source">Add</label>
+                <select id="member_source" value={memberSource} onChange={(e) => setMemberSource(e.target.value as "person" | "group")}>
+                  <option value="person">One person</option>
+                  <option value="group">A whole group</option>
+                </select>
+              </div>
+              {memberSource === "group" ? (
+                <div className="field">
+                  <label htmlFor="member_group">Group *</label>
+                  <select id="member_group" value={memberGroupId} onChange={(e) => setMemberGroupId(e.target.value)}>
+                    <option value="">-- Choose a group --</option>
+                    {groupList.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({g.member_count})
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field-hint">Everyone in the group who is not on the project yet. Billing rates are set per person afterwards.</span>
+                </div>
+              ) : (
+              <div className="field">
                 <label>Select Employee *</label>
                 <select
                   value={memberEmployeeId}
@@ -2204,6 +2256,7 @@ export function ProjectDetailPage() {
                   ))}
                 </select>
               </div>
+              )}
               <div className="field">
                 <label>Project Role</label>
                 <select value={memberRole} onChange={(e) => setMemberRole(e.target.value as any)}>

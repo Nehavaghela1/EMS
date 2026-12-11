@@ -676,6 +676,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
 
 #: Company routes added after phase 1 (package 1.9 on). Not part of the 876 proof.
 ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
+    ("POST", "/api/v1/projects/{project_id}/members/from-group"): RouteRequirement(
+        "projects.members", PermissionLevel.operate, PermissionScope.team
+    ),
     ("GET", "/api/v1/companies/me/permissions"): RouteRequirement(
         "company.permissions", PermissionLevel.view, PermissionScope.company
     ),

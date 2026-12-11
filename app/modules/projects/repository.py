@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -85,6 +86,25 @@ class ProjectRepository:
     def delete_project(self, project: Project) -> None:
         self.db.delete(project)
         self.db.flush()
+
+    # --- People (9.5) ---
+    def employee_for_user(self, company_id: UUID, user_id: UUID) -> Any:
+        from app.modules.hr.models import Employee
+
+        return (
+            self.db.query(Employee)
+            .filter(Employee.company_id == company_id, Employee.user_id == user_id)
+            .first()
+        )
+
+    def employee_by_id(self, company_id: UUID, employee_id: UUID) -> Any:
+        from app.modules.hr.models import Employee
+
+        return (
+            self.db.query(Employee)
+            .filter(Employee.company_id == company_id, Employee.id == employee_id)
+            .first()
+        )
 
     # --- Members ---
     def add_member(

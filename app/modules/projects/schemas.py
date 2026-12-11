@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # --- Projects ---
 
@@ -86,6 +86,20 @@ class ProjectMemberCreate(BaseModel):
     joined_at: date | None = None
     hourly_rate: Decimal | None = Field(None, ge=0)
     effective_from: date | None = None
+
+
+class MembersFromGroupIn(BaseModel):
+    """9.5: add a whole group's members (Settings → Groups) to a project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    group_id: UUID
+    role: str = Field("member", pattern="^(member|lead)$")
+
+
+class MembersFromGroupOut(BaseModel):
+    added: list[UUID]
+    already_members: int
 
 
 class MemberRateUpdate(BaseModel):
