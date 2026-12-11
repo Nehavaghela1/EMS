@@ -1940,6 +1940,40 @@ Audited as `SALARY_HELD` and `SALARY_HOLD_RELEASED`.
 - Audited as `STATUTORY_OVERRIDE_SET` and `STATUTORY_OVERRIDE_CLEARED`.
 - Not covered: a different professional-tax state per employee. The company's state applies, and that is a later step.
 
+**Loss-of-pay corrections after a paid month (phase 8, package 8.7; ws_phase8_answers.md 1).**
+
+The paid month is never recalculated. Instead, a run for month N recalculates loss of pay for the paid regular runs of the last `payroll.lop_correction_months` months (default 3; 0 is off), using the same calculation as a run (`_month_attendance`).
+
+How the difference is worked out:
+- The difference is measured against what was paid plus corrections already taken into a run or dismissed.
+- Fewer loss-of-pay days now gives an `arrears` earning; more gives a `recovery` deduction.
+- The amount is days × the day's pay as that month paid it: salary earnings paid, one-off lines excluded, divided by the days paid.
+
+How HR controls the lines:
+- They are pending one-off lines (`auto_source` = `lop_correction`, with `source_item_id` and `lop_delta`).
+- They are listed in the run gate (check `auto_lines`; default warn) and made before every run, so nothing is silent.
+- `POST /payroll/adjustments/work-out` makes them on request.
+- HR may overwrite the amount (`PUT /payroll/adjustments/{id}`; it is kept), or dismiss the line (`DELETE`); a dismissed line is never made again.
+
+**Overtime policies (phase 8, package 8.8; ws_phase8_answers.md 2).**
+
+**Table `overtime_policies` (RLS).** Columns: name, `multiplier` (1.0 / 1.5 / 2.0), `wage_base` (`basic` / `basic_da` / `basic_da_retaining` / `gross`), `group_id`, `priority`, `is_active`.
+- A policy without a group is the company default; a company has at most one (409).
+- An employee gets the active policy with the lowest priority whose group they are in, else the company default, else no overtime pay. Never a sum of two.
+- Assignment is through groups only.
+
+**Built-in default.** It applies only while a company has no policy at all: 2.0 on `basic_da`, for hourly staff (contract and freelancer). The figures are the Factories Act 1948 s.59 rate and the Code on Wages ordinary rate. They are UNVERIFIED like every statutory figure here and must be confirmed against the bare Act before they compute real pay.
+
+**Calculation.**
+- Hours are the month's approved project time entries marked `is_overtime`.
+- Hourly rate = wage base (a full month at the salary in force) / working days (`payroll.working_days_basis`) / `attendance.full_day_hours`.
+- Pay = hourly rate × multiplier × hours.
+- DA is the salary component with code `DA`; the retaining allowance is code `RA`.
+
+**How it reaches the run.** An automatic `overtime` line (one per employee and month), listed in the run gate and made before every run. HR may overwrite or dismiss it, as for 8.7.
+
+**Routes** (`payroll.overtime`; owner and HR admin `configure`): `GET`/`POST /payroll/overtime-policies`, `PUT`/`DELETE /payroll/overtime-policies/{id}`.
+
 **Exit reasons (phase 6, offboarding).**
 
 The list is fixed in `app/core/exit_reasons.py`: 11 voluntary and 6 involuntary reasons. The new column `employees.exit_reason_code` stores the one chosen. The free-text reason stays alongside it as a note.

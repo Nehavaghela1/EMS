@@ -25,6 +25,7 @@ ADJUSTMENT = {
     "label": "Bonus",
     "amount": "1.00",
 }
+OT = {"name": "Rate limited", "multiplier": "2.0", "wage_base": "basic"}
 HOLD = {"employee_id": X, "month": 1, "year": 2030, "reason": "Held"}
 
 ROUTES = [
@@ -55,10 +56,15 @@ ROUTES = [
     ("POST", "/api/v1/leave-year/change", {"start_month": 1}, 5),
     ("POST", "/api/v1/payroll/adjustments", ADJUSTMENT, 30),
     ("DELETE", f"/api/v1/payroll/adjustments/{X}", None, 30),
+    ("POST", "/api/v1/payroll/adjustments/work-out", {"month": 1, "year": 2030}, 10),
+    ("PUT", f"/api/v1/payroll/adjustments/{X}", {"amount": "1.00"}, 30),
     ("POST", "/api/v1/payroll/holds", HOLD, 30),
     ("POST", f"/api/v1/payroll/holds/{X}/release", None, 30),
     ("PUT", f"/api/v1/payroll/statutory-overrides/{X}", {"pf_enabled": False}, 30),
     ("DELETE", f"/api/v1/payroll/statutory-overrides/{X}", None, 30),
+    ("POST", "/api/v1/payroll/overtime-policies", OT, 30),
+    ("PUT", f"/api/v1/payroll/overtime-policies/{X}", OT, 30),
+    ("DELETE", f"/api/v1/payroll/overtime-policies/{X}", None, 30),
 ]
 
 

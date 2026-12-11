@@ -204,6 +204,30 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     ),
     # -- phase 8 (8.1): the payroll run gate ------------------------------------
     SettingSpec(
+        key="payroll.lop_correction_months",
+        section="payroll_gate",
+        label="Paid months checked for loss-of-pay corrections",
+        description="How many paid months back a run looks for changed attendance or leave. "
+        "0 switches the check off.",
+        type=SettingType.integer,
+        default=3,
+        minimum=Decimal("0"),
+        maximum=Decimal("12"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="payroll.gate_auto_lines",
+        section="payroll_gate",
+        label="Corrections and overtime the system worked out",
+        description="Before a payroll run: block it, warn, or do not check.",
+        type=SettingType.choice,
+        default="warn",
+        choices=("block", "warn", "off"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
         key="payroll.gate_pending_leaves",
         section="payroll_gate",
         label="Leave requests still waiting for a decision",

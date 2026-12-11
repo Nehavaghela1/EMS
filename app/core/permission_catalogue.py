@@ -314,6 +314,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
+    "payroll.overtime": (
+        "Overtime policies",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
     "payroll.salary": (
         "Assigned salary and its history",
         {

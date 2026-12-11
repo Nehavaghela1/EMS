@@ -893,9 +893,13 @@ export interface PayrollAdjustment {
   label: string;
   amount: string;
   taxable: boolean;
-  status: "pending" | "included";
+  status: "pending" | "included" | "dismissed";
   payroll_run_id: string | null;
   days: string | null;
+  // 8.7 / 8.8: lines the system worked out (lop_correction or overtime)
+  auto_source?: string | null;
+  lop_delta?: string | null;
+  amount_overridden?: boolean;
 }
 
 export interface AdjustmentInput {
@@ -967,4 +971,49 @@ export async function setStatutoryOverride(employeeId: string, input: Omit<Statu
 
 export async function clearStatutoryOverride(employeeId: string): Promise<void> {
   await apiClient.delete(`/payroll/statutory-overrides/${employeeId}`);
+}
+
+// --- Automatic lines and overtime policies (8.7 / 8.8) -------------------------
+
+export async function workOutAutoLines(month: number, year: number): Promise<PayrollAdjustment[]> {
+  const { data } = await apiClient.post<PayrollAdjustment[]>("/payroll/adjustments/work-out", { month, year });
+  return data;
+}
+
+export async function overwriteAdjustment(id: string, amount: string): Promise<PayrollAdjustment> {
+  const { data } = await apiClient.put<PayrollAdjustment>(`/payroll/adjustments/${id}`, { amount });
+  return data;
+}
+
+export type WageBase = "basic" | "basic_da" | "basic_da_retaining" | "gross";
+
+export interface OvertimePolicy {
+  id: string;
+  name: string;
+  multiplier: string;
+  wage_base: WageBase;
+  group_id: string | null;
+  priority: number;
+  is_active: boolean;
+}
+
+export type OvertimePolicyInput = Omit<OvertimePolicy, "id">;
+
+export async function listOvertimePolicies(): Promise<OvertimePolicy[]> {
+  const { data } = await apiClient.get<OvertimePolicy[]>("/payroll/overtime-policies");
+  return data;
+}
+
+export async function createOvertimePolicy(input: OvertimePolicyInput): Promise<OvertimePolicy> {
+  const { data } = await apiClient.post<OvertimePolicy>("/payroll/overtime-policies", input);
+  return data;
+}
+
+export async function updateOvertimePolicy(id: string, input: OvertimePolicyInput): Promise<OvertimePolicy> {
+  const { data } = await apiClient.put<OvertimePolicy>(`/payroll/overtime-policies/${id}`, input);
+  return data;
+}
+
+export async function deleteOvertimePolicy(id: string): Promise<void> {
+  await apiClient.delete(`/payroll/overtime-policies/${id}`);
 }

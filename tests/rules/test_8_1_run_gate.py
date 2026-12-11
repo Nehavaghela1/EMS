@@ -106,6 +106,7 @@ def test_G1_every_check_listed(client, company_a):
         "pending_reimbursements": "warn",
         "exits_without_fnf": "warn",
         "missing_salary": "warn",
+        "auto_lines": "warn",
     }
 
 

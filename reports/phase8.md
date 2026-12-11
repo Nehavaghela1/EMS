@@ -59,12 +59,33 @@ Payroll inputs (`/payroll/inputs`) has four tabs: Readiness, One-off pay, Holds,
 - Tests per package are in `tests/rules/test_8_*.py`, `tests/unit/test_payslip_engine_one_off.py`, isolation tests for every new table, and `PayrollInputsPage.test.tsx`.
 - Every package had two to four deliberate breaks, each caught and reverted.
 
-## Not done, with the reason
-- **Automatic reversal of loss of pay from an earlier month.** When attendance is corrected after a paid run (unlocked), nothing recalculates the old month: that would change paid money. HR adds an `arrears` line for the difference instead. Working the difference out automatically needs a decision on how it should be shown; listed for Neha.
-- **Overtime for salaried staff.** Approved time entries carry `overtime_amount`, but salaried pay is fixed. Paying it needs a rule on which staff get overtime and at what rate (Factories Act and Shops and Establishments rules differ by state). Listed for Neha.
-- **A different professional-tax state per employee.** Overrides cover on or off only; the company's state applies.
-- **One-off earnings and ESI or bonus law.** They are kept out of PF, ESI and PT wages. Whether a particular payment (for example a statutory bonus) counts as "wages" for ESI is a legal question per payment type. As with all statutory rules here, it must be confirmed before it computes real pay.
+## Answered by Neha (ws_phase8_answers.md) and built
 
-## Open for Neha (business questions only)
-1. **Corrections after a paid month:** should the next run work out the arrears or recovery automatically, or should HR keep entering it as a one-off line?
-2. **Overtime for salaried staff:** who gets it, and at what multiplier (or should it stay unpaid for salaried staff)?
+**The principle behind both answers:** the system always computes a default, the run gate always shows it, and HR can always overwrite it.
+
+### 8.7 Corrections after a paid month
+- **What it does:** a run recalculates loss of pay for the paid regular runs of the last N months (setting `payroll.lop_correction_months`, default 3; 0 is off). It uses the same calculation as a run; that calculation is now one shared helper. The paid month itself is never recalculated.
+- **The resulting line:** a difference becomes an arrears line (fewer loss-of-pay days now) or a recovery line (more). The amount is days × the day's pay as that month paid it: salary earnings paid, one-off lines excluded, divided by days paid.
+- **Where HR sees it:** in the run gate (check `auto_lines`). The lines are also made before every run, so nothing is silent.
+- **What HR can do:** overwrite the amount, which is then kept, or dismiss the line, which is never made again.
+- **Not counted twice:** a correction taken into a run is never repeated.
+- **Tests:** `test_8_7_lop_corrections.py` (K1 to K5). Three deliberate breaks were caught.
+
+### 8.8 Overtime policies
+- **What a policy is:** a named policy with a multiplier (1.0, 1.5 or 2.0), a wage base (basic, basic + DA, basic + DA + retaining, or gross) and a group, assigned through groups only.
+- **Which one applies:** the active policy with the lowest priority whose group the employee is in, else the company default, else none. Never a sum of two.
+- **Built-in default:** while a company has no policy at all, 2.0 × basic + DA for hourly staff. It is flagged **unverified**, and both figures must be confirmed against the bare Act before they compute real pay.
+- **Calculation:** wage base / working days / full-day hours × multiplier × the month's approved overtime hours (time entries marked overtime). DA is the salary component coded `DA`, and the retaining allowance is coded `RA`.
+- **The resulting line:** an automatic overtime line, shown in the run gate, where HR can overwrite or dismiss it.
+- **Tests:** `test_8_8_overtime.py` (V1 to V4). Four deliberate breaks were caught.
+
+### 8.9 Screens
+- `/settings/overtime` lists the policies. The editor has a live list of who a policy covers, and a company-default option that disables the group picker.
+- The Readiness tab works out the month's corrections and overtime, where HR changes an amount or dismisses a line.
+
+## Still not done, with the reason
+- **A different professional-tax state per employee.** Overrides cover on or off only; the company's state applies.
+- **One-off earnings and ESI or bonus law.** They are kept out of PF, ESI and PT wages. Whether a particular payment counts as "wages" for ESI is a legal question per payment type, to be confirmed before it computes real pay.
+- **Overtime and corrections are not part of PF, ESI or PT wages** (they are one-off lines). The same legal check applies.
+
+Open for Neha: none.

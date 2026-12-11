@@ -907,4 +907,22 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/payroll/statutory-overrides/{employee_id}"): RouteRequirement(
         "payroll.statutory_overrides", PermissionLevel.operate, PermissionScope.company
     ),
+    ("POST", "/api/v1/payroll/adjustments/work-out"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/adjustments/{adjustment_id}"): RouteRequirement(
+        "payroll.adjustments", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/overtime-policies"): RouteRequirement(
+        "payroll.overtime", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/overtime-policies"): RouteRequirement(
+        "payroll.overtime", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/overtime-policies/{policy_id}"): RouteRequirement(
+        "payroll.overtime", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/overtime-policies/{policy_id}"): RouteRequirement(
+        "payroll.overtime", PermissionLevel.configure, PermissionScope.company
+    ),
 }

@@ -1358,6 +1358,17 @@ class AttendanceSummary:
     lop_by_date: tuple[tuple[date, Decimal], ...] = ()
 
 
+@dataclass(frozen=True)
+class MonthAttendance:
+    """What `_month_attendance` works out for one employee and month."""
+
+    working_days: Decimal
+    working_dates: list[date]
+    summary: AttendanceSummary
+    lop_days: Decimal
+    lop_by_date: tuple[tuple[date, Decimal], ...]
+
+
 def summarise_attendance(
     *,
     month_start: date,
@@ -1455,6 +1466,7 @@ class PayrollReadinessService:
         "pending_reimbursements",
         "exits_without_fnf",
         "missing_salary",
+        "auto_lines",
     )
     SHOWN = 20
 
@@ -1492,6 +1504,13 @@ class PayrollReadinessService:
                     rows = self.repo.exits_without_fnf(company_id, start, end)
                 elif key == "missing_salary":
                     rows = self.repo.missing_salary(company_id, start, end)
+                elif key == "auto_lines":
+                    rows = [
+                        (r["employee_id"], r["employee_name"], r["detail"])
+                        for r in PayrollRunService(self.db).work_out_auto_lines(
+                            company_id, year, month, write=False
+                        )
+                    ]
             checks.append(
                 ReadinessCheck(
                     key=key,
@@ -1581,6 +1600,8 @@ class PayrollRunService:
 
         # 8.1: the run gate. Every blocking check must be clear.
         PayrollReadinessService(self.db).require_ready(company_id, data.month, data.year)
+        # 8.7 / 8.8: the lines the system works out are made before the run takes them in.
+        self.work_out_auto_lines(company_id, data.year, data.month, write=True)
 
         # 3. Check regular run uniqueness per company/month/year
         regular_message = f"A regular payroll run for {data.month}/{data.year} already exists."
@@ -1858,63 +1879,17 @@ class PayrollRunService:
 
             component_specs = self._component_specs(structure)
 
-            # ── Attendance: prorated over working days, calendar days, or fixed 30 ────
+            # ── Attendance and loss of pay (one helper: the run and the 8.7 corrections) ──
             settings = self.settings_repo.get_by_company(company_id)
-            emp_working_dates = self.leave_service.working_dates(
-                company_id, emp.department_id, month_start, month_end, emp
+            month_att = self._month_attendance(
+                company_id, emp, settings, month_start, month_end, last_working_date
             )
-            basis = (
-                settings.payroll_working_days_basis
-                if settings is not None
-                else PayrollWorkingDaysBasis.calendar_days
-            )
-            if basis == PayrollWorkingDaysBasis.calendar_days:
-                working_days = Decimal(str(last_day))
-            elif basis == PayrollWorkingDaysBasis.working_days:
-                working_days = Decimal(str(len(emp_working_dates)))
-            elif basis == PayrollWorkingDaysBasis.fixed_30:
-                working_days = Decimal("30.0")
-            else:
-                raise ValueError(f"Unsupported payroll working days basis: {basis}")
-
-            summary = summarise_attendance(
-                month_start=month_start,
-                month_end=month_end,
-                working_dates=emp_working_dates,
-                joined_on=emp.hire_date,
-                last_working_date=self._approved_last_working_date(emp),
-                attendance=self.attendance_repo.status_by_date(
-                    company_id, emp.id, month_start, month_end
-                ),
-                leaves=self.leave_repo.list_approved_overlapping(
-                    company_id, emp.id, month_start, month_end
-                ),
-                attendance_exempt=emp.is_attendance_exempt,
-                pay_mode=resolve_attendance_pay_mode(emp, settings),
-                worked_hours_basis=(
-                    settings.worked_hours_basis
-                    if settings is not None
-                    else WorkedHoursBasis.intervals
-                ),
-                full_day_hours=(settings.full_day_hours if settings is not None else Decimal("8")),
-                attendance_hours=self.attendance_repo.hours_by_date(
-                    company_id, emp.id, month_start, month_end
-                ),
-            )
-            lop_days = summary.lop_days
+            working_days = month_att.working_days
+            summary = month_att.summary
+            lop_days = month_att.lop_days
             paid_leave_days = summary.paid_leave_days
             absent_days = summary.absent_days
-            lop_by_date = summary.lop_by_date
-            # 8.2: loss of pay from the month's settled attendance penalties (7.1), never
-            # more than the days still paid. It is charged on the last day employed.
-            penalty_lop = min(
-                self.penalty_repo.lop_days_for(company_id, emp.id, month_start),
-                max(_ZERO, working_days - lop_days - paid_leave_days),
-            )
-            if penalty_lop > 0:
-                lop_days += penalty_lop
-                charged_on = min(last_working_date or month_end, month_end)
-                lop_by_date = (*lop_by_date, (charged_on, penalty_lop))
+            lop_by_date = month_att.lop_by_date
             present_days = max(Decimal("0.0"), working_days - lop_days - paid_leave_days)
 
             # ── Reimbursements: approved, not yet locked to any run ───────────
@@ -2270,12 +2245,310 @@ class PayrollRunService:
             ]
         return spec, slabs
 
+    def _month_attendance(
+        self,
+        company_id: uuid.UUID,
+        emp: Employee,
+        settings: Any,
+        month_start: date,
+        month_end: date,
+        last_working_date: date | None,
+    ) -> "MonthAttendance":
+        """One employee's working days and loss of pay for a month, as a run computes them:
+        attendance, approved leave, joining and leaving, and settled penalties (8.2)."""
+        last_day = month_end.day
+        emp_working_dates = self.leave_service.working_dates(
+            company_id, emp.department_id, month_start, month_end, emp
+        )
+        basis = (
+            settings.payroll_working_days_basis
+            if settings is not None
+            else PayrollWorkingDaysBasis.calendar_days
+        )
+        if basis == PayrollWorkingDaysBasis.calendar_days:
+            working_days = Decimal(str(last_day))
+        elif basis == PayrollWorkingDaysBasis.working_days:
+            working_days = Decimal(str(len(emp_working_dates)))
+        elif basis == PayrollWorkingDaysBasis.fixed_30:
+            working_days = Decimal("30.0")
+        else:
+            raise ValueError(f"Unsupported payroll working days basis: {basis}")
+
+        summary = summarise_attendance(
+            month_start=month_start,
+            month_end=month_end,
+            working_dates=emp_working_dates,
+            joined_on=emp.hire_date,
+            last_working_date=self._approved_last_working_date(emp),
+            attendance=self.attendance_repo.status_by_date(
+                company_id, emp.id, month_start, month_end
+            ),
+            leaves=self.leave_repo.list_approved_overlapping(
+                company_id, emp.id, month_start, month_end
+            ),
+            attendance_exempt=emp.is_attendance_exempt,
+            pay_mode=resolve_attendance_pay_mode(emp, settings),
+            worked_hours_basis=(
+                settings.worked_hours_basis if settings is not None else WorkedHoursBasis.intervals
+            ),
+            full_day_hours=(settings.full_day_hours if settings is not None else Decimal("8")),
+            attendance_hours=self.attendance_repo.hours_by_date(
+                company_id, emp.id, month_start, month_end
+            ),
+        )
+        lop_days = summary.lop_days
+        lop_by_date = summary.lop_by_date
+        # 8.2: loss of pay from the month's settled attendance penalties (7.1), never
+        # more than the days still paid. It is charged on the last day employed.
+        penalty_lop = min(
+            self.penalty_repo.lop_days_for(company_id, emp.id, month_start),
+            max(_ZERO, working_days - lop_days - summary.paid_leave_days),
+        )
+        if penalty_lop > 0:
+            lop_days += penalty_lop
+            charged_on = min(last_working_date or month_end, month_end)
+            lop_by_date = (*lop_by_date, (charged_on, penalty_lop))
+        return MonthAttendance(working_days, emp_working_dates, summary, lop_days, lop_by_date)
+
     def _held(self, company_id: uuid.UUID, employee_id: uuid.UUID, month_start: date) -> bool:
         """8.4: an unreleased hold on this employee's salary for the month."""
         from app.modules.payroll.repository import PayrollHoldRepository
 
         hold = PayrollHoldRepository(self.db).find(company_id, employee_id, month_start)
         return hold is not None and hold.released_at is None
+
+    def work_out_auto_lines(
+        self, company_id: uuid.UUID, year: int, month: int, *, write: bool
+    ) -> list[dict[str, Any]]:
+        """8.7 and 8.8: the lines the system works out for a month's run, shown in the run
+        gate (write=False) and made as pending one-off lines before a run (write=True), where
+        HR may overwrite the amount or dismiss the line."""
+        return self._lop_corrections(company_id, year, month, write=write) + self._overtime_lines(
+            company_id, year, month, write=write
+        )
+
+    def _wage_bases(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int, on: date
+    ) -> dict[str, Decimal] | None:
+        """8.8: a full month's basic, DA (component code DA), retaining allowance (code RA)
+        and gross at the salary in force, with the company's PF and ESI as a run sees them."""
+        salary = self.salary_repo.get_in_force(employee_id, company_id, on)
+        if salary is None:
+            return None
+        structure = self.structure_repo.get_by_id(salary.structure_id, company_id)
+        if structure is None:
+            return None
+        config = self.statutory_service.get_or_create(company_id)
+        country = self.statutory_service.company_country(company_id)
+        rates = self._rates_for_month(
+            config, PayrollRunCreateRequest(month=month, year=year), country
+        )
+        out = calculate_payslip(
+            PayslipInput(
+                ctc_annual=salary.ctc,
+                components=self._component_specs(structure),
+                statutory=StatutoryConfigSpec(
+                    pf_enabled=config.pf_enabled,
+                    pf_restrict_to_ceiling=config.pf_restrict_to_ceiling,
+                    esi_enabled=config.esi_enabled,
+                    pt_enabled=False,
+                    tds_enabled=False,
+                ),
+                pt_slabs=[],
+                tax_slabs=[],
+                month=month,
+                year=year,
+                financial_year=rates.financial_year,
+                pf_rate=rates.pf,
+                esi_rate=rates.esi,
+                working_days=Decimal("30"),
+                present_days=Decimal("30"),
+                paid_leave_days=Decimal("0"),
+                lop_days=Decimal("0"),
+            )
+        )
+        parts = {e.code: e.amount for e in out.earnings}
+        basic = parts.get("BASIC", _ZERO)
+        da = parts.get("DA", _ZERO)
+        return {
+            "basic": basic,
+            "basic_da": basic + da,
+            "basic_da_retaining": basic + da + parts.get("RA", _ZERO),
+            "gross": out.gross_salary,
+        }
+
+    def _overtime_lines(
+        self, company_id: uuid.UUID, year: int, month: int, *, write: bool
+    ) -> list[dict[str, Any]]:
+        """8.8: overtime pay for the month's approved overtime hours, by each employee's
+        overtime policy: wage base / working days / full-day hours x multiplier x hours."""
+        from app.modules.payroll.models import PayrollAdjustment
+        from app.modules.payroll.repository import OvertimePolicyRepository
+
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        hours_by_employee = OvertimePolicyRepository(self.db).overtime_hours(company_id, start, end)
+        if not hours_by_employee:
+            return []
+        policies = OvertimePolicyService(self.db)
+        settings = self.settings_repo.get_by_company(company_id)
+        full_day = settings.full_day_hours if settings is not None else Decimal("8")
+        out: list[dict[str, Any]] = []
+        for employee_id, hours in hours_by_employee.items():
+            emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
+            if emp is None:
+                continue
+            policy = policies.policy_for(company_id, emp)
+            if policy is None or full_day <= 0:
+                continue
+            if self.adjustment_repo.dismissed_auto(company_id, "overtime", emp.id, start):
+                continue  # dismissed by HR, or already taken into a run
+            bases = self._wage_bases(company_id, emp.id, year, month, end)
+            if bases is None:
+                continue
+            att = self._month_attendance(
+                company_id, emp, settings, start, end, self._approved_last_working_date(emp)
+            )
+            if att.working_days <= 0:
+                continue
+            rate = bases[policy.wage_base] / att.working_days / full_day
+            amount = (rate * policy.multiplier * hours).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if amount <= 0:
+                continue
+            label = f"Overtime: {hours} h at {policy.multiplier}x ({policy.name})"
+            if write:
+                row = self.adjustment_repo.pending_auto(
+                    company_id, "overtime", employee_id=emp.id, month=start
+                )
+                if row is None:
+                    row = PayrollAdjustment(
+                        company_id=company_id,
+                        employee_id=emp.id,
+                        month=start,
+                        kind="earning",
+                        category="overtime",
+                        auto_source="overtime",
+                        status="pending",
+                        taxable=True,
+                        label=label,
+                        amount=amount,
+                    )
+                    self.adjustment_repo.add(row)
+                row.label = label
+                if not row.amount_overridden:
+                    row.amount = amount
+            out.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                    "detail": f"{label}: {amount}",
+                }
+            )
+        if write:
+            self.db.flush()
+        return out
+
+    def _lop_corrections(
+        self, company_id: uuid.UUID, year: int, month: int, *, write: bool
+    ) -> list[dict[str, Any]]:
+        """8.7: loss of pay recomputed for the last paid months (setting
+        `payroll.lop_correction_months`). Where attendance or leave changed after payment, the
+        difference becomes an arrears line (fewer loss-of-pay days now) or a recovery line
+        (more), at a full month's gross / working days per day, on the next run. The paid
+        month itself is never recalculated."""
+        from app.modules.identity.service import SettingsService
+        from app.modules.payroll.models import PayrollAdjustment
+
+        months_back = int(
+            SettingsService(self.db).value(company_id, "payroll.lop_correction_months")
+        )
+        target = date(year, month, 1)
+        settings = self.settings_repo.get_by_company(company_id)
+        out: list[dict[str, Any]] = []
+        for back in range(1, months_back + 1):
+            index = year * 12 + (month - 1) - back
+            m_year, m_month = divmod(index, 12)
+            m_month += 1
+            run = self.repo.get_regular_run(company_id, m_month, m_year)
+            if run is None or run.status not in (PayrollRunStatus.approved, PayrollRunStatus.paid):
+                continue
+            m_start = date(m_year, m_month, 1)
+            m_end = date(m_year, m_month, monthrange(m_year, m_month)[1])
+            for item in self.item_repo.list_by_run_id(run.id, company_id):
+                emp = self.employee_repo.get_by_id_any_status(item.employee_id, company_id)
+                if emp is None or emp.employment_type in (
+                    EmploymentType.contract,
+                    EmploymentType.freelancer,
+                ):
+                    continue  # paid by the hour, not by days
+                att = self._month_attendance(
+                    company_id, emp, settings, m_start, m_end, self._approved_last_working_date(emp)
+                )
+                baseline = item.lop_days + self.adjustment_repo.settled_lop_delta(item.id)
+                delta = att.lop_days - baseline
+                pending = self.adjustment_repo.pending_auto(
+                    company_id, "lop_correction", source_item_id=item.id
+                )
+                if delta == 0 or att.working_days <= 0:
+                    if pending is not None and write:
+                        self.adjustment_repo.delete(pending)
+                    continue
+                # A day's pay as that month paid it: the salary earnings paid (one-off lines
+                # left out) over the days paid.
+                paid_days = item.working_days - item.lop_days
+                salary_paid = sum(
+                    (
+                        Decimal(str(e["amount"]))
+                        for e in item.earnings_json
+                        if not str(e["code"]).startswith("ADJ_") and e["code"] != "PROJECT_HOURS"
+                    ),
+                    _ZERO,
+                )
+                if paid_days <= 0 or salary_paid <= 0:
+                    continue
+                amount = (abs(delta) * salary_paid / paid_days).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                if amount <= 0:
+                    continue
+                sign = "+" if delta > 0 else ""
+                label = f"Loss-of-pay correction {m_month:02d}/{m_year}: {sign}{delta} days"
+                kind, category = ("deduction", "recovery") if delta > 0 else ("earning", "arrears")
+                if write:
+                    if pending is None:
+                        pending = PayrollAdjustment(
+                            company_id=company_id,
+                            employee_id=emp.id,
+                            auto_source="lop_correction",
+                            source_item_id=item.id,
+                            status="pending",
+                            amount=amount,
+                        )
+                        is_new = True
+                    else:
+                        is_new = False
+                    pending.month = target
+                    pending.kind = kind
+                    pending.category = category
+                    pending.label = label
+                    pending.lop_delta = delta
+                    pending.taxable = kind == "earning"
+                    if not pending.amount_overridden:
+                        pending.amount = amount
+                    if is_new:
+                        self.adjustment_repo.add(pending)
+                out.append(
+                    {
+                        "employee_id": emp.id,
+                        "employee_name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                        "detail": f"{label}: {'-' if kind == 'deduction' else ''}{amount}",
+                    }
+                )
+        if write:
+            self.db.flush()
+        return out
 
     def _full_month_basic(
         self, salary_record: EmployeeSalary, components: list[ComponentSpec], data: Any
@@ -4919,13 +5192,47 @@ class PayrollAdjustmentService:
         self.db.commit()
         return row
 
+    def work_out(self, actor: User, year: int, month: int) -> list[Any]:
+        """8.7 / 8.8: make the month's automatic lines now, so HR can check them."""
+        PayrollRunService(self.db).work_out_auto_lines(actor.company_id, year, month, write=True)
+        self.db.commit()
+        return [
+            r
+            for r in self.repo.list_month(actor.company_id, date(year, month, 1))
+            if r.auto_source is not None
+        ]
+
+    def overwrite_amount(self, actor: User, adjustment_id: uuid.UUID, amount: Decimal) -> Any:
+        row = self.repo.get(actor.company_id, adjustment_id)
+        if row is None:
+            raise NotFoundError("Adjustment not found.")
+        if row.status != "pending":
+            raise ConflictError("Only a pending line can be changed.")
+        before = row.amount
+        row.amount = amount
+        row.amount_overridden = True
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="PAYROLL_ADJUSTMENT_OVERWRITTEN",
+            entity_type="payroll_adjustment",
+            entity_id=row.id,
+            details={"category": row.category, "from": before, "to": amount},
+        )
+        self.db.commit()
+        return row
+
     def delete(self, actor: User, adjustment_id: uuid.UUID) -> None:
         row = self.repo.get(actor.company_id, adjustment_id)
         if row is None:
             raise NotFoundError("Adjustment not found.")
         if row.status != "pending" or row.leave_balance_id is not None:
             raise ConflictError("Only a pending line you added can be removed.")
-        self.repo.delete(row)
+        if row.auto_source is not None:
+            # 8.7 / 8.8: a line the system worked out is dismissed, never made again.
+            row.status = "dismissed"
+        else:
+            self.repo.delete(row)
         self.audit.record(
             company_id=actor.company_id,
             actor=actor,
@@ -5088,3 +5395,116 @@ class StatutoryOverrideService:
             details={},
         )
         self.db.commit()
+
+
+# --- Overtime policies (phase 8, package 8.8; ws_phase8_answers.md 2) ---
+
+#: When a company has no overtime policy at all: twice the ordinary rate (Factories Act
+#: 1948 s.59) on basic + DA (the Code on Wages "ordinary rate"), for hourly staff only.
+#: UNVERIFIED like every statutory figure here: confirm against the bare Act before it
+#: computes real pay.
+DEFAULT_OVERTIME_MULTIPLIER = Decimal("2.0")
+DEFAULT_OVERTIME_WAGE_BASE = "basic_da"
+
+
+class OvertimePolicyService:
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import OvertimePolicyRepository
+
+        self.db = db
+        self.repo = OvertimePolicyRepository(db)
+        self.audit = AuditService(db)
+        self._members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self._policies: dict[uuid.UUID, list[Any]] = {}
+
+    def list_policies(self, company_id: uuid.UUID) -> list[Any]:
+        return self.repo.list_policies(company_id)
+
+    def policy_for(self, company_id: uuid.UUID, emp: Employee) -> Any | None:
+        """The active policy with the lowest priority whose group the employee is in, else
+        the company default, else (only when the company has no policy at all) the built-in
+        default for hourly staff."""
+        from types import SimpleNamespace
+
+        from app.modules.hr.service import GroupService
+
+        if company_id not in self._policies:
+            self._policies[company_id] = self.repo.list_policies(company_id)
+        policies = self._policies[company_id]
+        if not policies:
+            if emp.employment_type in (EmploymentType.contract, EmploymentType.freelancer):
+                return SimpleNamespace(
+                    name="Built-in default (unverified)",
+                    multiplier=DEFAULT_OVERTIME_MULTIPLIER,
+                    wage_base=DEFAULT_OVERTIME_WAGE_BASE,
+                )
+            return None
+        default = None
+        for policy in policies:
+            if not policy.is_active:
+                continue
+            if policy.group_id is None:
+                default = policy
+                continue
+            if policy.group_id not in self._members:
+                self._members[policy.group_id] = GroupService(self.db).member_ids(
+                    company_id, policy.group_id
+                )
+            if emp.id in self._members[policy.group_id]:
+                return policy
+        return default
+
+    def _check(self, company_id: uuid.UUID, data: Any, exclude: uuid.UUID | None) -> None:
+        from app.modules.hr.repository import GroupRepository
+
+        for other in self.repo.list_policies(company_id):
+            if other.id == exclude:
+                continue
+            if other.name.lower() == data.name.lower():
+                raise ConflictError("An overtime policy with this name already exists.")
+            if data.group_id is None and other.group_id is None:
+                raise ConflictError("There is already a company default overtime policy.")
+        if (
+            data.group_id is not None
+            and GroupRepository(self.db).get(company_id, data.group_id) is None
+        ):
+            raise ValidationError("No such group.", details={"field": "group_id"})
+
+    def create(self, actor: User, data: Any) -> Any:
+        from app.modules.payroll.models import OvertimePolicy
+
+        self._check(actor.company_id, data, None)
+        row = OvertimePolicy(company_id=actor.company_id, **data.model_dump())
+        self.repo.add(row)
+        self._audit(actor, "OVERTIME_POLICY_CREATED", row)
+        self.db.commit()
+        return row
+
+    def update(self, actor: User, policy_id: uuid.UUID, data: Any) -> Any:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Overtime policy not found.")
+        self._check(actor.company_id, data, row.id)
+        for field, value in data.model_dump().items():
+            setattr(row, field, value)
+        self._audit(actor, "OVERTIME_POLICY_UPDATED", row)
+        self.db.commit()
+        return row
+
+    def delete(self, actor: User, policy_id: uuid.UUID) -> None:
+        row = self.repo.get(actor.company_id, policy_id)
+        if row is None:
+            raise NotFoundError("Overtime policy not found.")
+        row.deleted_at = utcnow()
+        self._audit(actor, "OVERTIME_POLICY_DELETED", row)
+        self.db.commit()
+
+    def _audit(self, actor: User, action: str, row: Any) -> None:
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action=action,
+            entity_type="overtime_policy",
+            entity_id=row.id,
+            details={"name": row.name, "multiplier": row.multiplier, "wage_base": row.wage_base},
+        )

@@ -10,7 +10,9 @@ import {
   listAdjustments,
   listHolds,
   listStatutoryOverrides,
+  overwriteAdjustment,
   releaseHold,
+  workOutAutoLines,
   removeAdjustment,
   setStatutoryOverride,
   type AdjustmentInput,
@@ -131,13 +133,71 @@ function EmployeeSelect({ employees, value, onChange }: { employees: Employee[];
 
 function ReadinessTab({ period, onError }: { period: Period; onError: ErrorFn }) {
   const [data, setData] = useState<PayrollReadiness | null>(null);
+  const [lines, setLines] = useState<PayrollAdjustment[] | null>(null);
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
+  async function reload() {
+    setData(await getPayrollReadiness(period.month, period.year));
+  }
   useEffect(() => {
-    getPayrollReadiness(period.month, period.year)
-      .then(setData)
-      .catch((err: unknown) => onError(parseApiError(err).message));
+    reload().catch((err: unknown) => onError(parseApiError(err).message));
+    setLines(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period, onError]);
+
+  async function act(fn: () => Promise<unknown>) {
+    onError(null);
+    try {
+      await fn();
+      setLines(await workOutAutoLines(period.month, period.year));
+      await reload();
+    } catch (err: unknown) {
+      onError(parseApiError(err).message);
+    }
+  }
+
   if (!data) return <p className="text-slate-400">Loading…</p>;
   return (
+    <>
+    <section aria-labelledby="rd-auto" className="mb-8">
+      <h2 id="rd-auto" className="text-base font-semibold text-slate-900">Corrections and overtime worked out by the system</h2>
+      <p className="text-sm text-slate-500 mb-2">
+        Arrears or recoveries for paid months whose attendance changed, and overtime pay. Change an amount or dismiss a line before the run.
+      </p>
+      <button type="button" onClick={() => act(async () => undefined)} className="px-3 py-2 border border-slate-300 rounded-md text-sm">
+        Work out corrections and overtime
+      </button>
+      {lines && (
+        lines.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-600">Nothing to correct and no overtime this month.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-slate-200 border-y border-slate-200 text-sm">
+            {lines.map((l) => (
+              <li key={l.id} className="py-2 flex items-center gap-3">
+                <span className="flex-1">{l.label}{l.status === "dismissed" ? " (dismissed)" : ""}{l.amount_overridden ? " (amount changed by HR)" : ""}</span>
+                {l.status === "pending" && (
+                  <>
+                    <input
+                      aria-label={`Amount for ${l.label}`}
+                      inputMode="decimal"
+                      className="w-28 border border-slate-300 rounded-md px-2 py-1 text-right"
+                      value={amounts[l.id] ?? l.amount}
+                      onChange={(e) => setAmounts((a) => ({ ...a, [l.id]: e.target.value }))}
+                    />
+                    <button type="button" className="text-indigo-700 hover:underline" onClick={() => act(() => overwriteAdjustment(l.id, (amounts[l.id] ?? l.amount).trim()))}>
+                      Set amount
+                    </button>
+                    <button type="button" className="text-slate-600 hover:underline" onClick={() => act(() => removeAdjustment(l.id))}>
+                      Dismiss
+                    </button>
+                  </>
+                )}
+                {l.status !== "pending" && <span className="text-slate-500">{l.amount}</span>}
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+    </section>
     <section aria-labelledby="rd-title">
       <h2 id="rd-title" className="text-base font-semibold text-slate-900">
         {data.ready ? "Ready to run payroll" : "Not ready: clear what blocks the run first"}
@@ -166,6 +226,7 @@ function ReadinessTab({ period, onError }: { period: Period; onError: ErrorFn })
         </tbody>
       </table>
     </section>
+    </>
   );
 }
 
