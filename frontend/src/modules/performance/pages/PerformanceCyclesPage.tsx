@@ -18,7 +18,7 @@ import {
   type CycleType,
   type CycleStatus,
 } from "../api";
-import { listEmployees, type Employee } from "../../hr/api";
+import { listEmployees, listGroups, type Employee, type GroupListItem } from "../../hr/api";
 import { useToast } from "../../../app/toast-context";
 import { useAuth } from "../../../app/auth-context";
 import { formatDate } from "../../../shared/utils/date";
@@ -82,6 +82,13 @@ export function PerformanceCyclesPage() {
     d.setMonth(d.getMonth() + 11);
     return d.toISOString().split("T")[0];
   });
+  const [cycleGroupId, setCycleGroupId] = useState("");
+  const [groups, setGroups] = useState<GroupListItem[]>([]);
+  useEffect(() => {
+    listGroups()
+      .then(setGroups)
+      .catch(() => setGroups([]));
+  }, []);
   const [mgrDeadline, setMgrDeadline] = useState(() => {
     const d = new Date();
     d.setFullYear(d.getFullYear() + 1);
@@ -285,6 +292,7 @@ export function PerformanceCyclesPage() {
         end_date: endDate,
         self_review_deadline: selfDeadline || null,
         manager_review_deadline: mgrDeadline || null,
+        group_id: cycleGroupId || null,
       });
       notify("Performance cycle created successfully", "success");
       setShowCreateModal(false);
@@ -1495,6 +1503,19 @@ export function PerformanceCyclesPage() {
                   onChange={(e) => setMgrDeadline(e.target.value)}
                 />
                 <span className="field-hint">Must be on or before overall Cycle End Date.</span>
+              </div>
+
+              <div className="field">
+                <label htmlFor="cycle_group">Who takes part</label>
+                <select id="cycle_group" value={cycleGroupId} onChange={(e) => setCycleGroupId(e.target.value)}>
+                  <option value="">Everyone</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.member_count})
+                    </option>
+                  ))}
+                </select>
+                <span className="field-hint">A group from Settings → Groups. Only its members get goals and reviews in this cycle.</span>
               </div>
 
               <div className="flex gap-2 justify-end mt-4">

@@ -77,6 +77,28 @@ class PerformanceService:
         self.notifications = NotificationService(db)
 
     # 1. Cycles
+    # -- 9.4: a cycle for one group -------------------------------------------
+
+    def _check_group(self, company_id: uuid.UUID, group_id: uuid.UUID | None) -> None:
+        if group_id is None:
+            return
+        from app.modules.hr.service import GroupService
+
+        GroupService(self.db)._get(company_id, group_id)  # 404 when not this company's
+
+    def participant_ids(self, cycle: PerformanceCycle) -> set[uuid.UUID] | None:
+        """The employees this cycle is for: its group's members now; None = everyone."""
+        if cycle.group_id is None:
+            return None
+        from app.modules.hr.service import GroupService
+
+        return GroupService(self.db).member_ids(cycle.company_id, cycle.group_id)
+
+    def _require_participant(self, cycle: PerformanceCycle, employee_id: uuid.UUID) -> None:
+        members = self.participant_ids(cycle)
+        if members is not None and employee_id not in members:
+            raise ConflictError(f"This employee is not in the group of the cycle '{cycle.name}'.")
+
     def create_cycle(
         self, company_id: uuid.UUID, data: PerformanceCycleCreateRequest, actor: User
     ) -> PerformanceCycle:
@@ -90,8 +112,10 @@ class PerformanceService:
                 f"({clash.start_date} to {clash.end_date})."
             )
 
+        self._check_group(company_id, data.group_id)
         cycle = self.cycle_repo.create(
             company_id=company_id,
+            group_id=data.group_id,
             name=data.name,
             cycle_type=data.cycle_type,
             start_date=data.start_date,
@@ -106,7 +130,11 @@ class PerformanceService:
             action="PERFORMANCE_CYCLE_CREATED",
             entity_type="performance_cycle",
             entity_id=cycle.id,
-            details={"name": cycle.name, "type": cycle.cycle_type.value},
+            details={
+                "name": cycle.name,
+                "type": cycle.cycle_type.value,
+                "group_id": str(cycle.group_id) if cycle.group_id else None,
+            },
         )
         self.db.commit()
         return cycle
@@ -130,6 +158,13 @@ class PerformanceService:
             raise ConflictError("A closed performance cycle cannot be reopened or edited.")
 
         update_fields: dict[str, Any] = {}
+
+        # 0. The group (9.4): only while the cycle is a draft; null means everyone.
+        if "group_id" in data.model_fields_set and data.group_id != cycle.group_id:
+            if cycle.status != CycleStatus.draft:
+                raise ConflictError("The group can only be changed while the cycle is a draft.")
+            self._check_group(company_id, data.group_id)
+            update_fields["group_id"] = data.group_id
 
         # 1. Update deadlines if provided
         if data.self_review_deadline is not None or data.manager_review_deadline is not None:
@@ -202,6 +237,9 @@ class PerformanceService:
             audit_details["self_review_deadline"] = str(update_fields["self_review_deadline"])
         if "manager_review_deadline" in update_fields:
             audit_details["manager_review_deadline"] = str(update_fields["manager_review_deadline"])
+        if "group_id" in update_fields:
+            gid = update_fields["group_id"]
+            audit_details["group_id"] = str(gid) if gid else None
 
         action = (
             f"PERFORMANCE_CYCLE_{data.status.value.upper()}"
@@ -232,7 +270,10 @@ class PerformanceService:
                     )
                 ).all()
             )
+            members = self.participant_ids(cycle)
             for emp in employees:
+                if members is not None and emp.id not in members:
+                    continue
                 if emp.user_id:
                     self.notifications.notify(
                         company_id=company_id,
@@ -278,6 +319,7 @@ class PerformanceService:
                     "Employee profile not found for current user. Admin or manager "
                     "accounts must select an employee profile when creating goals."
                 )
+        self._require_participant(cycle, emp.id)
 
         # Scoping permission check
         # Employee sets own; manager sets for people in reporting chain; HR any; others 403
@@ -1307,6 +1349,7 @@ class PerformanceService:
         if cycle is None:
             raise NotFoundError("Performance cycle not found.")
 
+        self._require_participant(cycle, employee_id)
         existing = self.summary_repo.get_by_employee_and_cycle(company_id, employee_id, cycle.id)
         if existing is not None:
             return existing
@@ -1390,6 +1433,11 @@ class PerformanceService:
             sort=None,
             page_params=PageParams(page=1, limit=1000),
         )
+
+        members = self.participant_ids(active_cycle)
+        if members is not None:  # 9.4: a cycle for one group counts only its members
+            employees = [e for e in employees if e.id in members]
+            total_emp = len(employees)
 
         completed_count = 0
         distribution: dict[str, int] = {"1-2": 0, "2-3": 0, "3-4": 0, "4-5": 0}

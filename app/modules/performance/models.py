@@ -71,6 +71,10 @@ class PerformanceCycle(TenantBase):
     )
     self_review_deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
     manager_review_deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: Phase 9 (9.4): the employees this cycle is for; None means everyone.
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
 
     goals: Mapped[list["PerformanceGoal"]] = relationship(
         "PerformanceGoal", cascade="all, delete-orphan", passive_deletes=True

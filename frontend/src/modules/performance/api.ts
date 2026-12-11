@@ -16,6 +16,8 @@ export interface PerformanceCycle {
   status: CycleStatus;
   self_review_deadline: string | null;
   manager_review_deadline: string | null;
+  /** 9.4: only this group's members take part; null = everyone. */
+  group_id?: string | null;
   created_at: string;
 }
 
@@ -26,6 +28,7 @@ export interface PerformanceCycleCreateInput {
   end_date: string;
   self_review_deadline?: string | null;
   manager_review_deadline?: string | null;
+  group_id?: string | null;
 }
 
 export interface GoalCreateItem {

@@ -20,6 +20,8 @@ class PerformanceCycleCreateRequest(BaseModel):
     end_date: date
     self_review_deadline: date | None = None
     manager_review_deadline: date | None = None
+    #: 9.4: only this group's members take part; none = everyone.
+    group_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def validate_dates(self) -> "PerformanceCycleCreateRequest":
@@ -43,6 +45,8 @@ class PerformanceCycleUpdateRequest(BaseModel):
     status: CycleStatus | None = None
     self_review_deadline: date | None = None
     manager_review_deadline: date | None = None
+    #: 9.4: change (or clear with null) the group while the cycle is a draft.
+    group_id: uuid.UUID | None = None
 
 
 class PerformanceCycleResponse(BaseModel):
@@ -54,6 +58,7 @@ class PerformanceCycleResponse(BaseModel):
     status: CycleStatus
     self_review_deadline: date | None
     manager_review_deadline: date | None
+    group_id: uuid.UUID | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
