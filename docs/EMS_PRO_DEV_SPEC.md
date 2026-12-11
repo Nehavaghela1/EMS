@@ -1641,6 +1641,58 @@ Tables: `employee_groups`, `employee_group_conditions`, `employee_group_members`
 - Visibility: HR level sees every post. Anyone else sees untargeted posts for everyone or for their role, plus targeted posts whose group they are in at the moment of reading. A post to a deleted department stays hidden.
 - A group that announcements still use cannot be deleted (409).
 
+### 10.2d Approvals — 4 routes (added in phase 4)
+
+**Forms.** Anything that can go through approval is listed in the closed catalogue `app/core/approval_forms.py`: `leave`, `regularization` and `profile_change`. Each form ships a default flow that reproduces the rule from before the engine: one `reporting_chain` level (any active manager up the requester's chain), and HR level can always decide.
+
+**Flows.** A company can configure its own flows per form (table `approval_flows` and its levels). A flow can target a group, and the first flow by `position` whose group holds the requester is the one used.
+
+**Level kinds:**
+- `reporting_manager`
+- `reporting_chain`
+- `department_head`
+- `role` (`hr_admin`, `owner` or `manager`; `hr_admin` includes owner)
+- `employee` (one named person)
+
+**Running requests.** A request (`approval_requests`, with its history in `approval_request_steps`) copies its levels when it starts, so editing a flow later never reroutes it.
+- A level that resolves to nobody is skipped, and the skip is recorded.
+- When no level is left, the request waits for HR level.
+- Nobody decides their own request, except the owner.
+- HR level deciding under `hr_can_always_decide` settles the request outright.
+
+**Turnaround (daily).** Once a level is older than `turnaround_days`, the people who can act are reminded once. After `escalate_after_days` the request moves to the next level, or to HR level if it was the last.
+
+**Permissions.** Key `platform.approvals`: owner and HR admin have `configure`. Flows that use a group keep that group from being deleted (409).
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/approval-forms` | `platform.approvals` view | Every form with its shipped default levels and its configured flows, in order. 60/min. |
+| 2 | POST | `/approval-flows` | `platform.approvals` configure | `{form, name, group_id, position, turnaround_days, escalate_after_days, hr_can_always_decide, levels}`, with 1 to 5 levels. Returns 422 for an unknown form, a malformed level, an inactive or foreign named employee, an unknown group, or escalation before the reminder. Audited. 30/min. |
+| 3 | PUT | `/approval-flows/{id}` | `platform.approvals` configure | Replaces the flow. A flow cannot move to another form (422). Another company's flow returns 404. Audited. |
+| 4 | DELETE | `/approval-flows/{id}` | `platform.approvals` configure | Soft delete. Requests already running keep their levels. Audited. |
+
+**Inbox and profile change requests (package 4.3).**
+
+The setting `hr.profile_fields_needing_approval` lists which contact fields go through approval. The choices are first name, last name, personal email, phone and gender, and the default is none, which keeps today's behaviour.
+- A direct self-edit of a listed field returns 409.
+- Instead, the employee sends a change request (table `profile_change_requests`). It runs through the engine as the `profile_change` form and is applied only on final approval.
+- Audit rows carry field names, never the values.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 5 | GET | `/approvals/inbox` | Auth (engine filters) | Requests the caller may decide now, for the forms settled in the inbox. |
+| 6 | POST | `/approvals/{id}/decision` | Auth (engine decides) | `{approve, comment}` returns `{outcome: approved, rejected or advanced}`. A final decision is applied. Returns 403 for a caller who is not the approver, 409 for a request that is already settled or that belongs to a form decided on its own screen, and 404 for another company's request. |
+| 7 | POST | `/profile-changes` | Auth (own) | `{changes, reason}`. Returns 422 if a field doesn't need approval, nothing would change, or a value is invalid. Returns 409 if a request is already waiting. |
+| 8 | GET | `/profile-changes` | Auth (own) | The caller's own requests. |
+| 9 | POST | `/profile-changes/{id}/cancel` | Auth (own) | Cancels a waiting request and removes it from every inbox. |
+
+**Leave and attendance corrections on the engine (package 4.4).** Who decides a leave or a correction is now answered by the engine, through the existing routes `PUT /leaves/{id}` and `PUT /attendance/regularizations/{id}/approve`. Their responses, messages and status codes are unchanged for the shipped default flow.
+- A new pending leave or correction starts an engine request. A pending record from before the engine gets one the first time it is decided.
+- In a multi-level flow, approving at one level keeps the record pending and passes it to the next approver.
+- Reporting-line levels need a manager or HR role. A person named on a level may decide while holding the employee role.
+- Cancelling a pending leave cancels its request.
+- A record put back to pending by hand reopens its request.
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |

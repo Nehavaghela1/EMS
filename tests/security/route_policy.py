@@ -195,6 +195,18 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/groups/{group_id}"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/groups/{group_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/groups/{group_id}/members"): ROLES(UserRole.hr_admin, UserRole.manager),
+    # Phase 4: approval flows. HR level configures them.
+    ("GET", "/api/v1/approval-forms"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/approval-flows"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/approval-flows/{flow_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/approval-flows/{flow_id}"): ROLES(UserRole.hr_admin),
+    # 4.3: the approver's inbox and profile change requests: every company user may
+    # call them; the engine and the service decide what each one sees and may do.
+    ("GET", "/api/v1/approvals/inbox"): AUTHENTICATED,
+    ("POST", "/api/v1/approvals/{request_id}/decision"): AUTHENTICATED,
+    ("POST", "/api/v1/profile-changes"): AUTHENTICATED,
+    ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
+    ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,
     ("GET", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/companies/notice-period-defaults"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/companies/register"): PUBLIC,

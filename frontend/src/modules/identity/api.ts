@@ -374,14 +374,14 @@ export async function updatePermissionMatrix(changes: PermissionChange[]): Promi
 
 // ── Settings registry (Spec 10.2b, phase 2) ─────────────────────────────────
 
-export type SettingValue = string | number | boolean | number[];
+export type SettingValue = string | number | boolean | number[] | string[];
 
 export interface CompanySetting {
   key: string;
   section: string;
   label: string;
   description: string;
-  type: "decimal" | "integer" | "boolean" | "text" | "choice" | "timezone" | "weekdays";
+  type: "decimal" | "integer" | "boolean" | "text" | "choice" | "choices" | "timezone" | "weekdays";
   choices: string[];
   minimum: string | null;
   maximum: string | null;

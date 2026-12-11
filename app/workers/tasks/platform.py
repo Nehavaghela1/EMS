@@ -221,3 +221,22 @@ def check_rate_sources_task() -> dict:
         return result
     finally:
         db.close()
+
+
+@celery_app.task(name="app.workers.tasks.platform.run_approval_turnaround_task")
+def run_approval_turnaround_task() -> dict[str, int]:
+    """Daily (phase 4): remind approvers of requests waiting past their flow's turnaround,
+    and move requests on past the escalation limit. Runs over every company."""
+    from app.modules.platform.service import ApprovalEngine
+
+    db = get_task_db_session()
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        result = ApprovalEngine(db).run_turnaround()
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

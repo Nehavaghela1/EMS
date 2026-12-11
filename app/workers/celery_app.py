@@ -79,4 +79,8 @@ celery_app.conf.beat_schedule = {
         "task": "app.workers.tasks.hr.notify_probations_due_soon_task",
         "schedule": crontab(hour=6, minute=0),
     },
+    "run-approval-turnaround-daily": {
+        "task": "app.workers.tasks.platform.run_approval_turnaround_task",
+        "schedule": crontab(hour=4, minute=45),
+    },
 }

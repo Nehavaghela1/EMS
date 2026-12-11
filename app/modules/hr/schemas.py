@@ -16,7 +16,13 @@ from pydantic import (
 
 from app.core.time import utcnow
 from app.core.validators import clean_phone
-from app.modules.hr.models import EmploymentType, GroupMatch, GroupMemberMode, InvitationStatus
+from app.modules.hr.models import (
+    EmploymentType,
+    GroupMatch,
+    GroupMemberMode,
+    InvitationStatus,
+    ProfileChangeStatus,
+)
 
 
 class DepartmentCreateRequest(BaseModel):
@@ -1158,3 +1164,26 @@ class GroupMemberPreview(BaseModel):
     name: str
     department_id: uuid.UUID | None
     position: str | None
+
+
+# --- Profile change requests (phase 4, package 4.3) ---
+
+
+class ProfileChangeCreate(BaseModel):
+    """The new values, for fields the company has set to need approval."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    changes: dict[str, Any] = Field(min_length=1, max_length=5)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ProfileChangeOut(BaseModel):
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    fields: list[str]
+    changes: dict[str, Any]
+    reason: str | None
+    status: ProfileChangeStatus
+    created_at: datetime
+    decided_at: datetime | None

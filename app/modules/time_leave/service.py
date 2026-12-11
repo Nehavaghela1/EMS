@@ -113,6 +113,68 @@ def verify_approval_authority(
     )
 
 
+def approval_request_for(
+    db: Session,
+    company_id: uuid.UUID,
+    form: str,
+    entity_id: uuid.UUID,
+    employee: Employee,
+    *,
+    pending: bool,
+):
+    """The engine request deciding a leave or an attendance correction (phase 4, 4.4),
+    locked. A request created before the engine has none: one is started the first time
+    it is decided, under the company's flows of the day. Settled rows without one stay
+    without one."""
+    from app.modules.platform.models import ApprovalStatus
+    from app.modules.platform.repository import ApprovalRepository
+    from app.modules.platform.service import ApprovalEngine
+
+    request = ApprovalRepository(db).get_for_entity(company_id, form, entity_id, lock=True)
+    if request is None and pending:
+        request = ApprovalEngine(db).start(company_id, form, entity_id, employee)
+    elif request is not None and pending and request.status != ApprovalStatus.pending:
+        ApprovalEngine(db).reopen(request, employee)
+    return request
+
+
+def require_engine_authority(db: Session, actor: User, employee: Employee, request) -> None:
+    """Who may decide, now answered by the approval engine. Same refusals as before the
+    engine: deciding your own request (except the owner) and anyone who is not an
+    approver both get 403, with the same messages."""
+    from app.core.approval_authority import DEFAULT_FORBIDDEN_MESSAGE
+    from app.modules.platform.service import ApprovalEngine
+
+    if request is None:
+        # A settled request from before the engine: the rule it was made under.
+        verify_approval_authority(db, actor, employee)
+        return
+    if ApprovalEngine(db).may_act(actor, request):
+        return
+    if employee.user_id == actor.id:
+        raise ForbiddenError("Self-approval is forbidden. You cannot approve your own request.")
+    raise ForbiddenError(DEFAULT_FORBIDDEN_MESSAGE)
+
+
+def require_may_attempt_decision(user: User) -> None:
+    """The first gate on both decision routes: only company users who could ever be an
+    approver (managers, HR level, and since 4.4 an employee named as an approver). A
+    platform account is refused before any lookup, as before."""
+    from app.core.approval_authority import DEFAULT_FORBIDDEN_MESSAGE
+
+    if user.role not in (UserRole.manager, UserRole.employee, *HR_LEVEL_ROLES):
+        raise ForbiddenError(DEFAULT_FORBIDDEN_MESSAGE)
+
+
+def _plain_employee_not_found(user: User) -> None:
+    """A plain employee was refused before any lookup before 4.4, so a missing record
+    answers them 403, not 404: whether it exists is still not revealed."""
+    from app.core.approval_authority import DEFAULT_FORBIDDEN_MESSAGE
+
+    if user.role == UserRole.employee:
+        raise ForbiddenError(DEFAULT_FORBIDDEN_MESSAGE)
+
+
 _SEES_EVERYONE = HR_LEVEL_ROLES
 
 
@@ -741,6 +803,10 @@ class AttendanceService:
         )
         try:
             self.repo.create_regularization_request(req)
+            if not is_owner and employee is not None:
+                from app.modules.platform.service import ApprovalEngine
+
+                ApprovalEngine(self.db).start(company_id, "regularization", req.id, employee)
             self.audit.record(
                 company_id=company_id,
                 actor=current_user,
@@ -961,15 +1027,25 @@ class AttendanceService:
     ) -> AttendanceRegularizationRequest:
         """Decide a pending request (one transaction, one commit). The request row is locked so
         two decisions at the same moment cannot both win."""
-        require_deciding_role(current_user)
+        require_may_attempt_decision(current_user)
         req = self.repo.get_regularization_for_update(regularization_id, company_id)
         if req is None:
+            _plain_employee_not_found(current_user)
             raise NotFoundError("Regularization request not found.")
         target_employee = self.employee_repo.get_by_id_any_status(req.employee_id, company_id)
         if target_employee is None:
+            _plain_employee_not_found(current_user)
             raise NotFoundError("Employee for this regularization request not found.")
 
-        verify_approval_authority(self.db, current_user, target_employee)
+        approval = approval_request_for(
+            self.db,
+            company_id,
+            "regularization",
+            req.id,
+            target_employee,
+            pending=req.status == RegularizationStatus.pending,
+        )
+        require_engine_authority(self.db, current_user, target_employee, approval)
 
         if req.status != RegularizationStatus.pending:
             raise ConflictError(
@@ -982,6 +1058,32 @@ class AttendanceService:
                 "A rejection reason of 1 to 500 characters is required.",
                 details={"field": "rejection_reason"},
             )
+
+        record = self.repo.get_by_id(req.attendance_id, company_id)
+        if data.status == "approved" and record is not None:
+            # Checks that do not depend on who approves come first, so a refused
+            # correction never uses up an approval level.
+            self._check_attendance_not_payroll_locked(company_id, record.date)
+            if self.repo.has_approved_leave_on(company_id, record.employee_id, record.date):
+                raise ConflictError("This day is on approved leave and cannot be corrected.")
+
+        from app.modules.platform.service import ApprovalEngine, ApprovalOutcome
+
+        assert approval is not None
+        outcome = ApprovalEngine(self.db).decide(
+            current_user, approval, data.status == "approved", rejection_reason or None
+        )
+        if outcome == ApprovalOutcome.ADVANCED:
+            self.audit.record(
+                company_id=company_id,
+                actor=current_user,
+                action="REGULARIZATION_APPROVAL_ADVANCED",
+                entity_type="attendance_regularization",
+                entity_id=req.id,
+                details={"employee_id": req.employee_id, "level": approval.current_level},
+            )
+            self.db.commit()
+            return req
 
         record = self.repo.get_by_id(req.attendance_id, company_id)
         if data.status == "approved" and record is not None:
@@ -2228,6 +2330,10 @@ class LeaveService:
             details=applied_details,
         )
 
+        if not auto_approve:
+            from app.modules.platform.service import ApprovalEngine
+
+            ApprovalEngine(self.db).start(company_id, "leave", leave.id, employee)
         if auto_approve:
             self._approve_leave(
                 company_id, leave, employee, leave_type, settings_row, current_user, auto=True
@@ -2427,19 +2533,53 @@ class LeaveService:
         """Route 64: Mgr (own reports only), HR. Approval auto-marks
         attendance and recomputes the balance inside the same transaction
         as the status change (11.4) — one commit, at the end."""
-        require_deciding_role(actor)
+        require_may_attempt_decision(actor)
         leave = self.repo.get_for_update(leave_id, company_id)
         if leave is None:
+            _plain_employee_not_found(actor)
             raise NotFoundError("Leave not found.")
         employee = self.employee_repo.get_by_id_any_status(leave.employee_id, company_id)
         if employee is None:
+            _plain_employee_not_found(actor)
             raise NotFoundError("Employee for this leave request not found.")
-        verify_approval_authority(self.db, actor, employee)
+        approval = approval_request_for(
+            self.db,
+            company_id,
+            "leave",
+            leave.id,
+            employee,
+            pending=leave.status == LeaveStatus.pending,
+        )
+        require_engine_authority(self.db, actor, employee, approval)
 
         if leave.status != LeaveStatus.pending:
             raise ConflictError(f"Leave is not pending (current status: {leave.status.value}).")
 
         rejection_reason = (data.rejection_reason or "").strip()
+        if data.status == "rejected" and not rejection_reason:
+            raise ValidationError(
+                "A rejection reason of 1 to 500 characters is required.",
+                details={"field": "rejection_reason"},
+            )
+        from app.modules.platform.service import ApprovalEngine, ApprovalOutcome
+
+        assert approval is not None
+        outcome = ApprovalEngine(self.db).decide(
+            actor, approval, data.status == "approved", rejection_reason or None
+        )
+        if outcome == ApprovalOutcome.ADVANCED:
+            # Approved at this level of a multi-level flow: the next approver decides.
+            self.audit.record(
+                company_id=company_id,
+                actor=actor,
+                action="LEAVE_APPROVAL_ADVANCED",
+                entity_type="leave",
+                entity_id=leave.id,
+                details={"employee_id": employee.id, "level": approval.current_level},
+            )
+            self.db.commit()
+            return leave
+
         if data.status == "approved":
             leave_type = self.leave_type_repo.get_by_id(leave.leave_type_id, company_id)
             if leave_type is None:
@@ -2541,6 +2681,14 @@ class LeaveService:
         previous_status = leave.status
         if leave.status == LeaveStatus.pending:
             self.repo.update(leave, status=LeaveStatus.cancelled)
+            from app.modules.platform.repository import ApprovalRepository
+            from app.modules.platform.service import ApprovalEngine
+
+            approval = ApprovalRepository(self.db).get_for_entity(
+                company_id, "leave", leave.id, lock=True
+            )
+            if approval is not None:
+                ApprovalEngine(self.db).cancel(approval, actor.id)
         elif leave.status == LeaveStatus.approved:
             if not is_hr:
                 raise ForbiddenError("Only HR may cancel an approved leave.")

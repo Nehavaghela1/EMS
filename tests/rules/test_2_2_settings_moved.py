@@ -225,7 +225,10 @@ def test_M7_each_setting_asks_its_own_permission(client: TestClient, company_a: 
     }
     assert {"locale.timezone", "locale.date_format", "locale.name_display"} <= manager
     assert "leave.year_start_month" in manager  # leave types: every role may view
-    assert not any(k.startswith(("attendance.", "payroll.", "hr.")) for k in manager)
+    # hr.profile_fields_needing_approval (4.3) is visible to everyone on purpose: an
+    # employee needs to know which of their fields go through approval.
+    hidden = manager - {"hr.profile_fields_needing_approval"}
+    assert not any(k.startswith(("attendance.", "payroll.", "hr.")) for k in hidden)
     refused = client.put(
         URL, headers=company_a.manager_headers, json={"values": {"attendance.full_day_hours": "6"}}
     )
