@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { PasswordInput } from "../../../shared/components/PasswordInput";
 import { parseApiError, fieldErrorsFromDetails } from "../../../shared/api/errors";
@@ -2284,6 +2285,9 @@ function ChangePasswordSection({ notify }: { notify: (message: string, kind?: "s
           {submitting ? "Changing…" : "Change password"}
         </button>
       </div>
+      <p className="text-sm">
+        Two-step sign-in (a code from an authenticator app): <Link to="/settings/security">Sign-in security</Link>
+      </p>
     </form>
   );
 }

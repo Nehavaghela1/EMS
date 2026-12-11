@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -214,6 +216,14 @@ class User(TimeStampedBase):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 1.11 MFA: the authenticator secret (encrypted, column "users.mfa_secret"), set once
+    # enrolment is confirmed; a secret being enrolled waits in mfa_pending_secret_enc. The
+    # last accepted step blocks replaying a code. Recovery codes are kept only as hashes.
+    mfa_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    mfa_pending_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    mfa_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mfa_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    mfa_recovery_hashes: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     password_changed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

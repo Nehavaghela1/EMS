@@ -46,6 +46,7 @@ import { ImportExportPage } from "../modules/settings/pages/ImportExportPage";
 import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
 import { PayrollInputsPage } from "../modules/payroll/pages/PayrollInputsPage";
 import { OvertimePage } from "../modules/settings/pages/OvertimePage";
+import { SecurityPage } from "../modules/identity/pages/SecurityPage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
@@ -380,6 +381,14 @@ export function AppRouter() {
         element={
           <Protected roles={ALL_COMPANY_ROLES}>
             <SettingsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/security"
+        element={
+          <Protected roles={[...ALL_COMPANY_ROLES, "super_admin"]}>
+            <SecurityPage />
           </Protected>
         }
       />

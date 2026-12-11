@@ -83,7 +83,11 @@ apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const config = error.config as RetryableConfig | undefined;
-    const isAuthRoute = config?.url?.startsWith("/auth/login") || config?.url?.startsWith("/auth/refresh");
+    const isAuthRoute =
+      config?.url?.startsWith("/auth/login") ||
+      config?.url?.startsWith("/auth/refresh") ||
+      config?.url?.startsWith("/auth/mfa/verify") ||
+      config?.url?.startsWith("/auth/mfa/setup");
 
     if (error.response?.status !== 401 || !config || config._retried || isAuthRoute) {
       throw error;

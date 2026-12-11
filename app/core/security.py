@@ -62,6 +62,33 @@ def decode_access_token(token: str) -> dict:
     return payload
 
 
+#: 1.11: how long the password-checked step of a login waits for the second factor.
+MFA_TOKEN_MINUTES = 5
+
+
+def create_mfa_token(*, sub: str, purpose: str) -> str:
+    """A short-lived token proving the password was right, for the second step of a login:
+    `mfa_verify` (enter a code) or `mfa_setup` (enrol first, the company requires MFA).
+    It is never an access token."""
+    now = utcnow()
+    payload = {
+        "sub": sub,
+        "type": "mfa",
+        "purpose": purpose,
+        "iat": now,
+        "exp": now + timedelta(minutes=MFA_TOKEN_MINUTES),
+        "jti": str(uuid.uuid4()),
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_mfa_token(token: str, purpose: str) -> dict:
+    payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    if payload.get("type") != "mfa" or payload.get("purpose") != purpose:
+        raise jwt.InvalidTokenError("Not a login challenge for this step.")
+    return payload
+
+
 def generate_refresh_token() -> str:
     return secrets.token_urlsafe(64)
 

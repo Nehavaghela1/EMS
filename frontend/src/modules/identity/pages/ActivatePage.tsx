@@ -6,6 +6,8 @@ import { landingPathForRole } from "../../../app/role-landing";
 import { parseApiError, fieldErrorsFromDetails } from "../../../shared/api/errors";
 import { PasswordInput } from "../../../shared/components/PasswordInput";
 import { activateAccount, previewActivation } from "../api";
+import { MfaChallengeStep } from "../components/MfaParts";
+import { challengeFrom, type MfaChallenge } from "../mfa";
 import { activateAccountSchema } from "../schemas";
 
 /** Page 3 (Spec 14.3, public). Route 10 previews the invite; route 11
@@ -38,6 +40,7 @@ export function ActivatePage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -61,6 +64,11 @@ export function ActivatePage() {
     setSubmitting(true);
     try {
       const result = await activateAccount({ token, username: username.trim(), password });
+      const next = challengeFrom(result);
+      if (next || !result.access_token) {
+        setChallenge(next);
+        return;
+      }
       await establishSession(result.access_token);
       navigate(landingPathForRole("employee"), { replace: true });
     } catch (err) {
@@ -75,6 +83,20 @@ export function ActivatePage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (challenge) {
+    return (
+      <div className="center-screen">
+        <MfaChallengeStep
+          challenge={challenge}
+          onSignedIn={async (accessToken) => {
+            await establishSession(accessToken);
+            navigate(landingPathForRole("employee"), { replace: true });
+          }}
+        />
+      </div>
+    );
   }
 
   if (previewQuery.isLoading) {

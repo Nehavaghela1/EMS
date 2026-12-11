@@ -260,7 +260,7 @@ class AuthService:
 
     def login(
         self, payload: LoginRequest, device_info: str | None = None
-    ) -> tuple[TokenResponse, str]:
+    ) -> tuple[Any, str | None]:
         """Spec 5.3's worked example, in full: cross-company lookup, constant-time
         failure on no match, generic message on wrong password, 409 disambiguation
         on more than one match, lockout and active checks only after a proven
@@ -440,7 +440,6 @@ class AuthService:
             )
             raise CompanyInactiveError()
 
-        self.user_repo.reset_failed_attempts(user)
         # Transparent rehash-on-login (9.1): a stored hash that predates a
         # parameter increase is upgraded the moment we have the plaintext
         # to do it with — this is the only place that plaintext ever exists.
@@ -448,6 +447,20 @@ class AuthService:
             self.user_repo.update(
                 user, user.company_id, hashed_password=hash_password(payload.password)
             )
+        # 1.11: with a second factor due, no token yet; the failed-attempt count is only
+        # cleared once the code is right too, so codes cannot be guessed without limit.
+        challenge = MfaService(self.db).challenge(user)
+        if challenge is not None:
+            self.db.commit()
+            return challenge, None
+        self.user_repo.reset_failed_attempts(user)
+        return self.issue_tokens(user, device_info)
+
+    def issue_tokens(
+        self, user: User, device_info: str | None, *, mfa: bool = False
+    ) -> tuple[TokenResponse, str]:
+        """A completed sign-in: an access token, a refresh token (cookie), and the
+        LOGIN_SUCCEEDED audit row, committed together."""
         access_token = create_access_token(
             sub=str(user.id), company_id=str(user.company_id), role=user.role.value
         )
@@ -460,13 +473,16 @@ class AuthService:
         )
 
         # F6 & F12: Successful login writes LOGIN_SUCCEEDED audit row in same transaction
+        details: dict[str, Any] = {"email": user.email}
+        if mfa:
+            details["mfa"] = True
         AuditService(self.db).record(
             company_id=user.company_id,
             actor=user,
             action="LOGIN_SUCCEEDED",
             entity_type="user",
             entity_id=user.id,
-            details={"email": user.email},
+            details=details,
         )
 
         self.db.commit()
@@ -860,7 +876,7 @@ class AuthService:
         assert company is not None  # FK guarantees this
         return employee, company
 
-    def activate_employee(self, data: ActivateAccountRequest) -> tuple[TokenResponse, str]:
+    def activate_employee(self, data: ActivateAccountRequest) -> tuple[Any, str | None]:
         """Route 11: token + username + password activates the employee's
         user account and logs them straight in — the same token pair shape
         login() issues, so the frontend needs no separate login step right
@@ -880,6 +896,20 @@ class AuthService:
             password_changed_at=utcnow(),
         )
         self.employee_repo.activate(employee, user_id=user.id)
+
+        # 1.11: a company that requires two-step sign-in gets it set up before any token.
+        if MfaService(self.db).required_for(user):
+            AuditService(self.db).record(
+                company_id=employee.company_id,
+                actor=user,
+                action="EMPLOYEE_ACTIVATED",
+                entity_type="employee",
+                entity_id=employee.id,
+                details={"employee_code": employee.employee_code, "username": user.username},
+            )
+            challenge = MfaService(self.db).challenge(user)
+            self.db.commit()
+            return challenge, None
 
         access_token = create_access_token(
             sub=str(user.id), company_id=str(user.company_id), role=user.role.value
@@ -2515,3 +2545,238 @@ class CompanySettingsReader:
         if self.settings.settings_repo.get_by_company(company_id) is None:
             return None
         return self.settings.snapshot(company_id)
+
+
+# --- Multi-factor authentication (package 1.11) ---
+
+_MFA_COLUMN = "users.mfa_secret"
+
+
+class MfaService:
+    """A second check after the password: a six-digit code from an authenticator app
+    (TOTP, app/core/totp.py), or a single-use recovery code. A company setting
+    (`security.mfa_policy`) makes it optional or required; with it required, someone
+    not yet enrolled sets it up at their next sign-in. The platform admin is never held
+    by a company's setting."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.user_repo = UserRepository(db)
+        self.audit = AuditService(db)
+
+    # -- the policy and the login challenge ---------------------------------
+
+    def required_for(self, user: User) -> bool:
+        from app.db.rls import bind_tenant_to_session
+
+        if user.role == UserRole.super_admin:
+            return False
+        # Before sign-in there is no tenant yet: read this user's own company's setting.
+        bind_tenant_to_session(self.db, company_id=user.company_id, is_platform_admin=False)
+        return SettingsService(self.db).value(user.company_id, "security.mfa_policy") == "required"
+
+    def challenge(self, user: User) -> Any | None:
+        from app.core.security import create_mfa_token
+        from app.modules.identity.schemas import LoginResponse
+
+        if user.mfa_enabled_at is not None:
+            return LoginResponse(
+                mfa_required=True,
+                mfa_token=create_mfa_token(sub=str(user.id), purpose="mfa_verify"),
+            )
+        if self.required_for(user):
+            return LoginResponse(
+                mfa_setup_required=True,
+                mfa_token=create_mfa_token(sub=str(user.id), purpose="mfa_setup"),
+            )
+        return None
+
+    def user_from_token(self, token: str, purpose: str) -> User:
+        import jwt
+
+        from app.core.security import decode_mfa_token
+
+        try:
+            payload = decode_mfa_token(token, purpose)
+            user_id = uuid.UUID(payload["sub"])
+        except (jwt.PyJWTError, KeyError, ValueError) as exc:
+            raise UnauthorizedError("The sign-in has expired. Sign in again.") from exc
+        user = self.user_repo.get_by_id_for_token_refresh(user_id)
+        if user is None or not user.is_active:
+            raise UnauthorizedError("The sign-in has expired. Sign in again.")
+        if user.locked_until and user.locked_until > utcnow():
+            raise AccountLockedError(until=user.locked_until)
+        return user
+
+    # -- checking a code ----------------------------------------------------
+
+    def _secret(self, user: User, *, pending: bool = False) -> str:
+        from app.core.encryption import decrypt_field
+
+        blob = user.mfa_pending_secret_enc if pending else user.mfa_secret_enc
+        if blob is None:
+            raise ConflictError("Two-step sign-in is not set up.")
+        return decrypt_field(bytes(blob), company_id=user.company_id, column=_MFA_COLUMN)
+
+    def _fail(self, user: User) -> None:
+        self.user_repo.increment_failed_attempts(user)
+        if user.failed_attempts == settings.MAX_LOGIN_ATTEMPTS:
+            self.audit.record(
+                company_id=user.company_id,
+                actor=user,
+                action="ACCOUNT_LOCKED",
+                entity_type="user",
+                entity_id=user.id,
+                details={"email": user.email, "failed_attempts": user.failed_attempts},
+            )
+        if user.failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
+            self.user_repo.lock(user, utcnow() + timedelta(minutes=settings.LOCKOUT_MINUTES))
+        self.db.commit()
+        raise UnauthorizedError("That code is not right.")
+
+    def check(self, user: User, code: str | None, recovery_code: str | None) -> str:
+        """Accept a current code (never one already used) or an unused recovery code; a
+        wrong one counts as a failed sign-in attempt. Returns which one was used."""
+        from app.core import totp
+
+        if code:
+            step = totp.verify(self._secret(user), code, last_step=user.mfa_last_step)
+            if step is not None:
+                user.mfa_last_step = step
+                return "code"
+        elif recovery_code:
+            hashed = hash_token(totp.normalise_recovery_code(recovery_code))
+            remaining = list(user.mfa_recovery_hashes or [])
+            if hashed in remaining:
+                remaining.remove(hashed)
+                user.mfa_recovery_hashes = remaining
+                self.audit.record(
+                    company_id=user.company_id,
+                    actor=user,
+                    action="MFA_RECOVERY_CODE_USED",
+                    entity_type="user",
+                    entity_id=user.id,
+                    details={"remaining": len(remaining)},
+                )
+                return "recovery_code"
+        self._fail(user)
+        raise AssertionError("unreachable")  # _fail always raises
+
+    # -- the second step of a sign-in ---------------------------------------
+
+    def verify_login(
+        self, token: str, code: str | None, recovery_code: str | None, device_info: str | None
+    ) -> tuple[Any, str]:
+        user = self.user_from_token(token, "mfa_verify")
+        if user.mfa_enabled_at is None:
+            raise UnauthorizedError("The sign-in has expired. Sign in again.")
+        self.check(user, code, recovery_code)
+        self.user_repo.reset_failed_attempts(user)
+        return AuthService(self.db).issue_tokens(user, device_info, mfa=True)
+
+    # -- enrolling ----------------------------------------------------------
+
+    def start(self, user: User) -> dict[str, str]:
+        from app.core import totp
+        from app.core.encryption import encrypt_field
+
+        if user.mfa_enabled_at is not None:
+            raise ConflictError("Two-step sign-in is already on.")
+        secret = totp.new_secret()
+        user.mfa_pending_secret_enc = encrypt_field(
+            secret, company_id=user.company_id, column=_MFA_COLUMN
+        )
+        self.db.commit()
+        return {"secret": secret, "otpauth_uri": totp.provisioning_uri(secret, user.email)}
+
+    def confirm(self, user: User, code: str) -> list[str]:
+        """The first code from the app turns it on; the recovery codes are shown once."""
+        from app.core import totp
+
+        if user.mfa_enabled_at is not None:
+            raise ConflictError("Two-step sign-in is already on.")
+        if user.mfa_pending_secret_enc is None:
+            raise ConflictError("Start setting up two-step sign-in first.")
+        step = totp.verify(self._secret(user, pending=True), code, last_step=None)
+        if step is None:
+            raise ValidationError("That code is not right. Check the time on your phone.")
+        codes = totp.new_recovery_codes()
+        user.mfa_secret_enc = user.mfa_pending_secret_enc
+        user.mfa_pending_secret_enc = None
+        user.mfa_enabled_at = utcnow()
+        user.mfa_last_step = step
+        user.mfa_recovery_hashes = [hash_token(c) for c in codes]
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="MFA_ENABLED",
+            entity_type="user",
+            entity_id=user.id,
+            details={},
+        )
+        return codes
+
+    def setup_at_login(self, token: str, step: str, code: str | None, device_info: str | None):
+        """Enrolment during sign-in when the company requires it: `start` gives the secret,
+        `confirm` turns it on and completes the sign-in."""
+        user = self.user_from_token(token, "mfa_setup")
+        if step == "start":
+            return self.start(user), None
+        codes = self.confirm(user, code or "")
+        self.user_repo.reset_failed_attempts(user)
+        tokens, raw = AuthService(self.db).issue_tokens(user, device_info, mfa=True)
+        return {"access_token": tokens.access_token, "recovery_codes": codes}, raw
+
+    # -- managing it while signed in -----------------------------------------
+
+    def status(self, user: User) -> dict[str, Any]:
+        return {
+            "enabled": user.mfa_enabled_at is not None,
+            "enabled_at": user.mfa_enabled_at,
+            "required": self.required_for(user),
+            "recovery_codes_left": len(user.mfa_recovery_hashes or []),
+        }
+
+    def confirm_signed_in(self, user: User, code: str) -> list[str]:
+        codes = self.confirm(user, code)
+        self.db.commit()
+        return codes
+
+    def disable(self, user: User, code: str | None, recovery_code: str | None) -> None:
+        if user.mfa_enabled_at is None:
+            raise ConflictError("Two-step sign-in is not on.")
+        if self.required_for(user):
+            raise ConflictError("Your company requires two-step sign-in; it cannot be turned off.")
+        self.check(user, code, recovery_code)
+        user.mfa_secret_enc = None
+        user.mfa_enabled_at = None
+        user.mfa_last_step = None
+        user.mfa_recovery_hashes = None
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="MFA_DISABLED",
+            entity_type="user",
+            entity_id=user.id,
+            details={},
+        )
+        self.db.commit()
+
+    def new_recovery_codes(self, user: User, code: str) -> list[str]:
+        from app.core import totp
+
+        if user.mfa_enabled_at is None:
+            raise ConflictError("Two-step sign-in is not on.")
+        self.check(user, code, None)
+        codes = totp.new_recovery_codes()
+        user.mfa_recovery_hashes = [hash_token(c) for c in codes]
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="MFA_RECOVERY_CODES_REPLACED",
+            entity_type="user",
+            entity_id=user.id,
+            details={},
+        )
+        self.db.commit()
+        return codes
