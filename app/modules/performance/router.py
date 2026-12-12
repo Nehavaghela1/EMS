@@ -100,13 +100,14 @@ def update_performance_cycle(
 
 @performance_router.get("/report", response_model=PerformanceReportResponse)
 def get_performance_report(
+    cycle_id: uuid.UUID | None = None,
     db: Session = Depends(get_tenant_db),
     user: User = Depends(
         require_permission("performance.summaries", PermissionLevel.view, PermissionScope.company)
     ),
 ):
     service = PerformanceService(db)
-    return service.get_report(user.company_id)
+    return service.get_report(user.company_id, cycle_id)
 
 
 # --- Routes 70-74: Goals & Reviews -----------------------------------------
