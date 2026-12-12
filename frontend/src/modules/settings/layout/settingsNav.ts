@@ -13,6 +13,7 @@ export interface SettingsItem {
   to: string;
   key?: string;
   min?: GrantLevel;
+  external?: boolean;
 }
 
 export interface SettingsGroup {
@@ -40,7 +41,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     title: "People and onboarding",
     items: [
       { label: "Employee codes", to: "/settings/employee-codes", key: "hr.employees", min: "operate" },
-      { label: "Departments", to: "/departments", key: "hr.departments", min: "configure" },
+      { label: "Departments", to: "/departments", key: "hr.departments", min: "configure", external: true },
       { label: "Profile changes", to: "/settings/profile-changes", key: "hr.employees", min: "operate" },
       { label: "Exit reasons", to: "/settings/exit-reasons", key: "hr.employees", min: "operate" },
       { label: "Exit clearance checklist", to: "/settings/clearance-checklist", key: "hr.clearance_checklist", min: "configure" },
@@ -57,7 +58,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     title: "Leave",
     items: [
       { label: "Leave year", to: "/settings/leave", key: "time_leave.leave_types", min: "configure" },
-      { label: "Holidays", to: "/holidays", key: "time_leave.holidays", min: "configure" },
+      { label: "Holidays", to: "/holidays", key: "time_leave.holidays", min: "configure", external: true },
     ],
   },
   {
@@ -65,7 +66,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Pay basis and raises", to: "/settings/payroll", key: "payroll.structures", min: "configure" },
       { label: "Run checks", to: "/settings/payroll-checks", key: "payroll.runs", min: "operate" },
-      { label: "Structures and statutory", to: "/payroll/setup", key: "payroll.structures", min: "configure" },
+      { label: "Structures and statutory", to: "/payroll/setup", key: "payroll.structures", min: "configure", external: true },
       { label: "Overtime", to: "/settings/overtime", key: "payroll.overtime", min: "configure" },
     ],
   },
@@ -102,5 +103,15 @@ export function canOpen(user: CurrentUser | null, item: SettingsItem): boolean {
 export function visibleNav(user: CurrentUser | null): SettingsGroup[] {
   return SETTINGS_NAV.map((g) => ({ ...g, items: g.items.filter((i) => canOpen(user, i)) })).filter(
     (g) => g.items.length > 0,
+  );
+}
+
+export function groupForPath(user: CurrentUser | null, pathname: string): SettingsGroup | undefined {
+  return visibleNav(user).find((g) =>
+    g.items.some((item) =>
+      item.to === "/settings"
+        ? pathname === "/settings"
+        : pathname === item.to || pathname.startsWith(item.to + "/"),
+    ),
   );
 }

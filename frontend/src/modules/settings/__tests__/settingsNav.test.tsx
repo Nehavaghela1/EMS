@@ -1,0 +1,180 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { SETTINGS_NAV, groupForPath, visibleNav } from "../layout/settingsNav";
+import { SettingsLayout } from "../layout/SettingsLayout";
+import { AppLayout } from "../../../app/AppLayout";
+import type { CurrentUser } from "../../../app/auth-context";
+
+let mockUser: CurrentUser | null = null;
+
+vi.mock("../../../app/auth-context", () => ({
+  useAuth: () => ({
+    user: mockUser,
+    logout: vi.fn(),
+    establishSession: vi.fn(),
+  }),
+}));
+
+vi.mock("../../../app/timer-context", () => ({
+  useTimer: () => ({
+    activeTimer: null,
+    elapsedSeconds: 0,
+    formatTime: () => "00:00:00",
+    stopTimer: vi.fn(),
+  }),
+}));
+
+vi.mock("../../identity/api", () => ({
+  getUserWorkspaces: vi.fn().mockResolvedValue({ data: { workspaces: [] } }),
+  switchWorkspace: vi.fn(),
+  getMyCompany: vi.fn().mockResolvedValue({ data: { name: "Acme", logo_url: null } }),
+}));
+
+vi.mock("../../platform/api", () => ({
+  fetchDashboard: vi.fn().mockResolvedValue({ data: {} }),
+  globalSearch: vi.fn().mockResolvedValue({ data: { results: [] } }),
+}));
+
+vi.mock("../../../shared/components/NotificationBell", () => ({
+  NotificationBell: () => null,
+}));
+
+vi.mock("../../../shared/components/CompanyLogo", () => ({
+  CompanyLogo: () => null,
+}));
+
+function makeOwner(): CurrentUser {
+  return {
+    id: 1,
+    email: "owner@example.com",
+    role: "owner",
+    grants: {},
+  } as CurrentUser;
+}
+
+function makeEmployee(grants: Record<string, { level: "view" | "operate" | "configure" }> = {}): CurrentUser {
+  return {
+    id: 2,
+    email: "emp@example.com",
+    role: "employee",
+    grants,
+  } as CurrentUser;
+}
+
+function renderWithRouter(ui: React.ReactElement, initialEntry: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[initialEntry]}>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("groupForPath", () => {
+  it("returns the correct group for every item route in SETTINGS_NAV", () => {
+    const owner = makeOwner();
+    for (const group of SETTINGS_NAV) {
+      for (const item of group.items) {
+        const found = groupForPath(owner, item.to);
+        expect(found?.title).toBe(group.title);
+      }
+    }
+  });
+
+  it("returns undefined for a non-settings path", () => {
+    const owner = makeOwner();
+    expect(groupForPath(owner, "/dashboard")).toBeUndefined();
+    expect(groupForPath(owner, "/employees")).toBeUndefined();
+    expect(groupForPath(owner, "/payroll/run")).toBeUndefined();
+  });
+});
+
+describe("Settings navigation sidebar and tabs", () => {
+  beforeEach(() => {
+    mockUser = makeOwner();
+  });
+
+  it("deep link to /settings/overtime opens Payroll in sidebar and marks Overtime as active tab", () => {
+    renderWithRouter(
+      <AppLayout>
+        <SettingsLayout>
+          <div>Overtime Content</div>
+        </SettingsLayout>
+      </AppLayout>,
+      "/settings/overtime",
+    );
+
+    const payrollLinks = screen.getAllByRole("link", { name: "Payroll" });
+    expect(payrollLinks.length).toBeGreaterThan(0);
+
+    const overtimeTab = screen.getByRole("tab", { name: "Overtime" });
+    expect(overtimeTab).toHaveAttribute("aria-current", "page");
+  });
+
+  it("hides a group whose items are all permission-hidden from both sidebar and tab row", () => {
+    mockUser = makeEmployee({});
+    expect(visibleNav(mockUser).map((g) => g.title)).toEqual(["My account"]);
+
+    renderWithRouter(
+      <AppLayout>
+        <SettingsLayout>
+          <div>Company Content</div>
+        </SettingsLayout>
+      </AppLayout>,
+      "/settings/company",
+    );
+
+    expect(screen.queryByRole("link", { name: "Company" })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+
+  it("a user without payroll permission sees no Payroll group", () => {
+    mockUser = makeEmployee({
+      "company.profile": { level: "operate" },
+      "company.locations": { level: "view" },
+    });
+
+    renderWithRouter(
+      <AppLayout>
+        <SettingsLayout>
+          <div>Company Content</div>
+        </SettingsLayout>
+      </AppLayout>,
+      "/settings/company",
+    );
+
+    expect(screen.getByRole("link", { name: "Company" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Payroll" })).toBeNull();
+  });
+
+  it("renders the external arrow glyph only on the three external items", () => {
+    const owner = makeOwner();
+    const externalPaths = ["/departments", "/holidays", "/payroll/setup"];
+
+    for (const group of SETTINGS_NAV) {
+      const { unmount } = renderWithRouter(
+        <SettingsLayout>
+          <div>Content</div>
+        </SettingsLayout>,
+        group.items[0].to,
+      );
+
+      for (const item of group.items) {
+        const tab = screen.getByRole("tab", {
+          name: externalPaths.includes(item.to)
+            ? new RegExp(`^${item.label}\\s*opens outside Settings$`)
+            : item.label,
+        });
+        if (externalPaths.includes(item.to)) {
+          expect(tab.textContent).toContain("↗");
+        } else {
+          expect(tab.textContent).not.toContain("↗");
+        }
+      }
+      unmount();
+    }
+    expect(owner.role).toBe("owner");
+  });
+});

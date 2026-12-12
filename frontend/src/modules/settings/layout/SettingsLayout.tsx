@@ -1,37 +1,77 @@
-import type { ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../../../app/auth-context";
-import { visibleNav } from "./settingsNav";
+import { groupForPath } from "./settingsNav";
 
-/** The Settings area (10.1): its own menu on the left, one page of settings on the right. */
+/** The Settings area: horizontal group tabs above the active settings page. */
 export function SettingsLayout({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const groups = visibleNav(user);
+  const { pathname } = useLocation();
+  const tabRefs = useRef<(HTMLAnchorElement | null)[]>([]);
+  const currentGroup = groupForPath(user, pathname);
+  const tabs = currentGroup && currentGroup.items.length > 1 ? currentGroup.items : [];
+
+  function handleKeyDown(e: KeyboardEvent<HTMLAnchorElement>, index: number) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextIndex = (index + delta + tabs.length) % tabs.length;
+    tabRefs.current[nextIndex]?.focus();
+  }
+
   return (
-    <div className="flex min-h-full bg-white">
-      <nav aria-label="Settings" className="w-60 shrink-0 border-r border-slate-200 py-4">
-        {groups.map((g) => (
-          <div key={g.title} className="mb-4">
-            <div className="px-4 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">{g.title}</div>
-            <ul>
-              {g.items.map((i) => (
-                <li key={i.to}>
-                  <NavLink
-                    to={i.to}
-                    end
-                    className={({ isActive }) =>
-                      `block px-4 py-1.5 text-sm ${isActive ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-700 hover:bg-slate-50"}`
-                    }
-                  >
-                    {i.label}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
+    <div className="flex min-h-full flex-col bg-white">
+      {tabs.length > 0 && (
+        <div className="relative border-b border-slate-200 bg-slate-50/70">
+          <div
+            role="tablist"
+            aria-label={currentGroup?.title ?? "Settings"}
+            className="flex items-center overflow-x-auto whitespace-nowrap px-4 scrollbar-none"
+          >
+            {tabs.map((item, idx) => {
+              const isActive = pathname === item.to || pathname.startsWith(item.to + "/");
+              return (
+                <NavLink
+                  key={item.to}
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
+                  to={item.to}
+                  end
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-current={isActive ? "page" : undefined}
+                  onKeyDown={(e) => handleKeyDown(e, idx)}
+                  className={`-mb-px shrink-0 border-b-2 px-4 py-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
+                    isActive
+                      ? "border-indigo-600 font-medium text-slate-900"
+                      : "border-transparent text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  {item.label}
+                  {item.external && (
+                    <>
+                      <span aria-hidden="true" className="ml-1 text-xs text-slate-400">
+                        ↗
+                      </span>
+                      <span className="sr-only"> opens outside Settings</span>
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
           </div>
-        ))}
-      </nav>
-      <div className="flex-1 min-w-0">{children}</div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-slate-50/90 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-slate-50/90 to-transparent"
+          />
+        </div>
+      )}
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }

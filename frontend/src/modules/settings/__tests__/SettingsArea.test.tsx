@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { SettingsLayout } from "../layout/SettingsLayout";
+import { visibleNav } from "../layout/settingsNav";
 import { NoticePeriodSettings } from "../pages/ModuleSettingsPages";
 import * as AuthContextModule from "../../../app/auth-context";
 import * as apiModule from "../../identity/api";
@@ -30,10 +31,12 @@ function menu() {
       </SettingsLayout>
     </MemoryRouter>,
   );
-  const nav = screen.getByRole("navigation", { name: "Settings" });
-  return within(nav)
-    .getAllByRole("link")
-    .map((a) => a.textContent);
+  const tablist = screen.getByRole("tablist", { name: "My account" });
+  expect(within(tablist).getAllByRole("tab").map((a) => a.textContent)).toEqual([
+    "Profile and password",
+    "Sign-in security",
+  ]);
+  return visibleNav(AuthContextModule.useAuth().user).flatMap((g) => g.items.map((i) => i.label));
 }
 
 describe("10.1 Settings area", () => {

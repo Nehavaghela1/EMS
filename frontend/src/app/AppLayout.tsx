@@ -7,6 +7,7 @@ import { getUserWorkspaces, switchWorkspace, getMyCompany } from "../modules/ide
 import { fetchDashboard, globalSearch, type SearchResultItem } from "../modules/platform/api";
 import { NotificationBell } from "../shared/components/NotificationBell";
 import { CompanyLogo } from "../shared/components/CompanyLogo";
+import { visibleNav, groupForPath } from "../modules/settings/layout/settingsNav";
 
 interface SubItem {
   to: string;
@@ -147,7 +148,6 @@ const NAV_SECTIONS: NavSection[] = [
   {
     id: "settings",
     label: "Settings",
-    to: "/settings",
     roles: ["employee", "manager", "hr_admin", "owner"],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -405,11 +405,31 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const pendingLeaves: number =
     (dashboardQuery.data?.data as any)?.pending_leave_requests ?? 0;
 
-  // Filter sections visible to current role
+  const settingsGroups = visibleNav(user);
+  const activeSettingsGroup = groupForPath(user, location.pathname);
+
+  const isChildRouteActive = (secId: string, childLabel: string, childTo: string) => {
+    if (secId === "settings") {
+      return activeSettingsGroup?.title === childLabel;
+    }
+    if (childTo === "/dashboard" || childTo === "/performance" || childTo === "/admin") {
+      return location.pathname === childTo;
+    }
+    return location.pathname.startsWith(childTo);
+  };
+
+  // Filter sections visible to current role (Settings children come from visibleNav)
   const visibleSections = NAV_SECTIONS.filter((sec) => sec.roles.includes(role))
     .map((sec) => ({
       ...sec,
-      children: sec.children?.filter((c) => c.roles.includes(role)),
+      children:
+        sec.id === "settings"
+          ? settingsGroups.map((g) => ({
+              to: g.items[0].to,
+              label: g.title,
+              roles: sec.roles,
+            }))
+          : sec.children?.filter((c) => c.roles.includes(role)),
     }))
     .filter((sec) => !sec.children || sec.children.length > 0);
 
@@ -422,7 +442,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       employees: true,
     };
     for (const sec of visibleSections) {
-      if (sec.children?.some((c) => location.pathname.startsWith(c.to))) {
+      if (sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to))) {
         initial[sec.id] = true;
       }
     }
@@ -884,12 +904,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           {visibleSections.map((sec) => {
             const hasChildren = Boolean(sec.children && sec.children.length > 0);
             const isOpen = Boolean(openSections[sec.id]);
-            const isChildActive = sec.children?.some((c) => {
-              if (c.to === "/dashboard") return location.pathname === "/dashboard";
-              if (c.to === "/performance") return location.pathname === "/performance";
-              if (c.to === "/admin") return location.pathname === "/admin";
-              return location.pathname.startsWith(c.to);
-            });
+            const isChildActive = sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
             const isSelfActive = sec.to ? location.pathname === sec.to : false;
             const isSectionActive = Boolean(isSelfActive || isChildActive);
 
@@ -979,12 +994,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     }}
                   >
                     {sec.children.map((child) => {
-                      const isActive =
-                        child.to === "/performance"
-                          ? location.pathname === "/performance"
-                          : child.to === "/admin"
-                          ? location.pathname === "/admin"
-                          : location.pathname.startsWith(child.to);
+                      const isActive = isChildRouteActive(sec.id, child.label, child.to);
                       return (
                         <NavLink
                           key={child.to}
