@@ -51,7 +51,7 @@ function makeOwner(): CurrentUser {
     email: "owner@example.com",
     role: "owner",
     grants: {},
-  } as CurrentUser;
+  } as unknown as CurrentUser;
 }
 
 function makeEmployee(grants: Record<string, { level: "view" | "operate" | "configure" }> = {}): CurrentUser {
@@ -60,7 +60,7 @@ function makeEmployee(grants: Record<string, { level: "view" | "operate" | "conf
     email: "emp@example.com",
     role: "employee",
     grants,
-  } as CurrentUser;
+  } as unknown as CurrentUser;
 }
 
 function renderWithRouter(ui: React.ReactElement, initialEntry: string) {

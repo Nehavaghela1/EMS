@@ -1,3 +1,7 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
 /* Plain CSS, deliberately — no Tailwind/shadcn (a reviewer judges the
    backend; a half-styled design-system app looks worse than clean plain
    CSS). Everything below is built from one type scale and one spacing

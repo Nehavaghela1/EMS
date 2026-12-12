@@ -1,7 +1,19 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../../../app/auth-context";
 import { groupForPath } from "./settingsNav";
+
+const SR_ONLY_STYLE: CSSProperties = {
+  position: "absolute",
+  width: "1px",
+  height: "1px",
+  padding: 0,
+  margin: "-1px",
+  overflow: "hidden",
+  clip: "rect(0, 0, 0, 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+};
 
 /** The Settings area: horizontal group tabs above the active settings page. */
 export function SettingsLayout({ children }: { children: ReactNode }) {
@@ -20,13 +32,25 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-full flex-col bg-white">
+    <div style={{ display: "flex", flexDirection: "column", minHeight: "100%", background: "#ffffff" }}>
       {tabs.length > 0 && (
-        <div className="relative border-b border-slate-200 bg-slate-50/70">
+        <div
+          style={{
+            position: "relative",
+            borderBottom: "1px solid #e2e8f0",
+            background: "#f8fafc",
+          }}
+        >
           <div
             role="tablist"
             aria-label={currentGroup?.title ?? "Settings"}
-            className="flex items-center overflow-x-auto whitespace-nowrap px-4 scrollbar-none"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              overflowX: "auto",
+              whiteSpace: "nowrap",
+              padding: "0 1rem",
+            }}
           >
             {tabs.map((item, idx) => {
               const isActive = pathname === item.to || pathname.startsWith(item.to + "/");
@@ -42,19 +66,30 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
                   aria-selected={isActive}
                   aria-current={isActive ? "page" : undefined}
                   onKeyDown={(e) => handleKeyDown(e, idx)}
-                  className={`-mb-px shrink-0 border-b-2 px-4 py-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
-                    isActive
-                      ? "border-indigo-600 font-medium text-slate-900"
-                      : "border-transparent text-slate-500 hover:text-slate-800"
-                  }`}
+                  style={{
+                    flexShrink: 0,
+                    marginBottom: "-1px",
+                    borderBottom: isActive
+                      ? "2px solid var(--color-primary, #4f46e5)"
+                      : "2px solid transparent",
+                    padding: "0.75rem 1rem",
+                    fontSize: "0.875rem",
+                    fontWeight: isActive ? 500 : 400,
+                    color: isActive ? "#0f172a" : "#64748b",
+                    textDecoration: "none",
+                    transition: "color 0.15s ease",
+                  }}
                 >
                   {item.label}
                   {item.external && (
                     <>
-                      <span aria-hidden="true" className="ml-1 text-xs text-slate-400">
+                      <span
+                        aria-hidden="true"
+                        style={{ marginLeft: "0.25rem", fontSize: "0.75rem", color: "#94a3b8" }}
+                      >
                         ↗
                       </span>
-                      <span className="sr-only"> opens outside Settings</span>
+                      <span style={SR_ONLY_STYLE}> opens outside Settings</span>
                     </>
                   )}
                 </NavLink>
@@ -63,15 +98,31 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
           </div>
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-slate-50/90 to-transparent"
+            style={{
+              pointerEvents: "none",
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: "16px",
+              background: "linear-gradient(to right, rgba(248, 250, 252, 0.9), transparent)",
+            }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-slate-50/90 to-transparent"
+            style={{
+              pointerEvents: "none",
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: "16px",
+              background: "linear-gradient(to left, rgba(248, 250, 252, 0.9), transparent)",
+            }}
           />
         </div>
       )}
-      <div className="min-w-0 flex-1">{children}</div>
+      <div style={{ minWidth: 0, flex: 1 }}>{children}</div>
     </div>
   );
 }
