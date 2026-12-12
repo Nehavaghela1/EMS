@@ -2,6 +2,7 @@ import functools
 import logging
 import uuid
 from calendar import monthrange
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -5613,16 +5614,6 @@ class RaiseService:
         percent = ((ctc - current) * Decimal(100) / current).quantize(cent, rounding=ROUND_HALF_UP)
         return ctc, percent
 
-    def _check_start(self, company_id: uuid.UUID, employee_id: uuid.UUID, start: date) -> None:
-        paid = self.items.first_released_month_from(
-            employee_id, company_id, start.year, start.month
-        )
-        if paid is not None:
-            raise ConflictError(
-                f"This employee has already been paid for {paid[1]:02d}/{paid[0]} by an approved "
-                "or paid payroll run. Choose a start date after that month."
-            )
-
     # -- proposing --------------------------------------------------------------
 
     def propose(self, user: User, data: RaiseProposalCreate) -> RaiseProposalOut:
@@ -5661,7 +5652,6 @@ class RaiseService:
             raise ValidationError(
                 f"A raise must start after the current salary's start ({base.effective_from})."
             )
-        self._check_start(company_id, employee.id, data.effective_from)
         ctc, percent = self._amounts(company_id, base.ctc, percent, data.proposed_ctc)
         structure = self.structures.get_by_id(base.structure_id, company_id)
         if structure is None:
@@ -5785,6 +5775,18 @@ class RaiseService:
                 "The employee's salary changed after this raise was proposed. "
                 "Reject it and propose again from the current salary."
             )
+        # 10.2 (Neha, 12 Dec): a raise may start in a month already paid. Paid payslips
+        # never change: the new salary starts on the first month not yet paid, and the
+        # difference for the paid months becomes arrears lines on that month's run.
+        released = self.items.released_items_from(
+            row.employee_id, company_id, row.effective_from.year, row.effective_from.month
+        )
+        apply_from = row.effective_from
+        if released:
+            last_year, last_month = released[-1][0], released[-1][1]
+            nxt = last_year * 12 + last_month  # the month after, as an index
+            apply_from = date(nxt // 12, nxt % 12 + 1, 1)
+            self._raise_arrears(row, released, apply_from)
         row.status = "approved"
         self.audit.record(
             company_id=company_id,
@@ -5795,6 +5797,8 @@ class RaiseService:
             details={
                 "employee_id": str(row.employee_id),
                 "increment_percent": str(row.increment_percent),
+                "applied_from": apply_from.isoformat(),
+                "arrears_months": len(released),
             },
         )
         salary, *_ = EmployeeSalaryService(self.db).assign_salary(
@@ -5804,9 +5808,58 @@ class RaiseService:
                 structure_id=base.structure_id,
                 ctc=row.proposed_ctc,
                 hourly_rate=base.hourly_rate,
-                effective_from=row.effective_from,
+                effective_from=apply_from,
                 revision_reason=f"Raise {row.increment_percent}%: {row.reason}",
             ),
             actor,
         )
         row.salary_id = salary.id
+
+    def _raise_arrears(
+        self,
+        row: SalaryRevisionProposal,
+        released: "Sequence[tuple[int, int, Any]]",
+        target: date,
+    ) -> None:
+        """One pending arrears line per paid month, on `target`'s run: the salary paid that
+        month (one-off lines left out, so loss of pay is already counted) times the raise,
+        for the part of the month the raise covers. HR may overwrite or remove each line in
+        the run checks, like the other automatic lines (8.7)."""
+        from app.modules.payroll.models import PayrollAdjustment
+        from app.modules.payroll.repository import PayrollAdjustmentRepository
+
+        adjustments = PayrollAdjustmentRepository(self.db)
+        rate = row.increment_percent / Decimal(100)
+        for year, month, item in released:
+            m_start = date(year, month, 1)
+            days_in_month = monthrange(year, month)[1]
+            covered_from = max(row.effective_from, m_start)
+            covered = Decimal(days_in_month - covered_from.day + 1) / Decimal(days_in_month)
+            salary_paid = sum(
+                (
+                    Decimal(str(e["amount"]))
+                    for e in (item.earnings_json or [])
+                    if not str(e["code"]).startswith("ADJ_") and e["code"] != "PROJECT_HOURS"
+                ),
+                _ZERO,
+            )
+            amount = (salary_paid * rate * covered).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if amount <= 0:
+                continue
+            adjustments.add(
+                PayrollAdjustment(
+                    company_id=row.company_id,
+                    employee_id=row.employee_id,
+                    month=target,
+                    kind="earning",
+                    category="arrears",
+                    label=f"Raise arrears {month:02d}/{year}: {row.increment_percent}%",
+                    amount=amount,
+                    taxable=True,
+                    status="pending",
+                    auto_source="raise_arrears",
+                    source_item_id=item.id,
+                )
+            )
