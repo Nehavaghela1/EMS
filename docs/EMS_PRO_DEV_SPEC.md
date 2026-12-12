@@ -1569,7 +1569,7 @@ The assignment explicitly requires search, filtering, sorting and pagination. Im
 | 2 | POST | `/auth/refresh` | Public + token | Rotate refresh token → new pair. Reuse of a revoked token revokes the whole family (9.2). |
 | 3 | POST | `/auth/logout` | Auth | Revoke the presented refresh token |
 | 4 | POST | `/auth/logout-all` | Auth | Revoke every refresh token for this user (all devices) |
-| 5 | GET | `/auth/me` | Auth | Current user + linked employee summary + permissions |
+| 5 | GET | `/auth/me` | Auth | Current user + linked employee summary + permissions. Since 10.1 also `grants`: the caller's live grant `{level, scope, mode}` from the permission matrix for every feature key they have any access to (screens use it to show only what the person may open; the server still checks every call) |
 | 6 | POST | `/auth/change-password` | Auth | Current + new password; revokes all other sessions |
 | 7 | POST | `/auth/forgot-password` | Public | Emails an OTP; **always returns 200** (9.3) |
 | 8 | POST | `/auth/reset-password` | Public | OTP + new password |

@@ -57,76 +57,99 @@ function renderPage() {
   );
 }
 
-describe("Package 1.9: RolesPermissionsPage", () => {
+describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("groups features by area with the four roles across the top", async () => {
+  async function openRole(user: ReturnType<typeof userEvent.setup>, role: string) {
+    await user.click(await screen.findByRole("tab", { name: role }));
+  }
+
+  it("shows one role at a time, in tabs, with no Owner tab", async () => {
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
     renderPage();
-
-    const company = await screen.findByRole("region", { name: "Company" });
-    expect(within(company).getByRole("rowheader", { name: "Locations and branches" })).toBeInTheDocument();
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["HR Admin", "Manager", "Employee"]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    const company = screen.getByRole("region", { name: "Company" });
+    expect(within(company).getByRole("rowheader", { name: /Locations and branches/ })).toBeInTheDocument();
     expect(within(company).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Feature",
-      "Owner",
-      "HR Admin",
-      "Manager",
-      "Employee",
+      "May",
+      "Whose records",
     ]);
-    const payroll = screen.getByRole("region", { name: "Payroll" });
-    expect(within(payroll).getByRole("rowheader", { name: "Pay runs" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Locations and branches — HR Admin level" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Manager level/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
-  it("shows the owner column as fixed text and offers only the server's scopes", async () => {
+  it("uses plain words for what a role may do and whose records", async () => {
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const user = userEvent.setup();
     renderPage();
-
-    const row = await screen.findByRole("row", { name: /locations and branches/i });
-    expect(within(row).queryByRole("combobox", { name: /owner level/i })).toBeNull();
-    expect(within(row).getByLabelText("Locations and branches — Owner")).toHaveTextContent("Configure · Company");
-    const scope = within(row).getByRole("combobox", { name: "Locations and branches — Employee scope" });
-    expect(within(scope).getAllByRole("option").map((o) => o.textContent)).toEqual(["Own", "Team", "Company"]);
+    await openRole(user, "Employee");
+    const level = screen.getByRole("combobox", { name: "Locations and branches — Employee level" });
+    expect(within(level).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "No access",
+      "View only",
+      "Add & edit",
+      "Set up",
+    ]);
+    const scope = screen.getByRole("combobox", { name: "Locations and branches — Employee scope" });
+    expect(within(scope).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Own records",
+      "Their team",
+      "Everyone",
+    ]);
   });
 
-  it("shows the default under a cell the company has changed", async () => {
+  it("shows the default under a feature the company has changed", async () => {
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const user = userEvent.setup();
     renderPage();
-
-    const row = await screen.findByRole("row", { name: /pay runs/i });
+    await openRole(user, "Manager");
+    const row = screen.getByRole("row", { name: /pay runs/i });
     expect(within(row).getByText("Default: No access")).toBeInTheDocument();
-    expect(within(row).getAllByText(/^Default:/)).toHaveLength(1);
+    expect(screen.getAllByText(/^Default:/)).toHaveLength(1);
   });
 
-  it("sends only the changed cell on Save and shows the saved matrix", async () => {
+  it("sends only the changed choice on Save, and counts changes on the role's tab", async () => {
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
     const saved = matrix(true);
     saved.rows[0].cells[3] = { ...saved.rows[0].cells[3], level: "none", is_custom: true };
     const update = vi.spyOn(apiModule, "updatePermissionMatrix").mockResolvedValueOnce(saved);
     const user = userEvent.setup();
     renderPage();
-
-    const level = await screen.findByRole("combobox", { name: "Locations and branches — Employee level" });
-    await user.selectOptions(level, "none");
+    await openRole(user, "Employee");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Employee level" }), "none");
+    expect(screen.getByRole("tab", { name: /^Employee/ })).toHaveTextContent("Employee (1)");
     await user.click(screen.getByRole("button", { name: "Save 1 change" }));
-
-    expect(update).toHaveBeenCalledWith([
-      { key: "company.locations", role: "employee", level: "none", scope: "company" },
-    ]);
+    expect(update).toHaveBeenCalledWith([{ key: "company.locations", role: "employee", level: "none", scope: "company" }]);
     expect(await screen.findByRole("status")).toHaveTextContent(/permissions saved/i);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    const row = screen.getByRole("row", { name: /locations and branches/i });
-    expect(within(row).getByText("Default: View · Company")).toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: /locations and branches/i })).getByText("Default: View only · Everyone")).toBeInTheDocument();
   });
 
-  it("changing a cell back to its value leaves nothing to save", async () => {
+  it("changes on several roles are kept while switching tabs", async () => {
+    vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const update = vi.spyOn(apiModule, "updatePermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const user = userEvent.setup();
+    renderPage();
+    await openRole(user, "Manager");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Manager level" }), "operate");
+    await openRole(user, "Employee");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Employee level" }), "none");
+    await user.click(screen.getByRole("button", { name: "Save 2 changes" }));
+    expect(update.mock.calls[0][0]).toHaveLength(2);
+  });
+
+  it("changing a choice back to its value leaves nothing to save", async () => {
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
     const user = userEvent.setup();
     renderPage();
-
-    const level = await screen.findByRole("combobox", { name: "Locations and branches — Manager level" });
+    await openRole(user, "Manager");
+    const level = screen.getByRole("combobox", { name: "Locations and branches — Manager level" });
     await user.selectOptions(level, "operate");
     expect(screen.getByRole("button", { name: "Save 1 change" })).toBeEnabled();
     await user.selectOptions(level, "view");
@@ -136,10 +159,10 @@ describe("Package 1.9: RolesPermissionsPage", () => {
   it("is read-only with no Save button for someone who may only view it", async () => {
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(false));
     renderPage();
-
-    expect(await screen.findByText(/only the owner can change it/i)).toBeInTheDocument();
+    expect(await screen.findByText(/only the owner can change this/i)).toBeInTheDocument();
     expect(screen.queryAllByRole("combobox")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /save/i })).toBeNull();
+    expect(screen.getByLabelText("Locations and branches — HR Admin")).toHaveTextContent("Set up · Everyone");
   });
 
   it("shows the server's refusal message when Save is rejected", async () => {
@@ -161,11 +184,8 @@ describe("Package 1.9: RolesPermissionsPage", () => {
     vi.spyOn(apiModule, "updatePermissionMatrix").mockRejectedValueOnce(refusal);
     const user = userEvent.setup();
     renderPage();
-
-    await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Locations and branches — Manager level" }),
-      "operate",
-    );
+    await openRole(user, "Manager");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Manager level" }), "operate");
     await user.click(screen.getByRole("button", { name: "Save 1 change" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("You cannot change your own role's permissions.");
   });
