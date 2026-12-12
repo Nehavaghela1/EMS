@@ -1078,7 +1078,9 @@ class EmployeeService:
         if real_updates:
             career_before = {f: getattr(employee, f) for f in _CAREER_COLUMNS}
             self.repo.update(employee, **real_updates)
-            self._record_career(company_id, employee, career_before, current_user, utcnow().date())
+            from app.core.timezone import company_today
+
+            self._record_career(company_id, employee, career_before, current_user, company_today(self.db, company_id))
 
             # If work email changed and employee has a linked user,
             # update users.email and revoke refresh tokens
@@ -2127,7 +2129,9 @@ class EmployeeService:
         self, company_id: uuid.UUID, employee_id: uuid.UUID
     ) -> FnFSettlementResponse:
         employee = self._get_or_404(company_id, employee_id)
-        last_working = employee.last_working_date or utcnow().date()
+        from app.core.timezone import company_today
+
+        last_working = employee.last_working_date or company_today(self.db, company_id)
 
         # Calculate notice recovery / shortfall
         notice_required = employee.notice_period_days
@@ -2867,7 +2871,9 @@ class EmployeeSectionService:
 
         # Effective date validation for education and experience
         if section in ("education", "experience"):
-            today_utc = utcnow().date()
+            from app.core.timezone import company_today
+
+            today_utc = company_today(self.db, company_id)
             effective_start = data.get("start_date", getattr(entry, "start_date", None))
             effective_end = data.get("end_date", getattr(entry, "end_date", None))
 
@@ -3627,7 +3633,7 @@ class LetterService:
             "employee.hire_date": _letter_date(employee.hire_date),
             "employee.last_working_date": _letter_date(employee.last_working_date),
             "employee.address": address,
-            "letter.date": _letter_date(utcnow().date()),
+            "letter.date": _letter_date(company_today(self.db, company_id)),
             "letter.purpose": row.purpose or "",
             "issuer.name": (
                 f"{issuer.first_name} {issuer.last_name or ''}".strip()

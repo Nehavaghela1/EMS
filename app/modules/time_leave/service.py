@@ -488,7 +488,9 @@ class AttendanceService:
         employee = self.employee_repo.get_by_user_id(company_id, current_user.id)
         if employee is None:
             raise NotFoundError("You do not have an employee record.")
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id, now=utcnow())
         self._check_attendance_not_payroll_locked(company_id, today)
 
         # ── Geofence validation ──────────────────────────────────────────────
@@ -612,8 +614,10 @@ class AttendanceService:
             raise NotFoundError("You do not have an employee record.")
         record = self.repo.get_open_for_employee(company_id, employee.id)
         if record is None:
+            from app.core.timezone import company_today
+
             today_record = self.repo.get_by_employee_and_date(
-                company_id, employee.id, utcnow().date()
+                company_id, employee.id, company_today(self.db, company_id, now=utcnow())
             )
             if today_record is not None and today_record.check_out is not None:
                 raise AlreadyCheckedOutError()
@@ -945,7 +949,9 @@ class AttendanceService:
                     details={"field": "attendance_id"},
                 )
 
-        if record.date < utcnow().date() - timedelta(days=REGULARIZATION_MAX_AGE_DAYS):
+        from app.core.timezone import company_today
+
+        if record.date < company_today(self.db, company_id, now=utcnow()) - timedelta(days=REGULARIZATION_MAX_AGE_DAYS):
             raise ValidationError(
                 f"Attendance older than {REGULARIZATION_MAX_AGE_DAYS} days cannot be corrected "
                 "with a request.",
@@ -1387,7 +1393,9 @@ class AttendanceService:
         days_in_month = _cal.monthrange(year, month)[1]
         start = date(year, month, 1)
         end = date(year, month, days_in_month)
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id, now=utcnow())
 
         # Company settings for weekends
         settings_row = self.settings_repo.get_by_company(company_id)
@@ -1740,7 +1748,9 @@ class ShiftService:
     ) -> None:
         """Route 53: blocked if currently or in future assigned."""
         shift = self._get_or_404(company_id, shift_id)
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id, now=utcnow())
         count = self.repo.count_current_and_future_assignments(shift_id, company_id, today)
         if count > 0:
             raise ConflictError(
@@ -1924,7 +1934,9 @@ class ShiftService:
         else:
             raise ForbiddenError("You do not have permission to view this shift assignment.")
 
-        target_date = as_of_date or utcnow().date()
+        from app.core.timezone import company_today
+
+        target_date = as_of_date or company_today(self.db, company_id, now=utcnow())
         return self.employee_shift_repo.get_assigned_shift(
             company_id=company_id,
             employee_id=employee_id,
@@ -2423,14 +2435,18 @@ class LeaveService:
             company_id, employee_id, leave_type, year, lock=True
         )
         settings_row = self.settings_repo.get_by_company(company_id)
-        on = on_date or utcnow().date()
+        from app.core.timezone import company_today
+
+        on = on_date or company_today(self.db, company_id, now=utcnow())
         available = self._spendable(balance, leave_type, settings_row, on) - pending_days
         if available < requested:
             raise InsufficientLeaveBalanceError(available=available, requested=requested)
         return balance
 
     def current_leave_year(self, company_id: uuid.UUID) -> int:
-        return self._leave_year(self.settings_repo.get_by_company(company_id), utcnow().date())
+        from app.core.timezone import company_today
+
+        return self._leave_year(self.settings_repo.get_by_company(company_id), company_today(self.db, company_id, now=utcnow()))
 
     @staticmethod
     def _available(balance: LeaveBalance) -> Decimal:
@@ -2518,7 +2534,9 @@ class LeaveService:
             raise NotFoundError("Leave type not found.")
 
         # 5. start_date >= today, unless the caller is HR (may back-date; audited).
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id, now=utcnow())
         back_dated = data.start_date < today
         if back_dated and not is_hr:
             raise LeaveValidationError(
@@ -3576,7 +3594,9 @@ class LeaveYearService:
         if not 1 <= start_month <= 12:
             raise ValidationError("The month is 1 to 12.", details={"field": "start_month"})
         current_month = SettingsService(self.db).value(company_id, "leave.year_start_month")
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id, now=utcnow())
         old = self._year(current_month, today)
         new = self._year(start_month, today)
         settings_row = self.leave.settings_repo.get_by_company(company_id)

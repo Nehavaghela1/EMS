@@ -721,7 +721,9 @@ class EmployeeSalaryService:
         employee, lookup_company_id = self._employee_visible_to(
             company_id, employee_id, current_user
         )
-        salary = self.repo.get_in_force(employee_id, lookup_company_id, utcnow().date())
+        from app.core.timezone import company_today
+
+        salary = self.repo.get_in_force(employee_id, lookup_company_id, company_today(self.db, lookup_company_id))
         if salary is None:
             raise NotFoundError(NO_SALARY_MESSAGE)
         # A structure deleted after the salary was assigned still describes that salary.
@@ -1589,7 +1591,9 @@ class PayrollRunService:
             return existing
 
         # 2. Only a completed month can be paid
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id)
         if (data.year, data.month) >= (today.year, today.month):
             raise ValidationError(
                 "Payroll can only be run for a completed month.",
@@ -5025,7 +5029,9 @@ class SalaryCertificateService:
             res_addr = ", ".join(p for p in res_parts if p)
 
         # Salary & Structure
-        salary = self.salary_repo.get_in_force(employee.id, company_id, utcnow().date())
+        from app.core.timezone import company_today
+
+        salary = self.salary_repo.get_in_force(employee.id, company_id, company_today(self.db, company_id))
         if salary is None:
             salary = self.salary_repo.get_latest(employee.id, company_id)
         if salary is None:
