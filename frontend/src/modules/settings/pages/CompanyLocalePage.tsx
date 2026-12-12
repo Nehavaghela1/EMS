@@ -70,7 +70,7 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     id: "payroll",
     title: "Payroll",
     description: "How a month's salary is divided when days are unpaid.",
-    keys: ["payroll.working_days_basis"],
+    keys: ["payroll.working_days_basis", "payroll.raise_round_to"],
   },
   {
     id: "employee_codes",
@@ -179,7 +179,17 @@ function same(a: SettingValue, b: SettingValue): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function CompanyLocalePage() {
+/**
+ * 10.1: the same settings form serves every module page under Settings. A page names
+ * the sections it shows (ids from SECTIONS); the company profile block shows only where
+ * asked. Without props it is the full "Company and locale" page.
+ */
+export function CompanyLocalePage({
+  title = "Company and locale",
+  sections,
+  showProfile = true,
+}: { title?: string; sections?: string[]; showProfile?: boolean } = {}) {
+  const shownSections = sections ? SECTIONS.filter((s) => sections.includes(s.id)) : SECTIONS;
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [settings, setSettings] = useState<CompanySetting[] | null>(null);
   const [profileDraft, setProfileDraft] = useState<UpdateMyCompanyInput>({});
@@ -199,8 +209,9 @@ export function CompanyLocalePage() {
 
   const byKey = useMemo(() => new Map((settings ?? []).map((s) => [s.key, s])), [settings]);
   // The profile and the locale settings share one permission (company profile).
-  const profileEditable = byKey.get("locale.timezone")?.editable ?? false;
-  const anyEditable = profileEditable || (settings ?? []).some((s) => s.editable);
+  const profileEditable = showProfile && (byKey.get("locale.timezone")?.editable ?? false);
+  const shownKeys = new Set(shownSections.flatMap((s) => s.keys));
+  const anyEditable = profileEditable || (settings ?? []).some((s) => shownKeys.has(s.key) && s.editable);
   const changeCount = Object.keys(draft).length + Object.keys(profileDraft).length;
 
   function effective(key: string): SettingValue | undefined {
@@ -358,7 +369,7 @@ export function CompanyLocalePage() {
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
         <PageHeader
-          title="Company and locale"
+          title={title}
           action={
             anyEditable ? (
               <button
@@ -389,6 +400,7 @@ export function CompanyLocalePage() {
           !error && <p className="text-slate-400">Loading settings…</p>
         ) : (
           <>
+            {showProfile && (
             <section aria-labelledby="section-company" className="mb-8">
               <h2 id="section-company" className="text-base font-semibold text-slate-900">
                 Company
@@ -420,8 +432,9 @@ export function CompanyLocalePage() {
                 );
               })}
             </section>
+            )}
 
-            {SECTIONS.map((section) => {
+            {shownSections.map((section) => {
               const items = section.keys.map((k) => byKey.get(k)).filter((s): s is CompanySetting => !!s);
               if (items.length === 0) return null;
               return (

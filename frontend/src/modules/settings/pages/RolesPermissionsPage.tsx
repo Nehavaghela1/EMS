@@ -14,28 +14,28 @@ import {
 } from "../../identity/api";
 
 /**
- * Roles and permissions (phase 1, package 1.9; API Spec 10.2a).
+ * Roles and permissions (package 1.9; redesigned in 10.1 at the owner's request).
  *
- * Features down the left, grouped by area; the four company roles across the top.
- * Each editable cell is a level control with a scope dropdown beside it. A cell the
- * company has not changed shows in grey; a changed one shows its default under it.
- * Only changed cells are sent on Save. Which cells are editable comes from the
- * server (the owner column and the caller's own role never are).
+ * One role at a time: pick HR Admin, Manager or Employee at the top, then set what that
+ * role may do on each feature, module by module, in plain words, and whose records
+ * it reaches. The owner can always do everything, so the owner has no tab. Which
+ * choices are editable comes from the server (your own role and the owner never are).
+ * Whether an action needs approval is set on Settings → Approvals, not here.
  */
 
 const LEVELS: PermissionLevel[] = ["none", "view", "operate", "configure"];
-const LEVEL_LABELS: Record<PermissionLevel, string> = {
+export const LEVEL_LABELS: Record<PermissionLevel, string> = {
   none: "No access",
-  view: "View",
-  operate: "Do",
-  configure: "Configure",
+  view: "View only",
+  operate: "Add & edit",
+  configure: "Set up",
 };
-const SCOPE_LABELS: Record<PermissionScope, string> = {
-  own: "Own",
-  team: "Team",
-  department: "Department",
-  location: "Location",
-  company: "Company",
+export const SCOPE_LABELS: Record<PermissionScope, string> = {
+  own: "Own records",
+  team: "Their team",
+  department: "Their department",
+  location: "Their location",
+  company: "Everyone",
 };
 const ROLE_LABELS: Record<CompanyRole, string> = {
   owner: "Owner",
@@ -67,6 +67,7 @@ function grantLabel(level: PermissionLevel, scope: PermissionScope): string {
 export function RolesPermissionsPage() {
   const [matrix, setMatrix] = useState<PermissionMatrix | null>(null);
   const [draft, setDraft] = useState<Draft>({});
+  const [role, setRole] = useState<CompanyRole>("hr_admin");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -78,6 +79,7 @@ export function RolesPermissionsPage() {
   }, []);
 
   const changes = useMemo(() => Object.values(draft), [draft]);
+  const roles = useMemo(() => (matrix?.roles ?? []).filter((r) => r !== "owner"), [matrix]);
 
   const areas = useMemo(() => {
     const grouped = new Map<string, PermissionRow[]>();
@@ -119,6 +121,8 @@ export function RolesPermissionsPage() {
     }
   }
 
+  const changesFor = (r: CompanyRole) => changes.filter((c) => c.role === r).length;
+
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
@@ -141,14 +145,31 @@ export function RolesPermissionsPage() {
             ) : undefined
           }
         />
+        <div role="tablist" aria-label="Role" className="flex gap-1 px-8">
+          {roles.map((r) => (
+            <button
+              key={r}
+              type="button"
+              role="tab"
+              aria-selected={role === r}
+              onClick={() => setRole(r)}
+              className={`px-4 py-2 text-sm border-b-2 ${
+                role === r ? "border-indigo-600 text-indigo-700 font-medium" : "border-transparent text-slate-500"
+              }`}
+            >
+              {ROLE_LABELS[r]}
+              {changesFor(r) > 0 && <span className="text-xs text-indigo-600"> ({changesFor(r)})</span>}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="px-8 py-6 flex-1 overflow-auto">
         {matrix && (
           <p className="mb-6 text-sm text-slate-500">
-            {matrix.can_edit
-              ? "Who may do what in your company. The owner column is fixed, and you cannot change your own role."
-              : "Who may do what in your company. You can view this matrix; only the owner can change it."}
+            What a {ROLE_LABELS[role]} may do, and whose records. The owner can always do everything.
+            {matrix.can_edit ? " You cannot change your own role." : " Only the owner can change this."} Whether
+            something needs approval first is set on Settings → Approvals.
           </p>
         )}
         {error && (
@@ -173,73 +194,72 @@ export function RolesPermissionsPage() {
                 <table className="w-full text-left text-sm border-t border-slate-200">
                   <thead className="text-slate-500">
                     <tr className="border-b border-slate-200">
-                      <th className="py-2 pr-4 font-medium w-1/4">Feature</th>
-                      {matrix.roles.map((role) => (
-                        <th key={role} className="py-2 pr-4 font-medium">
-                          {ROLE_LABELS[role]}
-                        </th>
-                      ))}
+                      <th className="py-2 pr-4 font-medium w-1/2">Feature</th>
+                      <th className="py-2 pr-4 font-medium">May</th>
+                      <th className="py-2 pr-4 font-medium">Whose records</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => (
-                      <tr key={row.key} className="border-b border-slate-200">
-                        <th scope="row" className="py-2 pr-4 font-normal text-slate-800">
-                          {row.description}
-                        </th>
-                        {row.cells.map((cell) => {
-                          const value = current(row.key, cell);
-                          const changed = draft[cellId(row.key, cell.role)] !== undefined;
-                          const tone = cell.is_custom || changed ? "text-slate-900" : "text-slate-400";
-                          const label = `${row.description} — ${ROLE_LABELS[cell.role]}`;
-                          const scopes = matrix.scopes.includes(value.scope)
-                            ? matrix.scopes
-                            : [...matrix.scopes, value.scope];
-                          return (
-                            <td key={cell.role} className={`py-2 pr-4 align-top ${changed ? "bg-indigo-50" : ""}`}>
-                              {cell.editable ? (
-                                <div className="flex gap-1 items-center">
-                                  <select
-                                    aria-label={`${label} level`}
-                                    value={value.level}
-                                    onChange={(e) => edit(row.key, cell, { level: e.target.value as PermissionLevel })}
-                                    className={`border border-slate-300 rounded px-1 py-1 text-xs ${tone}`}
-                                  >
-                                    {LEVELS.map((l) => (
-                                      <option key={l} value={l}>
-                                        {LEVEL_LABELS[l]}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <select
-                                    aria-label={`${label} scope`}
-                                    value={value.scope}
-                                    disabled={value.level === "none"}
-                                    onChange={(e) => edit(row.key, cell, { scope: e.target.value as PermissionScope })}
-                                    className={`border border-slate-300 rounded px-1 py-1 text-xs ${tone}`}
-                                  >
-                                    {scopes.map((s) => (
-                                      <option key={s} value={s}>
-                                        {SCOPE_LABELS[s]}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              ) : (
-                                <span aria-label={label} className={`text-xs ${tone}`}>
-                                  {grantLabel(cell.level, cell.scope)}
-                                </span>
-                              )}
-                              {cell.is_custom && (
-                                <div className="text-xs text-slate-400 mt-1">
-                                  Default: {grantLabel(cell.default_level, cell.default_scope)}
-                                </div>
-                              )}
+                    {rows.map((row) => {
+                      const cell = row.cells.find((c) => c.role === role);
+                      if (!cell) return null;
+                      const value = current(row.key, cell);
+                      const changed = draft[cellId(row.key, cell.role)] !== undefined;
+                      const tone = cell.is_custom || changed ? "text-slate-900" : "text-slate-400";
+                      const label = `${row.description} — ${ROLE_LABELS[cell.role]}`;
+                      const scopes = matrix.scopes.includes(value.scope) ? matrix.scopes : [...matrix.scopes, value.scope];
+                      return (
+                        <tr key={row.key} className={`border-b border-slate-200 ${changed ? "bg-indigo-50" : ""}`}>
+                          <th scope="row" className="py-2 pr-4 font-normal text-slate-800">
+                            {row.description}
+                            {cell.is_custom && (
+                              <div className="text-xs text-slate-400 mt-1">
+                                Default: {grantLabel(cell.default_level, cell.default_scope)}
+                              </div>
+                            )}
+                          </th>
+                          {cell.editable ? (
+                            <>
+                              <td className="py-2 pr-4">
+                                <select
+                                  aria-label={`${label} level`}
+                                  value={value.level}
+                                  onChange={(e) => edit(row.key, cell, { level: e.target.value as PermissionLevel })}
+                                  className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
+                                >
+                                  {LEVELS.map((l) => (
+                                    <option key={l} value={l}>
+                                      {LEVEL_LABELS[l]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2 pr-4">
+                                <select
+                                  aria-label={`${label} scope`}
+                                  value={value.scope}
+                                  disabled={value.level === "none"}
+                                  onChange={(e) => edit(row.key, cell, { scope: e.target.value as PermissionScope })}
+                                  className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
+                                >
+                                  {scopes.map((s) => (
+                                    <option key={s} value={s}>
+                                      {SCOPE_LABELS[s]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                            </>
+                          ) : (
+                            <td colSpan={2} className="py-2 pr-4">
+                              <span aria-label={label} className={`text-sm ${tone}`}>
+                                {grantLabel(cell.level, cell.scope)}
+                              </span>
                             </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </section>

@@ -30,6 +30,8 @@ export interface CurrentUser {
   must_change_password: boolean;
   employee: EmployeeSummary | null;
   permissions: string[];
+  /** 10.1: live grants from the permission matrix, per feature key with any access. */
+  grants?: Record<string, { level: "view" | "operate" | "configure"; scope: string; mode: string }>;
 }
 
 interface TokenResponse {

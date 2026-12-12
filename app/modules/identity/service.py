@@ -705,7 +705,28 @@ class AuthService:
             must_change_password=user.must_change_password,
             employee=EmployeeSummary.model_validate(employee) if employee else None,
             permissions=_ROLE_PERMISSIONS.get(user.role, []),
+            grants=self._grants(user),
         )
+
+    def _grants(self, user: User) -> dict[str, dict[str, str]]:
+        """10.1: what this person's role may do on each feature, from the live matrix."""
+        from app.core.permissions import CATALOGUE, effective_permission
+
+        if user.role == UserRole.super_admin:
+            return {}
+        bind_tenant_to_session(self.db, company_id=user.company_id, is_platform_admin=False)
+        out: dict[str, dict[str, str]] = {}
+        for key in sorted(CATALOGUE):
+            grant = effective_permission(
+                self.db, company_id=user.company_id, role=user.role, key=key
+            )
+            if grant.level != PermissionLevel.none:
+                out[key] = {
+                    "level": grant.level.value,
+                    "scope": grant.scope.value,
+                    "mode": grant.mode.value,
+                }
+        return out
 
     def _greeting_name(self, user: User) -> str:
         """Best-effort first name for an email greeting — a User has none of

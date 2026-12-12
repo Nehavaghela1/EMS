@@ -630,6 +630,10 @@ class MeResponse(BaseModel):
     must_change_password: bool
     employee: EmployeeSummary | None
     permissions: list[str]
+    #: Phase 10 (10.1): the caller's live grants from the permission matrix, one per
+    #: feature key they have any access to: {"level", "scope", "mode"}. The screens use
+    #: it to show only what the person may open (the server still checks every call).
+    grants: dict[str, dict[str, str]] = {}
 
 
 class ActivationPreviewResponse(BaseModel):

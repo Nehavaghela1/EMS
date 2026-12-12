@@ -37,7 +37,6 @@ import { TimesheetsPage } from "../modules/projects/pages/TimesheetsPage";
 import { LocationListPage } from "../modules/settings/pages/LocationListPage";
 import { LocationFormPage } from "../modules/settings/pages/LocationFormPage";
 import { RolesPermissionsPage } from "../modules/settings/pages/RolesPermissionsPage";
-import { CompanyLocalePage } from "../modules/settings/pages/CompanyLocalePage";
 import { GroupsPage } from "../modules/settings/pages/GroupsPage";
 import { ApprovalsPage } from "../modules/settings/pages/ApprovalsPage";
 import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
@@ -47,6 +46,19 @@ import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
 import { PayrollInputsPage } from "../modules/payroll/pages/PayrollInputsPage";
 import { OvertimePage } from "../modules/settings/pages/OvertimePage";
 import { SecurityPage } from "../modules/identity/pages/SecurityPage";
+import { SettingsLayout } from "../modules/settings/layout/SettingsLayout";
+import {
+  AttendanceSettings,
+  CompanyProfileSettings,
+  EmployeeCodeSettings,
+  ExitReasonSettings,
+  LeaveSettings,
+  NoticePeriodSettings,
+  PayrollCheckSettings,
+  PayrollSettings,
+  ProfileChangeSettings,
+  SignInPolicySettings,
+} from "../modules/settings/pages/ModuleSettingsPages";
 import { RaisesPage } from "../modules/payroll/pages/RaisesPage";
 import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
 import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
@@ -385,7 +397,7 @@ export function AppRouter() {
         path="/settings"
         element={
           <Protected roles={ALL_COMPANY_ROLES}>
-            <SettingsPage />
+            <SettingsLayout><SettingsPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -393,7 +405,7 @@ export function AppRouter() {
         path="/settings/audit-log"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <AuditLogPage />
+            <SettingsLayout><AuditLogPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -417,7 +429,7 @@ export function AppRouter() {
         path="/settings/security"
         element={
           <Protected roles={[...ALL_COMPANY_ROLES, "super_admin"]}>
-            <SecurityPage />
+            <SettingsLayout><SecurityPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -425,7 +437,7 @@ export function AppRouter() {
         path="/settings/locations"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <LocationListPage />
+            <SettingsLayout><LocationListPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -481,7 +493,7 @@ export function AppRouter() {
         path="/settings/notifications"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <NotificationsPage />
+            <SettingsLayout><NotificationsPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -489,7 +501,7 @@ export function AppRouter() {
         path="/settings/clearance-checklist"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <ClearanceChecklistPage />
+            <SettingsLayout><ClearanceChecklistPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -497,7 +509,7 @@ export function AppRouter() {
         path="/settings/overtime"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <OvertimePage />
+            <SettingsLayout><OvertimePage /></SettingsLayout>
           </Protected>
         }
       />
@@ -521,7 +533,7 @@ export function AppRouter() {
         path="/settings/policies"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <PoliciesPage />
+            <SettingsLayout><PoliciesPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -529,7 +541,7 @@ export function AppRouter() {
         path="/settings/import-export"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <ImportExportPage />
+            <SettingsLayout><ImportExportPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -537,7 +549,7 @@ export function AppRouter() {
         path="/settings/templates"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <TemplatesPage />
+            <SettingsLayout><TemplatesPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -545,7 +557,7 @@ export function AppRouter() {
         path="/settings/approvals"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <ApprovalsPage />
+            <SettingsLayout><ApprovalsPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -553,7 +565,79 @@ export function AppRouter() {
         path="/settings/groups"
         element={
           <Protected roles={["hr_admin", "owner", "manager"]}>
-            <GroupsPage />
+            <SettingsLayout><GroupsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/notice-periods"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><NoticePeriodSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/employee-codes"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><EmployeeCodeSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/profile-changes"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><ProfileChangeSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/exit-reasons"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><ExitReasonSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/attendance"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><AttendanceSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/leave"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><LeaveSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/payroll"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><PayrollSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/payroll-checks"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><PayrollCheckSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/sign-in-policy"
+        element={
+          <Protected roles={["hr_admin", "owner"]}>
+            <SettingsLayout><SignInPolicySettings /></SettingsLayout>
           </Protected>
         }
       />
@@ -561,7 +645,7 @@ export function AppRouter() {
         path="/settings/company"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <CompanyLocalePage />
+            <SettingsLayout><CompanyProfileSettings /></SettingsLayout>
           </Protected>
         }
       />
@@ -569,7 +653,7 @@ export function AppRouter() {
         path="/settings/permissions"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <RolesPermissionsPage />
+            <SettingsLayout><RolesPermissionsPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -577,7 +661,7 @@ export function AppRouter() {
         path="/settings/locations/new"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <LocationFormPage />
+            <SettingsLayout><LocationFormPage /></SettingsLayout>
           </Protected>
         }
       />
@@ -585,7 +669,7 @@ export function AppRouter() {
         path="/settings/locations/:id/edit"
         element={
           <Protected roles={["hr_admin", "owner"]}>
-            <LocationFormPage />
+            <SettingsLayout><LocationFormPage /></SettingsLayout>
           </Protected>
         }
       />
