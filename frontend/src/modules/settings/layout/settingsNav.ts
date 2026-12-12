@@ -99,6 +99,44 @@ export function canOpen(user: CurrentUser | null, item: SettingsItem): boolean {
   return !!grant && RANK[grant.level] >= RANK[item.min];
 }
 
+/** The tab bar's shorter names for two long group titles (the titles themselves stay). */
+export const TAB_LABELS: Record<string, string> = {
+  "People and onboarding": "People",
+  "Security and access": "Security",
+};
+
+export const tabLabel = (group: SettingsGroup): string => TAB_LABELS[group.title] ?? group.title;
+
+/** An item whose page is outside the Settings area (it opens without the Settings menu). */
+export const isOutbound = (item: SettingsItem): boolean => !item.to.startsWith("/settings");
+
+/**
+ * The menu group a route belongs to, so the active tab comes from the address (a
+ * refresh or a deep link opens the right tab). The longest item address that is the
+ * route itself or a parent of it wins, so /settings/locations/new is under Company.
+ * An unknown /settings address falls back to My account.
+ */
+export function groupForPath(pathname: string, groups: SettingsGroup[] = SETTINGS_NAV): SettingsGroup | undefined {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  let best: { group: SettingsGroup; length: number } | undefined;
+  for (const group of groups) {
+    for (const item of group.items) {
+      if ((path === item.to || path.startsWith(`${item.to}/`)) && (!best || item.to.length > best.length)) {
+        best = { group, length: item.to.length };
+      }
+    }
+  }
+  return best?.group;
+}
+
+/** The item a route opens (exact address, else its nearest parent item). */
+export function itemForPath(pathname: string, group: SettingsGroup): SettingsItem | undefined {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  return [...group.items]
+    .sort((a, b) => b.to.length - a.to.length)
+    .find((i) => path === i.to || path.startsWith(`${i.to}/`));
+}
+
 export function visibleNav(user: CurrentUser | null): SettingsGroup[] {
   return SETTINGS_NAV.map((g) => ({ ...g, items: g.items.filter((i) => canOpen(user, i)) })).filter(
     (g) => g.items.length > 0,

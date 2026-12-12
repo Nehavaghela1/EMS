@@ -1677,3 +1677,111 @@ table.table tbody tr:hover {
     print-color-adjust: exact !important;
   }
 }
+
+/* ── Settings area navigation (10.1c) ─────────────────────
+   Two rows across the top: group tabs, then the group's pages as plain
+   links. No boxes, no shadows; the page below takes the full width. */
+
+.settings-area {
+  background: var(--color-surface);
+  min-height: 100%;
+}
+
+.settings-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-xl);
+  background: transparent;
+}
+
+.settings-nav {
+  margin-bottom: var(--space-6);
+}
+
+.settings-tabs-scroll {
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.settings-tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-6);
+}
+
+.settings-tab {
+  flex: none;
+  white-space: nowrap;
+  padding: var(--space-2) 0;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  text-decoration: none;
+  transition: color var(--transition);
+}
+
+.settings-tab:hover {
+  color: var(--color-primary);
+}
+
+.settings-tab.is-active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+  font-weight: 600;
+}
+
+.settings-tab:focus-visible,
+.settings-sublink:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.settings-subnav {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-6);
+  row-gap: var(--space-2);
+}
+
+.settings-sublink {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.settings-sublink:hover {
+  color: var(--color-primary);
+}
+
+.settings-sublink.is-active {
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.settings-outbound {
+  font-size: var(--text-xs);
+}
+
+.settings-content {
+  width: 100%;
+}
+
+/* Under 900px the tab row scrolls sideways, with faded edges, never wrapping. */
+@media (max-width: 900px) {
+  .settings-tabs-scroll {
+    mask-image: linear-gradient(to right, transparent 0, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent 100%);
+  }
+  .settings-tabs {
+    padding: 0 var(--space-6);
+  }
+}
