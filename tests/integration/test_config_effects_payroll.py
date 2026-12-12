@@ -114,6 +114,43 @@ def test_payroll_lop_correction_months_changes_window(
         "payroll.gate_missing_salary",
     ],
 )
-@pytest.mark.skip(reason="GATE DOES NOT FIRE — key is defined in settings_catalogue.py but read nowhere in app/modules/payroll/")
-def test_payroll_gate_blocks_and_lets_through(gate_key: str):
-    """Covers key: payroll.gate_*."""
+def test_payroll_gate_blocks_warns_and_offs(
+    db: Session, company_a: TenantContext, company_b: TenantContext, gate_key: str
+):
+    """Covers key: payroll.gate_* (block / warn / off + company_b default)."""
+    from app.core.settings_catalogue import SETTINGS
+    from app.modules.payroll.service import PayrollReadinessService
+
+    readiness = PayrollReadinessService(db)
+    short_key = gate_key.removeprefix("payroll.gate_")
+    expected_default = SETTINGS[gate_key].default
+
+    # 1. Default matches catalogue
+    res_default = readiness.check(company_a.company_id, 5, 2026)
+    chk_default = next(c for c in res_default.checks if c.key == short_key)
+    assert chk_default.severity == expected_default
+
+    # 2. Override -> block
+    owner_a = _make_owner(db, company_a)
+    _set_setting(db, owner_a, gate_key, "block")
+    res_block = readiness.check(company_a.company_id, 5, 2026)
+    chk_block = next(c for c in res_block.checks if c.key == short_key)
+    assert chk_block.severity == "block"
+
+    # 3. Override -> warn
+    _set_setting(db, owner_a, gate_key, "warn")
+    res_warn = readiness.check(company_a.company_id, 5, 2026)
+    chk_warn = next(c for c in res_warn.checks if c.key == short_key)
+    assert chk_warn.severity == "warn"
+
+    # 4. Override -> off
+    _set_setting(db, owner_a, gate_key, "off")
+    res_off = readiness.check(company_a.company_id, 5, 2026)
+    chk_off = next(c for c in res_off.checks if c.key == short_key)
+    assert chk_off.severity == "off"
+    assert chk_off.count == 0
+
+    # 5. Company B (no override) still gets catalogue default
+    res_b = readiness.check(company_b.company_id, 5, 2026)
+    chk_b = next(c for c in res_b.checks if c.key == short_key)
+    assert chk_b.severity == expected_default
