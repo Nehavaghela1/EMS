@@ -99,20 +99,53 @@ class PerformanceService:
         if members is not None and employee_id not in members:
             raise ConflictError(f"This employee is not in the group of the cycle '{cycle.name}'.")
 
+    # -- 10.3: several cycles at once, never two for one employee ------------
+
+    def _share_people(
+        self, company_id: uuid.UUID, group_a: uuid.UUID | None, group_b: uuid.UUID | None
+    ) -> bool:
+        """Whether two cycles' audiences have anyone in common. A cycle for everyone
+        shares people with every other cycle."""
+        if group_a is None or group_b is None:
+            return True
+        if group_a == group_b:
+            return True
+        from app.modules.hr.service import GroupService
+
+        groups = GroupService(self.db)
+        return bool(groups.member_ids(company_id, group_a) & groups.member_ids(company_id, group_b))
+
+    def _check_date_clash(
+        self,
+        company_id: uuid.UUID,
+        start: date,
+        end: date,
+        group_id: uuid.UUID | None,
+        exclude_id: uuid.UUID | None = None,
+    ) -> None:
+        for clash in self.cycle_repo.overlapping_cycles(company_id, start, end, exclude_id):
+            if self._share_people(company_id, group_id, clash.group_id):
+                raise ConflictError(
+                    f"Cycle dates clash with existing cycle '{clash.name}' "
+                    f"({clash.start_date} to {clash.end_date}) for some of the same employees."
+                )
+
+    def cycle_for_employee(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> PerformanceCycle | None:
+        """The active cycle this employee is in: the most recently started one whose
+        audience holds them (a cycle without a group holds everyone)."""
+        for cycle in self.cycle_repo.active_cycles(company_id):
+            members = self.participant_ids(cycle)
+            if members is None or employee_id in members:
+                return cycle
+        return None
+
     def create_cycle(
         self, company_id: uuid.UUID, data: PerformanceCycleCreateRequest, actor: User
     ) -> PerformanceCycle:
-        # Check date overlap
-        clash = self.cycle_repo.get_overlapping_cycle(
-            company_id=company_id, start_date=data.start_date, end_date=data.end_date
-        )
-        if clash is not None:
-            raise ConflictError(
-                f"Cycle dates clash with existing cycle '{clash.name}' "
-                f"({clash.start_date} to {clash.end_date})."
-            )
-
         self._check_group(company_id, data.group_id)
+        self._check_date_clash(company_id, data.start_date, data.end_date, data.group_id)
         cycle = self.cycle_repo.create(
             company_id=company_id,
             group_id=data.group_id,
@@ -164,6 +197,9 @@ class PerformanceService:
             if cycle.status != CycleStatus.draft:
                 raise ConflictError("The group can only be changed while the cycle is a draft.")
             self._check_group(company_id, data.group_id)
+            self._check_date_clash(
+                company_id, cycle.start_date, cycle.end_date, data.group_id, exclude_id=cycle.id
+            )
             update_fields["group_id"] = data.group_id
 
         # 1. Update deadlines if provided
@@ -211,12 +247,16 @@ class PerformanceService:
                         "A draft cycle cannot be closed directly; it must be activated first."
                     )
                 elif data.status == CycleStatus.active:
-                    # Enforce single active cycle
-                    existing_active = self.cycle_repo.get_active_cycle(company_id)
-                    if existing_active is not None and existing_active.id != cycle.id:
-                        raise ConflictError(
-                            f"Cannot activate cycle: '{existing_active.name}' is already active."
-                        )
+                    # 10.3: other cycles may be active too, never for the same employee.
+                    group_after = update_fields.get("group_id", cycle.group_id)
+                    for existing_active in self.cycle_repo.active_cycles(company_id):
+                        if existing_active.id != cycle.id and self._share_people(
+                            company_id, group_after, existing_active.group_id
+                        ):
+                            raise ConflictError(
+                                f"Cannot activate cycle: '{existing_active.name}' is already "
+                                "active for some of the same employees."
+                            )
                     update_fields["status"] = data.status
                     status_changed = True
             elif cycle.status == CycleStatus.active:
@@ -634,7 +674,7 @@ class PerformanceService:
     def list_goals(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, actor: User
     ) -> list[PerformanceGoal]:
-        active_cycle = self.cycle_repo.get_active_cycle(company_id)
+        active_cycle = self.cycle_for_employee(company_id, employee_id)
         if active_cycle is None:
             return []
         return self.goal_repo.list_by_employee_and_cycle(company_id, employee_id, active_cycle.id)
@@ -1210,7 +1250,7 @@ class PerformanceService:
                 else:
                     raise ForbiddenError("Employees can only view their own performance summary.")
 
-        active_cycle = self.cycle_repo.get_active_cycle(company_id)
+        active_cycle = self.cycle_for_employee(company_id, employee_id)
         if active_cycle is None:
             return None
 
@@ -1411,8 +1451,18 @@ class PerformanceService:
         self.db.commit()
         return summary
 
-    def get_report(self, company_id: uuid.UUID) -> PerformanceReportResponse:
-        active_cycle = self.cycle_repo.get_active_cycle(company_id)
+    def get_report(
+        self, company_id: uuid.UUID, cycle_id: uuid.UUID | None = None
+    ) -> PerformanceReportResponse:
+        """10.3: the report for one cycle: the one asked for, else the most recently started
+        active cycle."""
+        if cycle_id is not None:
+            active_cycle = self.cycle_repo.get_by_id(cycle_id, company_id)
+            if active_cycle is None:
+                raise NotFoundError("Performance cycle not found.")
+        else:
+            actives = self.cycle_repo.active_cycles(company_id)
+            active_cycle = actives[0] if actives else None
         if active_cycle is None:
             return PerformanceReportResponse(
                 active_cycle=None,

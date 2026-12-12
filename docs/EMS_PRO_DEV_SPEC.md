@@ -2149,7 +2149,9 @@ A department with live sub-departments can't be deleted (409). `GET /departments
 | 77 | GET | `/performance/report` | HR | Company-wide distribution and completion rates |
 
 
-**A cycle for one group (phase 9, package 9.4).** `POST /performance/cycles` and `PUT /performance/cycles/{id}` take an optional `group_id` (a group from Settings → Groups, 10.2c; another company's is 404). Without one a cycle is for everyone, as before. With one, only the group's members (as they are at the time) take part: activation notifies only them; goals can be set (by anyone) only for them and a summary finalized only for them (409 for anyone else); the report counts only them. The group can be changed or cleared (null) only while the cycle is a draft (409 after). One active cycle per company stays the rule.
+**A cycle for one group (phase 9, package 9.4).** `POST /performance/cycles` and `PUT /performance/cycles/{id}` take an optional `group_id` (a group from Settings → Groups, 10.2c; another company's is 404). Without one a cycle is for everyone, as before. With one, only the group's members (as they are at the time) take part: activation notifies only them; goals can be set (by anyone) only for them and a summary finalized only for them (409 for anyone else); the report counts only them. The group can be changed or cleared (null) only while the cycle is a draft (409 after).
+
+**Several cycles at once (10.3, decided 12 Dec).** Cycles may overlap in dates and be active at the same time as long as they share no employee: creating a cycle whose dates overlap another, activating one while another active cycle exists, or changing a draft cycle's group is refused (409) when the two audiences have anyone in common (a cycle without a group holds everyone, so it shares with every other cycle). An employee's goals and summary come from their own active cycle (the most recently started one that holds them, should group membership change later). `GET /performance/report` takes an optional `cycle_id` (404 if not this company's); without it, the most recently started active cycle.
 
 ### 10.6 Payroll — 22 routes
 
