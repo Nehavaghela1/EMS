@@ -79,7 +79,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
       "May",
       "Whose records",
     ]);
-    expect(screen.getByRole("combobox", { name: "Locations and branches — HR Admin level" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Locations — HR Admin level" })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: /Manager level/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
@@ -89,14 +89,14 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const user = userEvent.setup();
     renderPage();
     await openRole(user, "Employee");
-    const level = screen.getByRole("combobox", { name: "Locations and branches — Employee level" });
+    const level = screen.getByRole("combobox", { name: "Locations — Employee level" });
     expect(within(level).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "No access",
       "View only",
       "Add & edit",
       "Set up",
     ]);
-    const scope = screen.getByRole("combobox", { name: "Locations and branches — Employee scope" });
+    const scope = screen.getByRole("combobox", { name: "Locations — Employee scope" });
     expect(within(scope).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Own records",
       "Their team",
@@ -122,7 +122,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const user = userEvent.setup();
     renderPage();
     await openRole(user, "Employee");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Employee level" }), "none");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations — Employee level" }), "none");
     expect(screen.getByRole("tab", { name: /^Employee/ })).toHaveTextContent("Employee (1)");
     await user.click(screen.getByRole("button", { name: "Save 1 change" }));
     expect(update).toHaveBeenCalledWith([{ key: "company.locations", role: "employee", level: "none", scope: "company" }]);
@@ -137,9 +137,9 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const user = userEvent.setup();
     renderPage();
     await openRole(user, "Manager");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Manager level" }), "operate");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations — Manager level" }), "operate");
     await openRole(user, "Employee");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Employee level" }), "none");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations — Employee level" }), "none");
     await user.click(screen.getByRole("button", { name: "Save 2 changes" }));
     expect(update.mock.calls[0][0]).toHaveLength(2);
   });
@@ -149,7 +149,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const user = userEvent.setup();
     renderPage();
     await openRole(user, "Manager");
-    const level = screen.getByRole("combobox", { name: "Locations and branches — Manager level" });
+    const level = screen.getByRole("combobox", { name: "Locations — Manager level" });
     await user.selectOptions(level, "operate");
     expect(screen.getByRole("button", { name: "Save 1 change" })).toBeEnabled();
     await user.selectOptions(level, "view");
@@ -162,7 +162,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     expect(await screen.findByText(/only the owner can change this/i)).toBeInTheDocument();
     expect(screen.queryAllByRole("combobox")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /save/i })).toBeNull();
-    expect(screen.getByLabelText("Locations and branches — HR Admin")).toHaveTextContent("Set up · Everyone");
+    expect(screen.getByLabelText("Locations — HR Admin")).toHaveTextContent("Set up · Everyone");
   });
 
   it("shows the server's refusal message when Save is rejected", async () => {
@@ -185,8 +185,49 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const user = userEvent.setup();
     renderPage();
     await openRole(user, "Manager");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Locations and branches — Manager level" }), "operate");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations — Manager level" }), "operate");
     await user.click(screen.getByRole("button", { name: "Save 1 change" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("You cannot change your own role's permissions.");
+  });
+
+  it("10.1b: no 'whose records' control for No access, and a short name with the detail beneath", async () => {
+    vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const user = userEvent.setup();
+    renderPage();
+    await openRole(user, "Employee");
+    // Pay runs is No access for Employee: no scope control at all.
+    expect(screen.queryByRole("combobox", { name: "Pay runs — Employee scope" })).toBeNull();
+    const row = screen.getByRole("row", { name: /^Locations/ });
+    expect(within(row).getByText("Locations and branches")).toHaveClass("text-xs");
+    // Choosing No access removes the scope control; choosing access brings it back.
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations — Employee level" }), "none");
+    expect(screen.queryByRole("combobox", { name: "Locations — Employee scope" })).toBeNull();
+  });
+
+  it("10.1b: every section uses the same column widths", async () => {
+    vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const { container } = renderPage();
+    await screen.findByRole("region", { name: "Company" });
+    const widths = [...container.querySelectorAll("table")].map((tb) =>
+      [...tb.querySelectorAll("col")].map((c) => (c as HTMLElement).style.width).join(","),
+    );
+    expect(widths.length).toBe(2);
+    expect(new Set(widths)).toEqual(new Set(["50%,20%,30%"]));
+    expect(container.querySelector("table")).toHaveClass("table-fixed");
+  });
+
+  it("10.1b: a changed feature can be put back to its default", async () => {
+    vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const update = vi.spyOn(apiModule, "updatePermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const user = userEvent.setup();
+    renderPage();
+    await openRole(user, "Manager");
+    // Pay runs is stored as a custom grant for Manager (default: No access).
+    await user.click(screen.getByRole("button", { name: "Reset Pay runs — Manager to default" }));
+    expect(screen.getByRole("combobox", { name: "Pay runs — Manager level" })).toHaveValue("none");
+    await user.click(screen.getByRole("button", { name: "Save 1 change" }));
+    expect(update).toHaveBeenCalledWith([{ key: "payroll.runs", role: "manager", level: "none", scope: "team" }]);
+    // An unchanged feature at its default offers no reset.
+    expect(screen.queryByRole("button", { name: "Reset Locations — Manager to default" })).toBeNull();
   });
 });

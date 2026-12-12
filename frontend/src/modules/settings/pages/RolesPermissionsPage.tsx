@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
+import { featureText } from "./featureNames";
 import {
   getPermissionMatrix,
   updatePermissionMatrix,
@@ -191,7 +192,13 @@ export function RolesPermissionsPage() {
                   {AREAS[area]?.title ?? area}
                 </h2>
                 <p className="text-sm text-slate-500 mb-3">{AREAS[area]?.description ?? ""}</p>
-                <table className="w-full text-left text-sm border-t border-slate-200">
+                <table className="w-full table-fixed text-left text-sm border-t border-slate-200">
+                  {/* Same widths in every section, so the columns line up down the page. */}
+                  <colgroup>
+                    <col style={{ width: "50%" }} />
+                    <col style={{ width: "20%" }} />
+                    <col style={{ width: "30%" }} />
+                  </colgroup>
                   <thead className="text-slate-500">
                     <tr className="border-b border-slate-200">
                       <th className="py-2 pr-4 font-medium w-1/2">Feature</th>
@@ -206,15 +213,31 @@ export function RolesPermissionsPage() {
                       const value = current(row.key, cell);
                       const changed = draft[cellId(row.key, cell.role)] !== undefined;
                       const tone = cell.is_custom || changed ? "text-slate-900" : "text-slate-400";
-                      const label = `${row.description} — ${ROLE_LABELS[cell.role]}`;
+                      const { name, detail } = featureText(row.key, row.description);
+                      const label = `${name} — ${ROLE_LABELS[cell.role]}`;
+                      const atDefault = value.level === cell.default_level &&
+                        (value.level === "none" || value.scope === cell.default_scope);
                       const scopes = matrix.scopes.includes(value.scope) ? matrix.scopes : [...matrix.scopes, value.scope];
                       return (
                         <tr key={row.key} className={`border-b border-slate-200 ${changed ? "bg-indigo-50" : ""}`}>
                           <th scope="row" className="py-2 pr-4 font-normal text-slate-800">
-                            {row.description}
-                            {cell.is_custom && (
+                            {name}
+                            {detail && <div className="text-xs text-slate-400">{detail}</div>}
+                            {!atDefault && (
                               <div className="text-xs text-slate-400 mt-1">
                                 Default: {grantLabel(cell.default_level, cell.default_scope)}
+                                {cell.editable && (
+                                  <button
+                                    type="button"
+                                    className="ml-2 text-indigo-600 hover:underline"
+                                    aria-label={`Reset ${label} to default`}
+                                    onClick={() =>
+                                      edit(row.key, cell, { level: cell.default_level, scope: cell.default_scope })
+                                    }
+                                  >
+                                    Reset to default
+                                  </button>
+                                )}
                               </div>
                             )}
                           </th>
@@ -235,19 +258,21 @@ export function RolesPermissionsPage() {
                                 </select>
                               </td>
                               <td className="py-2 pr-4">
-                                <select
-                                  aria-label={`${label} scope`}
-                                  value={value.scope}
-                                  disabled={value.level === "none"}
-                                  onChange={(e) => edit(row.key, cell, { scope: e.target.value as PermissionScope })}
-                                  className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
-                                >
-                                  {scopes.map((s) => (
-                                    <option key={s} value={s}>
-                                      {SCOPE_LABELS[s]}
-                                    </option>
-                                  ))}
-                                </select>
+                                {/* "Whose records" means nothing without access: no control. */}
+                                {value.level !== "none" && (
+                                  <select
+                                    aria-label={`${label} scope`}
+                                    value={value.scope}
+                                    onChange={(e) => edit(row.key, cell, { scope: e.target.value as PermissionScope })}
+                                    className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
+                                  >
+                                    {scopes.map((s) => (
+                                      <option key={s} value={s}>
+                                        {SCOPE_LABELS[s]}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
                               </td>
                             </>
                           ) : (
