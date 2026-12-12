@@ -13,8 +13,10 @@ A4  The employee's reporting manager approves in the inbox (the inbox shows the 
 A5  A rejected raise changes no salary.
 A6  Who: a manager proposes only for their own reports (others 404) and sees no amounts;
     an employee is refused (403); whoever proposed does not approve it themselves.
-A7  Existing money is never changed: a start in a month an approved run already paid is
-    refused (409), and the same check runs again when the raise is approved.
+A7  (10.2, Neha 12 Dec) A raise may start in a month already paid. Paid payslips never
+    change: the new salary starts on the first month not yet paid, and each paid month's
+    difference (salary paid that month x the raise, for the days it covers) becomes a
+    pending arrears line on that month's run, which HR may overwrite or remove.
 A8  A salary changed after the proposal is not overwritten: approving then is refused.
 A9  Cancel: the proposer or HR, only while pending; the approval request is cancelled.
 A10 Another company's raise is 404; the table is isolated by RLS.
@@ -22,8 +24,9 @@ A11 The routes are rate limited with a clean 429.
 """
 
 import uuid
+from calendar import monthrange
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import pytest
@@ -37,7 +40,12 @@ from app.db.seed.pt_slabs import seed_pt_slabs
 from app.db.seed.statutory_rates import seed_statutory_rates
 from app.db.seed.tax_slabs import seed_tax_slabs
 from app.modules.identity.models import CompanySettingValue, UserRole
-from app.modules.payroll.models import EmployeeSalary, SalaryRevisionProposal
+from app.modules.payroll.models import (
+    EmployeeSalary,
+    PayrollAdjustment,
+    PayrollItem,
+    SalaryRevisionProposal,
+)
 from app.modules.performance.models import CycleStatus, PerformanceCycle, PerformanceSummary
 from app.modules.platform.models import AuditLog
 from tests.conftest import TenantContext
@@ -301,33 +309,95 @@ def test_A6_who_may_do_what(client: TestClient, db: Session, world):
     assert len(_salaries(db, w["ctx"], w["emp"]["id"])) == 2
 
 
-def test_A7_paid_months_are_never_changed(client: TestClient, db: Session, world):
+def _paid_last_month(client: TestClient, db: Session, world) -> dict:
     w = _filled_world(db, world)
     _report_to_manager(db, w)
-    paid_start = date(w["year"], w["month"], 1).isoformat()
-    # A raise proposed now for a month not yet paid...
-    pending = _propose(
-        client, w["hr1"], w["emp"]["id"], increment_percent="10", effective_from=paid_start
-    )
-    assert pending.status_code == 201, pending.text
-    # ...and then that month is paid by an approved run.
     run = _make_run(client, w["hr1"], w["year"], w["month"])
     assert client.post(f"{RUNS}/{run['id']}/approve", headers=w["hr2"]).status_code == 200
+    bind_tenant_to_session(db, company_id=w["ctx"].company_id, is_platform_admin=False)
+    item = db.scalars(
+        select(PayrollItem).where(PayrollItem.employee_id == uuid.UUID(w["emp"]["id"]))
+    ).one()
+    salary_paid = sum(
+        (
+            Decimal(str(e["amount"]))
+            for e in item.earnings_json
+            if not str(e["code"]).startswith("ADJ_")
+        ),
+        Decimal("0"),
+    )
+    return {**w, "item_id": item.id, "gross": item.gross_salary, "salary_paid": salary_paid}
 
-    _, decided = _decide(client, w["manager"]["h"], pending.json()["id"], True)
-    assert decided.status_code == 409, decided.text
-    assert len(_salaries(db, w["ctx"], w["emp"]["id"])) == 1
-    assert (
-        client.get(f"{RAISES}/{pending.json()['id']}", headers=w["hr1"]).json()["status"]
-        == "pending"
+
+def _next_month_of(w: dict) -> date:
+    nxt = w["year"] * 12 + w["month"]
+    return date(nxt // 12, nxt % 12 + 1, 1)
+
+
+def _arrears(db: Session, w: dict) -> list[PayrollAdjustment]:
+    bind_tenant_to_session(db, company_id=w["ctx"].company_id, is_platform_admin=False)
+    db.expire_all()
+    return list(
+        db.scalars(
+            select(PayrollAdjustment).where(
+                PayrollAdjustment.employee_id == uuid.UUID(w["emp"]["id"]),
+                PayrollAdjustment.auto_source == "raise_arrears",
+            )
+        )
     )
 
-    # A new proposal in the paid month is refused at once.
-    client.post(f"{RAISES}/{pending.json()['id']}/cancel", headers=w["hr1"])
-    again = _propose(
-        client, w["hr1"], w["emp"]["id"], increment_percent="10", effective_from=paid_start
+
+def test_A7_a_raise_in_a_paid_month_becomes_arrears(client: TestClient, db: Session, world):
+    w = _paid_last_month(client, db, world)
+    paid_start = date(w["year"], w["month"], 1)
+    proposal = _propose(
+        client,
+        w["hr1"],
+        w["emp"]["id"],
+        increment_percent="10",
+        effective_from=paid_start.isoformat(),
     )
-    assert again.status_code == 409
+    assert proposal.status_code == 201, proposal.text
+    _, decided = _decide(client, w["manager"]["h"], proposal.json()["id"], True)
+    assert decided.status_code == 200, decided.text
+
+    apply_from = _next_month_of(w)
+    rows = _salaries(db, w["ctx"], w["emp"]["id"])
+    assert [(r.effective_from, r.ctc) for r in rows] == [
+        (date(2024, 1, 1), Decimal("600000.00")),
+        (apply_from, Decimal("660000.00")),
+    ]
+    (line,) = _arrears(db, w)
+    assert line.month == apply_from
+    assert (line.kind, line.category, line.status) == ("earning", "arrears", "pending")
+    assert line.amount == (w["salary_paid"] * Decimal("0.10")).quantize(Decimal("0.01"))
+    assert line.source_item_id == w["item_id"]
+    assert line.label == f"Raise arrears {w['month']:02d}/{w['year']}: 10.00%"
+    # The paid month itself is untouched.
+    db.expire_all()
+    assert db.get(PayrollItem, w["item_id"]).gross_salary == w["gross"]
+    audit = db.scalars(
+        select(AuditLog).where(
+            AuditLog.action == "RAISE_APPROVED", AuditLog.company_id == w["ctx"].company_id
+        )
+    ).one()
+    assert audit.details["applied_from"] == apply_from.isoformat()
+    assert audit.details["arrears_months"] == 1
+
+
+def test_A7b_mid_month_start_counts_only_the_days_covered(client: TestClient, db: Session, world):
+    w = _paid_last_month(client, db, world)
+    start = date(w["year"], w["month"], 16)
+    days = monthrange(w["year"], w["month"])[1]
+    proposal = _propose(
+        client, w["hr1"], w["emp"]["id"], increment_percent="10", effective_from=start.isoformat()
+    )
+    assert proposal.status_code == 201, proposal.text
+    _, decided = _decide(client, w["manager"]["h"], proposal.json()["id"], True)
+    assert decided.status_code == 200, decided.text
+    (line,) = _arrears(db, w)
+    expected = w["salary_paid"] * Decimal("0.10") * Decimal(days - 15) / Decimal(days)
+    assert line.amount == expected.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def test_A8_a_salary_changed_since_is_not_overwritten(client: TestClient, db: Session, world):

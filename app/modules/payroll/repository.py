@@ -675,6 +675,26 @@ class PayrollItemRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def released_items_from(
+        self, employee_id: uuid.UUID, company_id: uuid.UUID, year: int, month: int
+    ) -> list[tuple[int, int, PayrollItem]]:
+        """10.2: every month from the given one on that an approved or paid run has already
+        paid this employee for, oldest first, with that month's payroll item."""
+        rows = self.db.execute(
+            select(PayrollRun.year, PayrollRun.month, PayrollItem)
+            .join(PayrollItem, PayrollItem.payroll_run_id == PayrollRun.id)
+            .where(
+                PayrollItem.employee_id == employee_id,
+                PayrollItem.company_id == company_id,
+                PayrollRun.company_id == company_id,
+                PayrollRun.deleted_at.is_(None),
+                PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+                PayrollRun.year * 12 + PayrollRun.month >= year * 12 + month,
+            )
+            .order_by(PayrollRun.year.asc(), PayrollRun.month.asc())
+        ).all()
+        return [(r[0], r[1], r[2]) for r in rows]
+
     def first_released_month_from(
         self, employee_id: uuid.UUID, company_id: uuid.UUID, year: int, month: int
     ) -> tuple[int, int] | None:
