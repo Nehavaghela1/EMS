@@ -100,8 +100,15 @@ apiClient.interceptors.response.use(
       config.headers.Authorization = `Bearer ${newToken}`;
       return apiClient(config);
     } catch (refreshError) {
-      setAccessToken(null);
-      onSessionExpired?.();
+      // Only a refresh the server refuses (401/403: the refresh cookie is missing,
+      // expired or revoked) ends the session. A passing failure — rate-limited (429),
+      // a server error, or no connection — keeps the user signed in: the request fails
+      // with that error so the page can show it and the user can try again.
+      const status = refreshError instanceof AxiosError ? refreshError.response?.status : undefined;
+      if (status === 401 || status === 403) {
+        setAccessToken(null);
+        onSessionExpired?.();
+      }
       throw refreshError;
     }
   },
