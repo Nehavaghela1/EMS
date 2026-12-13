@@ -15,6 +15,7 @@ import { getEmployee, listEmployees, type Employee } from "../../hr/api";
 import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
+import { canGrant } from "../../../app/useCan";
 
 export function PerformanceReviewPage() {
   const { user } = useAuth();
@@ -258,7 +259,7 @@ export function PerformanceReviewPage() {
                         {/* Action */}
                         <div className="stack gap-1 mt-2 align-end">
                           <div className="flex gap-2 justify-end">
-                            {(user?.role === "hr_admin" || user?.role === "owner") && isSelfReviewSubmitted && g.self_review_id && (
+                            {canGrant(user, "performance.reviews", "operate", "company") && isSelfReviewSubmitted && g.self_review_id && (
                               <button
                                 className="btn btn-sm btn-outline text-amber-600"
                                 onClick={() => {

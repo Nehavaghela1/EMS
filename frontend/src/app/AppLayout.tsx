@@ -168,6 +168,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   const role = user?.role ?? "employee";
+  // C3: what the top bar offers comes from the permission matrix, not the role name.
+  const canSeeDirectory = canGrant(user, "hr.employees", "view", "team");
+  const canDecideAllLeaves = canGrant(user, "time_leave.leaves", "operate", "company");
 
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>(user?.company_id || "");
   const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
@@ -1154,7 +1157,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             {/* Upper Topbar Company Brand Logo & Name removed to avoid repetition with sidebar */}
 
             {/* Top Navbar: Employee Search (Only visible to HR, Manager, and Owners who have access to employee directory) */}
-            {["hr_admin", "manager", "super_admin", "owner"].includes(role) && (
+            {canSeeDirectory && (
               <div
                 id="topbar-employee-search"
                 className="desktop-only-search"
@@ -1255,7 +1258,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
 
             {/* Pending approvals badge — admin/owner only */}
-            {role !== "super_admin" && ["owner", "hr_admin"].includes(role) && pendingLeaves > 0 && (
+            {canDecideAllLeaves && pendingLeaves > 0 && (
               <button
                 type="button"
                 id="btn-pending-approvals"
@@ -1278,10 +1281,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
               </button>
             )}
 
-            {role !== "super_admin" && <NotificationBell />}
+            {canGrant(user, "platform.notifications", "view") && <NotificationBell />}
 
             {/* Zoho People / Coworker Directory Quick Access Icon (Only for HR, Manager, Owners) */}
-            {role !== "super_admin" && ["hr_admin", "manager", "owner"].includes(role) && (
+            {canSeeDirectory && (
               <div ref={peopleMenuRef} style={{ position: "relative" }}>
               <button
                 type="button"
@@ -1404,7 +1407,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                       </div>
                     </button>
 
-                    {["owner", "hr_admin"].includes(role) && (
+                    {canOpen(user, "/employees/new") && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1441,7 +1444,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           )}
 
             {/* Zoho Settings Gear Icon */}
-            {role !== "super_admin" && (
+            {canOpen(user, "/settings") && (
             <button
               type="button"
               id="btn-top-settings"
@@ -1477,7 +1480,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             )}
 
             {/* 9-Dots / Apps Launcher Icon */}
-            {role !== "super_admin" && (
+            {canOpen(user, "/dashboard") && (
             <div ref={appsMenuRef} style={{ position: "relative" }}>
               <button
                 type="button"
@@ -1669,10 +1672,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         bg: "#f8fafc",
                       },
                     ].filter((app) => {
-                      if (app.to === "/employees") {
-                        return ["hr_admin", "manager", "super_admin", "owner"].includes(role);
-                      }
-                      return true;
+                      return canOpen(user, app.to);
                     }).map((app) => (
                       <button
                         key={app.title}
@@ -1804,7 +1804,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   {/* Settings */}
                   {[
                     { label: "My Profile & Settings", icon: "👤", to: "/settings" },
-                    ...(["owner", "super_admin"].includes(role)
+                    ...(canGrant(user, "company.permissions", "configure", "company")
                       ? [{ label: "Manage Admins", icon: "🛡️", to: "/settings" }]
                       : []),
                   ].map((item) => (

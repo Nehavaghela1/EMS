@@ -17,6 +17,7 @@ import { TimerProvider } from "../../../app/timer-context";
 import * as AuthContextModule from "../../../app/auth-context";
 import userEvent from "@testing-library/user-event";
 import { AxiosError, type AxiosResponse } from "axios";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -173,6 +174,7 @@ function setupAuth(userRole = "hr_admin", employeeId = "emp-1") {
       id: "u-1",
       email: "admin@company.com",
       role: userRole as any,
+      grants: defaultGrants(userRole),
       company_id: "comp-1",
       is_active: true,
       must_change_password: false,

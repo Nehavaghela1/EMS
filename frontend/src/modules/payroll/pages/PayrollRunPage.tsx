@@ -25,6 +25,7 @@ import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
+import { canGrant } from "../../../app/useCan";
 
 
 /** Days in a 1-based month (30 for November, 28 or 29 for February). */
@@ -327,7 +328,7 @@ export function PayrollRunPage() {
     const r = selectedRunDetail.run;
     const monthName = MONTH_NAMES[r.month - 1];
     const isPaid = r.status === "approved" || r.status === "paid";
-    const isHrOrOwner = user?.role === "hr_admin" || user?.role === "owner" || user?.role === "super_admin";
+    const isHrOrOwner = canGrant(user, "payroll.runs", "operate", "company");
 
     return (
       <div style={{ background: "#f8fafc", minHeight: "100vh", padding: "1.5rem 2rem" }}>

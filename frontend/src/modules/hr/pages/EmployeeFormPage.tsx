@@ -19,6 +19,7 @@ import { listStructures, assignEmployeeSalary } from "../../payroll/api";
 import { employeeFormSchema } from "../schemas";
 import { getPositionsForDepartment, toTitleCase } from "../constants/departmentPositions";
 import { ManagerCombobox } from "../components/ManagerCombobox";
+import { canGrant } from "../../../app/useCan";
 
 const EMPLOYMENT_TYPES: EmploymentType[] = [
   "full_time",
@@ -70,7 +71,9 @@ export function EmployeeFormPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { user } = useAuth();
-  const isHRAdminOrOwner = user?.role === "hr_admin" || user?.role === "owner" || user?.role === "super_admin";
+  const isHRAdminOrOwner = canGrant(user, "hr.employee_edit", "operate", "company");
+  // C3: on an edit, HR-only fields are not rendered at all for someone who may not change them.
+  const showHrFields = !isEdit || isHRAdminOrOwner;
 
   // Wizard step: 1 = Basic & Job Role, 2 = Compensation & Payroll Breakdown
   const [wizardStep, setWizardStep] = useState<1 | 2>(1);
@@ -479,6 +482,7 @@ export function EmployeeFormPage() {
           )}
 
           <div className="form-grid">
+            {showHrFields && (
             <div className={"field" + (fieldErrors.first_name ? " has-error" : "")}>
               <label htmlFor="field-first-name">First name *</label>
               <input
@@ -486,10 +490,10 @@ export function EmployeeFormPage() {
                 maxLength={100}
                 value={form.first_name}
                 onChange={(e) => setField("first_name", e.target.value)}
-                disabled={isEdit && !isHRAdminOrOwner}
               />
               {fieldErrors.first_name && <span className="field-error">{fieldErrors.first_name}</span>}
             </div>
+            )}
             <div className={"field" + (fieldErrors.last_name ? " has-error" : "")}>
               <label htmlFor="field-last-name">Last name</label>
               <input
@@ -544,13 +548,13 @@ export function EmployeeFormPage() {
             </div>
 
             {/* Work Location / Branch Selection */}
+            {showHrFields && (
             <div className={"field" + (fieldErrors.location_id ? " has-error" : "")}>
               <label htmlFor="employee-location">Work Location / Branch</label>
               <select
                 id="employee-location"
                 value={form.location_id}
                 onChange={(e) => setField("location_id", e.target.value)}
-                disabled={isEdit && !isHRAdminOrOwner}
               >
                 <option value="">— Unassigned (Remote/Corporate) —</option>
                 {locationsQuery.data?.map((loc) => (
@@ -563,15 +567,16 @@ export function EmployeeFormPage() {
                 <span className="field-error">{fieldErrors.location_id}</span>
               )}
             </div>
+            )}
             
             {/* Mandatory Department Selection */}
+            {showHrFields && (
             <div className={"field" + (fieldErrors.department_id ? " has-error" : "")}>
               <label htmlFor="field-department">Department *</label>
               <select
                 id="field-department"
                 value={form.department_id}
                 onChange={(e) => handleDepartmentChange(e.target.value)}
-                disabled={isEdit && !isHRAdminOrOwner}
               >
                 <option value="">— Select Department (Mandatory) —</option>
                 {departmentsQuery.data?.items.map((d) => (
@@ -584,8 +589,10 @@ export function EmployeeFormPage() {
                 <span className="field-error">{fieldErrors.department_id}</span>
               )}
             </div>
+            )}
 
             {/* Department-Aware Position / Designation Selection */}
+            {showHrFields && (
             <div className={"field" + (fieldErrors.position ? " has-error" : "")}>
               <div className="row-between align-center mb-1">
                 <label style={{ margin: 0 }}>Position / Role Designation</label>
@@ -599,7 +606,7 @@ export function EmployeeFormPage() {
               <select
                 value={positionMode}
                 onChange={(e) => handlePositionSelectChange(e.target.value)}
-                disabled={!form.department_id || (isEdit && !isHRAdminOrOwner)}
+                disabled={!form.department_id}
               >
                 <option value="">
                   {form.department_id ? "— Select Designation —" : "— Select Department First —"}
@@ -625,7 +632,6 @@ export function EmployeeFormPage() {
                     maxLength={150}
                     value={customPosition}
                     onChange={(e) => handleCustomPositionChange(e.target.value)}
-                    disabled={isEdit && !isHRAdminOrOwner}
                     onBlur={() => {
                       // Auto-trim and format to Title Case on blur
                       const formatted = toTitleCase(customPosition);
@@ -645,8 +651,10 @@ export function EmployeeFormPage() {
                 <span className="field-error">{fieldErrors.position}</span>
               )}
             </div>
+            )}
 
             {/* Reporting Manager Combobox */}
+            {showHrFields && (
             <div className={"field" + (fieldErrors.reporting_manager_id ? " has-error" : "")}>
               <label>Reporting Manager</label>
               <ManagerCombobox
@@ -655,7 +663,6 @@ export function EmployeeFormPage() {
                 excludeId={id}
                 initialManagerName={existingQuery.data?.manager_name ?? undefined}
                 initialManagerPosition={existingQuery.data?.manager_position ?? undefined}
-                disabled={isEdit && !isHRAdminOrOwner}
               />
               {fieldErrors.reporting_manager_id && (
                 <span className="field-error">{fieldErrors.reporting_manager_id}</span>
@@ -664,7 +671,9 @@ export function EmployeeFormPage() {
                 Direct supervisor who approves leaves and attendance regularizations.
               </span>
             </div>
+            )}
 
+            {showHrFields && (
             <div className={"field" + (fieldErrors.second_reporting_manager_id ? " has-error" : "")}>
               <label>Second Reporting Manager (optional)</label>
               <ManagerCombobox
@@ -672,7 +681,6 @@ export function EmployeeFormPage() {
                 onChange={(mgrId) => setField("second_reporting_manager_id", mgrId)}
                 excludeId={id}
                 initialManagerName={existingQuery.data?.second_manager_name ?? undefined}
-                disabled={isEdit && !isHRAdminOrOwner}
               />
               {fieldErrors.second_reporting_manager_id && (
                 <span className="field-error">{fieldErrors.second_reporting_manager_id}</span>
@@ -681,13 +689,14 @@ export function EmployeeFormPage() {
                 Dotted-line manager. Must be someone other than the reporting manager.
               </span>
             </div>
+            )}
 
+            {showHrFields && (
             <div className="field">
               <label htmlFor="field-level">Level (Band)</label>
               <select
                 id="field-level"
                 value={form.level}
-                disabled={isEdit && !isHRAdminOrOwner}
                 onChange={(e) => {
                   const newLevel = e.target.value;
                   setField("level", newLevel);
@@ -704,12 +713,13 @@ export function EmployeeFormPage() {
               </select>
               <span className="field-hint">Policy notice period maps automatically from band.</span>
             </div>
+            )}
 
+            {showHrFields && (
             <div className="field">
               <label>Employment type</label>
               <select
                 value={form.employment_type}
-                disabled={isEdit && !isHRAdminOrOwner}
                 onChange={(e) => setField("employment_type", e.target.value as EmploymentType)}
               >
                 {EMPLOYMENT_TYPES.map((t) => (
@@ -719,23 +729,25 @@ export function EmployeeFormPage() {
                 ))}
               </select>
             </div>
+            )}
+            {showHrFields && (
             <div className={"field" + (fieldErrors.hire_date ? " has-error" : "")}>
               <label>Hire date *</label>
               <input
                 type="date"
                 value={form.hire_date}
-                disabled={isEdit && !isHRAdminOrOwner}
                 onChange={(e) => setField("hire_date", e.target.value)}
               />
               {fieldErrors.hire_date && <span className="field-error">{fieldErrors.hire_date}</span>}
             </div>
+            )}
 
+            {showHrFields && (
             <div className="field">
               <label>Probation end date</label>
               <input
                 type="date"
                 value={form.probation_end_date}
-                disabled={isEdit && !isHRAdminOrOwner}
                 onChange={(e) => {
                   const probDate = e.target.value;
                   setField("probation_end_date", probDate);
@@ -750,12 +762,13 @@ export function EmployeeFormPage() {
               />
               <span className="field-hint">During probation period, policy notice is 15 days.</span>
             </div>
+            )}
+            {showHrFields && (
             <div className={"field" + (fieldErrors.notice_period_days ? " has-error" : "")}>
               <label htmlFor="field-notice-period">Notice period (days)</label>
               <input
                 id="field-notice-period"
                 type="number"
-                disabled={isEdit && !isHRAdminOrOwner}
                 value={form.notice_period_days}
                 onChange={(e) => setField("notice_period_days", e.target.value)}
               />
@@ -764,6 +777,7 @@ export function EmployeeFormPage() {
               )}
               <span className="field-hint">Defaulted from band/probation policy; adjustable as needed.</span>
             </div>
+            )}
           </div>
 
           <div className="row" style={{ marginTop: "1rem" }}>

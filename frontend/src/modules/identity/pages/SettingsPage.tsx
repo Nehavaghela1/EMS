@@ -9,6 +9,7 @@ import { useToast } from "../../../app/toast-context";
 import { getMyEmployee, listDepartments, updateEmployee, submitResignation, listEmployees, listExitReasons, withdrawResignation, exitStage, type Employee } from "../../hr/api";
 import { changePassword, listAdministrators, updateUserRole, getMyCompany, updateMyCompany, type AdminUser } from "../api";
 import { changePasswordSchema } from "../schemas";
+import { canGrant } from "../../../app/useCan";
 
 /**
  * Page 27 (Spec 14.3): own profile plus change-password, in one page —
@@ -49,7 +50,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" breadcrumb="Account" />
 
       {/* ── Admins & Access Control (Owner only) ─────────────── */}
-      {user?.role === "owner" && <AdminDelegationSection />}
+      {canGrant(user, "company.permissions", "configure", "company") && <AdminDelegationSection />}
 
       {/* Profile Section: If linked employee exists, show full employee profile; if owner without employee record, show Owner Profile */}
       {user?.employee ? (
@@ -91,7 +92,7 @@ export function SettingsPage() {
       <ChangePasswordSection notify={notify} />
 
       {/* Enterprise Branding & Theme Settings (Owner, HR Admin, Super Admin only) */}
-      {(user?.role === "owner" || user?.role === "hr_admin" || user?.role === "super_admin") && (
+      {canGrant(user, "company.profile", "operate", "company") && (
         <EnterpriseBrandingSection notify={notify} />
       )}
     </div>

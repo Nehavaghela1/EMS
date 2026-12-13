@@ -175,3 +175,36 @@ describe("C2: navigation follows the matrix", () => {
     expect(blocked).toEqual([]);
   });
 });
+
+describe("C3: a control the user cannot use is not rendered", () => {
+  const cases = [
+    { path: "/departments", key: "hr.departments", seeOnly: g("view"), use: g("configure"), control: /new department/i },
+    { path: "/projects", key: "projects.projects", seeOnly: g("view", "own"), use: g("operate", "team"), control: /create project/i },
+    { path: "/holidays", key: "time_leave.holidays", seeOnly: g("view"), use: g("configure"), control: /import/i },
+  ];
+
+  for (const c of cases) {
+    it(`${c.path}: without ${c.key} at the needed level the control is absent, not disabled`, async () => {
+      mockUser = makeUser("employee", { [c.key]: c.seeOnly });
+      renderApp(c.path);
+
+      await screen.findByTestId("where");
+      expect(screen.queryByRole("heading", { name: ACCESS })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: c.control })).not.toBeInTheDocument();
+    });
+
+    it(`${c.path}: with ${c.key} at the needed level the control is shown`, async () => {
+      mockUser = makeUser("employee", { [c.key]: c.use });
+      renderApp(c.path);
+
+      expect(await screen.findByRole("button", { name: c.control })).toBeEnabled();
+    });
+
+    it(`${c.path}: an owner sees the control`, async () => {
+      mockUser = makeUser("owner");
+      renderApp(c.path);
+
+      expect(await screen.findByRole("button", { name: c.control })).toBeEnabled();
+    });
+  }
+});

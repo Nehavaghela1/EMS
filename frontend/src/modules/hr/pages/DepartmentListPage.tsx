@@ -15,10 +15,11 @@ import {
   type Department,
 } from "../api";
 import { departmentFormSchema } from "../schemas";
+import { canGrant } from "../../../app/useCan";
 
 export function DepartmentListPage() {
   const { user } = useAuth();
-  const isAdmin = ["hr_admin", "super_admin", "owner"].includes(user?.role ?? "");
+  const isAdmin = canGrant(user, "hr.departments", "configure", "company");
   const { page, limit, setPage } = usePagination();
   const [sort, setSort] = useState<string | null>(null);
   const queryClient = useQueryClient();

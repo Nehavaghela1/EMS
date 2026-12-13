@@ -6,6 +6,7 @@ import * as hrApi from "../../hr/api";
 import * as identityApi from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -116,6 +117,7 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
         company_id: "cmp-1",
         email: "hr@example.com",
         role: "hr_admin",
+        grants: defaultGrants("hr_admin"),
       } as any,
       status: "authenticated",
       login: vi.fn(),

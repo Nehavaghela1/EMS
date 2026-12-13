@@ -6,6 +6,7 @@ import { ClearanceChecklistCard } from "../components/ClearanceChecklistCard";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
+import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import {
@@ -164,7 +165,9 @@ export function EmployeeProfilePage() {
   });
 
   const invite = resent ?? (location.state as InviteState | null)?.invite;
-  const isHr = user?.role === "hr_admin" || user?.role === "owner" || user?.role === "super_admin";
+  // C3: each area asks the matrix for its own key.
+  const isHr = canGrant(user, "hr.employees", "operate", "company");
+  const canChangeAdminRole = canGrant(user, "company.permissions", "configure", "company");
 
   async function handleResendInvite() {
     if (!id) return;
@@ -834,7 +837,7 @@ export function EmployeeProfilePage() {
                         </button>
                       )}
 
-                      {user?.role === 'owner' && e.user_id && e.user_id !== user.id && e.system_role === 'employee' && (
+                      {canChangeAdminRole && e.user_id && e.user_id !== user?.id && e.system_role === 'employee' && (
                         <button
                           type="button"
                           style={{ width: "100%", textAlign: "left", padding: "8px 16px", border: "none", background: "transparent", fontSize: "0.83rem", fontWeight: 500, color: "#9333ea", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
@@ -844,7 +847,7 @@ export function EmployeeProfilePage() {
                         </button>
                       )}
 
-                      {user?.role === 'owner' && e.user_id && e.user_id !== user.id && e.system_role === 'hr_admin' && (
+                      {canChangeAdminRole && e.user_id && e.user_id !== user?.id && e.system_role === 'hr_admin' && (
                         <button
                           type="button"
                           style={{ width: "100%", textAlign: "left", padding: "8px 16px", border: "none", background: "transparent", fontSize: "0.83rem", fontWeight: 500, color: "#f97316", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
@@ -1062,7 +1065,7 @@ export function EmployeeProfilePage() {
                   </svg>
                 ),
               },
-              ...(isHr || user?.role === "manager"
+              ...(canGrant(user, "hr.employees", "view", "team")
                 ? [
                     {
                       id: "probation",
@@ -1578,7 +1581,7 @@ export function EmployeeProfilePage() {
 
         {/* TAB 2: SALARY DETAILS */}
         {activeTab === "salary" && (
-          <EmployeeSalaryTab employeeId={e.id} companyId={e.company_id} isHr={isHr} />
+          <EmployeeSalaryTab employeeId={e.id} companyId={e.company_id} isHr={canGrant(user, "payroll.salary", "operate", "company")} />
         )}
 
         {/* TAB 3: PAYSLIPS & FORMS */}
@@ -1606,7 +1609,7 @@ export function EmployeeProfilePage() {
 
         {/* TAB 6: RESIGNATION & FNF */}
         {activeTab === "exit" && (
-          <ResignationAndFnFCard employee={e} isHr={isHr} onRefresh={() => queryClient.invalidateQueries({ queryKey: ["employee", id] })} />
+          <ResignationAndFnFCard employee={e} isHr={canGrant(user, "hr.resignations", "operate", "company")} onRefresh={() => queryClient.invalidateQueries({ queryKey: ["employee", id] })} />
         )}
 
         <ConfirmDialog
@@ -2541,13 +2544,14 @@ export function EmployeeProfilePage() {
               <form onSubmit={handleSaveBasic}>
                 <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    {/* C3: shown only to someone who may change it, never as a locked field. */}
+                    {isHr && (
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
                         First Name <span style={{ color: "#ef4444" }}>*</span>
                       </label>
                       <input
                         type="text"
-                        disabled={!isHr}
                         value={basicForm.first_name}
                         onChange={(ev) => setBasicForm({ ...basicForm, first_name: ev.target.value })}
                         style={{
@@ -2563,6 +2567,7 @@ export function EmployeeProfilePage() {
                         required
                       />
                     </div>
+                    )}
 
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
@@ -2578,13 +2583,14 @@ export function EmployeeProfilePage() {
                   </div>
 
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    {/* C3: shown only to someone who may change it, never as a locked field. */}
+                    {isHr && (
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
                         Work Email <span style={{ color: "#ef4444" }}>*</span>
                       </label>
                       <input
                         type="email"
-                        disabled={!isHr}
                         value={basicForm.email}
                         onChange={(ev) => setBasicForm({ ...basicForm, email: ev.target.value })}
                         style={{
@@ -2600,6 +2606,7 @@ export function EmployeeProfilePage() {
                         required
                       />
                     </div>
+                    )}
 
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
@@ -3424,7 +3431,7 @@ function ResignationAndFnFCard({
 
   // Department-specific and hierarchical delegation
   const loggedInEmp = user?.employee;
-  const isManager = user?.role === "manager";
+  const isManager = canGrant(user, "hr.clearance", "operate", "team");
   const userPosition = (loggedInEmp?.position || "").toLowerCase();
 
   const isItLead = isHr || (isManager && (userPosition.includes("it") || userPosition.includes("tech")));
