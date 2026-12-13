@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { SETTINGS_NAV, groupForPath, visibleNav } from "../layout/settingsNav";
+import { SETTINGS_NAV, groupForPath, isOutbound, visibleNav } from "../layout/settingsNav";
 import { SettingsLayout } from "../layout/SettingsLayout";
 import { AppLayout } from "../../../app/AppLayout";
 import type { CurrentUser } from "../../../app/auth-context";
@@ -77,7 +77,7 @@ describe("groupForPath", () => {
     const owner = makeOwner();
     for (const group of SETTINGS_NAV) {
       for (const item of group.items) {
-        const found = groupForPath(owner, item.to);
+        const found = groupForPath(item.to, visibleNav(owner));
         expect(found?.title).toBe(group.title);
       }
     }
@@ -85,9 +85,9 @@ describe("groupForPath", () => {
 
   it("returns undefined for a non-settings path", () => {
     const owner = makeOwner();
-    expect(groupForPath(owner, "/dashboard")).toBeUndefined();
-    expect(groupForPath(owner, "/employees")).toBeUndefined();
-    expect(groupForPath(owner, "/payroll/run")).toBeUndefined();
+    expect(groupForPath("/dashboard", visibleNav(owner))).toBeUndefined();
+    expect(groupForPath("/employees", visibleNav(owner))).toBeUndefined();
+    expect(groupForPath("/payroll/run", visibleNav(owner))).toBeUndefined();
   });
 });
 
@@ -109,8 +109,10 @@ describe("Settings navigation sidebar and tabs", () => {
     const payrollLinks = screen.getAllByRole("link", { name: "Payroll" });
     expect(payrollLinks.length).toBeGreaterThan(0);
 
-    const overtimeTab = screen.getByRole("tab", { name: "Overtime" });
-    expect(overtimeTab).toHaveAttribute("aria-current", "page");
+    // 10.1c: Payroll is the selected tab; Overtime is the current page link below it.
+    expect(screen.getByRole("tab", { name: "Payroll" })).toHaveAttribute("aria-selected", "true");
+    const overtimeLink = screen.getByRole("link", { name: "Overtime" });
+    expect(overtimeLink).toHaveAttribute("aria-current", "page");
   });
 
   it("hides a group whose items are all permission-hidden from both sidebar and tab row", () => {
@@ -127,7 +129,8 @@ describe("Settings navigation sidebar and tabs", () => {
     );
 
     expect(screen.queryByRole("link", { name: "Company" })).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    // 10.1c: the tab row holds only the one group this person may open.
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["My account"]);
   });
 
   it("a user without payroll permission sees no Payroll group", () => {
@@ -162,10 +165,11 @@ describe("Settings navigation sidebar and tabs", () => {
         group.items[0].to,
       );
 
-      for (const item of group.items) {
-        const tab = screen.getByRole("tab", {
+      // 10.1c: a group's pages are links on the second row; one-page groups have none.
+      for (const item of group.items.length > 1 ? group.items : []) {
+        const tab = screen.getByRole("link", {
           name: externalPaths.includes(item.to)
-            ? new RegExp(`^${item.label}\\s*opens outside Settings$`)
+            ? `${item.label}, opens outside Settings`
             : item.label,
         });
         if (externalPaths.includes(item.to)) {
@@ -180,6 +184,17 @@ describe("Settings navigation sidebar and tabs", () => {
   });
 });
 
+describe("merge with 10.1c: one rule for pages outside Settings", () => {
+  it("every item flagged external lives outside /settings, and every item outside it is flagged", () => {
+    for (const group of SETTINGS_NAV) {
+      for (const item of group.items) {
+        expect(!!item.external, item.to).toBe(!item.to.startsWith("/settings"));
+        expect(isOutbound(item), item.to).toBe(!!item.external);
+      }
+    }
+  });
+});
+
 describe("work prompt 23: configuration filed where people look", () => {
   const titles = (u: CurrentUser) =>
     visibleNav(u).map((g) => [g.title, g.items.map((i) => i.label)] as const);
@@ -187,11 +202,11 @@ describe("work prompt 23: configuration filed where people look", () => {
   it("groupForPath still resolves every route in SETTINGS_NAV, including the moved ones", () => {
     for (const group of SETTINGS_NAV) {
       for (const item of group.items) {
-        expect(groupForPath(makeOwner(), item.to)?.title).toBe(group.title);
+        expect(groupForPath(item.to, visibleNav(makeOwner()))?.title).toBe(group.title);
       }
     }
-    expect(groupForPath(makeOwner(), "/settings/leave-types")?.title).toBe("Leave");
-    expect(groupForPath(makeOwner(), "/shifts")?.title).toBe("Attendance");
+    expect(groupForPath("/settings/leave-types", visibleNav(makeOwner()))?.title).toBe("Leave");
+    expect(groupForPath("/shifts", visibleNav(makeOwner()))?.title).toBe("Attendance");
   });
 
   it("Leave types sits in Leave and not in Attendance; Shifts sits in Attendance", () => {

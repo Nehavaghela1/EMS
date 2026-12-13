@@ -414,7 +414,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     (dashboardQuery.data?.data as any)?.pending_leave_requests ?? 0;
 
   const settingsGroups = visibleNav(user);
-  const activeSettingsGroup = groupForPath(user, location.pathname);
+  const activeSettingsGroup = groupForPath(location.pathname, settingsGroups);
 
   const isChildRouteActive = (secId: string, childLabel: string, childTo: string) => {
     if (secId === "settings") {

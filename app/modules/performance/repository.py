@@ -41,6 +41,38 @@ class PerformanceCycleRepository:
             )
         )
 
+    def active_cycles(self, company_id: uuid.UUID) -> list[PerformanceCycle]:
+        """10.3: every active cycle, the most recently started first."""
+        return list(
+            self.db.scalars(
+                select(PerformanceCycle)
+                .where(
+                    PerformanceCycle.company_id == company_id,
+                    PerformanceCycle.status == CycleStatus.active,
+                    PerformanceCycle.deleted_at.is_(None),
+                )
+                .order_by(PerformanceCycle.start_date.desc(), PerformanceCycle.id)
+            ).all()
+        )
+
+    def overlapping_cycles(
+        self,
+        company_id: uuid.UUID,
+        start_date: date,
+        end_date: date,
+        exclude_id: uuid.UUID | None = None,
+    ) -> list[PerformanceCycle]:
+        """10.3: every cycle whose dates overlap the given ones."""
+        stmt = select(PerformanceCycle).where(
+            PerformanceCycle.company_id == company_id,
+            PerformanceCycle.deleted_at.is_(None),
+            PerformanceCycle.start_date <= end_date,
+            PerformanceCycle.end_date >= start_date,
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(PerformanceCycle.id != exclude_id)
+        return list(self.db.scalars(stmt.order_by(PerformanceCycle.start_date)).all())
+
     def get_overlapping_cycle(
         self,
         company_id: uuid.UUID,
