@@ -34,6 +34,10 @@ from app.modules.hr.models import (
     Employee,
     EmployeeCareerEvent,
     EmployeeClearanceTick,
+    EmployeeCustomField,
+    EmployeeCustomFieldValue,
+    EmployeeFieldSection,
+    EmployeeFieldSetting,
     EmployeeGroup,
     EmploymentType,
     EmploymentTypeOption,
@@ -51,6 +55,7 @@ from app.modules.hr.repository import (
     CareerRepository,
     ClearanceChecklistRepository,
     DepartmentRepository,
+    EmployeeFieldRepository,
     EmployeeRepository,
     EmployeeSectionRepository,
     GroupRepository,
@@ -65,13 +70,20 @@ from app.modules.hr.schemas import (
     CareerEventOut,
     ChecklistItemCreate,
     ChecklistItemOut,
+    CustomFieldCreate,
+    CustomFieldUpdate,
     DepartmentCreateRequest,
     DepartmentTreeNode,
     DepartmentUpdateRequest,
     EmployeeChecklistItemOut,
     EmployeeCreateRequest,
+    EmployeeFieldLayout,
+    EmployeeFieldOut,
     EmployeeUpdateRequest,
     ExitReasonOut,
+    FieldOrderWrite,
+    FieldSectionOut,
+    FieldSectionsWrite,
     FnFClearanceUpdateRequest,
     FnFSettlementResponse,
     GroupConditionOut,
@@ -96,6 +108,7 @@ from app.modules.hr.schemas import (
     ProfileChangeOut,
     ResignationApproveRequest,
     ResignationSubmitRequest,
+    StandardFieldUpdate,
     TerminationRequest,
 )
 from app.modules.identity.models import (
@@ -715,6 +728,14 @@ class EmployeeService:
             if v is not None
         }
         PeopleListService(self.db).resolve_for_employee(company_id, lists)
+        # Work prompt 25: the company's mandatory fields and custom field values.
+        field_service = EmployeeFieldService(self.db)
+        custom_values = field_service.check_employee_write(
+            company_id,
+            {**data.model_dump(exclude={"custom_fields"}), **lists},
+            data.custom_fields,
+            creating=True,
+        )
 
         raw_token = generate_refresh_token()
         employee = self.repo.create(
@@ -751,6 +772,8 @@ class EmployeeService:
             activation_expires_at=utcnow() + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
         )
         self._record_career(company_id, employee, {}, actor, data.hire_date)
+        field_service.save_values(company_id, employee.id, custom_values)
+        self.db.expire(employee, ["custom_values"])
         self.audit.record(
             company_id=company_id,
             actor=actor,
@@ -804,6 +827,9 @@ class EmployeeService:
             )
             if row.get(k)
         }
+        custom = {k[len("custom_") :]: v for k, v in row.items() if k.startswith("custom_") and v}
+        if custom:
+            refs["custom_fields"] = custom
         data = EmployeeCreateRequest.model_validate({**fields, **refs})
         employee, _ = self.create_employee(company_id, data, actor)
         return employee.id
@@ -996,6 +1022,12 @@ class EmployeeService:
                     details={"fields": sorted(needs_approval)},
                 )
 
+        # Work prompt 25: mandatory fields being emptied, and custom field values.
+        custom_in = updates.pop("custom_fields", None)
+        custom_values = EmployeeFieldService(self.db).check_employee_write(
+            company_id, updates, custom_in, creating=False
+        )
+
         # Date sanity check: probation_end_date cannot be before hire_date
         effective_hire_date = updates.get("hire_date") or employee.hire_date
         effective_probation_end_date = (
@@ -1123,6 +1155,24 @@ class EmployeeService:
                     else jsonable(new_val)
                 )
                 diff[field] = {"from": from_audit, "to": to_audit}
+
+        custom_changed = EmployeeFieldService(self.db).save_values(
+            company_id, employee.id, custom_values
+        )
+        if custom_changed:
+            # Keys only: a custom value may be personal data.
+            diff["custom_fields"] = {"from": None, "to": sorted(custom_changed)}
+            self.db.expire(employee, ["custom_values"])
+            if not real_updates:
+                self.audit.record(
+                    company_id=company_id,
+                    actor=current_user,
+                    action="EMPLOYEE_UPDATED",
+                    entity_type="employee",
+                    entity_id=employee.id,
+                    details=diff,
+                )
+                self.db.commit()
 
         # Apply updates if any real changes exist
         if real_updates:
@@ -4433,3 +4483,555 @@ class PeopleListService:
                 details={"field": field},
             )
         return row
+
+
+_EMPTY = (None, "")
+
+
+class EmployeeFieldService:
+    """Work prompt 25: which standard employee fields a company shows and requires, its
+    sections, and its custom fields and their values. Show, hide and mandatory per
+    company only: field-level permission per role is deferred."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = EmployeeFieldRepository(db)
+        self.audit = AuditService(db)
+
+    # --- the effective layout ----------------------------------------------
+
+    def _sections(self, company_id: uuid.UUID) -> list[FieldSectionOut]:
+        from app.core.employee_fields import DEFAULT_SECTIONS
+
+        rows = self.repo.sections(company_id)
+        if rows:
+            return [
+                FieldSectionOut(key=r.key, name=r.name, display_order=r.display_order) for r in rows
+            ]
+        return [
+            FieldSectionOut(key=k, name=n, display_order=i)
+            for i, (k, n) in enumerate(DEFAULT_SECTIONS)
+        ]
+
+    def _standard(self, company_id: uuid.UUID) -> list[EmployeeFieldOut]:
+        from app.core.employee_fields import STANDARD_FIELDS
+
+        overrides = self.repo.settings(company_id)
+        out = []
+        for i, f in enumerate(STANDARD_FIELDS):
+            o = None if f.protected else overrides.get(f.key)
+            out.append(
+                EmployeeFieldOut(
+                    kind="standard",
+                    key=f.key,
+                    label=f.label,
+                    section=o.section if o else f.section,
+                    display_order=o.display_order if o else i,
+                    visible=o.visible if o else True,
+                    mandatory=True if f.protected else (o.mandatory if o else False),
+                    protected=f.protected,
+                )
+            )
+        return out
+
+    def _custom_out(self, c: EmployeeCustomField) -> EmployeeFieldOut:
+        return EmployeeFieldOut(
+            kind="custom",
+            key=c.key,
+            id=c.id,
+            label=c.label,
+            section=c.section,
+            display_order=c.display_order,
+            visible=c.is_active,
+            mandatory=c.mandatory,
+            field_type=c.field_type,
+            options=c.options,
+            is_active=c.is_active,
+        )
+
+    def layout(self, company_id: uuid.UUID) -> EmployeeFieldLayout:
+        from app.core.employee_fields import MAX_CUSTOM_FIELDS
+
+        fields = self._standard(company_id) + [
+            self._custom_out(c) for c in self.repo.custom_fields(company_id)
+        ]
+        order = {s.key: s.display_order for s in self._sections(company_id)}
+        fields.sort(key=lambda f: (order.get(f.section, 999), f.display_order, f.label))
+        return EmployeeFieldLayout(
+            sections=self._sections(company_id),
+            fields=fields,
+            custom_field_limit=MAX_CUSTOM_FIELDS,
+        )
+
+    def hidden_response_keys(self, company_id: uuid.UUID) -> frozenset[str]:
+        from app.core.employee_fields import FIELDS_BY_KEY
+
+        keys: set[str] = set()
+        for key, row in self.repo.settings(company_id).items():
+            f = FIELDS_BY_KEY.get(key)
+            if f is not None and not f.protected and not row.visible:
+                keys.add(key)
+                keys.update(f.linked)
+        return frozenset(keys)
+
+    def mandatory_keys(self, company_id: uuid.UUID) -> set[str]:
+        from app.core.employee_fields import FIELDS_BY_KEY
+
+        return {
+            k
+            for k, r in self.repo.settings(company_id).items()
+            if r.mandatory and k in FIELDS_BY_KEY and not FIELDS_BY_KEY[k].protected
+        }
+
+    # --- changing the layout ------------------------------------------------
+
+    def _section_keys(self, company_id: uuid.UUID) -> set[str]:
+        return {s.key for s in self._sections(company_id)}
+
+    def update_standard(
+        self, actor: User, field_key: str, data: StandardFieldUpdate
+    ) -> EmployeeFieldOut:
+        from app.core.employee_fields import FIELDS_BY_KEY, STANDARD_FIELDS
+
+        company_id = actor.company_id
+        assert company_id is not None
+        f = FIELDS_BY_KEY.get(field_key)
+        if f is None:
+            raise NotFoundError("No such employee field.")
+        if f.protected:
+            raise ValidationError(
+                f"{f.label} is always shown and always required; it cannot be changed.",
+                details={"field": field_key},
+            )
+        current = next(x for x in self._standard(company_id) if x.key == field_key)
+        changes = data.model_dump(exclude_unset=True, exclude_none=True)
+        visible = changes.get("visible", current.visible)
+        mandatory = changes.get("mandatory", current.mandatory)
+        section = changes.get("section", current.section)
+        order = changes.get("display_order", current.display_order)
+        if mandatory and not visible:
+            raise ValidationError(
+                "A hidden field cannot be mandatory.", details={"field": field_key}
+            )
+        if section not in self._section_keys(company_id):
+            raise ValidationError("No such section.", details={"field": "section"})
+        default_order = [x.key for x in STANDARD_FIELDS].index(field_key)
+        row = self.repo.settings(company_id).get(field_key)
+        is_default = visible and not mandatory and section == f.section and order == default_order
+        if is_default:
+            if row is not None:
+                self.repo.delete(row)
+        elif row is None:
+            self.repo.add(
+                EmployeeFieldSetting(
+                    company_id=company_id,
+                    field_key=field_key,
+                    visible=visible,
+                    mandatory=mandatory,
+                    section=section,
+                    display_order=order,
+                )
+            )
+        else:
+            row.visible, row.mandatory, row.section, row.display_order = (
+                visible,
+                mandatory,
+                section,
+                order,
+            )
+            self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_FIELD_UPDATED",
+            entity_type="employee_field",
+            entity_id=None,
+            details={"field": field_key, **changes},
+        )
+        self.db.commit()
+        return next(x for x in self._standard(company_id) if x.key == field_key)
+
+    @staticmethod
+    def _check_options(field_type: str, options: list[str] | None) -> list[str] | None:
+        if field_type != "dropdown":
+            if options:
+                raise ValidationError("Only a dropdown field has options.")
+            return None
+        cleaned = [o.strip() for o in (options or []) if o and o.strip()]
+        if not cleaned:
+            raise ValidationError("A dropdown needs at least one option.")
+        if len({o.lower() for o in cleaned}) != len(cleaned):
+            raise ValidationError("Each dropdown option must be different.")
+        if any(len(o) > 100 for o in cleaned):
+            raise ValidationError("A dropdown option is at most 100 characters.")
+        return cleaned
+
+    def create_custom(self, actor: User, data: CustomFieldCreate) -> EmployeeFieldOut:
+        import re
+
+        from app.core.employee_fields import FIELDS_BY_KEY, MAX_CUSTOM_FIELDS
+
+        company_id = actor.company_id
+        assert company_id is not None
+        existing = self.repo.custom_fields(company_id)
+        if len(existing) >= MAX_CUSTOM_FIELDS:
+            raise ConflictError(
+                f"A company can have at most {MAX_CUSTOM_FIELDS} custom fields, and this one "
+                f"already has {len(existing)}. Reuse one you no longer need instead.",
+                details={"limit": MAX_CUSTOM_FIELDS},
+            )
+        label = data.label.strip()
+        if not label:
+            raise ValidationError("A label is required.")
+        key = data.key or re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:50]
+        if not key or not key[0].isalpha():
+            key = f"field_{key}"[:50]
+        if key in FIELDS_BY_KEY or any(c.key == key for c in existing):
+            raise ConflictError(f"A field with the key {key} already exists.")
+        if data.section not in self._section_keys(company_id):
+            raise ValidationError("No such section.", details={"field": "section"})
+        row = EmployeeCustomField(
+            company_id=company_id,
+            label=label,
+            key=key,
+            field_type=data.field_type,
+            options=self._check_options(data.field_type, data.options),
+            section=data.section,
+            display_order=1000 + len(existing),
+            mandatory=data.mandatory,
+            is_active=True,
+        )
+        self.repo.add(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_CUSTOM_FIELD_CREATED",
+            entity_type="employee_custom_field",
+            entity_id=row.id,
+            details={"key": key, "type": data.field_type},
+        )
+        self.db.commit()
+        return self._custom_out(row)
+
+    def update_custom(
+        self, actor: User, field_id: uuid.UUID, data: CustomFieldUpdate
+    ) -> EmployeeFieldOut:
+        company_id = actor.company_id
+        assert company_id is not None
+        row = self.repo.custom_field(company_id, field_id)
+        if row is None:
+            raise NotFoundError("No such custom field.")
+        changes = data.model_dump(exclude_unset=True, exclude_none=True)
+        if "options" in changes:
+            row.options = self._check_options(row.field_type, changes["options"])
+        if "section" in changes:
+            if changes["section"] not in self._section_keys(company_id):
+                raise ValidationError("No such section.", details={"field": "section"})
+            row.section = changes["section"]
+        for attr in ("label", "display_order", "mandatory", "is_active"):
+            if attr in changes:
+                setattr(row, attr, changes[attr])
+        self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_CUSTOM_FIELD_UPDATED",
+            entity_type="employee_custom_field",
+            entity_id=row.id,
+            details={k: v for k, v in changes.items() if k != "options"},
+        )
+        self.db.commit()
+        return self._custom_out(row)
+
+    def write_sections(self, actor: User, data: FieldSectionsWrite) -> EmployeeFieldLayout:
+        import re
+
+        company_id = actor.company_id
+        assert company_id is not None
+        new: list[tuple[str, str]] = []
+        for s_in in data.sections:
+            key = s_in.key or re.sub(r"[^a-z0-9]+", "_", s_in.name.lower()).strip("_")[:50]
+            if not key or not key[0].isalpha():
+                key = f"section_{key}"[:50]
+            new.append((key, s_in.name.strip()))
+        keys = [k for k, _ in new]
+        if len(set(keys)) != len(keys):
+            raise ValidationError("Each section must have a different name.")
+        used = {f.section for f in self.layout(company_id).fields}
+        dropped = used - set(keys)
+        if dropped:
+            raise ConflictError(
+                "A section that still holds fields cannot be removed. Move its fields first.",
+                details={"sections": sorted(dropped)},
+            )
+        for row in self.repo.sections(company_id):
+            self.repo.delete(row)
+        for i, (k, n) in enumerate(new):
+            self.repo.add(
+                EmployeeFieldSection(company_id=company_id, key=k, name=n, display_order=i)
+            )
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_FIELD_SECTIONS_UPDATED",
+            entity_type="employee_field_section",
+            entity_id=None,
+            details={"sections": keys},
+        )
+        self.db.commit()
+        return self.layout(company_id)
+
+    def write_order(self, actor: User, data: FieldOrderWrite) -> EmployeeFieldLayout:
+        from app.core.employee_fields import FIELDS_BY_KEY
+
+        company_id = actor.company_id
+        assert company_id is not None
+        sections = self._section_keys(company_id)
+        current = {x.key: x for x in self._standard(company_id)}
+        customs = {str(c.id): c for c in self.repo.custom_fields(company_id)}
+        customs.update({c.key: c for c in customs.values()})
+        overrides = self.repo.settings(company_id)
+        for order, item in enumerate(data.items):
+            if item.section not in sections:
+                raise ValidationError("No such section.", details={"field": "section"})
+            if item.kind == "standard":
+                f = FIELDS_BY_KEY.get(item.key)
+                if f is None:
+                    raise ValidationError(f"No such employee field: {item.key}.")
+                if f.protected:
+                    continue  # protected fields keep their shipped place
+                row = overrides.get(item.key)
+                if row is None:
+                    cur = current[item.key]
+                    self.repo.add(
+                        EmployeeFieldSetting(
+                            company_id=company_id,
+                            field_key=item.key,
+                            visible=cur.visible,
+                            mandatory=cur.mandatory,
+                            section=item.section,
+                            display_order=order,
+                        )
+                    )
+                else:
+                    row.section, row.display_order = item.section, order
+            else:
+                c = customs.get(item.key)
+                if c is None:
+                    raise ValidationError(f"No such custom field: {item.key}.")
+                c.section, c.display_order = item.section, order
+        self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_FIELDS_REORDERED",
+            entity_type="employee_field",
+            entity_id=None,
+            details={"count": len(data.items)},
+        )
+        self.db.commit()
+        return self.layout(company_id)
+
+    # --- employee writes ----------------------------------------------------
+
+    @staticmethod
+    def _parse(field: EmployeeCustomField, raw: Any) -> Any:
+        from datetime import date as date_type
+        from decimal import InvalidOperation
+
+        t = field.field_type
+        if t in ("text", "dropdown", "file") and not isinstance(raw, str):
+            raise ValidationError(f"{field.label} must be text.", details={"field": field.key})
+        if t == "text":
+            if len(raw) > 1000:
+                raise ValidationError(
+                    f"{field.label} is at most 1000 characters.", details={"field": field.key}
+                )
+            return raw.strip()
+        if t == "dropdown":
+            if raw not in (field.options or []):
+                raise ValidationError(
+                    f"{field.label} must be one of its options.", details={"field": field.key}
+                )
+            return raw
+        if t == "file":
+            try:
+                return str(uuid.UUID(raw))
+            except ValueError as exc:
+                raise ValidationError(
+                    f"{field.label} must be the id of an uploaded file.",
+                    details={"field": field.key},
+                ) from exc
+        if t == "number":
+            if isinstance(raw, bool):
+                raise ValidationError(
+                    f"{field.label} must be a number.", details={"field": field.key}
+                )
+            try:
+                value = Decimal(str(raw).strip())
+            except InvalidOperation as exc:
+                raise ValidationError(
+                    f"{field.label} must be a number.", details={"field": field.key}
+                ) from exc
+            if not value.is_finite() or abs(value) >= Decimal("1e14"):
+                raise ValidationError(
+                    f"{field.label} is out of range.", details={"field": field.key}
+                )
+            return value
+        if t == "date":
+            try:
+                return raw if isinstance(raw, date_type) else date_type.fromisoformat(str(raw))
+            except ValueError as exc:
+                raise ValidationError(
+                    f"{field.label} must be a date (YYYY-MM-DD).", details={"field": field.key}
+                ) from exc
+        # checkbox
+        if isinstance(raw, bool):
+            return raw
+        text = str(raw).strip().lower()
+        if text in ("yes", "true", "1"):
+            return True
+        if text in ("no", "false", "0"):
+            return False
+        raise ValidationError(f"{field.label} must be yes or no.", details={"field": field.key})
+
+    def check_employee_write(
+        self,
+        company_id: uuid.UUID,
+        standard: dict[str, Any],
+        custom: dict[str, Any] | None,
+        creating: bool,
+    ) -> dict[EmployeeCustomField, Any]:
+        """Mandatory and type checks for one employee write. On create every mandatory
+        field must have a value; on update only the fields being changed are checked
+        (a mandatory field cannot be emptied). Returns the parsed custom values (None
+        clears one)."""
+        mandatory = self.mandatory_keys(company_id)
+        missing = sorted(
+            k
+            for k in mandatory
+            if (
+                standard.get(k) in _EMPTY if creating else (k in standard and standard[k] in _EMPTY)
+            )
+        )
+        fields = {c.key: c for c in self.repo.custom_fields(company_id)}
+        custom = custom or {}
+        unknown = sorted(set(custom) - set(fields))
+        if unknown:
+            raise ValidationError("Unknown custom fields.", details={"fields": unknown})
+        parsed: dict[EmployeeCustomField, Any] = {}
+        for key, raw in custom.items():
+            f = fields[key]
+            if not f.is_active:
+                raise ValidationError(f"{f.label} is switched off.", details={"field": key})
+            parsed[f] = None if raw in _EMPTY else self._parse(f, raw)
+        for f in fields.values():
+            if not (f.is_active and f.mandatory):
+                continue
+            if (creating and parsed.get(f) is None) or (f in parsed and parsed[f] is None):
+                missing.append(f.key)
+        if missing:
+            raise ValidationError(
+                "Some required fields are missing: " + ", ".join(missing) + ".",
+                details={"missing": missing},
+            )
+        return parsed
+
+    def save_values(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, parsed: dict[EmployeeCustomField, Any]
+    ) -> list[str]:
+        """Store parsed custom values; returns the keys that changed (for the audit row,
+        which never carries the values themselves)."""
+        existing = self.repo.values(company_id, employee_id)
+        changed = []
+        for f, value in parsed.items():
+            row = existing.get(f.id)
+            column = {
+                "number": "value_number",
+                "date": "value_date",
+                "checkbox": "value_bool",
+            }.get(f.field_type, "value_text")
+            if value is None:
+                if row is not None:
+                    self.repo.delete(row)
+                    changed.append(f.key)
+                continue
+            if row is None:
+                row = EmployeeCustomFieldValue(
+                    company_id=company_id, employee_id=employee_id, field_id=f.id
+                )
+                setattr(row, column, value)
+                self.repo.add(row)
+                changed.append(f.key)
+            elif getattr(row, column) != value:
+                setattr(row, column, value)
+                changed.append(f.key)
+        self.db.flush()
+        return changed
+
+    # --- import and export --------------------------------------------------
+
+    def import_form(self, company_id: uuid.UUID, form: Any) -> Any:
+        """The employees import form with this company's mandatory fields required and
+        its active custom fields as ``custom_<key>`` columns."""
+        from dataclasses import replace
+
+        from app.core.import_catalogue import ImportColumn
+
+        column_field = {
+            "last_name": "last_name",
+            "phone": "phone",
+            "department_code": "department_id",
+            "location": "location_id",
+            "position": "position",
+            "level": "level",
+            "reporting_manager_code": "reporting_manager_id",
+        }
+        mandatory = self.mandatory_keys(company_id)
+        hints = {
+            "text": "Text",
+            "number": "A number",
+            "date": "A date",
+            "dropdown": "One of: ",
+            "checkbox": "yes or no",
+            "file": "The id of an uploaded file",
+        }
+        columns = [
+            replace(c, required=True) if column_field.get(c.name) in mandatory else c
+            for c in form.columns
+        ]
+        for f in self.repo.custom_fields(company_id):
+            if not f.is_active:
+                continue
+            hint = hints[f.field_type] + (
+                ", ".join(f.options or []) if f.field_type == "dropdown" else ""
+            )
+            columns.append(
+                ImportColumn(
+                    name=f"custom_{f.key}",
+                    label=f.label,
+                    required=f.mandatory,
+                    hint=hint,
+                    example="",
+                    is_date=f.field_type == "date",
+                )
+            )
+        return replace(form, columns=tuple(columns))
+
+    def export_columns(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID]
+    ) -> tuple[list[str], dict[uuid.UUID, list[Any]]]:
+        """Active custom fields as extra export columns: their labels, and per employee
+        the values in that order."""
+        from app.modules.hr.schemas import _custom_value
+
+        fields = [f for f in self.repo.custom_fields(company_id) if f.is_active]
+        index = {f.id: i for i, f in enumerate(fields)}
+        rows: dict[uuid.UUID, list[Any]] = {e: [""] * len(fields) for e in employee_ids}
+        for v in self.repo.values_for(company_id, employee_ids):
+            if v.field_id in index:
+                value = _custom_value(v)
+                rows[v.employee_id][index[v.field_id]] = (
+                    ("yes" if value else "no") if isinstance(value, bool) else (value or "")
+                )
+        return [f.label for f in fields], rows

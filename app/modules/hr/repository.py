@@ -14,9 +14,13 @@ from app.modules.hr.models import (
     EmployeeAddress,
     EmployeeCareerEvent,
     EmployeeClearanceTick,
+    EmployeeCustomField,
+    EmployeeCustomFieldValue,
     EmployeeEducation,
     EmployeeEmergencyContact,
     EmployeeExperience,
+    EmployeeFieldSection,
+    EmployeeFieldSetting,
     EmployeeGroup,
     EmployeeGroupCondition,
     EmployeeGroupMember,
@@ -1213,4 +1217,75 @@ class PeopleListRepository:
         for employee in employees:
             for key, value in values.items():
                 setattr(employee, key, value)
+        self.db.flush()
+
+
+class EmployeeFieldRepository:
+    """Work prompt 25: the company's field overrides, sections, custom fields and values."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def settings(self, company_id: uuid.UUID) -> dict[str, EmployeeFieldSetting]:
+        rows = self.db.scalars(
+            select(EmployeeFieldSetting).where(EmployeeFieldSetting.company_id == company_id)
+        )
+        return {r.field_key: r for r in rows}
+
+    def sections(self, company_id: uuid.UUID) -> list[EmployeeFieldSection]:
+        return list(
+            self.db.scalars(
+                select(EmployeeFieldSection)
+                .where(EmployeeFieldSection.company_id == company_id)
+                .order_by(EmployeeFieldSection.display_order)
+            )
+        )
+
+    def custom_fields(self, company_id: uuid.UUID) -> list[EmployeeCustomField]:
+        return list(
+            self.db.scalars(
+                select(EmployeeCustomField)
+                .where(EmployeeCustomField.company_id == company_id)
+                .order_by(EmployeeCustomField.display_order, EmployeeCustomField.label)
+            )
+        )
+
+    def custom_field(
+        self, company_id: uuid.UUID, field_id: uuid.UUID
+    ) -> EmployeeCustomField | None:
+        return self.db.scalar(
+            select(EmployeeCustomField).where(
+                EmployeeCustomField.company_id == company_id, EmployeeCustomField.id == field_id
+            )
+        )
+
+    def values(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> dict[uuid.UUID, Any]:
+        rows = self.db.scalars(
+            select(EmployeeCustomFieldValue).where(
+                EmployeeCustomFieldValue.company_id == company_id,
+                EmployeeCustomFieldValue.employee_id == employee_id,
+            )
+        )
+        return {r.field_id: r for r in rows}
+
+    def values_for(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID]
+    ) -> list[EmployeeCustomFieldValue]:
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(EmployeeCustomFieldValue).where(
+                    EmployeeCustomFieldValue.company_id == company_id,
+                    EmployeeCustomFieldValue.employee_id.in_(employee_ids),
+                )
+            )
+        )
+
+    def add(self, row: Any) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def delete(self, row: Any) -> None:
+        self.db.delete(row)
         self.db.flush()

@@ -2535,13 +2535,19 @@ class ImportExportService:
         self.db = db
         self.audit = AuditService(db)
 
-    @staticmethod
-    def _form(key: str) -> Any:
+    def _form(self, key: str, company_id: Any = None) -> Any:
+        """The form; for employees and a company, with that company's mandatory fields
+        marked required and its active custom fields added as ``custom_<key>`` columns
+        (work prompt 25)."""
         from app.core.import_catalogue import FORMS
 
         form = FORMS.get(key)
         if form is None:
             raise NotFoundError("Import form not found.")
+        if key == "employees" and company_id is not None:
+            from app.modules.hr.service import EmployeeFieldService
+
+            form = EmployeeFieldService(self.db).import_form(company_id, form)
         return form
 
     def _allowed(self, user: User, key: str | None) -> bool:
@@ -2566,7 +2572,8 @@ class ImportExportService:
 
         choice = company_date_format(self.db, user.company_id)
         out = []
-        for form in FORMS.values():
+        for base in FORMS.values():
+            form = self._form(base.key, user.company_id)
             can_import = self._allowed(user, form.import_permission)
             can_export = self._allowed(user, form.export_permission)
             if not (can_import or can_export):
@@ -2596,11 +2603,11 @@ class ImportExportService:
             )
         return out
 
-    def template(self, key: str) -> bytes:
+    def template(self, key: str, company_id: Any = None) -> bytes:
         import csv
         import io
 
-        form = self._form(key)
+        form = self._form(key, company_id)
         buf = io.StringIO()
         csv.writer(buf).writerow([c.name for c in form.columns])
         return buf.getvalue().encode("utf-8-sig")
@@ -2613,7 +2620,7 @@ class ImportExportService:
         from app.core.import_catalogue import MAX_IMPORT_BYTES, MAX_IMPORT_ROWS
         from app.modules.platform.schemas import ImportResultOut, ImportRowError
 
-        form = self._form(key)
+        form = self._form(key, user.company_id)
         if len(content) > MAX_IMPORT_BYTES:
             raise PayloadTooLargeError("The file is larger than 1 MB.")
         try:

@@ -24,6 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import relationship as orm_relationship
 
 from app.db.base import TenantBase
 
@@ -278,6 +279,11 @@ class Employee(TenantBase):
     )
     employment_type_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employment_types.id"), nullable=True
+    )
+    # Work prompt 25: the person's custom field values, loaded with the employee so the
+    # response can carry them without a query per person.
+    custom_values: Mapped[list["EmployeeCustomFieldValue"]] = orm_relationship(
+        lazy="selectin", viewonly=True
     )
     reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=True
@@ -775,3 +781,114 @@ class EmployeeClearanceTick(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     ticked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# --- Employee fields an owner controls (work prompt 25) ---
+
+
+_COMPANY_CASCADE = "companies.id"
+
+
+class EmployeeFieldSetting(TenantBase):
+    """RLS: Yes. One company's override for one standard employee field
+    (app/core/employee_fields.py). A row exists only for an override; no row means the
+    shipped default (shown, optional, its own section). Protected fields never get one."""
+
+    __tablename__ = "employee_field_settings"
+    __table_args__ = (
+        Index("uq_employee_field_settings_company_key", "company_id", "field_key", unique=True),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    field_key: Mapped[str] = mapped_column(String(50), nullable=False)
+    visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    section: Mapped[str] = mapped_column(String(50), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class EmployeeFieldSection(TenantBase):
+    """RLS: Yes. A company's own section list. Rows exist only once the owner renames,
+    reorders or adds a section; until then the shipped sections apply."""
+
+    __tablename__ = "employee_field_sections"
+    __table_args__ = (
+        Index("uq_employee_field_sections_company_key", "company_id", "key", unique=True),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    key: Mapped[str] = mapped_column(String(50), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class EmployeeCustomField(TenantBase):
+    """RLS: Yes. A field the company added. Its type and key never change once created;
+    a field is deactivated, never deleted, so stored values stay. At most 50 per company."""
+
+    __tablename__ = "employee_custom_fields"
+    __table_args__ = (
+        Index("uq_employee_custom_fields_company_key", "company_id", "key", unique=True),
+        CheckConstraint(
+            "field_type IN ('text', 'number', 'date', 'dropdown', 'checkbox', 'file')",
+            name="ck_employee_custom_fields_type",
+        ),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    label: Mapped[str] = mapped_column(String(100), nullable=False)
+    key: Mapped[str] = mapped_column(String(50), nullable=False)
+    field_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    options: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    section: Mapped[str] = mapped_column(String(50), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class EmployeeCustomFieldValue(TenantBase):
+    """RLS: Yes. One employee's value for one custom field, in the column for its type,
+    so values can be queried, exported and imported. A file value holds the vault
+    file's id in ``value_text``."""
+
+    __tablename__ = "employee_custom_field_values"
+    __table_args__ = (
+        Index(
+            "uq_employee_custom_field_values_employee_field",
+            "employee_id",
+            "field_id",
+            unique=True,
+        ),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    field_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("employee_custom_fields.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    value_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    value_number: Mapped[Decimal | None] = mapped_column(SANumeric(18, 4), nullable=True)
+    value_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    value_bool: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    field: Mapped[EmployeeCustomField] = orm_relationship(lazy="joined", viewonly=True)

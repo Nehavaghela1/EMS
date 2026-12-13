@@ -5,12 +5,14 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     EmailStr,
     Field,
     TypeAdapter,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -110,6 +112,8 @@ class EmployeeCreateRequest(BaseModel):
     probation_end_date: date | None = None
     notice_period_days: int | None = Field(default=None, ge=0, le=365)
     is_attendance_exempt: bool = False
+    # Work prompt 25: the company's custom fields, by key.
+    custom_fields: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _probation_not_before_hire(self) -> "EmployeeCreateRequest":
@@ -207,6 +211,7 @@ class EmployeeUpdateRequest(BaseModel):
     attendance_pay_mode: Literal["fixed", "hourly_prorata"] | None = None
     is_attendance_exempt: bool | None = None
     pan: str | None = None
+    custom_fields: dict[str, Any] | None = None
 
     @field_validator("pan")
     @classmethod
@@ -303,7 +308,42 @@ class EmployeeUpdateRequest(BaseModel):
         return v
 
 
+def _custom_value(v: Any) -> Any:
+    t = v.field.field_type
+    if t == "number":
+        return None if v.value_number is None else format(v.value_number.normalize(), "f")
+    if t == "date":
+        return None if v.value_date is None else v.value_date.isoformat()
+    if t == "checkbox":
+        return v.value_bool
+    return v.value_text
+
+
 class EmployeeResponse(BaseModel):
+    """Work prompt 25: a field the company hides is not in this JSON at all (the
+    serializer drops it for the request's company, set by the employees router), and
+    ``custom_fields`` holds the active custom fields' values by key."""
+
+    @model_serializer(mode="wrap")
+    def _drop_hidden(self, handler: Any) -> Any:
+        from app.core.employee_fields import hidden_employee_keys
+
+        data = handler(self)
+        if isinstance(data, dict):
+            for key in hidden_employee_keys.get():
+                data.pop(key, None)
+        return data
+
+    @field_validator("custom_fields", mode="before")
+    @classmethod
+    def _custom_from_values(cls, v: Any) -> Any:
+        if isinstance(v, dict) or v is None:
+            return v or {}
+        return {x.field.key: _custom_value(x) for x in v if x.field.is_active}
+
+    custom_fields: dict[str, Any] = Field(
+        default_factory=dict, validation_alias=AliasChoices("custom_fields", "custom_values")
+    )
     id: uuid.UUID
     user_id: uuid.UUID | None
     system_role: str | None = None
@@ -1403,3 +1443,97 @@ class PeopleListOrder(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ids: list[uuid.UUID] = Field(..., min_length=1, max_length=500)
+
+
+# --- Employee fields an owner controls (work prompt 25) ---
+
+CustomFieldType = Literal["text", "number", "date", "dropdown", "checkbox", "file"]
+
+
+class FieldSectionOut(BaseModel):
+    key: str
+    name: str
+    display_order: int
+
+
+class EmployeeFieldOut(BaseModel):
+    """One row of the field screen: a standard field (``kind`` standard, ``key`` its
+    field key) or a custom one (``kind`` custom, ``id`` set)."""
+
+    kind: Literal["standard", "custom"]
+    key: str
+    id: uuid.UUID | None = None
+    label: str
+    section: str
+    display_order: int
+    visible: bool
+    mandatory: bool
+    protected: bool = False
+    field_type: str | None = None
+    options: list[str] | None = None
+    is_active: bool = True
+
+
+class EmployeeFieldLayout(BaseModel):
+    sections: list[FieldSectionOut]
+    fields: list[EmployeeFieldOut]
+    custom_field_limit: int
+
+
+class StandardFieldUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    visible: bool | None = None
+    mandatory: bool | None = None
+    section: str | None = Field(default=None, min_length=1, max_length=50)
+    display_order: int | None = Field(default=None, ge=0, le=10000)
+
+
+class CustomFieldCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(..., min_length=1, max_length=100)
+    key: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,49}$")
+    field_type: CustomFieldType
+    options: list[str] | None = Field(default=None, max_length=100)
+    section: str = Field(default="basic", min_length=1, max_length=50)
+    mandatory: bool = False
+
+
+class CustomFieldUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=100)
+    options: list[str] | None = Field(default=None, max_length=100)
+    section: str | None = Field(default=None, min_length=1, max_length=50)
+    display_order: int | None = Field(default=None, ge=0, le=10000)
+    mandatory: bool | None = None
+    is_active: bool | None = None
+
+
+class FieldSectionIn(BaseModel):
+    key: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,49}$")
+    name: str = Field(..., min_length=1, max_length=100)
+
+
+class FieldSectionsWrite(BaseModel):
+    """The whole section list, in order. A section still holding a field cannot be
+    dropped."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sections: list[FieldSectionIn] = Field(..., min_length=1, max_length=30)
+
+
+class FieldOrderItem(BaseModel):
+    kind: Literal["standard", "custom"]
+    key: str = Field(..., min_length=1, max_length=50)
+    section: str = Field(..., min_length=1, max_length=50)
+
+
+class FieldOrderWrite(BaseModel):
+    """Every field, in its new section and order (drag to reorder)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[FieldOrderItem] = Field(..., min_length=1, max_length=200)
