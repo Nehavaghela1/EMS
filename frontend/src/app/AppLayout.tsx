@@ -1,18 +1,23 @@
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { useAuth, type UserRole } from "./auth-context";
+import { useAuth } from "./auth-context";
 import { useTimer } from "./timer-context";
 import { getUserWorkspaces, switchWorkspace, getMyCompany } from "../modules/identity/api";
 import { fetchDashboard, globalSearch, type SearchResultItem } from "../modules/platform/api";
 import { NotificationBell } from "../shared/components/NotificationBell";
 import { CompanyLogo } from "../shared/components/CompanyLogo";
 import { visibleNav, groupForPath } from "../modules/settings/layout/settingsNav";
+import { allows, canOpen, type RouteRule } from "./routeAccess";
+import { canGrant } from "./useCan";
 
+/** A menu link shows when its screen opens (routeAccess.ts). `need` asks more for
+ * this entry; `unless` hides it from those who pass that rule. */
 interface SubItem {
   to: string;
   label: string;
-  roles: UserRole[];
+  need?: RouteRule;
+  unless?: RouteRule;
 }
 
 interface NavSection {
@@ -21,8 +26,11 @@ interface NavSection {
   icon: (active: boolean) => ReactNode;
   to?: string; // Direct link if no children
   children?: SubItem[];
-  roles: UserRole[];
 }
+
+/** The same screen is "Cycles & Review" to someone who sets cycles up, and
+ * "Improvement Plans" to a manager who only runs their team's PIPs there. */
+const CYCLES_SETUP: RouteRule = { key: "performance.cycles", level: "configure", scope: "company" };
 
 const NAV_SECTIONS: NavSection[] = [
   {
@@ -32,13 +40,12 @@ const NAV_SECTIONS: NavSection[] = [
     // empty. These four are the pages a platform operator opens, in the order
     // they open them: what is broken, who is paying, who is using it, the list.
     children: [
-      { to: "/admin/statutory", label: "Statutory Rates", roles: ["super_admin"] },
-      { to: "/admin/health", label: "Health", roles: ["super_admin"] },
-      { to: "/admin/payroll", label: "Payroll", roles: ["super_admin"] },
-      { to: "/admin/activity", label: "Activity", roles: ["super_admin"] },
-      { to: "/admin", label: "Companies", roles: ["super_admin"] },
+      { to: "/admin/statutory", label: "Statutory Rates" },
+      { to: "/admin/health", label: "Health" },
+      { to: "/admin/payroll", label: "Payroll" },
+      { to: "/admin/activity", label: "Activity" },
+      { to: "/admin", label: "Companies" },
     ],
-    roles: ["super_admin"],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect width="16" height="20" x="4" y="2" rx="2" ry="2"/>
@@ -50,7 +57,6 @@ const NAV_SECTIONS: NavSection[] = [
     id: "dashboard",
     label: "Dashboard",
     to: "/dashboard",
-    roles: ["employee", "manager", "hr_admin", "owner"],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>
@@ -61,7 +67,6 @@ const NAV_SECTIONS: NavSection[] = [
     id: "employees",
     label: "Employees",
     to: "/employees",
-    roles: ["hr_admin", "manager", "owner"],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
@@ -72,7 +77,6 @@ const NAV_SECTIONS: NavSection[] = [
     id: "org_chart",
     label: "Org chart",
     to: "/org-chart",
-    roles: ["employee", "manager", "hr_admin", "owner"],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/>
@@ -82,12 +86,16 @@ const NAV_SECTIONS: NavSection[] = [
   {
     id: "time_attendance",
     label: "Leave & Attendance",
-    roles: ["employee", "manager", "hr_admin", "owner"],
     children: [
-      { to: "/attendance", label: "Attendance", roles: ["employee", "manager", "hr_admin", "owner"] },
-      { to: "/leaves", label: "Leave Requests", roles: ["employee", "manager", "hr_admin", "owner"] },
-      { to: "/shifts", label: "Shift Schedule", roles: ["employee", "manager", "hr_admin", "owner"] },
-      { to: "/holidays", label: "Holidays", roles: ["hr_admin", "owner"] },
+      { to: "/attendance", label: "Attendance" },
+      { to: "/leaves", label: "Leave Requests" },
+      { to: "/shifts", label: "Shift Schedule" },
+      {
+        to: "/holidays",
+        label: "Holidays",
+        // The menu entry is for managing holidays; everyone else sees them on the dashboard.
+        need: { key: "time_leave.holidays", level: "configure", scope: "company" },
+      },
     ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -98,14 +106,13 @@ const NAV_SECTIONS: NavSection[] = [
   {
     id: "payroll",
     label: "Payroll",
-    roles: ["employee", "manager", "hr_admin", "owner"],
     children: [
-      { to: "/payroll/payslip", label: "Salary Details", roles: ["employee", "manager", "hr_admin", "owner"] },
-      { to: "/payroll/documents", label: "Documents", roles: ["employee", "manager", "hr_admin", "owner"] },
-      { to: "/payroll/run", label: "Pay Runs", roles: ["hr_admin", "owner"] },
-      { to: "/payroll/setup", label: "Payroll Setup", roles: ["hr_admin", "owner"] },
-      { to: "/payroll/raises", label: "Raises", roles: ["hr_admin", "owner", "manager"] },
-      { to: "/payroll/reimbursements", label: "Reimbursements", roles: ["employee", "manager", "hr_admin", "owner"] },
+      { to: "/payroll/payslip", label: "Salary Details" },
+      { to: "/payroll/documents", label: "Documents" },
+      { to: "/payroll/run", label: "Pay Runs" },
+      { to: "/payroll/setup", label: "Payroll Setup" },
+      { to: "/payroll/raises", label: "Raises" },
+      { to: "/payroll/reimbursements", label: "Reimbursements" },
     ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -116,14 +123,13 @@ const NAV_SECTIONS: NavSection[] = [
   {
     id: "performance",
     label: "Performance",
-    roles: ["employee", "manager", "hr_admin", "owner"],
     children: [
-      { to: "/performance", label: "Cycles & Review", roles: ["hr_admin", "owner"] },
-      { to: "/performance/summaries", label: "Summaries", roles: ["hr_admin", "owner"] },
-      { to: "/performance", label: "Improvement Plans", roles: ["manager"] },
-      { to: "/performance/goals", label: "My Goals", roles: ["employee", "manager", "hr_admin", "owner"] },
-      { to: "/performance/team-goals", label: "Team Goals", roles: ["manager", "hr_admin", "owner"] },
-      { to: "/performance/reviews", label: "Team Reviews", roles: ["manager", "hr_admin", "owner"] },
+      { to: "/performance", label: "Cycles & Review", need: CYCLES_SETUP },
+      { to: "/performance/summaries", label: "Summaries" },
+      { to: "/performance", label: "Improvement Plans", unless: CYCLES_SETUP },
+      { to: "/performance/goals", label: "My Goals" },
+      { to: "/performance/team-goals", label: "Team Goals" },
+      { to: "/performance/reviews", label: "Team Reviews" },
     ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -134,10 +140,9 @@ const NAV_SECTIONS: NavSection[] = [
   {
     id: "projects",
     label: "Projects & Timesheet",
-    roles: ["employee", "manager", "hr_admin", "owner"],
     children: [
-      { to: "/projects", label: "Projects", roles: ["employee", "manager", "hr_admin", "owner"] },
-      { to: "/timesheets", label: "Timesheets", roles: ["employee", "manager", "hr_admin", "owner"] },
+      { to: "/projects", label: "Projects" },
+      { to: "/timesheets", label: "Timesheets" },
     ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -148,7 +153,6 @@ const NAV_SECTIONS: NavSection[] = [
   {
     id: "settings",
     label: "Settings",
-    roles: ["employee", "manager", "hr_admin", "owner"],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -199,7 +203,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const companyQuery = useQuery({
     queryKey: ["company", "me"],
     queryFn: () => getMyCompany(),
-    enabled: !!user && user.role !== "super_admin",
+    enabled: canGrant(user, "company.profile", "view"),
   });
 
   const activeCompanyName =
@@ -298,13 +302,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
   // ── Global search (⌘K) ──────────────────────────────────────────────────
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
+  const canSearch = canGrant(user, "platform.search", "view");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchHits, setSearchHits] = useState<SearchResultItem[]>([]);
 
   // Real results from GET /search (3.4): 2 to 100 characters, after a short pause in typing.
   useEffect(() => {
     const q = searchQ.trim();
-    if (!searchOpen || q.length < 2 || q.length > 100 || user?.role === "super_admin") {
+    if (!searchOpen || q.length < 2 || q.length > 100 || !canSearch) {
       setSearchHits([]);
       return;
     }
@@ -322,7 +327,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       cancelled = true;
       clearTimeout(handle);
     };
-  }, [searchQ, searchOpen, user?.role]);
+  }, [searchQ, searchOpen, canSearch]);
 
   const openSearch = useCallback((initialQuery?: string) => {
     setSearchOpen(true);
@@ -349,46 +354,45 @@ export function AppLayout({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", handleKey);
   }, [openSearch]);
 
-  // Each shortcut lists the roles its route allows (router.tsx), so the
-  // Ctrl+K list never offers a page that would just bounce the user (BUG-096).
-  const ALL_ROLES: UserRole[] = ["employee", "manager", "hr_admin", "owner"];
-  const shortcutList: { label: string; icon: string; to: string; roles: UserRole[] }[] = [
-    { label: "Employee Directory", icon: "👥", to: "/employees", roles: ["hr_admin", "manager", "owner"] },
-    { label: "Leave Requests", icon: "📋", to: "/leaves", roles: ALL_ROLES },
-    { label: "Attendance", icon: "🕐", to: "/attendance", roles: ALL_ROLES },
-    { label: "Pay Runs", icon: "💰", to: "/payroll/run", roles: ["hr_admin", "owner"] },
-    { label: "Payroll Inputs", icon: "🧮", to: "/payroll/inputs", roles: ["hr_admin", "owner"] },
-    { label: "Raises", icon: "📈", to: "/payroll/raises", roles: ["hr_admin", "owner", "manager"] },
-    { label: "Overtime", icon: "⏰", to: "/settings/overtime", roles: ["hr_admin", "owner"] },
-    { label: "My Payslips", icon: "🧾", to: "/payroll/payslip", roles: ALL_ROLES },
-    { label: "Performance Goals", icon: "🎯", to: "/performance/goals", roles: ALL_ROLES },
-    { label: "Timesheets", icon: "⏱️", to: "/timesheets", roles: ALL_ROLES },
-    { label: "Settings", icon: "⚙️", to: "/settings", roles: ALL_ROLES },
-    { label: "Sign-in security", icon: "🔐", to: "/settings/security", roles: ALL_ROLES },
-    { label: "Org chart", icon: "🌳", to: "/org-chart", roles: ALL_ROLES },
-    { label: "Announcements", icon: "📢", to: "/announcements", roles: ALL_ROLES },
-    { label: "Exit clearance queue", icon: "🚪", to: "/exits/clearance", roles: ["hr_admin", "owner", "manager"] },
-    { label: "Audit log", icon: "📜", to: "/settings/audit-log", roles: ["hr_admin", "owner"] },
-    { label: "Company & Locale", icon: "🏛️", to: "/settings/company", roles: ["hr_admin", "owner"] },
-    { label: "Groups", icon: "👪", to: "/settings/groups", roles: ["hr_admin", "owner", "manager"] },
-    { label: "Approvals", icon: "✅", to: "/settings/approvals", roles: ["hr_admin", "owner"] },
-    { label: "Notifications Setup", icon: "🔔", to: "/settings/notifications", roles: ["hr_admin", "owner"] },
-    { label: "Templates", icon: "✉️", to: "/settings/templates", roles: ["hr_admin", "owner"] },
-    { label: "Import & Export", icon: "📥", to: "/settings/import-export", roles: ["hr_admin", "owner"] },
-    { label: "Policies", icon: "📜", to: "/settings/policies", roles: ["hr_admin", "owner"] },
-    { label: "Clearance Checklist", icon: "☑️", to: "/settings/clearance-checklist", roles: ["hr_admin", "owner"] },
-    { label: "Approvals Inbox", icon: "📥", to: "/approvals", roles: ALL_ROLES },
-    { label: "My Profile Changes", icon: "📝", to: "/profile/changes", roles: ALL_ROLES },
-    { label: "My Letters", icon: "📄", to: "/letters", roles: ALL_ROLES },
-    { label: "Letter Requests", icon: "📨", to: "/letters/requests", roles: ["hr_admin", "owner"] },
-    { label: "Post Announcement", icon: "📣", to: "/announcements/new", roles: ["hr_admin", "owner", "manager"] },
-    { label: "Roles & Permissions", icon: "🔐", to: "/settings/permissions", roles: ["hr_admin", "owner"] },
-    { label: "Departments", icon: "🏢", to: "/departments", roles: ALL_ROLES },
-    { label: "Shift Schedule", icon: "📅", to: "/shifts", roles: ALL_ROLES },
-    { label: "Holidays", icon: "🎉", to: "/holidays", roles: ALL_ROLES },
-    { label: "Reimbursements", icon: "🧾", to: "/payroll/reimbursements", roles: ALL_ROLES },
+  // A shortcut shows only when its screen opens for this person (routeAccess.ts), so
+  // the Ctrl+K list never offers a page that would refuse them (BUG-096).
+  const shortcutList: { label: string; icon: string; to: string }[] = [
+    { label: "Employee Directory", icon: "👥", to: "/employees" },
+    { label: "Leave Requests", icon: "📋", to: "/leaves" },
+    { label: "Attendance", icon: "🕐", to: "/attendance" },
+    { label: "Pay Runs", icon: "💰", to: "/payroll/run" },
+    { label: "Payroll Inputs", icon: "🧮", to: "/payroll/inputs" },
+    { label: "Raises", icon: "📈", to: "/payroll/raises" },
+    { label: "Overtime", icon: "⏰", to: "/settings/overtime" },
+    { label: "My Payslips", icon: "🧾", to: "/payroll/payslip" },
+    { label: "Performance Goals", icon: "🎯", to: "/performance/goals" },
+    { label: "Timesheets", icon: "⏱️", to: "/timesheets" },
+    { label: "Settings", icon: "⚙️", to: "/settings" },
+    { label: "Sign-in security", icon: "🔐", to: "/settings/security" },
+    { label: "Org chart", icon: "🌳", to: "/org-chart" },
+    { label: "Announcements", icon: "📢", to: "/announcements" },
+    { label: "Exit clearance queue", icon: "🚪", to: "/exits/clearance" },
+    { label: "Audit log", icon: "📜", to: "/settings/audit-log" },
+    { label: "Company & Locale", icon: "🏛️", to: "/settings/company" },
+    { label: "Groups", icon: "👪", to: "/settings/groups" },
+    { label: "Approvals", icon: "✅", to: "/settings/approvals" },
+    { label: "Notifications Setup", icon: "🔔", to: "/settings/notifications" },
+    { label: "Templates", icon: "✉️", to: "/settings/templates" },
+    { label: "Import & Export", icon: "📥", to: "/settings/import-export" },
+    { label: "Policies", icon: "📜", to: "/settings/policies" },
+    { label: "Clearance Checklist", icon: "☑️", to: "/settings/clearance-checklist" },
+    { label: "Approvals Inbox", icon: "📥", to: "/approvals" },
+    { label: "My Profile Changes", icon: "📝", to: "/profile/changes" },
+    { label: "My Letters", icon: "📄", to: "/letters" },
+    { label: "Letter Requests", icon: "📨", to: "/letters/requests" },
+    { label: "Post Announcement", icon: "📣", to: "/announcements/new" },
+    { label: "Roles & Permissions", icon: "🔐", to: "/settings/permissions" },
+    { label: "Departments", icon: "🏢", to: "/departments" },
+    { label: "Shift Schedule", icon: "📅", to: "/shifts" },
+    { label: "Holidays", icon: "🎉", to: "/holidays" },
+    { label: "Reimbursements", icon: "🧾", to: "/payroll/reimbursements" },
   ];
-  const SEARCH_SHORTCUTS = shortcutList.filter((s) => s.roles.includes(role as UserRole));
+  const SEARCH_SHORTCUTS = shortcutList.filter((s) => canOpen(user, s.to));
   const filteredShortcuts = searchQ.trim()
     ? SEARCH_SHORTCUTS.filter((s) =>
         s.label.toLowerCase().includes(searchQ.toLowerCase())
@@ -399,7 +403,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const dashboardQuery = useQuery({
     queryKey: ["dashboard"],
     queryFn: fetchDashboard,
-    enabled: ["owner", "hr_admin"].includes(role),
+    // The pending-approvals badge reads the company-wide dashboard.
+    enabled: canGrant(user, "platform.dashboard", "view", "company"),
     staleTime: 60_000,
   });
   const pendingLeaves: number =
@@ -418,20 +423,18 @@ export function AppLayout({ children }: { children: ReactNode }) {
     return location.pathname.startsWith(childTo);
   };
 
-  // Filter sections visible to current role (Settings children come from visibleNav)
-  const visibleSections = NAV_SECTIONS.filter((sec) => sec.roles.includes(role))
+  // A link shows exactly when its screen opens (Settings children come from visibleNav)
+  const showItem = (c: SubItem) =>
+    canOpen(user, c.to) && (!c.need || allows(user, c.need)) && !(c.unless && allows(user, c.unless));
+  const visibleSections = NAV_SECTIONS.filter((sec) => !sec.to || canOpen(user, sec.to))
     .map((sec) => ({
       ...sec,
       children:
         sec.id === "settings"
-          ? settingsGroups.map((g) => ({
-              to: g.items[0].to,
-              label: g.title,
-              roles: sec.roles,
-            }))
-          : sec.children?.filter((c) => c.roles.includes(role)),
+          ? settingsGroups.map((g) => ({ to: g.items[0].to, label: g.title }))
+          : sec.children?.filter(showItem),
     }))
-    .filter((sec) => !sec.children || sec.children.length > 0);
+    .filter((sec) => sec.to || (sec.children && sec.children.length > 0));
 
 
   // Keep section open if current pathname matches any of its children

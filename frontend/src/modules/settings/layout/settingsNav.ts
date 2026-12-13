@@ -1,4 +1,5 @@
 import type { CurrentUser } from "../../../app/auth-context";
+import { canOpen as canOpenPath } from "../../../app/routeAccess";
 
 /**
  * The Settings area's own menu (10.1), grouped by module. An item shows when the
@@ -92,7 +93,10 @@ export const SETTINGS_NAV: SettingsGroup[] = [
 
 const RANK: Record<string, number> = { none: 0, view: 1, operate: 2, configure: 3 };
 
+/** An item shows when the page behind it opens (routeAccess.ts) and, for a page that
+ * is for changing settings, the person's grant reaches the level the item asks. */
 export function canOpen(user: CurrentUser | null, item: SettingsItem): boolean {
+  if (!canOpenPath(user, item.to)) return false;
   if (!item.key || !item.min) return true;
   if (!user) return false;
   if (user.role === "owner") return true;

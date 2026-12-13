@@ -54,7 +54,7 @@ function makeOwner(): CurrentUser {
   } as unknown as CurrentUser;
 }
 
-function makeEmployee(grants: Record<string, { level: "view" | "operate" | "configure" }> = {}): CurrentUser {
+function makeEmployee(grants: Record<string, { level: "view" | "operate" | "configure"; scope: string }> = {}): CurrentUser {
   return {
     id: 2,
     email: "emp@example.com",
@@ -132,8 +132,8 @@ describe("Settings navigation sidebar and tabs", () => {
 
   it("a user without payroll permission sees no Payroll group", () => {
     mockUser = makeEmployee({
-      "company.profile": { level: "operate" },
-      "company.locations": { level: "view" },
+      "company.profile": { level: "operate", scope: "company" },
+      "company.locations": { level: "view", scope: "company" },
     });
 
     renderWithRouter(
