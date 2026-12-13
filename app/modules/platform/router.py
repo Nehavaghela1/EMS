@@ -469,16 +469,17 @@ def download_file(
     # 2. Get file object from db directly (public signed route)
     bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
     file_obj = db.query(FileObject).filter(FileObject.id == file_id).first()
-    if not file_obj:
-        raise NotFoundError("File object not found.")
 
-    # 3. Verify signature
-    signature_payload = f"{file_obj.company_id}:{file_id}:{expires}".encode()
+    # 3. Verify signature (always run compare_digest and return identical 404 on any failure
+    #    so an unauthenticated caller cannot distinguish a real file_id from a fake one)
+    company_part = str(file_obj.company_id) if file_obj else "00000000-0000-0000-0000-000000000000"
+    signature_payload = f"{company_part}:{file_id}:{expires}".encode()
     expected_sig = hmac.new(
         settings.SECRET_KEY.encode(), signature_payload, hashlib.sha256
     ).hexdigest()
-    if not hmac.compare_digest(expected_sig, signature):
-        raise ForbiddenError("Invalid file signature.")
+    sig_valid = hmac.compare_digest(expected_sig, signature)
+    if not file_obj or not sig_valid:
+        raise NotFoundError("File object not found.")
 
     # 4. Containment and disk check
     from app.modules.projects.models import ProjectDocument

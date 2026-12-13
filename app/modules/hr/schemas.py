@@ -14,7 +14,6 @@ from pydantic import (
     model_validator,
 )
 
-from app.core.time import utcnow
 from app.core.validators import clean_phone
 from app.modules.hr.models import (
     EmploymentType,
@@ -878,13 +877,6 @@ class EmployeeEducationCreate(BaseModel):
             return s
         return v
 
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
-        return v
-
     @model_validator(mode="after")
     def check_end_after_start(self) -> "EmployeeEducationCreate":
         if self.end_date and self.start_date and self.end_date < self.start_date:
@@ -912,13 +904,6 @@ class EmployeeEducationUpdate(BaseModel):
             if not s:
                 raise ValueError("Field cannot be empty.")
             return s
-        return v
-
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
         return v
 
     @model_validator(mode="before")
@@ -976,13 +961,6 @@ class EmployeeExperienceCreate(BaseModel):
             return s
         return v
 
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
-        return v
-
     @model_validator(mode="after")
     def check_end_after_start(self) -> "EmployeeExperienceCreate":
         if self.end_date and self.start_date and self.end_date < self.start_date:
@@ -1009,13 +987,6 @@ class EmployeeExperienceUpdate(BaseModel):
             if not s:
                 raise ValueError("Field cannot be empty.")
             return s
-        return v
-
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
         return v
 
     @model_validator(mode="before")

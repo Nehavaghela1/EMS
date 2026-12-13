@@ -455,7 +455,6 @@ def test_calendar_shows_in_progress_for_today_active_clock_in(client, company_a,
     tuesday = datetime(2026, 10, 13, 10, 0, 0, tzinfo=UTC)
     monkeypatch.setattr("app.core.time.utcnow", lambda: tuesday)
     monkeypatch.setattr("app.modules.time_leave.service.utcnow", lambda: tuesday)
-    monkeypatch.setattr("app.modules.time_leave.router.utcnow", lambda: tuesday)
 
     employee = _create_employee(client, company_a.hr_headers)
     own_headers = _link_user_to_employee(
@@ -516,7 +515,6 @@ def test_attendance_exempt_calendar_shows_exempt_not_absent(client, company_a, d
     tuesday = datetime(2026, 10, 13, 10, 0, 0, tzinfo=UTC)
     monkeypatch.setattr("app.core.time.utcnow", lambda: tuesday)
     monkeypatch.setattr("app.modules.time_leave.service.utcnow", lambda: tuesday)
-    monkeypatch.setattr("app.modules.time_leave.router.utcnow", lambda: tuesday)
 
     employee = _create_employee(client, company_a.hr_headers, is_attendance_exempt=True)
     today = tuesday.date()
@@ -537,7 +535,6 @@ def test_calendar_shows_in_progress_for_sunday_active_clock_in(client, company_a
     sunday = datetime(2026, 10, 18, 10, 0, 0, tzinfo=UTC)
     monkeypatch.setattr("app.core.time.utcnow", lambda: sunday)
     monkeypatch.setattr("app.modules.time_leave.service.utcnow", lambda: sunday)
-    monkeypatch.setattr("app.modules.time_leave.router.utcnow", lambda: sunday)
 
     employee = _create_employee(client, company_a.hr_headers)
     own_headers = _link_user_to_employee(
@@ -565,7 +562,6 @@ def test_attendance_exempt_calendar_shows_weekend_on_sunday(client, company_a, d
     sunday = datetime(2026, 10, 18, 10, 0, 0, tzinfo=UTC)
     monkeypatch.setattr("app.core.time.utcnow", lambda: sunday)
     monkeypatch.setattr("app.modules.time_leave.service.utcnow", lambda: sunday)
-    monkeypatch.setattr("app.modules.time_leave.router.utcnow", lambda: sunday)
 
     employee = _create_employee(client, company_a.hr_headers, is_attendance_exempt=True)
     today = sunday.date()

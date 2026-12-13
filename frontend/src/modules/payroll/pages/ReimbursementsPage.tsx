@@ -14,6 +14,7 @@ import { useToast } from "../../../app/toast-context";
 import { formatDate } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
 import { uploadFile } from "../../platform/api";
+import { canGrant } from "../../../app/useCan";
 
 const RECEIPT_TYPES = ["application/pdf", "image/png", "image/jpeg"];
 const RECEIPT_MAX_BYTES = 25 * 1024 * 1024;
@@ -44,7 +45,9 @@ export function ReimbursementsPage() {
   const [reviewing, setReviewing] = useState(false);
   const [openingReceipt, setOpeningReceipt] = useState(false);
 
-  const isHR = user?.role === "hr_admin" || user?.role === "super_admin" || user?.role === "owner";
+  const isHR = canGrant(user, "payroll.reimbursements", "operate", "company");
+  // Left on role: no reimbursement key carries team scope; the server lets a manager
+  // review direct reports by role (payroll/service.py list_claims / review_claim).
   const isManager = user?.role === "manager";
   // Employees can NEVER approve or reject claims — only HR Admins and Managers can.
   // Managers can only review their direct reports' claims (enforced server-side too).

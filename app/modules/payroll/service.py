@@ -2,9 +2,9 @@ import functools
 import logging
 import uuid
 from calendar import monthrange
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, timedelta
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -24,6 +24,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_date_formatter, company_name_formatter
 from app.core.pagination import PageParams
 from app.core.regions import (
     DEFAULT_COUNTRY,
@@ -35,6 +36,7 @@ from app.core.regions import (
 )
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.time import utcnow
+from app.core.timezone import company_timezone, company_today, local_date
 from app.modules.hr.models import Employee, EmploymentType, ResignationStatus
 from app.modules.hr.repository import (
     DepartmentRepository,
@@ -253,7 +255,7 @@ class SalaryStructureService:
         """An edit may not make a salary that is in force today, or starts later, refuse its
         own CTC check (Spec 19 WP-16 gate)."""
         salaries = self.repo.list_current_and_future_salaries(
-            structure_id, company_id, utcnow().date()
+            structure_id, company_id, company_today(self.db, company_id, now=utcnow())
         )
         earnings = [
             SalaryComponent(
@@ -442,7 +444,9 @@ class SalaryStructureService:
     def delete_structure(self, company_id: uuid.UUID, structure_id: uuid.UUID, actor: User) -> None:
         structure = self._get_or_404(company_id, structure_id)
         in_use = len(
-            self.repo.list_current_and_future_salaries(structure.id, company_id, utcnow().date())
+            self.repo.list_current_and_future_salaries(
+                structure.id, company_id, company_today(self.db, company_id, now=utcnow())
+            )
         )
         if in_use:
             raise ConflictError(
@@ -721,7 +725,11 @@ class EmployeeSalaryService:
         employee, lookup_company_id = self._employee_visible_to(
             company_id, employee_id, current_user
         )
-        salary = self.repo.get_in_force(employee_id, lookup_company_id, utcnow().date())
+        from app.core.timezone import company_today
+
+        salary = self.repo.get_in_force(
+            employee_id, lookup_company_id, company_today(self.db, lookup_company_id)
+        )
         if salary is None:
             raise NotFoundError(NO_SALARY_MESSAGE)
         # A structure deleted after the salary was assigned still describes that salary.
@@ -930,7 +938,9 @@ class StatutoryConfigService:
                 "country": country,
                 "effective_rates": [
                     StatutoryRateResponse.model_validate(rate)
-                    for rate in self.rate_repo.list_in_force(country, utcnow().date())
+                    for rate in self.rate_repo.list_in_force(
+                        country, company_today(self.db, config.company_id, now=utcnow())
+                    )
                 ],
             }
         )
@@ -1487,6 +1497,7 @@ class PayrollReadinessService:
         start = date(year, month, 1)
         end = date(year, month, monthrange(year, month)[1])
         settings_service = SettingsService(self.db)
+        name_of = company_name_formatter(self.db, company_id)
         checks: list[ReadinessCheck] = []
         for key in self.CHECKS:
             setting = f"payroll.gate_{key}"
@@ -1522,7 +1533,11 @@ class PayrollReadinessService:
                     severity=severity,
                     count=len(rows),
                     items=[
-                        ReadinessItem(employee_id=i, employee_name=n, detail=d)
+                        ReadinessItem(
+                            employee_id=i,
+                            employee_name=n if n is None or isinstance(n, str) else name_of(n),
+                            detail=d,
+                        )
                         for i, n, d in rows[: self.SHOWN]
                     ],
                 )
@@ -1589,7 +1604,9 @@ class PayrollRunService:
             return existing
 
         # 2. Only a completed month can be paid
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id)
         if (data.year, data.month) >= (today.year, today.month):
             raise ValidationError(
                 "Payroll can only be run for a completed month.",
@@ -1782,6 +1799,7 @@ class PayrollRunService:
         statutory_config: StatutoryConfig,
         month_rates: "MonthRates",
     ) -> PayrollRun:
+        name_of = company_name_formatter(self.db, company_id)
         # 5. Generate Payroll Items
         # Statutory config (made before the run row), PT slabs, Tax slabs
         statutory_spec = StatutoryConfigSpec(
@@ -1955,7 +1973,7 @@ class PayrollRunService:
 
                     # 4. For freelancer with no rate at either level: refuse the run
                     if resolved_rate is None:
-                        emp_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                        emp_name = name_of(emp)
                         raise ConflictError(
                             f"Payroll run cannot be processed: Freelancer '{emp_name}' "
                             f"({emp.employee_code}) has no hourly rate configured at project "
@@ -2066,7 +2084,7 @@ class PayrollRunService:
 
             payslip_out = calculate_payslip(payslip_in)
             if payslip_out.net_salary < 0:
-                name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                name = name_of(emp)
                 raise ConflictError(
                     f"The one-off deductions for {name} are more than the month's pay. "
                     "Reduce them and run again.",
@@ -2386,6 +2404,7 @@ class PayrollRunService:
     ) -> list[dict[str, Any]]:
         """8.8: overtime pay for the month's approved overtime hours, by each employee's
         overtime policy: wage base / working days / full-day hours x multiplier x hours."""
+        name_of = company_name_formatter(self.db, company_id)
         from app.modules.payroll.models import PayrollAdjustment
         from app.modules.payroll.repository import OvertimePolicyRepository
 
@@ -2446,7 +2465,7 @@ class PayrollRunService:
             out.append(
                 {
                     "employee_id": emp.id,
-                    "employee_name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                    "employee_name": name_of(emp),
                     "detail": f"{label}: {amount}",
                 }
             )
@@ -2462,6 +2481,7 @@ class PayrollRunService:
         difference becomes an arrears line (fewer loss-of-pay days now) or a recovery line
         (more), at a full month's gross / working days per day, on the next run. The paid
         month itself is never recalculated."""
+        name_of = company_name_formatter(self.db, company_id)
         from app.modules.identity.service import SettingsService
         from app.modules.payroll.models import PayrollAdjustment
 
@@ -2546,7 +2566,7 @@ class PayrollRunService:
                 out.append(
                     {
                         "employee_id": emp.id,
-                        "employee_name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                        "employee_name": name_of(emp),
                         "detail": f"{label}: {'-' if kind == 'deduction' else ''}{amount}",
                     }
                 )
@@ -2862,14 +2882,9 @@ class PayrollRunService:
         items = self.item_repo.list_by_run_id_for_update(run.id, company_id)
         item_map = {item.id: item for item in items}
 
-        today_utc = utcnow().date()
-        if run.approved_at:
-            if run.approved_at.tzinfo is not None:
-                approved_date = run.approved_at.astimezone(UTC).date()
-            else:
-                approved_date = run.approved_at.date()
-        else:
-            approved_date = today_utc
+        tz = company_timezone(self.db, company_id)
+        today = local_date(utcnow(), tz)
+        approved_date = local_date(run.approved_at, tz) if run.approved_at else today
         updated_item_ids: list[str] = []
         paid_employees: list[uuid.UUID] = []
 
@@ -2889,8 +2904,8 @@ class PayrollRunService:
                     details={"payroll_item_id": str(item.id)},
                 )
             if p.status == "paid":
-                paid_on = p.paid_on or today_utc
-                if paid_on > today_utc:
+                paid_on = p.paid_on or today
+                if paid_on > today:
                     raise ValidationError(
                         "Payment date cannot be in the future.",
                         details={"field": "paid_on"},
@@ -3120,12 +3135,15 @@ class PayrollRunService:
         month_dt = date(run.year, run.month, 1)
         month_name = month_dt.strftime("%B")
         num_days = monthrange(run.year, run.month)[1]
-        start_date = date(run.year, run.month, 1).strftime("%B %d, %Y")
-        end_date = date(run.year, run.month, num_days).strftime("%B %d, %Y")
+        fmt_date = company_date_formatter(self.db, company_id)
+        start_date = fmt_date(date(run.year, run.month, 1))
+        end_date = fmt_date(date(run.year, run.month, num_days))
         pay_period = f"{start_date} - {end_date}"
 
-        pay_dt = (run.approved_at or run.updated_at).date()
-        pay_date = pay_dt.strftime("%B %d, %Y")
+        pay_dt = local_date(
+            run.approved_at or run.updated_at, company_timezone(self.db, company_id)
+        )
+        pay_date = fmt_date(pay_dt)
 
         company = self.company_repo.get_by_id(company_id)
         currency = company.currency if company is not None else "INR"
@@ -3417,6 +3435,7 @@ class PayslipService:
     def export_payslip_pdf(
         self, actor: User, payroll_item_id: uuid.UUID, employee_id: uuid.UUID | None = None
     ) -> tuple[bytes, str]:
+        name_of = company_name_formatter(self.db, actor.company_id)
         from app.modules.payroll.pdf_export import generate_payslip_pdf
 
         company_id = actor.company_id
@@ -3475,8 +3494,8 @@ class PayslipService:
         elif employee.pan_last3:
             pan_val = f"•••••••{employee.pan_last3}"
 
-        emp_name = f"{employee.first_name} {employee.last_name or ''}".strip()
-        doj = employee.hire_date.strftime("%d/%m/%Y") if employee.hire_date else "—"
+        emp_name = name_of(employee)
+        doj = company_date_formatter(self.db, company_id)(employee.hire_date) or "—"
 
         dept_name = "—"
         if employee.department_id:
@@ -3905,11 +3924,12 @@ class ReimbursementService:
     def submit_claim(
         self, company_id: uuid.UUID, data: ReimbursementCreateRequest, actor: User
     ) -> Reimbursement:
+        name_of = company_name_formatter(self.db, company_id)
         emp = self.employee_repo.get_by_user_id(company_id, actor.id)
         if emp is None:
             raise NotFoundError("Employee profile not found for current user.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if data.expense_date > today:
             raise ValidationError("The expense date cannot be in the future.")
         if data.expense_date < today - timedelta(days=MAX_EXPENSE_AGE_DAYS):
@@ -3944,7 +3964,7 @@ class ReimbursementService:
             raise ConflictError(DUPLICATE_CLAIM_MESSAGE) from None
 
         self._audit(company_id, actor, "REIMBURSEMENT_SUBMITTED", claim)
-        name = f"{emp.first_name} {emp.last_name or ''}".strip()
+        name = name_of(emp)
         for user_id in self._chain_user_ids(company_id, emp):
             self._tell(
                 company_id,
@@ -4222,6 +4242,7 @@ class TaxWorksheetService:
     def get_worksheet(
         self, actor: User, employee_id: uuid.UUID | None, month: int, year: int
     ) -> TaxWorksheetResponse:
+        name_of = company_name_formatter(self.db, actor.company_id)
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
@@ -4261,7 +4282,7 @@ class TaxWorksheetService:
         released_rows = self.db.execute(stmt).all()
         released_by_month: dict[int, PayrollItem] = {run.month: item for item, run in released_rows}
 
-        emp_full_name = f"{employee.first_name} {employee.last_name or ''}".strip()
+        emp_full_name = name_of(employee)
         pan_num = None
         pan_warn = None
         if employee.pan_enc:
@@ -4712,6 +4733,7 @@ class AnnualEarningsService:
     def get_annual_earnings(
         self, actor: User, employee_id: uuid.UUID | None, financial_year: str
     ) -> AnnualEarningsResponse:
+        name_of = company_name_formatter(self.db, actor.company_id)
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
@@ -4898,7 +4920,7 @@ class AnnualEarningsService:
             )
         )
 
-        emp_full_name = f"{employee.first_name} {employee.last_name or ''}".strip()
+        emp_full_name = name_of(employee)
         return AnnualEarningsResponse(
             financial_year=financial_year,
             employee_id=employee.id,
@@ -4989,6 +5011,7 @@ class SalaryCertificateService:
     def get_certificate(
         self, actor: User, employee_id: uuid.UUID | None = None
     ) -> SalaryCertificateResponse:
+        name_of = company_name_formatter(self.db, actor.company_id)
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
@@ -5025,7 +5048,11 @@ class SalaryCertificateService:
             res_addr = ", ".join(p for p in res_parts if p)
 
         # Salary & Structure
-        salary = self.salary_repo.get_in_force(employee.id, company_id, utcnow().date())
+        from app.core.timezone import company_today
+
+        salary = self.salary_repo.get_in_force(
+            employee.id, company_id, company_today(self.db, company_id)
+        )
         if salary is None:
             salary = self.salary_repo.get_latest(employee.id, company_id)
         if salary is None:
@@ -5064,7 +5091,7 @@ class SalaryCertificateService:
         if actor.role == UserRole.hr_admin:
             hr_emp = self.employee_repo.get_by_user_id(company_id, actor.id)
             if hr_emp is not None:
-                signatory_name = f"{hr_emp.first_name} {hr_emp.last_name or ''}".strip()
+                signatory_name = name_of(hr_emp)
                 signatory_title = hr_emp.position or "Human Resources Manager"
             else:
                 signatory_name = actor.username or "HR Administrator"
@@ -5075,16 +5102,17 @@ class SalaryCertificateService:
                 owner = owners[0]
                 owner_emp = self.employee_repo.get_by_user_id(company_id, owner.id)
                 if owner_emp is not None:
-                    signatory_name = f"{owner_emp.first_name} {owner_emp.last_name or ''}".strip()
+                    signatory_name = name_of(owner_emp)
                 else:
                     signatory_name = owner.username or "Company Owner"
             else:
                 signatory_name = "Authorized Signatory"
             signatory_title = "CEO / Director"
 
-        emp_full_name = f"{employee.first_name} {employee.last_name or ''}".strip()
-        doj_str = employee.hire_date.strftime("%B %d, %Y") if employee.hire_date else ""
-        today_str = utcnow().strftime("%B %d, %Y")
+        emp_full_name = name_of(employee)
+        fmt_date = company_date_formatter(self.db, company_id)
+        doj_str = fmt_date(employee.hire_date)
+        today_str = fmt_date(company_today(self.db, company_id, now=utcnow()))
 
         return SalaryCertificateResponse(
             company_name=company.name,
@@ -5566,15 +5594,22 @@ class RaiseService:
             raise NotFoundError("Employee not found.")
         return employee
 
-    def _out(self, row: SalaryRevisionProposal, user: User) -> RaiseProposalOut:
+    def _out(
+        self,
+        row: SalaryRevisionProposal,
+        user: User,
+        name_of: Callable[[Employee], str] | None = None,
+    ) -> RaiseProposalOut:
+        """``name_of``: the company's name formatter, passed in by the list so it is read
+        once per request."""
+        if name_of is None:
+            name_of = company_name_formatter(self.db, row.company_id)
         employee = self.employees.get_by_id_any_status(row.employee_id, row.company_id)
         amounts = self._sees_amounts(user)
         return RaiseProposalOut(
             id=row.id,
             employee_id=row.employee_id,
-            employee_name=" ".join(p for p in (employee.first_name, employee.last_name) if p)
-            if employee
-            else "",
+            employee_name=name_of(employee) if employee else "",
             employee_code=employee.employee_code if employee else "",
             summary_id=row.summary_id,
             increment_percent=row.increment_percent,
@@ -5696,7 +5731,8 @@ class RaiseService:
         rows = self.repo.list_proposals(
             user.company_id, employee_ids=self._team_ids(user), status=status
         )
-        return [self._out(r, user) for r in rows]
+        name_of = company_name_formatter(self.db, user.company_id)
+        return [self._out(r, user, name_of) for r in rows]
 
     def get(self, user: User, proposal_id: uuid.UUID) -> RaiseProposalOut:
         row = self.repo.get(user.company_id, proposal_id)

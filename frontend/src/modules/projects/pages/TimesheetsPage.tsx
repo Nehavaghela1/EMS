@@ -10,6 +10,7 @@ import { useToast } from "../../../app/toast-context";
 import { useTimer } from "../../../app/timer-context";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
+import { canGrant } from "../../../app/useCan";
 
 export function TimesheetsPage() {
   const [entries, setEntries] = useState<TimeEntry[]>([]);
@@ -45,7 +46,7 @@ export function TimesheetsPage() {
   const { user } = useAuth();
   const { notify } = useToast();
   const { activeTimer, startTimer, stopTimer, formatTime, elapsedSeconds } = useTimer();
-  const isManagerOrAdmin = user?.role === "super_admin" || user?.role === "hr_admin" || user?.role === "manager" || user?.role === "owner";
+  const isManagerOrAdmin = canGrant(user, "projects.time_entries", "operate", "team");
 
   const employeeMap = useMemo(() => {
     const map = new Map<string, Employee>();

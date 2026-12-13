@@ -5,6 +5,7 @@ import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { listEmployees, type Employee } from "../../hr/api";
 import { cancelRaise, listRaises, proposeRaise, type RaiseProposal, type RaiseStatus } from "../api";
+import { canGrant } from "../../../app/useCan";
 
 /**
  * Raises (phase 9, package 9.2). Propose a raise in percent or as a new CTC; it goes to
@@ -28,7 +29,7 @@ function money(value: string | null): string {
 export function RaisesPage() {
   const { user } = useAuth();
   const [params] = useSearchParams();
-  const isHr = user?.role === "hr_admin" || user?.role === "owner";
+  const isHr = canGrant(user, "payroll.salary", "operate", "company");
   const [rows, setRows] = useState<RaiseProposal[] | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeId, setEmployeeId] = useState(params.get("employee") ?? "");

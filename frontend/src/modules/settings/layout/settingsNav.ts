@@ -1,4 +1,5 @@
 import type { CurrentUser } from "../../../app/auth-context";
+import { canOpen as canOpenPath } from "../../../app/routeAccess";
 
 /**
  * The Settings area's own menu (10.1), grouped by module. An item shows when the
@@ -13,6 +14,7 @@ export interface SettingsItem {
   to: string;
   key?: string;
   min?: GrantLevel;
+  external?: boolean;
 }
 
 export interface SettingsGroup {
@@ -40,7 +42,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     title: "People and onboarding",
     items: [
       { label: "Employee codes", to: "/settings/employee-codes", key: "hr.employees", min: "operate" },
-      { label: "Departments", to: "/departments", key: "hr.departments", min: "configure" },
+      { label: "Departments", to: "/departments", key: "hr.departments", min: "configure", external: true },
       { label: "Profile changes", to: "/settings/profile-changes", key: "hr.employees", min: "operate" },
       { label: "Exit reasons", to: "/settings/exit-reasons", key: "hr.employees", min: "operate" },
       { label: "Exit clearance checklist", to: "/settings/clearance-checklist", key: "hr.clearance_checklist", min: "configure" },
@@ -51,13 +53,15 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Work week and hours", to: "/settings/attendance", key: "company.attendance_settings", min: "configure" },
       { label: "Policies and calendars", to: "/settings/policies", key: "time_leave.attendance_policies", min: "configure" },
+      { label: "Shifts", to: "/shifts", key: "time_leave.shifts", min: "configure", external: true },
     ],
   },
   {
     title: "Leave",
     items: [
+      { label: "Leave types", to: "/settings/leave-types", key: "time_leave.leave_types", min: "configure" },
       { label: "Leave year", to: "/settings/leave", key: "time_leave.leave_types", min: "configure" },
-      { label: "Holidays", to: "/holidays", key: "time_leave.holidays", min: "configure" },
+      { label: "Holidays", to: "/holidays", key: "time_leave.holidays", min: "configure", external: true },
     ],
   },
   {
@@ -65,7 +69,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Pay basis and raises", to: "/settings/payroll", key: "payroll.structures", min: "configure" },
       { label: "Run checks", to: "/settings/payroll-checks", key: "payroll.runs", min: "operate" },
-      { label: "Structures and statutory", to: "/payroll/setup", key: "payroll.structures", min: "configure" },
+      { label: "Structures and statutory", to: "/payroll/setup", key: "payroll.structures", min: "configure", external: true },
       { label: "Overtime", to: "/settings/overtime", key: "payroll.overtime", min: "configure" },
     ],
   },
@@ -91,7 +95,10 @@ export const SETTINGS_NAV: SettingsGroup[] = [
 
 const RANK: Record<string, number> = { none: 0, view: 1, operate: 2, configure: 3 };
 
+/** An item shows when the page behind it opens (routeAccess.ts) and, for a page that
+ * is for changing settings, the person's grant reaches the level the item asks. */
 export function canOpen(user: CurrentUser | null, item: SettingsItem): boolean {
+  if (!canOpenPath(user, item.to)) return false;
   if (!item.key || !item.min) return true;
   if (!user) return false;
   if (user.role === "owner") return true;
@@ -107,11 +114,14 @@ export const TAB_LABELS: Record<string, string> = {
 
 export const tabLabel = (group: SettingsGroup): string => TAB_LABELS[group.title] ?? group.title;
 
-/** An item whose page is outside the Settings area (it opens without the Settings menu). */
-export const isOutbound = (item: SettingsItem): boolean => !item.to.startsWith("/settings");
+/** An item whose page is outside the Settings area (it opens without the Settings menu):
+ * marked `external` in SETTINGS_NAV, and any item whose address is not under /settings. */
+export const isOutbound = (item: SettingsItem): boolean =>
+  !!item.external || !item.to.startsWith("/settings");
 
 /**
- * The menu group a route belongs to, so the active tab comes from the address (a
+ * The menu group a route belongs to (pass `visibleNav(user)` as `groups` for only the
+ * groups that person may open), so the active tab comes from the address (a
  * refresh or a deep link opens the right tab). The longest item address that is the
  * route itself or a parent of it wins, so /settings/locations/new is under Company.
  * An unknown /settings address falls back to My account.
@@ -142,3 +152,4 @@ export function visibleNav(user: CurrentUser | null): SettingsGroup[] {
     (g) => g.items.length > 0,
   );
 }
+

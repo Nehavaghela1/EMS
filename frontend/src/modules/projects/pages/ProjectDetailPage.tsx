@@ -20,12 +20,13 @@ import { useTimer } from "../../../app/timer-context";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
 import { UPLOAD_ACCEPT, UPLOAD_HINT } from "../../platform/api";
+import { canGrant } from "../../../app/useCan";
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const { activeTimer, startTimer, stopTimer, formatTime, elapsedSeconds } = useTimer();
-  const canManage = user?.role === "hr_admin" || user?.role === "super_admin" || user?.role === "manager" || user?.role === "owner";
+  const canManage = canGrant(user, "projects.projects", "operate", "team");
   const [taskFilter, setTaskFilter] = useState<"all" | "my">("all");
 
   const [summary, setSummary] = useState<ProjectSummary | null>(null);

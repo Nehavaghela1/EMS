@@ -13,6 +13,9 @@ I6  Import and export have their own permission per form: switching off HR's imp
     departments still lets HR export them. Managers and employees get 403.
 I7  Each company only imports into, and exports, its own data.
 I8  Every import and export is audited with counts only, and imports are rate limited.
+I9  Date columns are read and written in the company's locale.date_format (ISO is also
+    read): an exported file imports back unchanged, and a date in another format is a
+    failed row.
 """
 
 import csv
@@ -128,7 +131,8 @@ def test_I4_employees_by_code(client, db: Session, company_a):
             ["Again", f"ASHA-{tag}@example.com", today, "", ""],
             ["NoDept", f"nd-{tag}@example.com", today, "MISSING", ""],
             ["BadMail", "not-an-email", today, "", ""],
-            ["BadDate", f"bd-{tag}@example.com", "31/12/2026", "", ""],
+            # Month first: not a date in this company's DD/MM/YYYY format.
+            ["BadDate", f"bd-{tag}@example.com", "12/31/2026", "", ""],
         ]
     )
     body = _upload(client, h, "employees", content).json()
@@ -160,8 +164,9 @@ def test_I5_holidays_round_trip_and_safe_cells(client, company_a):
     assert out.status_code == 200
     rows = _rows(out.content)
     assert rows[0] == ["name", "date", "optional", "department_code"]
-    assert ["Republic Day", f"{year}-01-26", "no", ""] in rows
-    assert ["'=HYPERLINK(evil)", f"{year}-03-14", "yes", ""] in rows
+    # Exported dates are in the company's locale.date_format (default DD/MM/YYYY).
+    assert ["Republic Day", f"26/01/{year}", "no", ""] in rows
+    assert ["'=HYPERLINK(evil)", f"14/03/{year}", "yes", ""] in rows
 
 
 def test_I6_import_and_export_are_separate_permissions(client, db: Session, company_a):
@@ -220,3 +225,64 @@ def test_I8_audited_and_rate_limited(client, db: Session, company_a: TenantConte
         _upload(client, h, "departments", _csv([["name"], [""]])).status_code for _ in range(6)
     ]
     assert 429 in codes
+
+
+def _set_date_format(client: TestClient, headers: dict, choice: str) -> None:
+    resp = client.put(
+        "/api/v1/companies/me/settings",
+        headers=headers,
+        json={"values": {"locale.date_format": choice}},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_I9_dates_use_the_company_format_both_ways(client, company_a, company_b):
+    h = company_a.hr_headers
+    year = utcnow().year + 1
+
+    # The form tells people which format to type, with the example in it.
+    forms = {f["key"]: f for f in client.get(f"{URL}/forms", headers=h).json()}
+    date_col = next(c for c in forms["holidays"]["columns"] if c["name"] == "date")
+    assert date_col["hint"].startswith("DD/MM/YYYY") and date_col["example"] == "26/01/2027"
+
+    # Default DD/MM/YYYY: 05/04 is 5 April; ISO is read too; MM/DD (04/25) is not a date.
+    body = _upload(
+        client,
+        h,
+        "holidays",
+        _csv(
+            [
+                ["name", "date", "optional"],
+                ["Day month", f"05/04/{year}", "no"],
+                ["Iso", f"{year}-06-07", "no"],
+                ["Month first", f"04/25/{year}", "no"],
+            ]
+        ),
+    ).json()
+    assert body["imported"] == 2
+    assert body["failed"] == [{"row": 4, "errors": ["date: not a date in the DD/MM/YYYY format"]}]
+
+    # Switch to MM/DD/YYYY: the same 04/25 now imports as 25 April, and the export
+    # writes every date that way.
+    _set_date_format(client, h, "MM/DD/YYYY")
+    again = _upload(
+        client, h, "holidays", _csv([["name", "date"], ["Month first", f"04/25/{year}"]])
+    ).json()
+    assert again["imported"] == 1, again
+    exported = _rows(client.get(f"{URL}/holidays/export?year={year}", headers=h).content)
+    dates = {r[0]: r[1] for r in exported[1:]}
+    assert dates == {
+        "Day month": f"04/05/{year}",
+        "Iso": f"06/07/{year}",
+        "Month first": f"04/25/{year}",
+    }
+
+    # Round trip: company B, also on MM/DD/YYYY, imports A's exported file unchanged.
+    _set_date_format(client, company_b.hr_headers, "MM/DD/YYYY")
+    content = _csv(exported)
+    result = _upload(client, company_b.hr_headers, "holidays", content).json()
+    assert result["imported"] == 3, result
+    exported_b = _rows(
+        client.get(f"{URL}/holidays/export?year={year}", headers=company_b.hr_headers).content
+    )
+    assert sorted(exported_b[1:]) == sorted(exported[1:])

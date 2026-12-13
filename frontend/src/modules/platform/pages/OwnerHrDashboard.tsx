@@ -7,6 +7,7 @@ import { listPayrollRuns, type PayrollRun } from "../../payroll/api";
 import { listLeaves } from "../../time_leave/api";
 import { listReimbursements } from "../../payroll/api";
 import { listEmployees } from "../../hr/api";
+import { canGrant } from "../../../app/useCan";
 
 export interface ZohoOwnerDashboardProps {
   data: {
@@ -230,7 +231,7 @@ export function ZohoOwnerDashboard({ data, user, role, announcements, generatedA
 
         {/* Quick actions */}
         <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-          {isOwner && (
+          {canGrant(user, "hr.employees", "operate", "company") && (
             <Link
               to="/employees/new"
               className="btn btn-sm"
@@ -929,7 +930,7 @@ export function ZohoOwnerDashboard({ data, user, role, announcements, generatedA
                 Newly onboarded colleagues
               </p>
             </div>
-            {isOwner && (
+            {canGrant(user, "hr.employees", "operate", "company") && (
               <Link to="/employees/new" className="btn btn-sm btn-ghost" style={{ fontSize: "0.75rem" }}>
                 + Add Employee
               </Link>

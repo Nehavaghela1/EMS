@@ -37,7 +37,7 @@ function open(path: string) {
   return {
     tabs: tabs.map((t) => t.textContent),
     selected: tabs.filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent),
-    items: within(nav).queryAllByRole("listitem").map((li) => li.textContent?.replace("\u00a0↗", "").trim()),
+    items: within(nav).queryAllByRole("listitem").map((li) => li.textContent?.replace(/\u00a0↗|, opens outside Settings/g, "").trim()),
     current: within(nav).queryAllByRole("link").filter((l) => l.getAttribute("aria-current") === "page").map((l) => l.textContent),
   };
 }
@@ -89,6 +89,8 @@ describe("10.1 Settings area", () => {
     open("/settings/employee-codes");
     expect(screen.getByRole("link", { name: /Departments/ })).toHaveTextContent("↗");
     expect(screen.getByRole("link", { name: /Employee codes/ })).not.toHaveTextContent("↗");
+    // Screen readers hear it in words; the arrow itself is hidden from them.
+    expect(screen.getByRole("link", { name: "Departments, opens outside Settings" })).toBeInTheDocument();
   });
 
   it("left and right arrows move between tabs", async () => {

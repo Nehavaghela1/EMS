@@ -1,4 +1,5 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
+import { FORBIDDEN_MESSAGE, notifyForbidden } from "./forbidden-events";
 
 /**
  * The access token lives only in this module-scoped variable — never
@@ -88,6 +89,27 @@ apiClient.interceptors.response.use(
       config?.url?.startsWith("/auth/refresh") ||
       config?.url?.startsWith("/auth/mfa/verify") ||
       config?.url?.startsWith("/auth/mfa/setup");
+
+    // C4: one handler for every 403. The body is rewritten to the access message, so
+    // every screen's own error display (parseApiError, or a toast of
+    // error.response.data.error.message) says "You do not have access to this" rather
+    // than a generic error; the server's own wording stays in details.reason.
+    if (error.response?.status === 403 && !isAuthRoute) {
+      const original = error.response.data as
+        | { error?: { message?: string; details?: Record<string, unknown> | null; request_id?: string } }
+        | undefined;
+      error.response.data = {
+        error: {
+          code: "forbidden",
+          message: FORBIDDEN_MESSAGE,
+          details: { ...original?.error?.details, reason: original?.error?.message ?? null },
+          request_id: original?.error?.request_id ?? null,
+        },
+      };
+      error.message = FORBIDDEN_MESSAGE;
+      notifyForbidden();
+      throw error;
+    }
 
     if (error.response?.status !== 401 || !config || config._retried || isAuthRoute) {
       throw error;

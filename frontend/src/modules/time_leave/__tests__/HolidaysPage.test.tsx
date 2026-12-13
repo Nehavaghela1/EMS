@@ -6,6 +6,7 @@ import * as timeLeaveApi from "../api";
 import * as identityApi from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../identity/api");
@@ -73,6 +74,7 @@ function renderHolidaysPage(userRole: any = "hr_admin") {
     company_id: "cmp-1",
     email: "hr@example.com",
     role: userRole,
+    grants: defaultGrants(userRole),
     employee: {
       id: "emp-1",
       employee_code: "EMP-001",

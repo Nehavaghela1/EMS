@@ -9,6 +9,7 @@ import * as AuthContextModule from "../../../app/auth-context";
 import * as HrApi from "../api";
 import * as ToastContextModule from "../../../app/toast-context";
 import * as IdentityApi from "../../identity/api";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -42,6 +43,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
     id: "usr-hr-1",
     email: "hr@company.com",
     role: "hr_admin",
+    grants: defaultGrants("hr_admin"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,
@@ -141,6 +143,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       const regularEmployeeUser: AuthContextModule.CurrentUser = {
         ...hrUser,
         role: "employee",
+        grants: defaultGrants("employee"),
         id: "usr-emp-1",
       };
       vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
@@ -184,14 +187,15 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByDisplayValue("Alice")).toBeInTheDocument();
+        expect(screen.getByDisplayValue("Smith")).toBeInTheDocument();
       });
 
-      // First name, email, department, level should be disabled for regular employee
-      expect(screen.getByDisplayValue("Alice")).toBeDisabled();
+      // Work prompt 22 C3: HR-only fields are not rendered for a regular employee (was:
+      // disabled). Work email stays shown and locked: it never changes after creation.
+      expect(screen.queryByDisplayValue("Alice")).not.toBeInTheDocument();
       expect(screen.getByDisplayValue("alice@company.com")).toBeDisabled();
-      expect(screen.getByLabelText(/department \*/i)).toBeDisabled();
-      expect(screen.getByLabelText(/level \(band\)/i)).toBeDisabled();
+      expect(screen.queryByLabelText(/department \*/i)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/level \(band\)/i)).not.toBeInTheDocument();
 
       // Last name, personal email, phone should be enabled
       const lastNameInput = screen.getByDisplayValue("Smith");
@@ -314,6 +318,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       const regularEmployeeUser: AuthContextModule.CurrentUser = {
         ...hrUser,
         role: "employee",
+        grants: defaultGrants("employee"),
         id: "usr-own-emp",
       };
       vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
@@ -357,7 +362,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByLabelText(/first name \*/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/last name/i)).toBeInTheDocument();
       });
 
       const personalEmailInput = screen.getByLabelText(/personal email/i);
@@ -370,6 +375,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       const regularEmployeeUser: AuthContextModule.CurrentUser = {
         ...hrUser,
         role: "employee",
+        grants: defaultGrants("employee"),
         id: "usr-own-emp",
       };
       vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
@@ -413,7 +419,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByLabelText(/first name \*/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/last name/i)).toBeInTheDocument();
       });
 
       expect(screen.queryByLabelText(/personal email/i)).not.toBeInTheDocument();
@@ -726,6 +732,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       const managerUser: AuthContextModule.CurrentUser = {
         ...hrUser,
         role: "manager",
+        grants: defaultGrants("manager"),
         id: "usr-mgr-1",
       };
       vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
@@ -769,7 +776,7 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByLabelText(/first name \*/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/last name/i)).toBeInTheDocument();
       });
 
       // Personal email field must NOT be rendered / must be hidden for manager

@@ -1,5 +1,6 @@
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.dependencies import get_tenant_db, require_permission
 from app.core.exceptions import NotFoundError
 from app.core.jobs import authorize_export_job, register_job
+from app.core.locale import company_name_formatter
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.modules.hr.models import Department, Employee, EmploymentType
@@ -205,7 +207,9 @@ def _to_employee_response(
     manager: Employee | None = None,
     system_role: str | None = None,
     viewer_user: User | None = None,
+    name_of: Callable[[Employee], str] | None = None,
 ) -> EmployeeResponse:
+    """``name_of`` is the company's name formatter; needed only with ``manager``."""
     resp = EmployeeResponse.model_validate(employee)
     if system_role is not None:
         resp.system_role = system_role
@@ -216,7 +220,8 @@ def _to_employee_response(
     if company_map and employee.company_id in company_map:
         resp.company_name = company_map[employee.company_id]
     if manager:
-        resp.manager_name = f"{manager.first_name} {manager.last_name or ''}".strip()
+        assert name_of is not None
+        resp.manager_name = name_of(manager)
         resp.manager_email = manager.email
         resp.manager_position = manager.position
 
@@ -430,8 +435,9 @@ def _build_full_employee_response(
     system_role = None
     if employee.user_id:
         system_role = db.scalar(select(User.role).where(User.id == employee.user_id))
+    name_of = company_name_formatter(db, employee.company_id)
     resp = _to_employee_response(
-        employee, company_map, manager, system_role, viewer_user=viewer_user
+        employee, company_map, manager, system_role, viewer_user=viewer_user, name_of=name_of
     )
     if employee.second_reporting_manager_id:
         second = db.scalar(
@@ -441,7 +447,7 @@ def _build_full_employee_response(
             )
         )
         if second:
-            resp.second_manager_name = f"{second.first_name} {second.last_name or ''}".strip()
+            resp.second_manager_name = name_of(second)
     return resp
 
 

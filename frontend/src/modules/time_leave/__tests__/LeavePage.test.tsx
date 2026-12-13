@@ -7,6 +7,7 @@ import * as timeLeaveApi from "../api";
 import * as hrApi from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -93,6 +94,7 @@ function renderLeavePage(userRole: any = "manager", employeeId = "emp-1") {
     company_id: "cmp-1",
     email: "manager@example.com",
     role: userRole,
+    grants: defaultGrants(userRole),
     employee: employeeId
       ? {
           id: employeeId,

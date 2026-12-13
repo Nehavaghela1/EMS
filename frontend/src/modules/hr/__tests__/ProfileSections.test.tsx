@@ -8,6 +8,7 @@ import * as AuthContextModule from "../../../app/auth-context";
 import * as HrApi from "../api";
 import * as TimeLeaveApi from "../../time_leave/api";
 import * as ToastContextModule from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -55,6 +56,7 @@ describe("Sub-feature 2.3: Profile & Editing Frontend", () => {
     id: "usr-hr-1",
     email: "hr@company.com",
     role: "hr_admin",
+    grants: defaultGrants("hr_admin"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,
@@ -66,6 +68,7 @@ describe("Sub-feature 2.3: Profile & Editing Frontend", () => {
     id: "usr-emp-1",
     email: "emp@company.com",
     role: "employee",
+    grants: defaultGrants("employee"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,
@@ -84,6 +87,7 @@ describe("Sub-feature 2.3: Profile & Editing Frontend", () => {
     id: "usr-emp-999",
     email: "other@company.com",
     role: "employee",
+    grants: defaultGrants("employee"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,
@@ -212,11 +216,9 @@ describe("Sub-feature 2.3: Profile & Editing Frontend", () => {
 
     expect(await screen.findByRole("heading", { level: 3, name: "Edit Basic Information" })).toBeInTheDocument();
 
-    const firstNameInput = screen.getByDisplayValue("Alice");
-    const emailInput = screen.getByDisplayValue("alice@company.com");
-
-    expect(firstNameInput).toBeDisabled();
-    expect(emailInput).toBeDisabled();
+    // Work prompt 22 C3: a field the user cannot change is not rendered (was: disabled).
+    expect(screen.queryByDisplayValue("Alice")).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("alice@company.com")).not.toBeInTheDocument();
   });
 
   it("Rule 4: HR admin can edit basic fields (first_name, position, department) in Basic Information modal", async () => {

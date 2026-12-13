@@ -14,13 +14,14 @@ import {
 } from "../api";
 import { listLocations, getMyCompany } from "../../identity/api";
 import { formatDate } from "../../../shared/utils/date";
+import { canGrant } from "../../../app/useCan";
 
 export function HolidaysPage() {
   const { user } = useAuth();
   const { notify } = useToast();
   const queryClient = useQueryClient();
 
-  const isHr = user?.role === "hr_admin" || user?.role === "super_admin" || user?.role === "owner";
+  const isHr = canGrant(user, "time_leave.holidays", "configure", "company");
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [scopeFilter, setScopeFilter] = useState<"my" | "all">("my");
   const [locationFilter, setLocationFilter] = useState<string>("all");

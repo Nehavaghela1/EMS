@@ -4,6 +4,7 @@ import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { deleteAnnouncement, fetchAnnouncements, type Announcement } from "../api";
+import { canGrant } from "../../../app/useCan";
 
 /**
  * Announcements (package 1.10, closes the 3.1 gaps): every post the reader can see. The
@@ -13,8 +14,10 @@ export function AnnouncementsPage() {
   const { user } = useAuth();
   const [items, setItems] = useState<Announcement[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Left on role: the server lets HR-level roles delete any post by role
+  // (platform/service.py, HR_LEVEL_ROLES); no key separates HR from a manager here.
   const isHr = user?.role === "hr_admin" || user?.role === "owner";
-  const canPost = isHr || user?.role === "manager";
+  const canPost = canGrant(user, "platform.announcements", "operate", "team");
 
   useEffect(() => {
     fetchAnnouncements()

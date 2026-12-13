@@ -23,6 +23,7 @@ import { useToast } from "../../../app/toast-context";
 import { useAuth } from "../../../app/auth-context";
 import { formatDate } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
+import { canGrant } from "../../../app/useCan";
 
 export function PerformanceCyclesPage() {
   const { notify } = useToast();
@@ -495,7 +496,7 @@ export function PerformanceCyclesPage() {
   // Appraisal cycles belong to HR; PIPs are run by the employee's own manager,
   // which is what the API already allows, so a manager lands on the PIP tab and
   // never sees the cycles tab.
-  const canSeeCycles = ["hr_admin", "owner"].includes(user?.role ?? "");
+  const canSeeCycles = canGrant(user, "performance.cycles", "configure", "company");
   const [viewTab, setViewTab] = useState<"cycles" | "pips" | "pending_separations">(canSeeCycles ? "cycles" : "pips");
 
   return (

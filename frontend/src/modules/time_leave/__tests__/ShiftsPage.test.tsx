@@ -6,6 +6,7 @@ import * as timeLeaveApi from "../api";
 import * as hrApi from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -75,6 +76,7 @@ function renderWithProviders(userRole: any = "hr_admin", hasEmployee = true) {
     company_id: "cmp-1",
     email: "user@example.com",
     role: userRole,
+    grants: defaultGrants(userRole),
     employee: hasEmployee
       ? {
           id: "emp-1",

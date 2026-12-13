@@ -10,6 +10,7 @@ import * as HrApi from "../api";
 import * as IdentityApi from "../../identity/api";
 import * as PayrollApi from "../../payroll/api";
 import * as ToastContextModule from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -51,6 +52,7 @@ describe("Sub-feature 2.2: Onboarding & Directory Frontend", () => {
     id: "usr-hr-1",
     email: "hr@company.com",
     role: "hr_admin",
+    grants: defaultGrants("hr_admin"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,
@@ -62,6 +64,7 @@ describe("Sub-feature 2.2: Onboarding & Directory Frontend", () => {
     id: "usr-emp-1",
     email: "emp@company.com",
     role: "employee",
+    grants: defaultGrants("employee"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,

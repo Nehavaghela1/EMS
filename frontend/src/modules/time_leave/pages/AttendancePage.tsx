@@ -5,6 +5,7 @@ import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { useAuth } from "../../../app/auth-context";
+import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { TodayAttendanceCard } from "../components/TodayAttendanceCard";
 import { RegularizeAttendanceModal } from "../components/RegularizeAttendanceModal";
@@ -85,7 +86,9 @@ export function AttendancePage() {
   const { notify } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const isHr = user?.role === "hr_admin" || user?.role === "super_admin" || user?.role === "owner";
+  // C3: company scope is "all attendance", team scope is "my team" (manager by default).
+  const isHr = canGrant(user, "time_leave.attendance", "operate", "company");
+  const canSeeTeam = canGrant(user, "time_leave.attendance", "operate", "team");
 
   async function refreshAll() {
     await Promise.all([
@@ -134,7 +137,7 @@ export function AttendancePage() {
     });
   }
 
-  const showEmployeeCol = user?.role === "hr_admin" || user?.role === "super_admin" || user?.role === "manager" || user?.role === "owner";
+  const showEmployeeCol = canSeeTeam;
 
   const columns: DataTableColumn<Attendance>[] = [
     ...(showEmployeeCol
@@ -149,10 +152,10 @@ export function AttendancePage() {
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <div
                   style={{
-                    cursor: a.employee_id && (isHr || user?.role === "manager") ? "pointer" : "default",
+                    cursor: a.employee_id && canSeeTeam ? "pointer" : "default",
                   }}
                   onClick={(e) => {
-                    if (a.employee_id && (isHr || user?.role === "manager")) {
+                    if (a.employee_id && canSeeTeam) {
                       e.stopPropagation();
                       handleSelectEmployee(a.employee_id, empName);
                     }
@@ -163,7 +166,7 @@ export function AttendancePage() {
                     style={{
                       color: isSelected
                         ? "var(--color-primary, #2563eb)"
-                        : a.employee_id && (isHr || user?.role === "manager")
+                        : a.employee_id && canSeeTeam
                           ? "var(--color-primary, #2563eb)"
                           : "inherit",
                       textDecoration: isSelected ? "underline" : "none",
@@ -177,7 +180,7 @@ export function AttendancePage() {
                     </span>
                   )}
                 </div>
-                {a.employee_id && (isHr || user?.role === "manager") && (
+                {a.employee_id && canSeeTeam && (
                   <button
                     type="button"
                     className="btn btn-xs"
@@ -281,8 +284,10 @@ export function AttendancePage() {
       label: "",
       render: (a: Attendance) => {
         const isOwnRecord = Boolean(user?.employee?.id && a.employee_id === user.employee.id);
-        const isLeadership = user?.role === "owner" || user?.role === "super_admin";
-        const canReview = isLeadership || ((isHr || user?.role === "manager") && !isOwnRecord);
+        // Left on role: the server lets the owner approve their own record by role
+        // (time_leave/service.py, current_user.role == UserRole.owner and is_own).
+        const isLeadership = user?.role === "owner";
+        const canReview = isLeadership || (canSeeTeam && !isOwnRecord);
         const isPending = a.status === "pending_regularization" || a.active_regularization?.status === "pending";
         const canApply = isOwnRecord && !isPending && (a.status === "absent" || a.status === "mispunch" || (!a.check_out && a.date < todayIso()));
 
@@ -378,7 +383,7 @@ export function AttendancePage() {
 
   // Determine whether current user opens modal in Admin Review mode vs Employee Application mode
   const isTargetOwnRecord = Boolean(user?.employee?.id && regularizing?.employee_id === user.employee.id);
-  const isModalAdminMode = (isHr || user?.role === "manager") && !isTargetOwnRecord;
+  const isModalAdminMode = canSeeTeam && !isTargetOwnRecord;
 
   return (
     <div>
@@ -402,9 +407,9 @@ export function AttendancePage() {
           <h2 style={{ fontSize: "1.25rem", margin: 0 }}>
             {filterEmployee
               ? `Attendance: ${filterEmployee.name}`
-              : isHr || user?.role === "super_admin"
+              : isHr
                 ? "All Company Attendance"
-                : user?.role === "manager"
+                : canSeeTeam
                   ? "Team Attendance"
                   : "My Attendance"}
           </h2>
@@ -450,7 +455,7 @@ export function AttendancePage() {
         emptyMessage={filterEmployee ? `No attendance records found for ${filterEmployee.name}.` : "No attendance records."}
         rowKey={(a) => a.id}
         onRowClick={(a) => {
-          if (a.employee_id && (isHr || user?.role === "manager")) {
+          if (a.employee_id && canSeeTeam) {
             const empName = a.employee_name ?? a.employee_code ?? "Employee";
             handleSelectEmployee(a.employee_id, empName);
           }

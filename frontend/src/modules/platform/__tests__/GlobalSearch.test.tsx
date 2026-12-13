@@ -55,6 +55,12 @@ describe("Sub-feature 3.4: Global Search Frontend", () => {
       position: "HR Manager",
     },
     permissions: [],
+    // A real /auth/me always carries the HR admin's live grants (catalogue defaults).
+    grants: {
+      "platform.search": { level: "view", scope: "company", mode: "default" },
+      "time_leave.attendance": { level: "operate", scope: "company", mode: "default" },
+      "hr.employees": { level: "operate", scope: "company", mode: "default" },
+    },
   };
 
   beforeEach(() => {

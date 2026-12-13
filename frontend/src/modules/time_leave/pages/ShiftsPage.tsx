@@ -10,6 +10,7 @@ import { useAuth } from "../../../app/auth-context";
 import { listDepartments, listEmployees, type Department } from "../../hr/api";
 import { assignShift, createShift, deleteShift, getAssignedShift, listShifts, updateShift, type Shift } from "../api";
 import { AttendanceCalendar } from "../components/AttendanceCalendar";
+import { canGrant } from "../../../app/useCan";
 
 function formatTimeString(timeStr: string): string {
   const parts = timeStr.split(":");
@@ -34,7 +35,7 @@ const DAYS_OF_WEEK = [
 
 export function ShiftsPage() {
   const { user } = useAuth();
-  const isHr = user?.role === "hr_admin" || user?.role === "super_admin" || user?.role === "owner";
+  const isHr = canGrant(user, "time_leave.shifts", "configure", "company");
   const hasEmployeeProfile = Boolean(user?.employee?.id);
   const [activeTab, setActiveTab] = useState<"company" | "my_schedule">(
     isHr && !hasEmployeeProfile ? "company" : "company"

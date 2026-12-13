@@ -1,7 +1,20 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../../../app/auth-context";
 import { groupForPath, isOutbound, itemForPath, tabLabel, visibleNav } from "./settingsNav";
+
+/** Read by screen readers, not shown: the ↗ arrow alone says nothing to them. */
+const SR_ONLY_STYLE: CSSProperties = {
+  position: "absolute",
+  width: "1px",
+  height: "1px",
+  padding: 0,
+  margin: "-1px",
+  overflow: "hidden",
+  clip: "rect(0, 0, 0, 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+};
 
 /**
  * The Settings area (10.1c): two rows of navigation across the top, the page below at
@@ -62,9 +75,12 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
                 >
                   {item.label}
                   {isOutbound(item) && (
-                    <span className="settings-outbound" title="Opens outside Settings">
-                      {" "}↗
-                    </span>
+                    <>
+                      <span className="settings-outbound" title="Opens outside Settings" aria-hidden="true">
+                        {" "}↗
+                      </span>
+                      <span style={SR_ONLY_STYLE}>{", opens outside Settings"}</span>
+                    </>
                   )}
                 </Link>
               </li>
