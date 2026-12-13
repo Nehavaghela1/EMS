@@ -50,6 +50,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "hr.people_lists": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.profile_changes": {
       "level": "operate",
       "mode": "default",
@@ -339,6 +344,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "hr.pan": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.people_lists": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -684,6 +694,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "hr.people_lists": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.profile_changes": {
       "level": "operate",
       "mode": "default",
@@ -988,6 +1003,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "hr.pan": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.people_lists": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },

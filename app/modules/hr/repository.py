@@ -9,6 +9,7 @@ from app.core.time import utcnow
 from app.modules.hr.models import (
     ClearanceChecklistItem,
     Department,
+    Designation,
     Employee,
     EmployeeAddress,
     EmployeeCareerEvent,
@@ -21,6 +22,8 @@ from app.modules.hr.models import (
     EmployeeGroupMember,
     EmployeeSkill,
     EmploymentType,
+    EmploymentTypeOption,
+    Grade,
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
@@ -1115,3 +1118,99 @@ class OrgChartRepository:
                 .order_by(ProbationDecision.decided_at.desc())
             ).all()
         )
+
+
+PeopleListModel = type[Designation] | type[Grade] | type[EmploymentTypeOption]
+PeopleListRow = Designation | Grade | EmploymentTypeOption
+
+#: The employee column that points at each list.
+_PEOPLE_LIST_FK: dict[type, Any] = {
+    Designation: Employee.designation_id,
+    Grade: Employee.grade_id,
+    EmploymentTypeOption: Employee.employment_type_id,
+}
+
+
+class PeopleListRepository:
+    """Designations, grades and employment types (work prompt 24). One repository for
+    the three lists: they share every query and differ only in the model."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def rows(
+        self, model: PeopleListModel, company_id: uuid.UUID, include_inactive: bool = True
+    ) -> list[Any]:
+        stmt = select(model).where(model.company_id == company_id)
+        if not include_inactive:
+            stmt = stmt.where(model.is_active.is_(True))
+        return list(self.db.scalars(stmt.order_by(model.display_order, model.name)))
+
+    def get(self, model: PeopleListModel, company_id: uuid.UUID, row_id: uuid.UUID) -> Any:
+        return self.db.scalar(
+            select(model).where(model.company_id == company_id, model.id == row_id)
+        )
+
+    def get_by_lower_name(self, model: PeopleListModel, company_id: uuid.UUID, name: str) -> Any:
+        return self.db.scalar(
+            select(model).where(
+                model.company_id == company_id, func.lower(model.name) == name.lower()
+            )
+        )
+
+    def get_by_lower_code(self, model: PeopleListModel, company_id: uuid.UUID, code: str) -> Any:
+        return self.db.scalar(
+            select(model).where(
+                model.company_id == company_id, func.lower(model.code) == code.lower()
+            )
+        )
+
+    def first_active_by_category(self, company_id: uuid.UUID, category: str) -> Any:
+        return self.db.scalar(
+            select(EmploymentTypeOption)
+            .where(
+                EmploymentTypeOption.company_id == company_id,
+                EmploymentTypeOption.category == category,
+                EmploymentTypeOption.is_active.is_(True),
+            )
+            .order_by(EmploymentTypeOption.display_order)
+            .limit(1)
+        )
+
+    def next_order(self, model: PeopleListModel, company_id: uuid.UUID) -> int:
+        top = self.db.scalar(
+            select(func.max(model.display_order)).where(model.company_id == company_id)
+        )
+        return 0 if top is None else int(top) + 1
+
+    def usage(self, model: PeopleListModel, company_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        """Employees, current or past, pointing at each row."""
+        fk = _PEOPLE_LIST_FK[model]
+        rows = self.db.execute(
+            select(fk, func.count())
+            .where(Employee.company_id == company_id, fk.is_not(None))
+            .group_by(fk)
+        ).all()
+        return {r[0]: int(r[1]) for r in rows}
+
+    def add(self, row: PeopleListRow) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def delete(self, row: PeopleListRow) -> None:
+        self.db.delete(row)
+        self.db.flush()
+
+    def set_employee_text(
+        self, model: PeopleListModel, company_id: uuid.UUID, row_id: uuid.UUID, **values: Any
+    ) -> None:
+        """Keep the employees' denormalised text (position, level) in step with a
+        renamed row."""
+        fk = _PEOPLE_LIST_FK[model]
+        employees = self.db.scalars(
+            select(Employee).where(Employee.company_id == company_id, fk == row_id)
+        )
+        for employee in employees:
+            for key, value in values.items():
+                setattr(employee, key, value)
+        self.db.flush()

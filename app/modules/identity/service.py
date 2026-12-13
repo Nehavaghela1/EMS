@@ -1083,6 +1083,11 @@ class CompanyService:
                         is_encashable=leave_type["is_encashable"],
                     )
 
+        # Work prompt 24: designations, grades and employment types ship ticked.
+        from app.db.seed.people_lists import seed_people_lists
+
+        seed_people_lists(self.db, company.id)
+
         if company.admin_password_hash:
             user_hashed_pw = company.admin_password_hash
             raw_password = None
@@ -1476,6 +1481,10 @@ class CompanyService:
                     start_time=time(9, 0),
                     end_time=time(18, 0),
                 )
+
+            from app.db.seed.people_lists import seed_people_lists
+
+            seed_people_lists(self.db, company.id)
 
             new_admin = self.user_repo.create(
                 company_id=company.id,

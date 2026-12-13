@@ -30,11 +30,14 @@ from app.core.timezone import company_today
 from app.modules.hr.models import (
     ClearanceChecklistItem,
     Department,
+    Designation,
     Employee,
     EmployeeCareerEvent,
     EmployeeClearanceTick,
     EmployeeGroup,
     EmploymentType,
+    EmploymentTypeOption,
+    Grade,
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
@@ -53,6 +56,7 @@ from app.modules.hr.repository import (
     GroupRepository,
     LetterRepository,
     OrgChartRepository,
+    PeopleListRepository,
     ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
@@ -82,6 +86,11 @@ from app.modules.hr.schemas import (
     LetterRequestCreate,
     LetterTypeOut,
     OrgChartPerson,
+    PeopleListItemCreate,
+    PeopleListItemOut,
+    PeopleListItemUpdate,
+    PeopleListKind,
+    PeopleListOrder,
     ProbationDecisionRequest,
     ProfileChangeCreate,
     ProfileChangeOut,
@@ -692,6 +701,21 @@ class EmployeeService:
 
         company_notice_defaults = CompanyService(self.db).get_notice_period_defaults(company_id)
 
+        # Work prompt 24: position, level and type resolve to list rows.
+        lists: dict[str, Any] = {
+            k: v
+            for k, v in {
+                "position": data.position,
+                "level": data.level,
+                "employment_type": data.employment_type,
+                "designation_id": data.designation_id,
+                "grade_id": data.grade_id,
+                "employment_type_id": data.employment_type_id,
+            }.items()
+            if v is not None
+        }
+        PeopleListService(self.db).resolve_for_employee(company_id, lists)
+
         raw_token = generate_refresh_token()
         employee = self.repo.create(
             company_id=company_id,
@@ -703,15 +727,18 @@ class EmployeeService:
             phone=data.phone,
             department_id=data.department_id,
             location_id=data.location_id,
-            position=data.position,
-            level=data.level,
+            position=lists.get("position"),
+            level=lists.get("level"),
+            designation_id=lists.get("designation_id"),
+            grade_id=lists.get("grade_id"),
+            employment_type_id=lists.get("employment_type_id"),
             reporting_manager_id=data.reporting_manager_id,
             second_reporting_manager_id=data.second_reporting_manager_id,
-            employment_type=data.employment_type,
+            employment_type=lists.get("employment_type", data.employment_type),
             hire_date=data.hire_date,
             probation_end_date=data.probation_end_date,
             notice_period_days=get_policy_notice_days(
-                level=data.level,
+                level=lists.get("level"),
                 is_probation=bool(
                     data.probation_end_date and data.probation_end_date > data.hire_date
                 ),
@@ -1037,6 +1064,18 @@ class EmployeeService:
                 details={"field": "second_reporting_manager_id"},
             )
 
+        # Work prompt 24: position, level and type resolve to list rows (HR only;
+        # anyone else was refused above for touching them).
+        if set(updates) & {
+            "position",
+            "level",
+            "employment_type",
+            "designation_id",
+            "grade_id",
+            "employment_type_id",
+        }:
+            PeopleListService(self.db).resolve_for_employee(company_id, updates)
+
         # Compute real changes only
         diff: dict[str, dict[str, Any]] = {}
         real_updates: dict[str, Any] = {}
@@ -1068,6 +1107,10 @@ class EmployeeService:
             # Compare JSONable representations
             if jsonable(old_val) != jsonable(new_val):
                 real_updates[field] = new_val
+                if field in ("designation_id", "grade_id", "employment_type_id"):
+                    # The link follows position, level or employment_type, whose
+                    # readable change is what the audit row shows.
+                    continue
                 # Personal data: audit details mask personal_email and phone with mask_tail
                 from_audit = (
                     mask_tail(old_val)
@@ -4015,3 +4058,378 @@ class ClearanceChecklistService:
                 f"Tick every {_CLEARANCE_LABELS[function]} checklist item first.",
                 details={"missing": missing},
             )
+
+
+_PEOPLE_LIST_MODELS: dict[str, Any] = {
+    "designations": Designation,
+    "grades": Grade,
+    "employment-types": EmploymentTypeOption,
+}
+_PEOPLE_LIST_LABEL = {
+    "designations": "designation",
+    "grades": "grade",
+    "employment-types": "employment type",
+}
+_PEOPLE_LIST_NAME_MAX = {"designations": 150, "grades": 100, "employment-types": 100}
+_PEOPLE_LIST_CODE_MAX = {"designations": 20, "grades": 10, "employment-types": 30}
+
+
+def _slug(name: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:30] or "type"
+
+
+class PeopleListService:
+    """Designations, grades and employment types (work prompt 24). Each company starts
+    with the shipped rows ticked; the owner renames, reorders, deactivates and adds.
+    A row an employee points at (current or past) is deactivated, never deleted. A
+    rename reaches the employees' denormalised text (``position``, ``level``) in the
+    same commit; an employment type's pay category is fixed once the type is in use,
+    because changing it would change how existing people are paid."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = PeopleListRepository(db)
+        self.departments = DepartmentRepository(db)
+        self.audit = AuditService(db)
+
+    # --- reading -------------------------------------------------------------
+
+    def _out(self, kind: str, row: Any, in_use: int) -> PeopleListItemOut:
+        return PeopleListItemOut(
+            id=row.id,
+            name=row.name,
+            code=row.code,
+            is_active=row.is_active,
+            display_order=row.display_order,
+            department_id=getattr(row, "department_id", None),
+            category=getattr(row, "category", None),
+            in_use=in_use,
+        )
+
+    def items(
+        self, company_id: uuid.UUID, kind: PeopleListKind, include_inactive: bool = True
+    ) -> list[PeopleListItemOut]:
+        model = _PEOPLE_LIST_MODELS[kind]
+        usage = self.repo.usage(model, company_id)
+        return [
+            self._out(kind, r, usage.get(r.id, 0))
+            for r in self.repo.rows(model, company_id, include_inactive)
+        ]
+
+    def _get(self, company_id: uuid.UUID, kind: str, row_id: uuid.UUID) -> Any:
+        row = self.repo.get(_PEOPLE_LIST_MODELS[kind], company_id, row_id)
+        if row is None:
+            raise NotFoundError(f"No such {_PEOPLE_LIST_LABEL[kind]}.")
+        return row
+
+    # --- shared checks -------------------------------------------------------
+
+    def _check_name(self, company_id: uuid.UUID, kind: str, name: str, self_id: Any) -> None:
+        label = _PEOPLE_LIST_LABEL[kind]
+        if len(name) > _PEOPLE_LIST_NAME_MAX[kind]:
+            raise ValidationError(
+                f"A {label} name is at most {_PEOPLE_LIST_NAME_MAX[kind]} characters."
+            )
+        model = _PEOPLE_LIST_MODELS[kind]
+        same = self.repo.get_by_lower_name(model, company_id, name)
+        if same is not None and same.id != self_id:
+            raise ConflictError(f"There is already a {label} called {same.name}.")
+        if kind == "designations":
+            from app.db.seed.people_lists import normalize_title
+
+            key = normalize_title(name)
+            for row in self.repo.rows(model, company_id):
+                if row.id != self_id and normalize_title(row.name) == key:
+                    raise ConflictError(
+                        f"{name} is the same title as {row.name}. Rename that one instead."
+                    )
+
+    def _check_code(self, company_id: uuid.UUID, kind: str, code: str, self_id: Any) -> None:
+        label = _PEOPLE_LIST_LABEL[kind]
+        if len(code) > _PEOPLE_LIST_CODE_MAX[kind]:
+            raise ValidationError(
+                f"A {label} code is at most {_PEOPLE_LIST_CODE_MAX[kind]} characters."
+            )
+        same = self.repo.get_by_lower_code(_PEOPLE_LIST_MODELS[kind], company_id, code)
+        if same is not None and same.id != self_id:
+            raise ConflictError(f"The code {code} is already used by {same.name}.")
+
+    def _check_department(self, company_id: uuid.UUID, department_id: uuid.UUID) -> None:
+        if self.departments.get_by_id(department_id, company_id) is None:
+            raise InvalidReferenceError(
+                "The specified department does not exist.", details={"field": "department_id"}
+            )
+
+    def _check_fields(self, kind: str, fields: set[str]) -> None:
+        if "department_id" in fields and kind != "designations":
+            raise ValidationError("Only a designation belongs to a department.")
+        if "category" in fields and kind != "employment-types":
+            raise ValidationError("Only an employment type has a pay category.")
+
+    # --- writing -------------------------------------------------------------
+
+    def create(
+        self, actor: User, kind: PeopleListKind, data: PeopleListItemCreate
+    ) -> PeopleListItemOut:
+        company_id = actor.company_id
+        assert company_id is not None
+        self._check_fields(kind, set(data.model_dump(exclude_none=True)))
+        name = data.name.strip()
+        if not name:
+            raise ValidationError("A name is required.")
+        self._check_name(company_id, kind, name, None)
+        code = data.code
+        if kind == "employment-types" and code is None:
+            code = _slug(name)
+        if kind == "grades" and code is None:
+            raise ValidationError("A grade needs a code, such as L4.")
+        if code is not None:
+            self._check_code(company_id, kind, code, None)
+        model = _PEOPLE_LIST_MODELS[kind]
+        values: dict[str, Any] = {
+            "company_id": company_id,
+            "name": name,
+            "code": code,
+            "is_active": True,
+            "display_order": self.repo.next_order(model, company_id),
+        }
+        if kind == "designations" and data.department_id is not None:
+            self._check_department(company_id, data.department_id)
+            values["department_id"] = data.department_id
+        if kind == "employment-types":
+            if data.category is None:
+                raise ValidationError(
+                    "Choose how payroll treats this type: full time, part time, contract, "
+                    "intern or freelancer."
+                )
+            values["category"] = data.category
+        row = model(**values)
+        self.repo.add(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="PEOPLE_LIST_ITEM_CREATED",
+            entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+            entity_id=row.id,
+            details={"name": name, "code": code},
+        )
+        self.db.commit()
+        return self._out(kind, row, 0)
+
+    def update(
+        self, actor: User, kind: PeopleListKind, row_id: uuid.UUID, data: PeopleListItemUpdate
+    ) -> PeopleListItemOut:
+        company_id = actor.company_id
+        assert company_id is not None
+        row = self._get(company_id, kind, row_id)
+        changes = data.model_dump(exclude_unset=True)
+        self._check_fields(kind, set(changes))
+        model = _PEOPLE_LIST_MODELS[kind]
+        in_use = self.repo.usage(model, company_id).get(row.id, 0)
+        diff: dict[str, Any] = {}
+
+        if "name" in changes:
+            name = changes["name"]
+            if not name:
+                raise ValidationError("A name is required.")
+            if name != row.name:
+                self._check_name(company_id, kind, name, row.id)
+                diff["name"] = {"from": row.name, "to": name}
+                row.name = name
+                if kind == "designations":
+                    self.repo.set_employee_text(model, company_id, row.id, position=name)
+        if "code" in changes:
+            code = changes["code"]
+            if code is None and kind != "designations":
+                raise ValidationError(f"A {_PEOPLE_LIST_LABEL[kind]} needs a code.")
+            if code != row.code:
+                if code is not None:
+                    self._check_code(company_id, kind, code, row.id)
+                diff["code"] = {"from": row.code, "to": code}
+                row.code = code
+                if kind == "grades":
+                    self.repo.set_employee_text(model, company_id, row.id, level=code)
+        if "is_active" in changes and changes["is_active"] is not None:
+            if changes["is_active"] != row.is_active:
+                diff["is_active"] = {"from": row.is_active, "to": changes["is_active"]}
+                row.is_active = changes["is_active"]
+        if "department_id" in changes and changes["department_id"] != row.department_id:
+            if changes["department_id"] is not None:
+                self._check_department(company_id, changes["department_id"])
+            diff["department_id"] = {
+                "from": jsonable(row.department_id),
+                "to": jsonable(changes["department_id"]),
+            }
+            row.department_id = changes["department_id"]
+        if "category" in changes and changes["category"] != row.category:
+            if changes["category"] is None:
+                raise ValidationError("An employment type needs a pay category.")
+            if in_use:
+                raise ConflictError(
+                    "People already have this type, so how it is paid cannot change. "
+                    "Add a new type instead."
+                )
+            diff["category"] = {"from": row.category, "to": changes["category"]}
+            row.category = changes["category"]
+
+        if diff:
+            self.db.flush()
+            self.audit.record(
+                company_id=company_id,
+                actor=actor,
+                action="PEOPLE_LIST_ITEM_UPDATED",
+                entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+                entity_id=row.id,
+                details=diff,
+            )
+            self.db.commit()
+        return self._out(kind, row, in_use)
+
+    def reorder(
+        self, actor: User, kind: PeopleListKind, data: PeopleListOrder
+    ) -> list[PeopleListItemOut]:
+        company_id = actor.company_id
+        assert company_id is not None
+        model = _PEOPLE_LIST_MODELS[kind]
+        rows = {r.id: r for r in self.repo.rows(model, company_id)}
+        if len(set(data.ids)) != len(data.ids) or set(data.ids) != set(rows):
+            raise ValidationError("Send every row of the list exactly once, in the new order.")
+        for order, row_id in enumerate(data.ids):
+            rows[row_id].display_order = order
+        self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="PEOPLE_LIST_REORDERED",
+            entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+            entity_id=None,
+            details={"count": len(data.ids)},
+        )
+        self.db.commit()
+        return self.items(company_id, kind)
+
+    def delete(self, actor: User, kind: PeopleListKind, row_id: uuid.UUID) -> None:
+        company_id = actor.company_id
+        assert company_id is not None
+        row = self._get(company_id, kind, row_id)
+        in_use = self.repo.usage(_PEOPLE_LIST_MODELS[kind], company_id).get(row.id, 0)
+        if in_use:
+            raise ConflictError(
+                f"{in_use} employee(s) have this {_PEOPLE_LIST_LABEL[kind]}. "
+                "Deactivate it instead.",
+                details={"in_use": in_use},
+            )
+        name = row.name
+        self.repo.delete(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="PEOPLE_LIST_ITEM_DELETED",
+            entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+            entity_id=row_id,
+            details={"name": name},
+        )
+        self.db.commit()
+
+    # --- used by the employee service ---------------------------------------
+
+    def resolve_for_employee(self, company_id: uuid.UUID, values: dict[str, Any]) -> None:
+        """Turn an employee payload's list fields into links, in place. An id wins over
+        text; text (a title, a grade code, an enum value) is matched to a row. A title
+        that matches no designation (case, punctuation and Sr/Jr/Mgr spellings ignored)
+        becomes a new designation, so an import never loses a title. The text columns
+        are always rewritten to the row's own name or code. The caller commits."""
+        from app.db.seed.people_lists import normalize_title, seed_people_lists
+
+        # A company with no lists yet (one made before them and missed, or a bare
+        # test company) gets the shipped ones first, so an L1 level still resolves.
+        seed_people_lists(self.db, company_id)
+
+        # Designation and position.
+        if values.get("designation_id") is not None:
+            d = self._active(company_id, "designations", values["designation_id"])
+            values["position"] = d.name
+        elif "designation_id" in values:
+            values["position"] = None
+        elif "position" in values:
+            text = (values["position"] or "").strip()
+            if not text:
+                values["position"] = None
+                values["designation_id"] = None
+            else:
+                key = normalize_title(text)
+                match = next(
+                    (
+                        r
+                        for r in self.repo.rows(Designation, company_id)
+                        if normalize_title(r.name) == key
+                    ),
+                    None,
+                )
+                if match is None:
+                    match = Designation(
+                        company_id=company_id,
+                        name=text[:150],
+                        is_active=True,
+                        display_order=self.repo.next_order(Designation, company_id),
+                    )
+                    self.repo.add(match)
+                elif not match.is_active:
+                    raise ValidationError(
+                        f"The designation {match.name} is switched off.",
+                        details={"field": "position"},
+                    )
+                values["designation_id"] = match.id
+                values["position"] = match.name
+
+        # Grade and level.
+        if values.get("grade_id") is not None:
+            g = self._active(company_id, "grades", values["grade_id"])
+            values["level"] = g.code
+        elif "grade_id" in values:
+            values["level"] = None
+        elif "level" in values:
+            code = (values["level"] or "").strip()
+            if not code:
+                values["level"] = None
+                values["grade_id"] = None
+            else:
+                g = self.repo.get_by_lower_code(Grade, company_id, code)
+                if g is None or not g.is_active:
+                    raise ValidationError(
+                        f"No active grade has the code {code}.", details={"field": "level"}
+                    )
+                values["grade_id"] = g.id
+                values["level"] = g.code
+
+        # Employment type: the enum keeps the pay category payroll reads.
+        if values.get("employment_type_id") is not None:
+            t = self._active(company_id, "employment-types", values["employment_type_id"])
+            values["employment_type"] = EmploymentType(t.category)
+        elif values.get("employment_type") is not None:
+            category = EmploymentType(values["employment_type"]).value
+            t = self.repo.get_by_lower_code(EmploymentTypeOption, company_id, category)
+            if t is None or not t.is_active or t.category != category:
+                t = self.repo.first_active_by_category(company_id, category)
+            values["employment_type_id"] = t.id if t is not None else None
+
+    def _active(self, company_id: uuid.UUID, kind: str, row_id: uuid.UUID) -> Any:
+        row = self.repo.get(_PEOPLE_LIST_MODELS[kind], company_id, row_id)
+        field = {
+            "designations": "designation_id",
+            "grades": "grade_id",
+            "employment-types": "employment_type_id",
+        }[kind]
+        if row is None:
+            raise InvalidReferenceError(
+                f"The specified {_PEOPLE_LIST_LABEL[kind]} does not exist.",
+                details={"field": field},
+            )
+        if not row.is_active:
+            raise ValidationError(
+                f"The {_PEOPLE_LIST_LABEL[kind]} {row.name} is switched off.",
+                details={"field": field},
+            )
+        return row

@@ -426,6 +426,11 @@ def _make_tenant(db: Session, *, name: str, code: str) -> TenantContext:
     # payroll chooses one, exactly as a real company must.
     db.add(StatutoryConfig(company_id=company.id, country="IN", pt_state="Gujarat"))
     db.flush()
+    # Every real company gets its designations, grades and employment types at
+    # approval or workspace creation (work prompt 24); a test company gets the same.
+    from app.db.seed.people_lists import seed_people_lists
+
+    seed_people_lists(db, company.id)
 
     hr_headers = _make_user_headers(db, company.id, UserRole.hr_admin)
     manager_headers = _make_user_headers(db, company.id, UserRole.manager)
