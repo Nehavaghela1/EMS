@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -882,7 +883,15 @@ class SearchRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def search_all(self, company_id: uuid.UUID, user: User, query: str) -> list[dict[str, Any]]:
+    def search_all(
+        self,
+        company_id: uuid.UUID,
+        user: User,
+        query: str,
+        name_of: Callable[[Employee], str],
+    ) -> list[dict[str, Any]]:
+        """``name_of`` writes an employee's name in the company's ``locale.name_display``
+        order; the service resolves it."""
         from app.modules.hr.models import Department, Employee
         from app.modules.projects.models import Project, ProjectMember, Task
 
@@ -964,7 +973,7 @@ class SearchRepository:
         )
         emp_rows = self.db.execute(emp_stmt).all()
         for emp, dept_name in emp_rows:
-            full_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+            full_name = name_of(emp)
             has_full_details = (
                 is_hr_level
                 or (user.role == UserRole.manager and emp.id in team_ids)

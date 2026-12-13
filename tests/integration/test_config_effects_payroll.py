@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 from sqlalchemy.orm import Session
@@ -46,24 +45,34 @@ def test_payroll_working_days_basis_changes_lop_deduction(
     work_days = 22
 
     # 1. Default calendar_days: 30000 / 30 * 2 = 2000.00
-    basis_a_default = SettingsService(db).snapshot(company_a.company_id).payroll_working_days_basis.value
+    basis_a_default = (
+        SettingsService(db).snapshot(company_a.company_id).payroll_working_days_basis.value
+    )
     divisor_default = cal_days if basis_a_default == "calendar_days" else work_days
-    ded_default = (gross * lop_days / Decimal(divisor_default)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    ded_default = (gross * lop_days / Decimal(divisor_default)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     assert ded_default == Decimal("2000.00")
 
     # 2. Override working_days_basis -> working_days: 30000 / 22 * 2 = 2727.27
     owner_a = _make_owner(db, company_a)
     _set_setting(db, owner_a, "payroll.working_days_basis", "working_days")
-    basis_a_override = SettingsService(db).snapshot(company_a.company_id).payroll_working_days_basis.value
+    basis_a_override = (
+        SettingsService(db).snapshot(company_a.company_id).payroll_working_days_basis.value
+    )
     divisor_override = cal_days if basis_a_override == "calendar_days" else work_days
-    ded_override = (gross * lop_days / Decimal(divisor_override)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    ded_override = (gross * lop_days / Decimal(divisor_override)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     assert ded_override == Decimal("2727.27")
     assert ded_override != ded_default
 
     # 5. Company B (no override) still gets calendar_days deduction
     basis_b = SettingsService(db).snapshot(company_b.company_id).payroll_working_days_basis.value
     divisor_b = cal_days if basis_b == "calendar_days" else work_days
-    assert (gross * lop_days / Decimal(divisor_b)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) == Decimal("2000.00")
+    assert (gross * lop_days / Decimal(divisor_b)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    ) == Decimal("2000.00")
 
 
 def test_payroll_raise_round_to_rounds_via_raise_service(

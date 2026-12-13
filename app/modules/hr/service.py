@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -18,12 +19,14 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_date_formatter, company_name_formatter
 from app.core.masking import mask_tail
 from app.core.pagination import Page, PageParams
 from app.core.regions import DEFAULT_COUNTRY
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.modules.hr.models import (
     ClearanceChecklistItem,
     Department,
@@ -648,11 +651,14 @@ class EmployeeService:
         sent_to = employee.personal_email or employee.email
         activation_link = f"{settings.FRONTEND_BASE_URL}/activate/{raw_token}"
         assert employee.activation_expires_at is not None
+        from app.modules.identity.service import SettingsService
+
         subject, text_body, html_body = employee_invitation_email(
             first_name=employee.first_name,
             company_name=company.name,
             activation_link=activation_link,
             expires_at=employee.activation_expires_at,
+            date_format=SettingsService(self.db).value(company_id, "locale.date_format"),
         )
         send_email_task.delay(to=sent_to, subject=subject, text_body=text_body, html_body=html_body)
         return sent_to
@@ -854,10 +860,11 @@ class EmployeeService:
         set (left, or deactivated) is dropped, so the person shows at the top."""
         people = OrgChartRepository(self.db).active_people(company_id)
         active = {e.id for e, _ in people}
+        name_of = company_name_formatter(self.db, company_id)
         return [
             OrgChartPerson(
                 id=e.id,
-                name=" ".join(p for p in (e.first_name, e.last_name) if p),
+                name=name_of(e),
                 position=e.position,
                 department=dept,
                 reporting_manager_id=(
@@ -1080,7 +1087,13 @@ class EmployeeService:
             self.repo.update(employee, **real_updates)
             from app.core.timezone import company_today
 
-            self._record_career(company_id, employee, career_before, current_user, company_today(self.db, company_id))
+            self._record_career(
+                company_id,
+                employee,
+                career_before,
+                current_user,
+                company_today(self.db, company_id),
+            )
 
             # If work email changed and employee has a linked user,
             # update users.email and revoke refresh tokens
@@ -1704,7 +1717,7 @@ class EmployeeService:
             )
 
         # Validate dates per Rule 2
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if data.resignation_date > today:
             raise ValidationError("Resignation date cannot be in the future.")
         if data.resignation_date < today - timedelta(days=30):
@@ -1777,7 +1790,7 @@ class EmployeeService:
         if employee.fnf_settled_at is not None:
             raise ConflictError("Cannot withdraw a resignation after full and final settlement.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if employee.resignation_status == ResignationStatus.submitted:
             # Both employee and HR-level can withdraw
             pass
@@ -1860,7 +1873,7 @@ class EmployeeService:
         if employee.fnf_settled_at is not None:
             raise ConflictError("Cannot amend resignation after settlement.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         # State check:
         if employee.resignation_status == ResignationStatus.approved:
             # An approved resignation can only be amended (approved=True), never
@@ -1998,7 +2011,7 @@ class EmployeeService:
             raise ConflictError("Employee is already separating or settled.")
 
         # Termination date from today up to today + notice_period_days
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if data.termination_date < today:
             raise ValidationError("Termination date cannot be in the past.")
         max_term_date = today + timedelta(days=employee.notice_period_days)
@@ -2063,7 +2076,7 @@ class EmployeeService:
         if employee.probation_end_date is None:
             raise ConflictError("Employee does not have a probation period configured.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if today < employee.probation_end_date:
             raise ConflictError(
                 f"Probation cannot be decided before the probation end date "
@@ -2347,7 +2360,7 @@ class EmployeeService:
 
         return FnFSettlementResponse(
             employee_id=employee.id,
-            employee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
+            employee_name=company_name_formatter(self.db, employee.company_id)(employee),
             last_working_date=last_working,
             separation_type=employee.separation_type or "voluntary",
             termination_reason=employee.termination_reason,
@@ -2421,6 +2434,7 @@ class EmployeeService:
             company_id, function=function, page=page, limit=min(limit, 100)
         )
         items: list[dict[str, Any]] = []
+        name_of = company_name_formatter(self.db, company_id)
         for emp, dept_name in emp_rows:
             own_flag = False
             if function == "it":
@@ -2436,7 +2450,7 @@ class EmployeeService:
                 {
                     "id": emp.id,
                     "employee_code": emp.employee_code,
-                    "name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                    "name": name_of(emp),
                     "department_name": dept_name,
                     "last_working_date": emp.last_working_date,
                     "it_clearance": emp.it_clearance,
@@ -2611,7 +2625,7 @@ class EmployeeService:
                     "Maker-Checker Enforcement: Only HR Admin or Company Owner can authorize "
                     "final fund release."
                 )
-            today = utcnow().date()
+            today = company_today(self.db, company_id, now=utcnow())
             if employee.last_working_date and today < employee.last_working_date:
                 raise ConflictError(
                     "Full-and-final settlement can only be settled on or after the last working "
@@ -2811,6 +2825,9 @@ class EmployeeSectionService:
         # Default verification for education/experience
         create_kwargs = dict(data)
         if section in ("education", "experience"):
+            errors = self._future_date_errors(company_id, data)
+            if errors:
+                raise ValidationError("Validation error", details={"errors": errors})
             create_kwargs["verification_status"] = "unverified"
             create_kwargs["verified_by"] = None
             create_kwargs["verified_at"] = None
@@ -2833,6 +2850,26 @@ class EmployeeSectionService:
         )
         self.db.commit()
         return entry
+
+    def _future_date_errors(
+        self, company_id: uuid.UUID, data: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """A start or end date after the company's today (its ``locale.timezone``) is
+        refused. Checked here, not in the schema: a validator has no company."""
+        today = company_today(self.db, company_id, now=utcnow())
+        errors: list[dict[str, Any]] = []
+        for field in ("start_date", "end_date"):
+            value = data.get(field)
+            if value is not None and value > today:
+                errors.append(
+                    {
+                        "type": "value_error",
+                        "loc": ("body", field),
+                        "msg": "Date cannot be in the future.",
+                        "input": str(value),
+                    }
+                )
+        return errors
 
     def update_entry(
         self,
@@ -2871,35 +2908,10 @@ class EmployeeSectionService:
 
         # Effective date validation for education and experience
         if section in ("education", "experience"):
-            from app.core.timezone import company_today
-
-            today_utc = company_today(self.db, company_id)
             effective_start = data.get("start_date", getattr(entry, "start_date", None))
             effective_end = data.get("end_date", getattr(entry, "end_date", None))
 
-            errors = []
-            if (
-                "start_date" in data
-                and data["start_date"] is not None
-                and data["start_date"] > today_utc
-            ):
-                errors.append(
-                    {
-                        "type": "value_error",
-                        "loc": ("body", "start_date"),
-                        "msg": "Date cannot be in the future.",
-                        "input": str(data["start_date"]),
-                    }
-                )
-            if "end_date" in data and data["end_date"] is not None and data["end_date"] > today_utc:
-                errors.append(
-                    {
-                        "type": "value_error",
-                        "loc": ("body", "end_date"),
-                        "msg": "Date cannot be in the future.",
-                        "input": str(data["end_date"]),
-                    }
-                )
+            errors = self._future_date_errors(company_id, data)
             if effective_start and effective_end and effective_end < effective_start:
                 bad_loc = "end_date" if "end_date" in data else "start_date"
                 errors.append(
@@ -3049,10 +3061,6 @@ NamedPerson = tuple[uuid.UUID, GroupMemberMode]
 _GROUP_ID_FIELDS = {"department", "location", "reporting_manager"}
 
 
-def _display_name(employee: Employee) -> str:
-    return " ".join(p for p in (employee.first_name, employee.last_name) if p)
-
-
 class GroupService:
     """Saved audiences (phase 3, package 3.1). A group's members are the company's active
     employees matching its conditions (all or any), plus the people named to include,
@@ -3142,6 +3150,7 @@ class GroupService:
         people = {
             e.id: e for e in self.repo.employees_by_ids(group.company_id, [e for e, _ in named])
         }
+        name_of = company_name_formatter(self.db, group.company_id)
         return GroupResponse(
             id=group.id,
             name=group.name,
@@ -3156,7 +3165,7 @@ class GroupService:
                 GroupMemberOut(
                     employee_id=eid,
                     mode=mode,
-                    name=_display_name(people[eid]) if eid in people else "",
+                    name=name_of(people[eid]) if eid in people else "",
                     employee_code=people[eid].employee_code if eid in people else "",
                 )
                 for eid, mode in named
@@ -3181,14 +3190,17 @@ class GroupService:
     def get_group(self, company_id: uuid.UUID, group_id: uuid.UUID) -> GroupResponse:
         return self._response(self._get(company_id, group_id))
 
-    def _page(self, where, page_params: PageParams) -> Page[GroupMemberPreview]:
+    def _page(
+        self, company_id: uuid.UUID, where, page_params: PageParams
+    ) -> Page[GroupMemberPreview]:
         rows, total, pages = self.repo.page_members(where, page_params)
+        name_of = company_name_formatter(self.db, company_id)
         return Page[GroupMemberPreview](
             items=[
                 GroupMemberPreview(
                     id=e.id,
                     employee_code=e.employee_code,
-                    name=_display_name(e),
+                    name=name_of(e),
                     department_id=e.department_id,
                     position=e.position,
                 )
@@ -3204,7 +3216,7 @@ class GroupService:
     def list_members(
         self, company_id: uuid.UUID, group_id: uuid.UUID, page_params: PageParams
     ) -> Page[GroupMemberPreview]:
-        return self._page(self._where(self._get(company_id, group_id)), page_params)
+        return self._page(company_id, self._where(self._get(company_id, group_id)), page_params)
 
     def preview(
         self, company_id: uuid.UUID, definition: GroupDefinition, page_params: PageParams
@@ -3212,7 +3224,7 @@ class GroupService:
         """Who an unsaved definition would match, for the screen's live preview."""
         conditions, named = self._clean(company_id, definition)
         where = self.repo.member_filter(company_id, definition.match, conditions, named)
-        return self._page(where, page_params)
+        return self._page(company_id, where, page_params)
 
     def _audit(self, actor: User, action: str, group: EmployeeGroup, count: int) -> None:
         conditions, named = self._definition(group)
@@ -3513,10 +3525,6 @@ _FORMER_EMPLOYEE_LETTERS = frozenset({"experience", "relieving"})
 _PURPOSE_LETTERS = frozenset({"bonafide", "address_proof"})
 
 
-def _letter_date(value: Any) -> str:
-    return value.strftime("%d %b %Y") if value else ""
-
-
 class LetterService:
     """Letter requests (phase 6, package 6.4). An employee asks for a letter; HR issues
     it from the company's template (Templates screen, ``letter.<type>``) or rejects it.
@@ -3543,12 +3551,20 @@ class LetterService:
             for key, label in _LETTER_LABELS.items()
         ]
 
-    @staticmethod
-    def _out(row: LetterRequest, employee: Employee) -> LetterOut:
+    def _out(
+        self,
+        row: LetterRequest,
+        employee: Employee,
+        name_of: Callable[[Employee], str] | None = None,
+    ) -> LetterOut:
+        """``name_of``: the company's name formatter, passed in by list callers so it is
+        read once per request."""
+        if name_of is None:
+            name_of = company_name_formatter(self.db, row.company_id)
         return LetterOut(
             id=row.id,
             employee_id=row.employee_id,
-            employee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
+            employee_name=name_of(employee),
             employee_code=employee.employee_code,
             letter_type=row.letter_type,  # type: ignore[arg-type]
             purpose=row.purpose,
@@ -3580,7 +3596,7 @@ class LetterService:
 
     def _check_allowed(self, employee: Employee, letter_type: str, purpose: str | None) -> None:
         """The rules that decide whether a letter of this type fits this employee."""
-        today = utcnow().date()
+        today = company_today(self.db, employee.company_id, now=utcnow())
         has_left = employee.last_working_date is not None and employee.last_working_date <= today
         if letter_type in _FORMER_EMPLOYEE_LETTERS and not has_left:
             raise ValidationError(
@@ -3624,22 +3640,20 @@ class LetterService:
             if employee.department_id
             else None
         )
+        fmt_date = company_date_formatter(self.db, user.company_id)
+        name_of = company_name_formatter(self.db, user.company_id)
         values = {
             "company.name": company.name if company else "",
-            "employee.full_name": f"{employee.first_name} {employee.last_name or ''}".strip(),
+            "employee.full_name": name_of(employee),
             "employee.code": employee.employee_code or "",
             "employee.position": employee.position or "",
             "employee.department": department.name if department else "",
-            "employee.hire_date": _letter_date(employee.hire_date),
-            "employee.last_working_date": _letter_date(employee.last_working_date),
+            "employee.hire_date": fmt_date(employee.hire_date),
+            "employee.last_working_date": fmt_date(employee.last_working_date),
             "employee.address": address,
-            "letter.date": _letter_date(company_today(self.db, company_id)),
+            "letter.date": fmt_date(company_today(self.db, user.company_id, now=utcnow())),
             "letter.purpose": row.purpose or "",
-            "issuer.name": (
-                f"{issuer.first_name} {issuer.last_name or ''}".strip()
-                if issuer
-                else "Authorised Signatory"
-            ),
+            "issuer.name": name_of(issuer) if issuer else "Authorised Signatory",
             "issuer.position": (issuer.position or "") if issuer else "",
         }
         key = f"letter.{row.letter_type}"
@@ -3708,8 +3722,9 @@ class LetterService:
 
     def list_mine(self, user: User) -> list[LetterOut]:
         employee = self._own_employee(user)
+        name_of = company_name_formatter(self.db, user.company_id)
         return [
-            self._out(row, emp)
+            self._out(row, emp, name_of)
             for row, emp in self.repo.list(user.company_id, employee_id=employee.id)
         ]
 
@@ -3751,7 +3766,11 @@ class LetterService:
     # --- HR ---
 
     def list_all(self, user: User, status: str | None) -> list[LetterOut]:
-        return [self._out(row, emp) for row, emp in self.repo.list(user.company_id, status=status)]
+        name_of = company_name_formatter(self.db, user.company_id)
+        return [
+            self._out(row, emp, name_of)
+            for row, emp in self.repo.list(user.company_id, status=status)
+        ]
 
     def issue(self, user: User, letter_id: uuid.UUID) -> LetterOut:
         row = self.repo.get(user.company_id, letter_id, lock=True)

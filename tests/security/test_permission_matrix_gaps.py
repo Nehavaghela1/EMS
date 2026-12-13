@@ -14,7 +14,6 @@ from app.main import app
 from app.modules.platform.models import FileObject
 from tests.conftest import TenantContext
 
-
 # Explicit allowlist of routes that intentionally do not use require_permission
 # or require_platform_role: 11 pre-auth/public routes + 18 self-service routes.
 UNPERMITTED_ROUTE_ALLOWLIST: set[tuple[str, str]] = {
@@ -88,7 +87,10 @@ def test_every_route_has_permission_platform_or_allowlist(method: str, path: str
     )
     if not has_guard:
         # Also allow routes that depend on get_current_user only if explicitly allowlisted
-        pytest.fail(f"Route {method} {path} has no permission/platform guard and is not in UNPERMITTED_ROUTE_ALLOWLIST (deps: {names})")
+        pytest.fail(
+            f"Route {method} {path} has no permission/platform guard and is not in "
+            f"UNPERMITTED_ROUTE_ALLOWLIST (deps: {names})"
+        )
 
 
 def test_require_role_appears_in_no_router_file():
@@ -109,7 +111,9 @@ def test_every_require_permission_key_exists_in_catalogue():
     for path in pathlib.Path("app").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         for key in pattern.findall(text):
-            assert key in CATALOGUE_DATA, f"Permission key {key!r} in {path} missing from permission_catalogue.py"
+            assert key in CATALOGUE_DATA, (
+                f"Permission key {key!r} in {path} missing from permission_catalogue.py"
+            )
 
 
 @pytest.mark.parametrize(
@@ -130,7 +134,9 @@ def test_statutory_read_routes_permission_gating(client, company_a: TenantContex
     assert resp_denied.status_code == 403
 
 
-def test_download_file_bad_signature_same_response_for_real_and_random_id(client, db, company_a: TenantContext):
+def test_download_file_bad_signature_same_response_for_real_and_random_id(
+    client, db, company_a: TenantContext
+):
     from app.db.rls import bind_tenant_to_session
 
     bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
@@ -147,8 +153,12 @@ def test_download_file_bad_signature_same_response_for_real_and_random_id(client
     expires = 4102444800  # 2100-01-01T00:00:00Z
     bad_sig = "0" * 64
 
-    resp_real = client.get(f"/api/v1/files/download/{file_obj.id}?expires={expires}&signature={bad_sig}")
-    resp_fake = client.get(f"/api/v1/files/download/{uuid.uuid4()}?expires={expires}&signature={bad_sig}")
+    resp_real = client.get(
+        f"/api/v1/files/download/{file_obj.id}?expires={expires}&signature={bad_sig}"
+    )
+    resp_fake = client.get(
+        f"/api/v1/files/download/{uuid.uuid4()}?expires={expires}&signature={bad_sig}"
+    )
 
     assert resp_real.status_code == 404
     assert resp_fake.status_code == 404

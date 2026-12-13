@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -12,8 +13,10 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_name_formatter
 from app.core.pagination import PageParams
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.modules.hr.models import Employee
 from app.modules.hr.repository import EmployeeRepository
 from app.modules.identity.models import User, UserRole
@@ -429,7 +432,8 @@ class PerformanceService:
                         recipient="manager",
                         title="Employee Goals Updated",
                         message=(
-                            f"Goals for employee {emp.first_name} {emp.last_name or ''} "
+                            f"Goals for employee "
+                            f"{company_name_formatter(self.db, company_id)(emp)} "
                             f"were updated by {actor.email}."
                         ),
                         entity_type="employee",
@@ -886,6 +890,7 @@ class PerformanceService:
     def submit_self_review(
         self, company_id: uuid.UUID, goal_id: uuid.UUID, data: SelfReviewRequest, actor: User
     ) -> PerformanceReview:
+        name_of = company_name_formatter(self.db, company_id)
         goal = self.goal_repo.get_by_id(goal_id, company_id)
         if goal is None:
             raise NotFoundError("Performance goal not found.")
@@ -899,7 +904,7 @@ class PerformanceService:
 
         # Review deadline check
         if cycle.self_review_deadline is not None:
-            now_date = utcnow().date()
+            now_date = company_today(self.db, company_id, now=utcnow())
             if now_date > cycle.self_review_deadline:
                 raise ConflictError(
                     f"Self-review deadline ({cycle.self_review_deadline}) has passed."
@@ -921,7 +926,7 @@ class PerformanceService:
             if emp.reporting_manager_id:
                 mgr = self.employee_repo.get_by_id(emp.reporting_manager_id, company_id)
                 if mgr:
-                    approver_name = f"manager {mgr.first_name} {mgr.last_name or ''}".strip()
+                    approver_name = f"manager {name_of(mgr)}"
             plural = "goal is" if count == 1 else "goals are"
             msg = (
                 f"Self-review is blocked while {count} {plural} pending "
@@ -979,7 +984,7 @@ class PerformanceService:
         if emp.reporting_manager_id:
             mgr = self.employee_repo.get_by_id(emp.reporting_manager_id, company_id)
             if mgr and mgr.user_id:
-                emp_full_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                emp_full_name = name_of(emp)
                 self.notifications.notify(
                     company_id=company_id,
                     user_id=mgr.user_id,
@@ -1032,7 +1037,7 @@ class PerformanceService:
 
         # Review deadline check
         if cycle.manager_review_deadline is not None:
-            now_date = utcnow().date()
+            now_date = company_today(self.db, company_id, now=utcnow())
             if now_date > cycle.manager_review_deadline:
                 raise ConflictError(
                     f"Manager review deadline ({cycle.manager_review_deadline}) has passed."
@@ -1309,6 +1314,7 @@ class PerformanceService:
     def list_summaries_with_details(
         self, company_id: uuid.UUID, cycle_id: uuid.UUID, page_params: PageParams, actor: User
     ) -> tuple[list[PerformanceSummaryResponse], int, int]:
+        name_of = company_name_formatter(self.db, company_id)
         summaries, total, pages = self.list_summaries(company_id, cycle_id, page_params, actor)
         items: list[PerformanceSummaryResponse] = []
         for s in summaries:
@@ -1318,13 +1324,13 @@ class PerformanceService:
             if rev_user is not None:
                 rev_emp = self.employee_repo.get_by_user_id(company_id, rev_user.id)
                 if rev_emp:
-                    rev_name = f"{rev_emp.first_name} {rev_emp.last_name or ''}".strip()
+                    rev_name = name_of(rev_emp)
                 else:
                     rev_name = rev_user.email
             resp = PerformanceSummaryResponse(
                 id=s.id,
                 employee_id=s.employee_id,
-                employee_name=f"{emp.first_name} {emp.last_name or ''}".strip() if emp else None,
+                employee_name=name_of(emp) if emp else None,
                 employee_code=emp.employee_code if emp else None,
                 cycle_id=s.cycle_id,
                 final_rating=s.final_rating,
@@ -1474,8 +1480,15 @@ class PerformanceService:
 
     # 6. Performance Improvement Plans (PIP)
     def _pip_to_response(
-        self, pip: PerformancePIP, company_id: uuid.UUID
+        self,
+        pip: PerformancePIP,
+        company_id: uuid.UUID,
+        name_of: Callable[[Employee], str] | None = None,
     ) -> PerformancePIPResponse:
+        """``name_of``: the company's name formatter, passed in by list callers so it is
+        read once per request."""
+        if name_of is None:
+            name_of = company_name_formatter(self.db, company_id)
         emp = self.employee_repo.get_by_id_any_status(pip.employee_id, company_id)
         mentor = (
             self.employee_repo.get_by_id_any_status(pip.mentor_id, company_id)
@@ -1486,15 +1499,15 @@ class PerformanceService:
         if pip.evaluated_by:
             eval_emp = self.employee_repo.get_by_user_id(company_id, pip.evaluated_by)
             if eval_emp:
-                evaluator_name = f"{eval_emp.first_name} {eval_emp.last_name or ''}".strip()
+                evaluator_name = name_of(eval_emp)
 
         return PerformancePIPResponse(
             id=pip.id,
             employee_id=pip.employee_id,
-            employee_name=f"{emp.first_name} {emp.last_name or ''}".strip() if emp else None,
+            employee_name=name_of(emp) if emp else None,
             employee_code=emp.employee_code if emp else None,
             mentor_id=pip.mentor_id,
-            mentor_name=f"{mentor.first_name} {mentor.last_name or ''}".strip() if mentor else None,
+            mentor_name=name_of(mentor) if mentor else None,
             title=pip.title,
             description=pip.description,
             milestones_kpis=pip.milestones_kpis,
@@ -1676,7 +1689,8 @@ class PerformanceService:
         self, company_id: uuid.UUID, employee_id: uuid.UUID | None = None, status: str | None = None
     ) -> list[PerformancePIPResponse]:
         pips = self.pip_repo.list_pips(company_id, employee_id, status)
-        return [self._pip_to_response(p, company_id) for p in pips]
+        name_of = company_name_formatter(self.db, company_id)
+        return [self._pip_to_response(p, company_id, name_of) for p in pips]
 
     def _can_see_pips_of(self, company_id: uuid.UUID, actor: User, employee: Employee) -> bool:
         """HR level sees every PIP; anyone sees their own; a manager sees PIPs of
@@ -1711,7 +1725,8 @@ class PerformanceService:
                 cache[pip.employee_id] = bool(emp and self._can_see_pips_of(company_id, actor, emp))
             if cache[pip.employee_id]:
                 visible.append(pip)
-        return [self._pip_to_response(p, company_id) for p in visible]
+        name_of = company_name_formatter(self.db, company_id)
+        return [self._pip_to_response(p, company_id, name_of) for p in visible]
 
     def get_active_pip_for(
         self, company_id: uuid.UUID, actor: User, employee_id: uuid.UUID
@@ -1892,7 +1907,7 @@ class PerformanceService:
         if not emp:
             raise NotFoundError("Employee not found.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         notes = data.reason
         lwd: date | None = None
         notice_choice: str | None = None

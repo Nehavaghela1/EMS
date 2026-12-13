@@ -123,8 +123,12 @@ def test_registered_company_code_is_login_safe(client, limits_off):
 
 def test_email_time_is_converted_to_utc_before_the_utc_label():
     ist = timezone(timedelta(hours=5, minutes=30))
-    assert _fmt(datetime(2026, 11, 27, 15, 49, tzinfo=ist)) == "November 27, 2026 at 10:19 UTC"
-    assert _fmt(datetime(2026, 11, 27, 10, 19, tzinfo=UTC)) == "November 27, 2026 at 10:19 UTC"
+    # The date part follows locale.date_format (default DD/MM/YYYY); the time is UTC.
+    assert _fmt(datetime(2026, 11, 27, 15, 49, tzinfo=ist)) == "27/11/2026 at 10:19 UTC"
+    assert _fmt(datetime(2026, 11, 27, 10, 19, tzinfo=UTC)) == "27/11/2026 at 10:19 UTC"
+    assert _fmt(datetime(2026, 11, 27, 23, 0, tzinfo=ist), "DD MMM YYYY") == (
+        "27 Nov 2026 at 17:30 UTC"
+    )
 
 
 # --- BUG-011 -----------------------------------------------------------------------------

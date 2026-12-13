@@ -16,6 +16,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_date_formatter, company_name_formatter
 from app.core.pagination import PageParams
 from app.core.regions import COUNTRY_REGIONS_MAP
 from app.core.roles import HR_LEVEL_ROLES
@@ -951,7 +952,9 @@ class AttendanceService:
 
         from app.core.timezone import company_today
 
-        if record.date < company_today(self.db, company_id, now=utcnow()) - timedelta(days=REGULARIZATION_MAX_AGE_DAYS):
+        if record.date < company_today(self.db, company_id, now=utcnow()) - timedelta(
+            days=REGULARIZATION_MAX_AGE_DAYS
+        ):
             raise ValidationError(
                 f"Attendance older than {REGULARIZATION_MAX_AGE_DAYS} days cannot be corrected "
                 "with a request.",
@@ -1135,14 +1138,11 @@ class AttendanceService:
         employee: Employee | None,
         manager_id: uuid.UUID | None,
     ) -> None:
+        name_of = company_name_formatter(self.db, company_id)
         if manager_id:
             mgr_employee = self.employee_repo.get_by_id_any_status(manager_id, company_id)
             if mgr_employee and mgr_employee.user_id:
-                emp_name = (
-                    f"{employee.first_name} {employee.last_name or ''}".strip()
-                    if employee
-                    else "An employee"
-                )
+                emp_name = name_of(employee) if employee else "An employee"
                 self.notify.notify(
                     company_id=company_id,
                     user_id=mgr_employee.user_id,
@@ -1953,7 +1953,12 @@ class HolidayService:
         self.department_repo = DepartmentRepository(db)
         self.audit = AuditService(db)
 
-    def list_holidays(self, company_id: uuid.UUID, year: int) -> list[Holiday]:
+    def list_holidays(self, company_id: uuid.UUID, year: int | None = None) -> list[Holiday]:
+        """No year given means the company's current year (its ``locale.timezone``)."""
+        if year is None:
+            from app.core.timezone import company_today
+
+            year = company_today(self.db, company_id, now=utcnow()).year
         return self.repo.list_by_year(company_id, year)
 
     def import_row(
@@ -2446,7 +2451,10 @@ class LeaveService:
     def current_leave_year(self, company_id: uuid.UUID) -> int:
         from app.core.timezone import company_today
 
-        return self._leave_year(self.settings_repo.get_by_company(company_id), company_today(self.db, company_id, now=utcnow()))
+        return self._leave_year(
+            self.settings_repo.get_by_company(company_id),
+            company_today(self.db, company_id, now=utcnow()),
+        )
 
     @staticmethod
     def _available(balance: LeaveBalance) -> Decimal:
@@ -2492,6 +2500,7 @@ class LeaveService:
     ) -> Leave:
         """Route 62. Every validation in 11.3, in order — the first failure
         wins."""
+        name_of = company_name_formatter(self.db, company_id)
         target_employee_id = data.employee_id
         if target_employee_id is None:
             caller_employee = self.employee_repo.get_by_user_id(company_id, current_user.id)
@@ -2721,7 +2730,7 @@ class LeaveService:
             # Notify manager if present
             mgr = self.employee_repo.get_by_id_any_status(employee.reporting_manager_id, company_id)
             if mgr and mgr.user_id:
-                emp_name = f"{employee.first_name} {employee.last_name or ''}".strip()
+                emp_name = name_of(employee)
                 lt_name = leave_type.name if leave_type else "Leave"
                 message_text = (
                     f"{emp_name} requested {total_days} day(s) {lt_name} "
@@ -3048,6 +3057,7 @@ class LeaveService:
         ):
             return
         company = CompanyRepository(self.db).get_by_id(leave.company_id)
+        fmt_date = company_date_formatter(self.db, leave.company_id)
         subject, text_body, html_body = TemplateService(self.db).render(
             leave.company_id,
             "leave.decision",
@@ -3055,15 +3065,15 @@ class LeaveService:
                 "employee.first_name": employee.first_name,
                 "company.name": company.name if company else "",
                 "leave.decision": decision,
-                "leave.start_date": leave.start_date.isoformat(),
-                "leave.end_date": leave.end_date.isoformat(),
+                "leave.start_date": fmt_date(leave.start_date),
+                "leave.end_date": fmt_date(leave.end_date),
                 "leave.rejection_reason": rejection_reason or "",
             },
             fallback=lambda: leave_decision_email(
                 first_name=employee.first_name,
                 status=status,
-                start_date=leave.start_date.isoformat(),
-                end_date=leave.end_date.isoformat(),
+                start_date=fmt_date(leave.start_date),
+                end_date=fmt_date(leave.end_date),
                 rejection_reason=rejection_reason,
             ),
         )
@@ -3589,6 +3599,7 @@ class LeaveYearService:
         return candidate if candidate > after else date(after.year + 1, start_month, 1)
 
     def preview(self, company_id: uuid.UUID, start_month: int) -> dict[str, Any]:
+        name_of = company_name_formatter(self.db, company_id)
         from app.modules.identity.service import SettingsService
 
         if not 1 <= start_month <= 12:
@@ -3640,7 +3651,7 @@ class LeaveYearService:
             result["closing"].append(
                 {
                     "employee_id": employee.id,
-                    "employee_name": f"{employee.first_name} {employee.last_name or ''}".strip(),
+                    "employee_name": name_of(employee),
                     "leave_type": leave_type.name,
                     "unused": unused,
                     "action": action,

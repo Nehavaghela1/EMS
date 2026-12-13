@@ -21,6 +21,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_name_formatter
 from app.core.pagination import PageParams
 from app.core.regions import (
     COUNTRY_REGIONS_MAP,
@@ -340,7 +341,9 @@ class DashboardService:
         if cached is not None:
             return cached
 
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id, now=utcnow())
         if user.role in (UserRole.hr_admin, UserRole.owner):
             data = self._hr_admin_data(company_id, today)
         elif user.role == UserRole.manager:
@@ -1548,7 +1551,9 @@ class GlobalSearchService:
         if len(trimmed) < 2 or len(trimmed) > 100:
             raise ValidationError("Search query must be between 2 and 100 characters.")
 
-        raw_results = self.repo.search_all(company_id, user, trimmed)
+        raw_results = self.repo.search_all(
+            company_id, user, trimmed, company_name_formatter(self.db, company_id)
+        )
         items = [SearchResultItem(**r) for r in raw_results]
         return GlobalSearchResponse(query=trimmed, total_results=len(items), results=items)
 
@@ -2000,11 +2005,12 @@ class ApprovalFlowService:
         self.employees = EmployeeRepository(db)
 
     def _names(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+        name_of = company_name_formatter(self.db, company_id)
         out: dict[uuid.UUID, str] = {}
         for emp_id in ids:
             emp = self.employees.get_by_id_any_status(emp_id, company_id)
             if emp is not None:
-                out[emp_id] = " ".join(p for p in (emp.first_name, emp.last_name) if p)
+                out[emp_id] = name_of(emp)
         return out
 
     def _flow_out(self, flow: Any) -> "ApprovalFlowOut":
@@ -2555,8 +2561,10 @@ class ImportExportService:
 
     def forms(self, user: User) -> list[Any]:
         from app.core.import_catalogue import FORMS
+        from app.core.locale import company_date_format, format_date
         from app.modules.platform.schemas import ImportColumnOut, ImportFormOut
 
+        choice = company_date_format(self.db, user.company_id)
         out = []
         for form in FORMS.values():
             can_import = self._allowed(user, form.import_permission)
@@ -2575,8 +2583,12 @@ class ImportExportService:
                             name=c.name,
                             label=c.label,
                             required=c.required,
-                            hint=c.hint,
-                            example=c.example,
+                            hint=f"{choice} (the company's date format)" if c.is_date else c.hint,
+                            example=(
+                                format_date(date.fromisoformat(c.example), choice)
+                                if c.is_date
+                                else c.example
+                            ),
                         )
                         for c in form.columns
                     ],
@@ -2624,7 +2636,11 @@ class ImportExportService:
         if len(rows) > MAX_IMPORT_ROWS:
             raise ValidationError(f"A file can have at most {MAX_IMPORT_ROWS} rows.")
 
+        from app.core.locale import company_date_format, parse_date
+
         handler = _import_handler(self.db, key)
+        choice = company_date_format(self.db, user.company_id)
+        date_columns = [c.name for c in form.columns if c.is_date]
         imported = 0
         failed: list[ImportRowError] = []
         seen: set[str] = set()
@@ -2637,6 +2653,14 @@ class ImportExportService:
             errors = [
                 f"{c.name}: required" for c in form.columns if c.required and not row.get(c.name)
             ]
+            # Dates are typed in the company's format; the services take ISO.
+            for name in date_columns:
+                value = row.get(name)
+                if value:
+                    try:
+                        row[name] = parse_date(value, choice).isoformat()
+                    except ValueError:
+                        errors.append(f"{name}: not a date in the {choice} format")
             if not errors and form.unique_column:
                 value = (row.get(form.unique_column) or "").lower()
                 if value in seen:
@@ -2670,22 +2694,34 @@ class ImportExportService:
         import io
 
         from app.core.csv_safety import csv_safe_cell
+        from app.core.locale import company_date_formatter
+        from app.core.timezone import company_today
 
         form = self._form(key)
         if form.export_permission is None:
             raise NotFoundError("Import form not found.")
         handler = _import_handler(self.db, key)
         rows = (
-            handler.export_rows(user.company_id, year or utcnow().year)
+            handler.export_rows(
+                user.company_id,
+                year or company_today(self.db, user.company_id, now=utcnow()).year,
+            )
             if key == "holidays"
             else handler.export_rows(user.company_id)
         )
+        # Services give ISO dates; the file uses the company's format, which import reads.
+        fmt_date = company_date_formatter(self.db, user.company_id)
+        date_columns = {c.name for c in form.columns if c.is_date}
         buf = io.StringIO()
         writer = csv.writer(buf)
         names = [c.name for c in form.columns]
         writer.writerow(names)
         for r in rows:
-            writer.writerow([csv_safe_cell(r.get(n)) for n in names])
+            cells = [
+                fmt_date(date.fromisoformat(r[n])) if n in date_columns and r.get(n) else r.get(n)
+                for n in names
+            ]
+            writer.writerow([csv_safe_cell(c) for c in cells])
         self.audit.record(
             company_id=user.company_id,
             actor=user,

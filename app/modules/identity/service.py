@@ -55,6 +55,7 @@ from app.core.settings_catalogue import (
     to_json,
 )
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.core.token_denylist import revoke_access_token
 from app.db.rls import bind_tenant_to_session, set_tenant_context
 from app.modules.hr.models import Employee, InvitationStatus
@@ -1128,7 +1129,7 @@ class CompanyService:
             email=company.email,
             employee_code="ADMIN-001",
             position="Owner / Org Head",
-            hire_date=utcnow().date(),
+            hire_date=company_today(self.db, company.id, now=utcnow()),
             is_active=True,
             invitation_status=InvitationStatus.activated,
             user_id=owner_user.id,
@@ -1509,7 +1510,7 @@ class CompanyService:
                 email=current_user.email,
                 employee_code="ADMIN-001",
                 position="HR Admin / Org Head",
-                hire_date=utcnow().date(),
+                hire_date=company_today(self.db, company.id, now=utcnow()),
                 is_active=True,
                 invitation_status=InvitationStatus.activated,
                 user_id=new_admin.id,

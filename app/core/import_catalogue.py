@@ -26,6 +26,9 @@ class ImportColumn:
     required: bool
     hint: str
     example: str
+    #: A date column is read and written in the company's ``locale.date_format``
+    #: (``YYYY-MM-DD`` is also read). Its example is an ISO date, shown in that format.
+    is_date: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,7 +72,7 @@ _FORMS = (
         export_permission="time_leave.export_holidays",
         columns=(
             _C("name", "Name", True, "Up to 150 characters", "Republic Day"),
-            _C("date", "Date", True, "YYYY-MM-DD", "2027-01-26"),
+            _C("date", "Date", True, "", "2027-01-26", is_date=True),
             _C("optional", "Optional holiday", False, "yes or no (default no)", "no"),
             _C(
                 "department_code",
@@ -89,7 +92,7 @@ _FORMS = (
             _C("first_name", "First name", True, "Up to 100 characters", "Asha"),
             _C("last_name", "Last name", False, "Up to 100 characters", "Rao"),
             _C("email", "Work email", True, "Unique in the company", "asha.rao@example.com"),
-            _C("hire_date", "Date of joining", True, "YYYY-MM-DD", "2026-04-01"),
+            _C("hire_date", "Date of joining", True, "", "2026-04-01", is_date=True),
             _C("phone", "Phone", False, "", "9876543210"),
             _C("department_code", "Department code", False, "An existing department", "FIN"),
             _C("location", "Work location", False, "An existing location's name or code", ""),

@@ -16,7 +16,6 @@ from app.core.exceptions import NotFoundError, ValidationError
 from app.core.jobs import authorize_export_job
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
-from app.core.time import utcnow
 from app.core.upload_validation import MAX_FILE_UPLOAD_BYTES, read_upload_file_capped
 from app.modules.hr.models import Department, Employee
 from app.modules.identity.models import PermissionLevel, PermissionScope, User
@@ -594,8 +593,7 @@ def list_holidays(
     db=Depends(get_tenant_db),
     user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
 ):
-    target_year = year if year is not None else utcnow().date().year
-    holidays = HolidayService(db).list_holidays(user.company_id, target_year)
+    holidays = HolidayService(db).list_holidays(user.company_id, year)
     return [_to_holiday_response(h) for h in holidays]
 
 

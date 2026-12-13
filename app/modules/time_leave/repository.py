@@ -157,7 +157,7 @@ class AttendanceRepository:
         """Check-out (route 44) must not re-derive "today" independently of
         check-in: for a shift crossing midnight (11.5), check-in creates a
         row dated the day they checked IN, but by check-out time
-        `utcnow().date()` may already be the next calendar day. The record
+        "today" may already be the next calendar day. The record
         to close is whichever one is still open, not whichever is dated
         "today" from check-out's own perspective."""
         return self.db.scalar(

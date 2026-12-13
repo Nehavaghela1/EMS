@@ -12,7 +12,9 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_name_formatter
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.modules.identity.models import User, UserRole
 from app.modules.payroll.models import EmployeeSalary
 from app.modules.platform.service import AuditService, NotificationService
@@ -57,6 +59,7 @@ def _save(db: Session, commit: bool = True) -> None:
 
 class ProjectService:
     def __init__(self, db: Session):
+        self.db = db
         self.repo = ProjectRepository(db)
         self.audit = AuditService(db)
         self.notifications = NotificationService(db)
@@ -188,6 +191,7 @@ class ProjectService:
                     ProjectMemberCreate(
                         employee_id=chosen_mgr_emp_id, role="manager", hourly_rate=None
                     ),
+                    company_today(self.db, target_company_id, now=utcnow()),
                 )
 
         # Rule 7: Every create is audited (ids and field names only)
@@ -488,7 +492,7 @@ class ProjectService:
 
         total_tasks = len(tasks)
         completed_tasks = sum(1 for t in tasks if t.status == "done")
-        today = utcnow().date()
+        today = company_today(self.db, p_cid, now=utcnow())
         overdue_tasks = sum(
             1 for t in tasks if t.due_date and t.due_date < today and t.status != "done"
         )
@@ -637,6 +641,7 @@ class ProjectService:
         group_ids = GroupService(self.repo.db).member_ids(company_id, data.group_id)
         added: list[str] = []
         already = 0
+        today = company_today(self.db, company_id, now=utcnow())
         for employee_id in sorted(group_ids, key=str):
             if self.repo.get_member(company_id, project_id, employee_id):
                 already += 1
@@ -645,6 +650,7 @@ class ProjectService:
                 company_id,
                 project_id,
                 ProjectMemberCreate(employee_id=employee_id, role=data.role, hourly_rate=None),
+                today,
             )
             added.append(str(employee_id))
             emp = self.repo.employee_by_id(company_id, employee_id)
@@ -720,11 +726,12 @@ class ProjectService:
         assigned_role = data.role
         data_to_save = data.copy(update={"role": assigned_role})
 
-        member = self.repo.add_member(p_cid, project_id, data_to_save)
+        today = company_today(self.db, p_cid, now=utcnow())
+        member = self.repo.add_member(p_cid, project_id, data_to_save, today)
 
         # Rule 4: If hourly billing rate is provided, save to effective-dated rate history
         if data.hourly_rate is not None and data.hourly_rate >= 0:
-            eff_from = data.effective_from or utcnow().date()
+            eff_from = data.effective_from or today
             self.repo.add_member_rate(
                 company_id=p_cid,
                 project_id=project_id,
@@ -766,7 +773,7 @@ class ProjectService:
         )
         if emp_data:
             emp, dept_name = emp_data
-            resp.employee_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+            resp.employee_name = company_name_formatter(self.db, p_cid)(emp)
             resp.employee_email = emp.email
             resp.employee_code = emp.employee_code
             resp.designation = emp.position or "Staff"
@@ -808,13 +815,14 @@ class ProjectService:
 
         can_see_rates = self._can_view_rates(project, actor)
         results = self.repo.list_members_with_details(project.company_id, project_id)
+        name_of = company_name_formatter(self.db, project.company_id)
         responses = []
         for m, emp, dept_name in results:
             resp = ProjectMemberResponse.model_validate(m)
             if not can_see_rates:
                 resp.hourly_rate = None
             if emp:
-                resp.employee_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                resp.employee_name = name_of(emp)
                 resp.employee_email = emp.email
                 resp.employee_code = emp.employee_code
                 resp.designation = emp.position or "Staff"
@@ -935,7 +943,7 @@ class ProjectService:
 
             emp = self.repo.db.query(Employee).filter(Employee.id == task.assigned_to).first()
             if emp:
-                resp.assigned_to_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                resp.assigned_to_name = company_name_formatter(self.db, task.company_id)(emp)
                 resp.assigned_to_email = emp.email
                 resp.assigned_to_code = emp.employee_code
                 resp.assigned_to_designation = emp.position or "Staff"
@@ -1074,11 +1082,12 @@ class ProjectService:
         results = self.repo.list_tasks_with_details(
             project.company_id, project_id, status, assigned_to
         )
+        name_of = company_name_formatter(self.db, project.company_id)
         responses = []
         for t, emp in results:
             resp = TaskResponse.model_validate(t)
             if emp:
-                resp.assigned_to_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                resp.assigned_to_name = name_of(emp)
                 resp.assigned_to_email = emp.email
                 resp.assigned_to_code = emp.employee_code
                 resp.assigned_to_designation = emp.position or "Staff"
@@ -1546,7 +1555,7 @@ class ProjectService:
                 raise NotFoundError("Project not found or you are not a member of this project.")
 
         # Rule 3: Date validation (not in future, not older than 90 days)
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if data.date > today:
             raise ValidationError("Time entry date cannot be in the future.")
         if (today - data.date).days > 90:
@@ -1639,7 +1648,7 @@ class ProjectService:
                         type="time_entry_submitted",
                         title="Time Entry Submitted",
                         message=(
-                            f"{sub_emp.first_name} {sub_emp.last_name or ''}".strip()
+                            company_name_formatter(self.db, company_id)(sub_emp)
                             + f" submitted a time entry for {entry.date} ({entry.hours} hrs)."
                         ),
                         entity_type="time_entry",
@@ -1653,7 +1662,7 @@ class ProjectService:
 
         emp = self.repo.db.query(Employee).filter(Employee.id == employee_id).first()
         if emp:
-            resp.employee_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+            resp.employee_name = company_name_formatter(self.db, company_id)(emp)
             resp.employee_email = emp.email
             resp.employee_code = emp.employee_code
         if data.task_id and task:
@@ -1679,11 +1688,12 @@ class ProjectService:
         results = self.repo.list_time_entries_with_details(
             company_id, project_id, employee_id, status, start_date, end_date
         )
+        name_of = company_name_formatter(self.db, company_id)
         responses = []
         for entry, emp, task_title, proj_name, proj_code in results:
             resp = TimeEntryResponse.model_validate(entry)
             if emp:
-                resp.employee_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                resp.employee_name = name_of(emp)
                 resp.employee_email = emp.email
                 resp.employee_code = emp.employee_code
             if task_title:
@@ -1732,7 +1742,7 @@ class ProjectService:
                 )
 
         target_date = data.date if data.date is not None else entry.date
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if target_date > today:
             raise ValidationError("Time entry date cannot be in the future.")
         if (today - target_date).days > 90:
@@ -1788,7 +1798,7 @@ class ProjectService:
                         type="time_entry_submitted",
                         title="Time Entry Submitted",
                         message=(
-                            f"{sub_emp.first_name} {sub_emp.last_name or ''}".strip()
+                            company_name_formatter(self.db, company_id)(sub_emp)
                             + f" submitted a time entry for {updated.date} ({updated.hours} hrs)."
                         ),
                         entity_type="time_entry",

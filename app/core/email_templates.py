@@ -10,6 +10,8 @@ import html
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from app.core.locale import DEFAULT_DATE_FORMAT, format_date
+
 _STYLE = (
     "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;"
     "line-height:1.5;color:#1a1d23;max-width:480px;margin:0 auto;padding:24px"
@@ -25,16 +27,23 @@ def _wrap_html(body: str) -> str:
     return f'<div style="{_STYLE}">{body}{footer}</div>'
 
 
-def _fmt(dt: datetime) -> str:
+def _fmt(dt: datetime, date_format: str = DEFAULT_DATE_FORMAT) -> str:
     # Values read back from the database carry the session's time zone (for
-    # example +05:30), so convert before labelling the time as UTC.
+    # example +05:30), so convert before labelling the time as UTC. The date part
+    # follows the company's ``locale.date_format``.
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC).strftime("%B %d, %Y at %H:%M UTC")
+    dt = dt.astimezone(UTC)
+    return f"{format_date(dt, date_format)} at {dt.strftime('%H:%M')} UTC"
 
 
 def employee_invitation_email(
-    *, first_name: str, company_name: str, activation_link: str, expires_at: datetime
+    *,
+    first_name: str,
+    company_name: str,
+    activation_link: str,
+    expires_at: datetime,
+    date_format: str = DEFAULT_DATE_FORMAT,
 ) -> tuple[str, str, str]:
     """Route 20/26 — sent instead of returning the raw activation token in
     the API response (that was always an MVP stand-in for this)."""
@@ -43,7 +52,7 @@ def employee_invitation_email(
         f"Hi {first_name},\n\n"
         f"{company_name} has invited you to set up your EMS account.\n\n"
         f"Activate your account: {activation_link}\n\n"
-        f"This link expires {_fmt(expires_at)}.\n\n"
+        f"This link expires {_fmt(expires_at, date_format)}.\n\n"
         "If you weren't expecting this, you can safely ignore this email."
     )
     safe_name = html.escape(first_name)
@@ -53,7 +62,7 @@ def employee_invitation_email(
         f"<p>Hi {safe_name},</p>"
         f"<p>{safe_company} has invited you to set up your EMS account.</p>"
         f'<p><a href="{safe_link}" style="{_BUTTON_STYLE}">Activate your account</a></p>'
-        f"<p>This link expires {_fmt(expires_at)}.</p>"
+        f"<p>This link expires {_fmt(expires_at, date_format)}.</p>"
         "<p>If you weren't expecting this, you can safely ignore this email.</p>"
     )
     return subject, text, html_body

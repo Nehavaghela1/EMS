@@ -4,13 +4,16 @@ import csv
 import logging
 import os
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.csv_safety import csv_safe_cell
 from app.core.exceptions import ExportTooLargeError
+from app.core.locale import company_date_formatter, company_name_formatter
+from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.db.rls import bind_tenant_to_session
 from app.db.session import SessionLocal
 from app.modules.hr.models import Employee, EmploymentType
@@ -114,7 +117,9 @@ def export_employees_csv_task(
         loc_map = {loc.id: loc.name for loc in locs}
 
         mgrs = db.query(Employee).filter(Employee.id.in_(mgr_ids)).all() if mgr_ids else []
-        mgr_map = {m.id: f"{m.first_name} {m.last_name or ''}".strip() for m in mgrs}
+        name_of = company_name_formatter(db, cid)
+        fmt_date = company_date_formatter(db, cid)
+        mgr_map = {m.id: name_of(m) for m in mgrs}
 
         if is_hr_or_owner:
             headers = [
@@ -159,7 +164,7 @@ def export_employees_csv_task(
                 mgr_name = (
                     mgr_map.get(emp.reporting_manager_id, "") if emp.reporting_manager_id else ""
                 )
-                hire_str = emp.hire_date.isoformat() if emp.hire_date else ""
+                hire_str = fmt_date(emp.hire_date)
 
                 if is_hr_or_owner:
                     row = [
@@ -254,7 +259,7 @@ def delete_expired_exports_task() -> int:
 @celery_app.task(name="app.workers.tasks.hr.apply_due_exits_task")
 def apply_due_exits_task() -> dict[str, int]:
     """D4: Hourly scheduled job to apply exits for approved exits whose last working date
-    is before today (UTC) and whose employee is still active.
+    is before the company's today (its locale.timezone) and whose employee is still active.
     Processes one employee at a time with row lock and independent commit.
     """
     from app.modules.hr.models import Employee, ResignationStatus
@@ -265,19 +270,24 @@ def apply_due_exits_task() -> dict[str, int]:
     error_count = 0
     try:
         bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
-        today_utc = datetime.now(UTC).date()
-
-        # Query candidates: active employees with approved exit and last_working_date < today
+        now = utcnow()
+        # No time zone is more than one day ahead of UTC, so this window holds every
+        # company's candidates; each is then held to its own company's today.
         candidates = db.execute(
-            select(Employee.id, Employee.company_id).where(
+            select(Employee.id, Employee.company_id, Employee.last_working_date).where(
                 Employee.is_active.is_(True),
                 Employee.resignation_status == ResignationStatus.approved,
-                Employee.last_working_date < today_utc,
+                Employee.last_working_date <= now.date() + timedelta(days=1),
                 Employee.deleted_at.is_(None),
             )
         ).all()
 
-        for emp_id, co_id in candidates:
+        today_by_company: dict[uuid.UUID, date] = {}
+        for emp_id, co_id, last_working_date in candidates:
+            if co_id not in today_by_company:
+                today_by_company[co_id] = company_today(db, co_id, now=now)
+            if last_working_date >= today_by_company[co_id]:
+                continue
             try:
                 emp_service = EmployeeService(db)
                 applied_emp = emp_service.apply_exit(co_id, emp_id, actor=None)
@@ -311,17 +321,17 @@ def notify_probations_due_soon_task() -> dict[str, int]:
     notified_count = 0
     try:
         bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
-        today_utc = datetime.now(UTC).date()
-        cutoff = today_utc + timedelta(days=14)
+        now = utcnow()
 
-        # Find candidates
+        # A window wide enough for every time zone; each company's own today and
+        # today + 14 days are applied below.
         candidates = (
             db.execute(
                 select(Employee).where(
                     Employee.is_active.is_(True),
                     Employee.probation_end_date.isnot(None),
-                    Employee.probation_end_date >= today_utc,
-                    Employee.probation_end_date <= cutoff,
+                    Employee.probation_end_date >= now.date() - timedelta(days=1),
+                    Employee.probation_end_date <= now.date() + timedelta(days=15),
                     Employee.probation_status.in_(["pending", "extended"]),
                     Employee.deleted_at.is_(None),
                 )
@@ -333,13 +343,20 @@ def notify_probations_due_soon_task() -> dict[str, int]:
         if not candidates:
             return {"notified_count": 0}
 
-        # Group by company
+        # Group by company, keeping only those inside the company's own window
         by_company: dict[uuid.UUID, list[Employee]] = {}
+        today_by_company: dict[uuid.UUID, date] = {}
         for emp in candidates:
-            by_company.setdefault(emp.company_id, []).append(emp)
+            if emp.company_id not in today_by_company:
+                today_by_company[emp.company_id] = company_today(db, emp.company_id, now=now)
+            today = today_by_company[emp.company_id]
+            assert emp.probation_end_date is not None
+            if today <= emp.probation_end_date <= today + timedelta(days=14):
+                by_company.setdefault(emp.company_id, []).append(emp)
 
         notifier = NotificationService(db)
         for cid, emps in by_company.items():
+            name_of = company_name_formatter(db, cid)
             hr_users = (
                 db.execute(
                     select(User).where(
@@ -361,9 +378,9 @@ def notify_probations_due_soon_task() -> dict[str, int]:
                         type="probation_due_soon",
                         title="Probation Ending Soon",
                         message=(
-                            f"Probation for {emp.first_name} {emp.last_name or ''} "
+                            f"Probation for {name_of(emp)} "
                             f"({emp.employee_code}) ends on {emp.probation_end_date}."
-                        ).strip(),
+                        ),
                         entity_type="employee",
                         entity_id=emp.id,
                         action_url=f"/employees/{emp.id}",
