@@ -84,6 +84,7 @@ export const ROUTE_ACCESS = {
   "/settings/profile-changes": { key: "hr.employees", level: "operate", scope: "company" },
   "/settings/exit-reasons": { key: "hr.employees", level: "operate", scope: "company" },
   "/settings/clearance-checklist": { key: "hr.clearance_checklist", level: "view", scope: "company" },
+  "/settings/employee-fields": { key: "hr.employee_fields", level: "view", scope: "company" },
   "/settings/designations": { key: "hr.people_lists", level: "view", scope: "company" },
   "/settings/grades": { key: "hr.people_lists", level: "view", scope: "company" },
   "/settings/employment-types": { key: "hr.people_lists", level: "view", scope: "company" },

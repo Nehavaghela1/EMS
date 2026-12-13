@@ -1392,7 +1392,7 @@ def employees_template(
     db: Session = Depends(get_tenant_db),
     user: User = Depends(require_permission("hr.import_employees", PermissionLevel.view, _COMPANY)),
 ):
-    content = ImportExportService(db).template("employees")
+    content = ImportExportService(db).template("employees", user.company_id)
     return _csv_response(content, "employees-template.csv")
 
 

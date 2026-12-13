@@ -345,6 +345,12 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/employees/{employee_id}/clearance-checklist/{item_id}"): ROLES(
         UserRole.hr_admin, UserRole.manager
     ),
+    ("GET", "/api/v1/employee-fields"): AUTHENTICATED,
+    ("PATCH", "/api/v1/employee-fields/standard/{field_key}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/employee-fields/custom"): ROLES(UserRole.hr_admin),
+    ("PATCH", "/api/v1/employee-fields/custom/{field_id}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/employee-fields/sections"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/employee-fields/order"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/people-lists/{kind}"): AUTHENTICATED,
     ("POST", "/api/v1/people-lists/{kind}"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/people-lists/{kind}/order"): ROLES(UserRole.hr_admin),

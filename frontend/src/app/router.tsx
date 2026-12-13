@@ -67,6 +67,7 @@ import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
+import { EmployeeFieldsPage } from "../modules/settings/pages/EmployeeFieldsPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
@@ -500,6 +501,14 @@ export function AppRouter() {
         element={
           <Protected path="/settings/notifications">
             <SettingsLayout><NotificationsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/employee-fields"
+        element={
+          <Protected path="/settings/employee-fields">
+            <SettingsLayout><EmployeeFieldsPage /></SettingsLayout>
           </Protected>
         }
       />

@@ -839,3 +839,73 @@ export async function reorderPeopleList(kind: PeopleListKind, ids: string[]): Pr
 export async function deletePeopleListItem(kind: PeopleListKind, id: string): Promise<void> {
   await apiClient.delete(`/people-lists/${kind}/${id}`);
 }
+
+// --- Employee fields an owner controls (work prompt 25) ---
+
+export type CustomFieldType = "text" | "number" | "date" | "dropdown" | "checkbox" | "file";
+
+export interface FieldSection {
+  key: string;
+  name: string;
+  display_order: number;
+}
+
+export interface EmployeeField {
+  kind: "standard" | "custom";
+  key: string;
+  id: string | null;
+  label: string;
+  section: string;
+  display_order: number;
+  visible: boolean;
+  mandatory: boolean;
+  protected: boolean;
+  field_type: CustomFieldType | null;
+  options: string[] | null;
+  is_active: boolean;
+}
+
+export interface EmployeeFieldLayout {
+  sections: FieldSection[];
+  fields: EmployeeField[];
+  custom_field_limit: number;
+}
+
+export async function getEmployeeFields(): Promise<EmployeeFieldLayout> {
+  const { data } = await apiClient.get<EmployeeFieldLayout>("/employee-fields");
+  return data;
+}
+
+export async function updateStandardField(
+  key: string,
+  body: { visible?: boolean; mandatory?: boolean; section?: string },
+): Promise<EmployeeField> {
+  const { data } = await apiClient.patch<EmployeeField>(`/employee-fields/standard/${key}`, body);
+  return data;
+}
+
+export async function createCustomField(body: {
+  label: string;
+  field_type: CustomFieldType;
+  options?: string[];
+  section: string;
+  mandatory?: boolean;
+}): Promise<EmployeeField> {
+  const { data } = await apiClient.post<EmployeeField>("/employee-fields/custom", body);
+  return data;
+}
+
+export async function updateCustomField(
+  id: string,
+  body: { label?: string; mandatory?: boolean; is_active?: boolean; section?: string; options?: string[] },
+): Promise<EmployeeField> {
+  const { data } = await apiClient.patch<EmployeeField>(`/employee-fields/custom/${id}`, body);
+  return data;
+}
+
+export async function writeFieldOrder(
+  items: { kind: "standard" | "custom"; key: string; section: string }[],
+): Promise<EmployeeFieldLayout> {
+  const { data } = await apiClient.put<EmployeeFieldLayout>("/employee-fields/order", { items });
+  return data;
+}

@@ -121,38 +121,35 @@ def export_employees_csv_task(
         fmt_date = company_date_formatter(db, cid)
         mgr_map = {m.id: name_of(m) for m in mgrs}
 
+        # Work prompt 25: a field the company hides is left out of the file, and HR's
+        # file carries the active custom fields after the standard columns.
+        from app.modules.hr.service import EmployeeFieldService
+
+        field_service = EmployeeFieldService(db)
+        hidden = field_service.hidden_response_keys(cid)
+        columns: list[tuple[str, str | None]] = [
+            ("Employee Code", None),
+            ("First Name", None),
+            ("Last Name", "last_name"),
+            ("Work Email", None),
+            ("Department", "department_id"),
+            ("Position", "position"),
+            ("Level", "level"),
+            ("Employment Type", None),
+            ("Reporting Manager", "reporting_manager_id"),
+            ("Location", "location_id"),
+            ("Hire Date", None),
+            ("Status", None),
+        ]
         if is_hr_or_owner:
-            headers = [
-                "Employee Code",
-                "First Name",
-                "Last Name",
-                "Work Email",
-                "Department",
-                "Position",
-                "Level",
-                "Employment Type",
-                "Reporting Manager",
-                "Location",
-                "Hire Date",
-                "Status",
-                "Phone",
-                "Personal Email",
-            ]
-        else:
-            headers = [
-                "Employee Code",
-                "First Name",
-                "Last Name",
-                "Work Email",
-                "Department",
-                "Position",
-                "Level",
-                "Employment Type",
-                "Reporting Manager",
-                "Location",
-                "Hire Date",
-                "Status",
-            ]
+            columns += [("Phone", "phone"), ("Personal Email", "personal_email")]
+        keep = [i for i, (_, key) in enumerate(columns) if key not in hidden]
+        custom_headers, custom_rows = (
+            field_service.export_columns(cid, [e.id for e in employees])
+            if is_hr_or_owner
+            else ([], {})
+        )
+        headers = [columns[i][0] for i in keep] + custom_headers
 
         with open(file_path, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
@@ -164,40 +161,25 @@ def export_employees_csv_task(
                 mgr_name = (
                     mgr_map.get(emp.reporting_manager_id, "") if emp.reporting_manager_id else ""
                 )
-                hire_str = fmt_date(emp.hire_date)
-
-                if is_hr_or_owner:
-                    row = [
-                        csv_safe_cell(emp.employee_code),
-                        csv_safe_cell(emp.first_name),
-                        csv_safe_cell(emp.last_name or ""),
-                        csv_safe_cell(emp.email),
-                        csv_safe_cell(dept_name),
-                        csv_safe_cell(emp.position or ""),
-                        csv_safe_cell(emp.level or ""),
-                        csv_safe_cell(emp.employment_type.value if emp.employment_type else ""),
-                        csv_safe_cell(mgr_name),
-                        csv_safe_cell(loc_name),
-                        csv_safe_cell(hire_str),
-                        csv_safe_cell(status_str),
-                        csv_safe_cell(emp.phone or ""),
-                        csv_safe_cell(emp.personal_email or ""),
-                    ]
-                else:
-                    row = [
-                        csv_safe_cell(emp.employee_code),
-                        csv_safe_cell(emp.first_name),
-                        csv_safe_cell(emp.last_name or ""),
-                        csv_safe_cell(emp.email),
-                        csv_safe_cell(dept_name),
-                        csv_safe_cell(emp.position or ""),
-                        csv_safe_cell(emp.level or ""),
-                        csv_safe_cell(emp.employment_type.value if emp.employment_type else ""),
-                        csv_safe_cell(mgr_name),
-                        csv_safe_cell(loc_name),
-                        csv_safe_cell(hire_str),
-                        csv_safe_cell(status_str),
-                    ]
+                values = [
+                    emp.employee_code,
+                    emp.first_name,
+                    emp.last_name or "",
+                    emp.email,
+                    dept_name,
+                    emp.position or "",
+                    emp.level or "",
+                    emp.employment_type.value if emp.employment_type else "",
+                    mgr_name,
+                    loc_name,
+                    fmt_date(emp.hire_date),
+                    status_str,
+                    emp.phone or "",
+                    emp.personal_email or "",
+                ]
+                row = [csv_safe_cell(values[i]) for i in keep] + [
+                    csv_safe_cell(str(v)) for v in custom_rows.get(emp.id, [])
+                ]
                 writer.writerow(row)
 
         now = datetime.now(UTC)
