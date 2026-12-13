@@ -149,9 +149,10 @@ describe("Settings navigation sidebar and tabs", () => {
     expect(screen.queryByRole("link", { name: "Payroll" })).toBeNull();
   });
 
-  it("renders the external arrow glyph only on the three external items", () => {
+  it("renders the external arrow glyph only on the external items", () => {
     const owner = makeOwner();
-    const externalPaths = ["/departments", "/holidays", "/payroll/setup"];
+    // Work prompt 23 added Shifts (Attendance) as a link to its existing screen.
+    const externalPaths = ["/departments", "/holidays", "/payroll/setup", "/shifts"];
 
     for (const group of SETTINGS_NAV) {
       const { unmount } = renderWithRouter(
@@ -176,5 +177,48 @@ describe("Settings navigation sidebar and tabs", () => {
       unmount();
     }
     expect(owner.role).toBe("owner");
+  });
+});
+
+describe("work prompt 23: configuration filed where people look", () => {
+  const titles = (u: CurrentUser) =>
+    visibleNav(u).map((g) => [g.title, g.items.map((i) => i.label)] as const);
+
+  it("groupForPath still resolves every route in SETTINGS_NAV, including the moved ones", () => {
+    for (const group of SETTINGS_NAV) {
+      for (const item of group.items) {
+        expect(groupForPath(makeOwner(), item.to)?.title).toBe(group.title);
+      }
+    }
+    expect(groupForPath(makeOwner(), "/settings/leave-types")?.title).toBe("Leave");
+    expect(groupForPath(makeOwner(), "/shifts")?.title).toBe("Attendance");
+  });
+
+  it("Leave types sits in Leave and not in Attendance; Shifts sits in Attendance", () => {
+    const groups = Object.fromEntries(titles(makeOwner()));
+    expect(groups["Leave"]).toEqual(["Leave types", "Leave year", "Holidays"]);
+    expect(groups["Attendance"]).toEqual(["Work week and hours", "Policies and calendars", "Shifts"]);
+  });
+
+  it("gating is unchanged: each moved item asks the same key its screen and API use", () => {
+    const item = (to: string) => SETTINGS_NAV.flatMap((g) => g.items).find((i) => i.to === to);
+    expect(item("/settings/leave-types")).toMatchObject({ key: "time_leave.leave_types", min: "configure" });
+    expect(item("/settings/leave")).toMatchObject({ key: "time_leave.leave_types", min: "configure" });
+    expect(item("/shifts")).toMatchObject({ key: "time_leave.shifts", min: "configure" });
+
+    // view-only on both keys (the employee default) sees neither; configure sees both.
+    const viewer = makeEmployee({
+      "time_leave.leave_types": { level: "view", scope: "company" },
+      "time_leave.shifts": { level: "view", scope: "company" },
+    });
+    const labels = (u: CurrentUser) => visibleNav(u).flatMap((g) => g.items.map((i) => i.label));
+    expect(labels(viewer)).not.toContain("Leave types");
+    expect(labels(viewer)).not.toContain("Shifts");
+    const configurer = makeEmployee({
+      "time_leave.leave_types": { level: "configure", scope: "company" },
+      "time_leave.shifts": { level: "configure", scope: "company" },
+    });
+    expect(labels(configurer)).toEqual(expect.arrayContaining(["Leave types", "Leave year", "Shifts"]));
+    expect(labels(makeOwner())).toEqual(expect.arrayContaining(["Leave types", "Shifts"]));
   });
 });

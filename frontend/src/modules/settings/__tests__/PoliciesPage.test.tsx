@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { PoliciesPage } from "../pages/PoliciesPage";
+import { LeaveTypesPage } from "../pages/LeaveTypesPage";
 import * as tl from "../../time_leave/api";
 import * as hr from "../../hr/api";
 import * as identity from "../../identity/api";
@@ -28,10 +29,10 @@ const LEAVE_TYPE: LeaveType = {
   group_id: null,
 };
 
-function renderPage() {
+function renderPage(page: "policies" | "leave-types" = "policies") {
   return render(
     <MemoryRouter>
-      <PoliciesPage />
+      {page === "policies" ? <PoliciesPage /> : <LeaveTypesPage />}
     </MemoryRouter>,
   );
 }
@@ -129,8 +130,8 @@ describe("Package 7.4: Policies screen", () => {
       ],
     });
     const change = vi.spyOn(tl, "changeLeaveYear").mockResolvedValue({} as tl.LeaveYearPreview);
-    renderPage();
-    await user.click(screen.getByRole("tab", { name: "Leave" }));
+    // Work prompt 23: the leave tab is now its own screen, Settings → Leave → Leave types.
+    renderPage("leave-types");
     await user.selectOptions(await screen.findByLabelText("Leave type"), "lt1");
     await user.selectOptions(screen.getByLabelText("Builds up"), "monthly");
     await user.selectOptions(screen.getByLabelText("At year end"), "encash");
@@ -146,6 +147,11 @@ describe("Package 7.4: Policies screen", () => {
     expect(change).toHaveBeenCalledWith(1);
   });
 
+  it("work prompt 23: Policies no longer has a Leave tab; Leave types has its own screen", async () => {
+    renderPage();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Attendance", "Calendar"]);
+  });
+
   it("leave: a refused change offers no button", async () => {
     const user = userEvent.setup();
     vi.spyOn(tl, "previewLeaveYearChange").mockResolvedValue({
@@ -158,8 +164,8 @@ describe("Package 7.4: Policies screen", () => {
       possible_from: "2027-04-01",
       closing: [],
     });
-    renderPage();
-    await user.click(screen.getByRole("tab", { name: "Leave" }));
+    // Work prompt 23: the leave tab is now its own screen, Settings → Leave → Leave types.
+    renderPage("leave-types");
     await user.selectOptions(await screen.findByLabelText("New start month"), "4");
     await user.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText(/on or after 2027-04-01/)).toBeInTheDocument();

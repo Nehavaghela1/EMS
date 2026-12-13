@@ -87,6 +87,7 @@ export const ROUTE_ACCESS = {
   "/settings/attendance": { key: "company.attendance_settings", level: "configure", scope: "company" },
   "/settings/policies": { key: "time_leave.attendance_policies", level: "view", scope: "company" },
   "/settings/leave": { key: "time_leave.leave_types", level: "configure", scope: "company" },
+  "/settings/leave-types": { key: "time_leave.leave_types", level: "configure", scope: "company" },
   "/settings/payroll": { key: "payroll.structures", level: "configure", scope: "company" },
   "/settings/payroll-checks": { key: "payroll.runs", level: "operate", scope: "company" },
   "/settings/overtime": { key: "payroll.overtime", level: "view", scope: "company" },

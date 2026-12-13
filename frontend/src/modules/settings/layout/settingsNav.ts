@@ -53,11 +53,13 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Work week and hours", to: "/settings/attendance", key: "company.attendance_settings", min: "configure" },
       { label: "Policies and calendars", to: "/settings/policies", key: "time_leave.attendance_policies", min: "configure" },
+      { label: "Shifts", to: "/shifts", key: "time_leave.shifts", min: "configure", external: true },
     ],
   },
   {
     title: "Leave",
     items: [
+      { label: "Leave types", to: "/settings/leave-types", key: "time_leave.leave_types", min: "configure" },
       { label: "Leave year", to: "/settings/leave", key: "time_leave.leave_types", min: "configure" },
       { label: "Holidays", to: "/holidays", key: "time_leave.holidays", min: "configure", external: true },
     ],

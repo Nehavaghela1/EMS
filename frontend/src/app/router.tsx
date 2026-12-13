@@ -43,6 +43,7 @@ import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
 import { TemplatesPage } from "../modules/settings/pages/TemplatesPage";
 import { ImportExportPage } from "../modules/settings/pages/ImportExportPage";
 import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
+import { LeaveTypesPage } from "../modules/settings/pages/LeaveTypesPage";
 import { PayrollInputsPage } from "../modules/payroll/pages/PayrollInputsPage";
 import { OvertimePage } from "../modules/settings/pages/OvertimePage";
 import { SecurityPage } from "../modules/identity/pages/SecurityPage";
@@ -610,6 +611,14 @@ export function AppRouter() {
         element={
           <Protected path="/settings/attendance">
             <SettingsLayout><AttendanceSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/leave-types"
+        element={
+          <Protected path="/settings/leave-types">
+            <SettingsLayout><LeaveTypesPage /></SettingsLayout>
           </Protected>
         }
       />
