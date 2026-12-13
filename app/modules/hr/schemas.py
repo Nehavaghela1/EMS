@@ -98,7 +98,11 @@ class EmployeeCreateRequest(BaseModel):
     department_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     position: str | None = Field(default=None, max_length=150)
-    level: Literal["L1", "L2", "L3"] | None = None
+    # A grade code from the company's grades (L1, L2 and L3 ship ticked).
+    level: str | None = Field(default=None, max_length=10)
+    designation_id: uuid.UUID | None = None
+    grade_id: uuid.UUID | None = None
+    employment_type_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
     second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType = EmploymentType.full_time
@@ -189,7 +193,11 @@ class EmployeeUpdateRequest(BaseModel):
     department_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     position: str | None = Field(default=None, max_length=150)
-    level: Literal["L1", "L2", "L3"] | None = None
+    # A grade code from the company's grades (L1, L2 and L3 ship ticked).
+    level: str | None = Field(default=None, max_length=10)
+    designation_id: uuid.UUID | None = None
+    grade_id: uuid.UUID | None = None
+    employment_type_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
     second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType | None = None
@@ -315,6 +323,9 @@ class EmployeeResponse(BaseModel):
     department: DepartmentResponse | None = None
     position: str | None
     level: str | None
+    designation_id: uuid.UUID | None = None
+    grade_id: uuid.UUID | None = None
+    employment_type_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None
     second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType
@@ -1327,3 +1338,68 @@ class OrgChartPerson(BaseModel):
     position: str | None
     department: str | None
     reporting_manager_id: uuid.UUID | None
+
+
+# --- People lists: designations, grades, employment types (work prompt 24) ---
+
+PeopleListKind = Literal["designations", "grades", "employment-types"]
+EmploymentCategory = Literal["full_time", "part_time", "contract", "intern", "freelancer"]
+
+
+class PeopleListItemOut(BaseModel):
+    """One row of a company's designations, grades or employment types.
+    ``department_id`` is set only on designations, ``category`` only on employment
+    types (how payroll treats the type). ``in_use`` counts the employees, current or
+    past, pointing at the row: a row in use can be deactivated but not deleted."""
+
+    id: uuid.UUID
+    name: str
+    code: str | None
+    is_active: bool
+    display_order: int
+    department_id: uuid.UUID | None = None
+    category: EmploymentCategory | None = None
+    in_use: int = 0
+
+
+class PeopleListItemCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=150)
+    code: str | None = Field(default=None, max_length=30)
+    department_id: uuid.UUID | None = None
+    category: EmploymentCategory | None = None
+
+    @field_validator("name", "code")
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class PeopleListItemUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    code: str | None = Field(default=None, max_length=30)
+    is_active: bool | None = None
+    department_id: uuid.UUID | None = None
+    category: EmploymentCategory | None = None
+
+    @field_validator("name", "code")
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class PeopleListOrder(BaseModel):
+    """Every row of the list, in the new order (drag to reorder)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[uuid.UUID] = Field(..., min_length=1, max_length=500)

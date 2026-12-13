@@ -76,6 +76,117 @@ class Department(TenantBase):
     )
 
 
+class Designation(TenantBase):
+    """RLS: Yes. A job title the company uses (work prompt 24). Shipped ticked
+    (app/db/seed/people_lists.py); the owner renames, reorders, deactivates and adds.
+    An employee points at one through ``designation_id``; ``Employee.position`` keeps
+    its name as text for display, search and exports. Deactivated, never deleted,
+    while an employee points at it."""
+
+    __tablename__ = "designations"
+    __table_args__ = (
+        Index(
+            "uq_designations_company_lower_name",
+            "company_id",
+            text("lower(name)"),
+            unique=True,
+        ),
+    )
+    # A company's own list goes with the company (like the projects tables); an
+    # employee pointing at a row still blocks deleting that row.
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+
+
+class Grade(TenantBase):
+    """RLS: Yes. A grade (band) in an explicit order, lowest first (work prompt 24).
+    Other modules will read the order (salary ranges, leave entitlement), so it is
+    stored, never alphabetical. ``Employee.level`` keeps the grade's code as text."""
+
+    __tablename__ = "grades"
+    __table_args__ = (
+        Index("uq_grades_company_lower_name", "company_id", text("lower(name)"), unique=True),
+        Index("uq_grades_company_lower_code", "company_id", text("lower(code)"), unique=True),
+    )
+    # A company's own list goes with the company (like the projects tables); an
+    # employee pointing at a row still blocks deleting that row.
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+
+
+class EmploymentTypeOption(TenantBase):
+    """RLS: Yes. An employment type the company uses (work prompt 24): today's five
+    plus consultant and apprentice, and any the owner adds. ``category`` is how
+    payroll treats it (one of the fixed :class:`EmploymentType` values: contract and
+    freelancer are paid by the hour); ``Employee.employment_type`` keeps the category,
+    so every payroll rule reads exactly what it read before. A type in use is
+    deactivated, never deleted."""
+
+    __tablename__ = "employment_types"
+    __table_args__ = (
+        Index(
+            "uq_employment_types_company_lower_name",
+            "company_id",
+            text("lower(name)"),
+            unique=True,
+        ),
+        Index(
+            "uq_employment_types_company_lower_code",
+            "company_id",
+            text("lower(code)"),
+            unique=True,
+        ),
+        CheckConstraint(
+            "category IN ('full_time', 'part_time', 'contract', 'intern', 'freelancer')",
+            name="ck_employment_types_category",
+        ),
+    )
+    # A company's own list goes with the company (like the projects tables); an
+    # employee pointing at a row still blocks deleting that row.
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    code: Mapped[str] = mapped_column(String(30), nullable=False)
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+
+
 class EmploymentType(str, enum.Enum):
     full_time = "full_time"
     part_time = "part_time"
@@ -156,6 +267,18 @@ class Employee(TenantBase):
     )
     position: Mapped[str | None] = mapped_column(String(150), nullable=True)
     level: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Work prompt 24: the lists behind position, level and employment_type. The text
+    # and enum columns stay as the denormalised value every reader already uses; the
+    # service keeps them in step with these.
+    designation_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("designations.id"), nullable=True
+    )
+    grade_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("grades.id"), nullable=True
+    )
+    employment_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employment_types.id"), nullable=True
+    )
     reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=True
     )

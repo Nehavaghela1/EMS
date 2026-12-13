@@ -43,6 +43,9 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Employee codes", to: "/settings/employee-codes", key: "hr.employees", min: "operate" },
       { label: "Departments", to: "/departments", key: "hr.departments", min: "configure", external: true },
+      { label: "Designations", to: "/settings/designations", key: "hr.people_lists", min: "configure" },
+      { label: "Grades", to: "/settings/grades", key: "hr.people_lists", min: "configure" },
+      { label: "Employment types", to: "/settings/employment-types", key: "hr.people_lists", min: "configure" },
       { label: "Profile changes", to: "/settings/profile-changes", key: "hr.employees", min: "operate" },
       { label: "Exit reasons", to: "/settings/exit-reasons", key: "hr.employees", min: "operate" },
       { label: "Exit clearance checklist", to: "/settings/clearance-checklist", key: "hr.clearance_checklist", min: "configure" },

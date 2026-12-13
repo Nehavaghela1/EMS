@@ -72,6 +72,11 @@ from app.modules.hr.schemas import (
     LetterTypeOut,
     ManagerSearchResponse,
     OrgChartPerson,
+    PeopleListItemCreate,
+    PeopleListItemOut,
+    PeopleListItemUpdate,
+    PeopleListKind,
+    PeopleListOrder,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
     ProfileChangeCreate,
@@ -87,6 +92,7 @@ from app.modules.hr.service import (
     EmployeeService,
     GroupService,
     LetterService,
+    PeopleListService,
     ProfileChangeService,
 )
 from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User, UserRole
@@ -99,6 +105,7 @@ groups_router = APIRouter(prefix="/groups", tags=["Groups"])
 profile_changes_router = APIRouter(prefix="/profile-changes", tags=["Profile changes"])
 letters_router = APIRouter(prefix="/letters", tags=["Letters"])
 clearance_checklist_router = APIRouter(prefix="/clearance-checklist", tags=["Exit"])
+people_lists_router = APIRouter(prefix="/people-lists", tags=["People lists"])
 
 
 def _to_department_response(department: Department, employee_count: int) -> DepartmentResponse:
@@ -1423,4 +1430,79 @@ def remove_clearance_item(
     ),
 ):
     ClearanceChecklistService(db).remove_item(user, item_id)
+    return Response(status_code=204)
+
+
+# --- People lists: designations, grades, employment types (work prompt 24) ---
+
+
+@people_lists_router.get("/{kind}", response_model=list[PeopleListItemOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_people_list(
+    request: Request,
+    kind: PeopleListKind,
+    include_inactive: bool = Query(True),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).items(user.company_id, kind, include_inactive)
+
+
+@people_lists_router.post("/{kind}", response_model=PeopleListItemOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_people_list_item(
+    request: Request,
+    kind: PeopleListKind,
+    data: PeopleListItemCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).create(user, kind, data)
+
+
+@people_lists_router.put("/{kind}/order", response_model=list[PeopleListItemOut])
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reorder_people_list(
+    request: Request,
+    kind: PeopleListKind,
+    data: PeopleListOrder,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).reorder(user, kind, data)
+
+
+@people_lists_router.patch("/{kind}/{item_id}", response_model=PeopleListItemOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_people_list_item(
+    request: Request,
+    kind: PeopleListKind,
+    item_id: uuid.UUID,
+    data: PeopleListItemUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).update(user, kind, item_id, data)
+
+
+@people_lists_router.delete("/{kind}/{item_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_people_list_item(
+    request: Request,
+    kind: PeopleListKind,
+    item_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    PeopleListService(db).delete(user, kind, item_id)
     return Response(status_code=204)

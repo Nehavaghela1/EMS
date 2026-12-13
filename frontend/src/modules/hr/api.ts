@@ -788,3 +788,54 @@ export async function listClearanceQueue(page = 1): Promise<Page<ClearanceQueueI
   const { data } = await apiClient.get<Page<ClearanceQueueItem>>("/employees/clearance-queue", { params: { page, limit: 50 } });
   return data;
 }
+
+// --- People lists: designations, grades, employment types (work prompt 24) ---
+
+export type PeopleListKind = "designations" | "grades" | "employment-types";
+
+export interface PeopleListItem {
+  id: string;
+  name: string;
+  code: string | null;
+  is_active: boolean;
+  display_order: number;
+  department_id: string | null;
+  category: EmploymentType | null;
+  in_use: number;
+}
+
+export interface PeopleListItemWrite {
+  name?: string;
+  code?: string | null;
+  is_active?: boolean;
+  department_id?: string | null;
+  category?: EmploymentType;
+}
+
+export async function listPeopleList(kind: PeopleListKind): Promise<PeopleListItem[]> {
+  const { data } = await apiClient.get<PeopleListItem[]>(`/people-lists/${kind}`);
+  return data;
+}
+
+export async function createPeopleListItem(kind: PeopleListKind, body: PeopleListItemWrite): Promise<PeopleListItem> {
+  const { data } = await apiClient.post<PeopleListItem>(`/people-lists/${kind}`, body);
+  return data;
+}
+
+export async function updatePeopleListItem(
+  kind: PeopleListKind,
+  id: string,
+  body: PeopleListItemWrite,
+): Promise<PeopleListItem> {
+  const { data } = await apiClient.patch<PeopleListItem>(`/people-lists/${kind}/${id}`, body);
+  return data;
+}
+
+export async function reorderPeopleList(kind: PeopleListKind, ids: string[]): Promise<PeopleListItem[]> {
+  const { data } = await apiClient.put<PeopleListItem[]>(`/people-lists/${kind}/order`, { ids });
+  return data;
+}
+
+export async function deletePeopleListItem(kind: PeopleListKind, id: string): Promise<void> {
+  await apiClient.delete(`/people-lists/${kind}/${id}`);
+}

@@ -97,12 +97,18 @@ _FORMS = (
             _C("department_code", "Department code", False, "An existing department", "FIN"),
             _C("location", "Work location", False, "An existing location's name or code", ""),
             _C("position", "Job title", False, "Up to 150 characters", "Accountant"),
-            _C("level", "Level", False, "L1, L2 or L3", "L1"),
+            _C(
+                "level",
+                "Grade",
+                False,
+                "A grade code from Settings, Grades (L1, L2, L3 ship ticked)",
+                "L1",
+            ),
             _C(
                 "employment_type",
                 "Employment type",
                 False,
-                "full_time, part_time, contract or intern (default full_time)",
+                "full_time, part_time, contract, intern or freelancer (default full_time)",
                 "full_time",
             ),
             _C(

@@ -847,6 +847,21 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/clearance-checklist/{item_id}"): RouteRequirement(
         "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
     ),
+    ("GET", "/api/v1/people-lists/{kind}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/people-lists/{kind}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/people-lists/{kind}/order"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/people-lists/{kind}/{item_id}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/people-lists/{kind}/{item_id}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
+    ),
     ("GET", "/api/v1/attendance-policies"): RouteRequirement(
         "time_leave.attendance_policies", PermissionLevel.view, PermissionScope.company
     ),
