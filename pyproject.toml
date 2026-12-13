@@ -38,6 +38,7 @@ dev = [
     "pytest-cov==7.1.0",
     "ruff==0.16.5",
     "mypy==2.3.1",
+    "mutmut==3.10.0",
 ]
 # Only scripts/seed_demo.py imports this — never the app itself, never CI.
 # A separate extra so the ordinary `pip install -e ".[dev]"` install (what
@@ -81,6 +82,25 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
     "committed_rates: the test commits its own platform rate rows, so the shared autouse seeding fixture is skipped",
+]
+
+[tool.mutmut]
+# Mutation testing on the permission guard (work prompt 28, scoped down): run
+# `mutmut run --max-children 1`, then `mutmut results`. One worker: the tests share
+# one test database, and two pytest processes must never overlap.
+source_paths = ["app"]
+only_mutate = [
+    "app/core/permissions.py",
+    "app/core/dependencies.py",
+    "app/core/permission_catalogue.py",
+]
+also_copy = ["alembic", "alembic.ini", "scripts"]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
+pytest_add_cli_args_test_selection = [
+    "tests/rules/test_1_8_permission_matrix.py",
+    "tests/rules/test_1_8_permission_guard.py",
+    "tests/rules/test_1_8_permission_scope.py",
+    "tests/security/test_permission_equivalence.py",
 ]
 
 [tool.mypy]

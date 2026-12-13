@@ -41,3 +41,6 @@ build/
 # agent prompts
 ws_*.md
 dump.rdb
+
+# mutmut working copy (work prompt 28)
+mutants/
