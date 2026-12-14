@@ -22,6 +22,7 @@ from app.core.exceptions import (
 from app.core.locale import company_date_formatter, company_name_formatter
 from app.core.masking import mask_tail
 from app.core.pagination import Page, PageParams
+from app.core.payroll_packs import excluded, offers
 from app.core.regions import DEFAULT_COUNTRY
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
@@ -2290,11 +2291,15 @@ class EmployeeService:
                 # component is what is left of the CTC after the employer PF), so it keeps
                 # the company's switch and uses the EPF row in force on the first day of the
                 # last working month.
-                pf_on = stat_row.pf_enabled if stat_row else True
                 first_day = last_working.replace(day=1)
                 company = self.company_repo.get_by_id(company_id)
+                fnf_country = company.country if company is not None else DEFAULT_COUNTRY
+                # WP27: PF only where the company's country has it.
+                pf_on = (stat_row.pf_enabled if stat_row else True) and not excluded(
+                    fnf_country, "epf"
+                )
                 pf_row = StatutoryRateRepository(self.db).get_in_force(
-                    company.country if company is not None else DEFAULT_COUNTRY,
+                    fnf_country,
                     "epf",
                     first_day,
                 )
@@ -2431,6 +2436,18 @@ class EmployeeService:
             Decimal("0.01")
         )
         gratuity_bonus = Decimal(str(employee.gratuity_bonus or 0)).quantize(Decimal("0.01"))
+        # WP27: the statutory end-of-service gratuity of the company's country (the UAE), on
+        # the monthly basic, from the country's rule in force on the last working day. HR's
+        # gratuity/bonus figure stays a separate, additional amount.
+        end_of_service = Decimal("0.00")
+        settle_company = self.company_repo.get_by_id(company_id)
+        settle_country = settle_company.country if settle_company is not None else None
+        if offers(settle_country, "eosb") and settle_country is not None:
+            from app.modules.payroll.service import GratuityService
+
+            end_of_service = GratuityService(self.db).end_of_service(
+                settle_country, monthly_basic, employee.hire_date, last_working
+            )
         asset_deductions = Decimal(str(employee.asset_deductions or 0)).quantize(Decimal("0.01"))
 
         # Net Formula:
@@ -2442,6 +2459,7 @@ class EmployeeService:
             + leave_encashment_amount
             + pending_reimbursements
             + gratuity_bonus
+            + end_of_service
             + severance_pay
         )
         total_deductions = notice_recovery_amount + asset_deductions
@@ -2471,6 +2489,7 @@ class EmployeeService:
             severance_pay=severance_pay,
             pending_reimbursements=pending_reimbursements,
             gratuity_bonus=gratuity_bonus,
+            end_of_service_gratuity=end_of_service,
             asset_deductions=asset_deductions,
             it_clearance=employee.it_clearance,
             hr_clearance=employee.hr_clearance,

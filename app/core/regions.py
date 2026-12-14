@@ -177,10 +177,14 @@ COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     },
 }
 
+from app.core.payroll_packs import PACKS  # noqa: E402
+
 # A country is added here only when its statutory tables (statutory_rates, pt_slabs, tax_slabs)
 # hold rows with official sources. Every other country can be chosen for a company, but a
 # payroll run or employee bank details for it are refused until it is ready.
-PAYROLL_READY_COUNTRIES: frozenset[str] = frozenset({"IN"})
+# Since work prompt 27 this is the set of countries with a payroll pack
+# (app/core/payroll_packs.py): India, and the United Arab Emirates.
+PAYROLL_READY_COUNTRIES: frozenset[str] = frozenset(PACKS)
 
 COUNTRY_STATUTORY_SCHEMES_MAP: dict[str, list[str]] = {
     "IN": ["epf", "esi"],

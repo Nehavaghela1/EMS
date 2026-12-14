@@ -44,6 +44,20 @@ function formatCeiling(value: string | null | undefined): string {
   return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
 
+/** The fields the statutory settings screen may change (the server refuses any other). */
+const STATUTORY_EDITABLE = [
+  "pf_enabled",
+  "pf_restrict_to_ceiling",
+  "esi_enabled",
+  "pt_enabled",
+  "pt_state",
+  "lwf_enabled",
+  "lwf_employee_amount",
+  "lwf_months",
+  "tds_enabled",
+  "default_tax_regime",
+] as const;
+
 export function PayrollSetupPage() {
   const { notify } = useToast();
   const navigate = useNavigate();
@@ -351,12 +365,35 @@ export function PayrollSetupPage() {
     }
   }
 
+  // WP27: what the company's country has. Missing from an older server: India's set.
+  const offered = statConfig?.offered_schemes ?? ["epf", "esi", "income_tax", "lwf", "professional_tax"];
+  const has = (scheme: string) => offered.includes(scheme);
+  const SWITCH_SCHEME: Record<string, string> = {
+    pf_enabled: "epf",
+    pf_restrict_to_ceiling: "epf",
+    esi_enabled: "esi",
+    pt_enabled: "professional_tax",
+    pt_state: "professional_tax",
+    lwf_enabled: "lwf",
+    lwf_employee_amount: "lwf",
+    lwf_months: "lwf",
+    tds_enabled: "income_tax",
+    default_tax_regime: "income_tax",
+  };
+  const offersSwitch = (key: string) => has(SWITCH_SCHEME[key]);
+  const isIndia = (statConfig?.country ?? "IN") === "IN";
+
   async function handleSaveStatutory(e: React.FormEvent) {
     e.preventDefault();
     if (!statConfig) return;
     setSavingStat(true);
     try {
-      const updated = await updateStatutoryConfig(statConfig);
+      // Only what this screen edits: the server forbids read-only fields such as the
+      // country, the rates in force or the offered schemes.
+      const editable = Object.fromEntries(
+        STATUTORY_EDITABLE.filter((key) => offersSwitch(key)).map((key) => [key, statConfig[key]]),
+      ) as Partial<StatutoryConfig>;
+      const updated = await updateStatutoryConfig(editable as StatutoryConfig);
       setStatConfig(updated);
       notify("Statutory configuration updated successfully", "success");
     } catch {
@@ -899,8 +936,8 @@ export function PayrollSetupPage() {
         {[
           { id: "structures", label: "Salary Structures" },
           { id: "statutory", label: "Statutory Config" },
-          { id: "pt_slabs", label: "PT Slabs" },
-          { id: "tax_slabs", label: "Tax Slabs" },
+          ...(has("professional_tax") ? [{ id: "pt_slabs", label: "PT Slabs" }] : []),
+          ...(has("income_tax") ? [{ id: "tax_slabs", label: "Tax Slabs" }] : []),
         ].map((tab) => (
           <button
             key={tab.id}
@@ -1022,6 +1059,13 @@ export function PayrollSetupPage() {
             <p>Loading statutory configuration…</p>
           ) : (
             <form onSubmit={handleSaveStatutory} className="stack gap-4">
+              {!["epf", "esi", "professional_tax", "income_tax"].some(has) && (
+                <p role="note" style={{ margin: 0, padding: "12px 16px", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "0.86rem", color: "#334155" }}>
+                  Payroll in {statConfig.country === "AE" ? "the United Arab Emirates" : "your country"} has no provident fund, ESI, professional tax or
+                  income tax, so there is nothing to switch on here. End-of-service gratuity is worked out in each leaver's full and final settlement.
+                </p>
+              )}
+              {isIndia && (
               <div
                 style={{
                   display: "flex",
@@ -1060,7 +1104,9 @@ export function PayrollSetupPage() {
                   ⚡ Auto-Populate Regional Slabs
                 </button>
               </div>
+              )}
 
+              {has("epf") && (<>
               <h3 style={{ margin: "1rem 0 0.5rem", fontSize: "0.98rem", color: "#0f172a" }}>EPF Settings (Employee Provident Fund)</h3>
               <div style={{ display: "flex", gap: "2rem" }}>
                 <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.85rem", cursor: "pointer" }}>
@@ -1085,6 +1131,9 @@ export function PayrollSetupPage() {
                 </label>
               </div>
 
+              </>)}
+
+              {has("esi") && (<>
               <h3 style={{ margin: "1rem 0 0.5rem", fontSize: "0.98rem", color: "#0f172a" }}>ESI Settings (Employee State Insurance)</h3>
               <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.85rem", cursor: "pointer" }}>
                 <input
@@ -1096,8 +1145,12 @@ export function PayrollSetupPage() {
                 <span>Enable ESI (Coverage threshold {formatCeiling(statConfig.esi_wage_ceiling)} gross)</span>
               </label>
 
+              </>)}
+
+              {(has("professional_tax") || has("income_tax")) && (<>
               <h3 style={{ margin: "1rem 0 0.5rem", fontSize: "0.98rem", color: "#0f172a" }}>Professional Tax & TDS</h3>
               <div className="grid grid-2 gap-4">
+                {has("professional_tax") && (
                 <div>
                   <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
                     PT State
@@ -1109,6 +1162,8 @@ export function PayrollSetupPage() {
                     style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", width: "100%" }}
                   />
                 </div>
+                )}
+                {has("income_tax") && (
                 <div>
                   <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
                     Default Tax Regime
@@ -1122,7 +1177,9 @@ export function PayrollSetupPage() {
                     <option value="old">Old Regime (with deductions)</option>
                   </select>
                 </div>
+                )}
               </div>
+              </>)}
 
               <div style={{ marginTop: "1rem" }}>
                 <button

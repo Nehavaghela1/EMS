@@ -603,6 +603,8 @@ class FnFFinanceClearanceResponse(BaseModel):
     severance_pay: Decimal = Decimal("0.00")
     pending_reimbursements: Decimal = Decimal("0.00")
     gratuity_bonus: Decimal = Decimal("0.00")
+    #: WP27: the statutory end-of-service gratuity where the country has one (UAE); 0 else.
+    end_of_service_gratuity: Decimal = Decimal("0.00")
     asset_deductions: Decimal = Decimal("0.00")
     it_clearance: bool = False
     hr_clearance: bool = False
@@ -636,6 +638,8 @@ class FnFSettlementResponse(BaseModel):
     severance_pay: Decimal = Decimal("0.00")
     pending_reimbursements: Decimal = Decimal("0.00")
     gratuity_bonus: Decimal = Decimal("0.00")
+    #: WP27: the statutory end-of-service gratuity where the country has one (UAE); 0 else.
+    end_of_service_gratuity: Decimal = Decimal("0.00")
     asset_deductions: Decimal = Decimal("0.00")
     it_clearance: bool = False
     hr_clearance: bool = False

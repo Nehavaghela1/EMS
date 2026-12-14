@@ -142,6 +142,13 @@ _ROLE_PERMISSIONS: dict[UserRole, list[str]] = {
 }
 
 
+def _pack_currency(country: str | None) -> dict[str, str]:
+    from app.core.payroll_packs import pack_for
+
+    pack = pack_for(country)
+    return {"currency": pack.currency} if pack is not None else {}
+
+
 class InvalidCredentialsError(UnauthorizedError):
     """Deliberately generic — wrong email and wrong password look identical
     to the caller (9.3)."""
@@ -990,6 +997,9 @@ class CompanyService:
                 pan_number=data.pan_number,
                 gst_number=data.gst_number,
                 country=data.country,
+                # WP27: a company's currency follows its country's payroll pack (INR, AED);
+                # a country without one keeps the column default.
+                **_pack_currency(data.country),
                 subdomain=data.subdomain.strip().lower() if data.subdomain else None,
                 company_size=data.company_size.strip() if data.company_size else None,
                 admin_password_hash=password_hash,

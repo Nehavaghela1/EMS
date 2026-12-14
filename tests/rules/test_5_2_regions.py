@@ -140,12 +140,13 @@ def test_C1_regions_are_limited_to_60_per_minute(
 # ------------------------------------------------------------------- C2
 
 
-def test_C2_only_india_is_payroll_ready_and_the_flag_comes_from_the_constant(
+def test_C2_the_ready_countries_and_the_flag_comes_from_the_constant(
     client: TestClient, company_a: TenantContext
 ) -> None:
     regions = _regions_module()
     ready = getattr(regions, "PAYROLL_READY_COUNTRIES", None)
-    assert ready == {"IN"}, f"C2: PAYROLL_READY_COUNTRIES must be {{'IN'}}, got {ready}"
+    # Work prompt 27 made the United Arab Emirates the second payroll-ready country.
+    assert ready == {"IN", "AE"}, f"C2: PAYROLL_READY_COUNTRIES must be IN and AE, got {ready}"
     flags = {
         c["code"]: c["payroll_ready"]
         for c in client.get(REGIONS, headers=company_a.hr_headers).json()
@@ -154,7 +155,7 @@ def test_C2_only_india_is_payroll_ready_and_the_flag_comes_from_the_constant(
         "IN": True,
         "US": False,
         "GB": False,
-        "AE": False,
+        "AE": True,
         "SG": False,
         "CA": False,
         "AU": False,

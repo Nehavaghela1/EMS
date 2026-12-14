@@ -338,6 +338,45 @@ class StatutoryRate(TimeStampedBase):
     verified_on: Mapped[date] = mapped_column(Date, nullable=False)
 
 
+class GratuityRule(TimeStampedBase):
+    """RLS: No — government-defined, platform-managed, like `statutory_rates` (WP27).
+
+    A country's end-of-service gratuity formula as figures, effective-dated: nothing under
+    `min_service_years`; `tier1_days_per_year` days of basic wage for each of the first
+    `tier1_years` years and `tier2_days_per_year` after; part years pro rata; a day's wage
+    is the monthly basic over `days_per_month`; the total is capped at `cap_months` months
+    of basic wage. Rows of one country never overlap."""
+
+    __tablename__ = "gratuity_rules"
+    __table_args__ = (
+        ExcludeConstraint(
+            ("country", "="),
+            (
+                text("daterange(effective_from, coalesce(effective_to, 'infinity'::date), '[]')"),
+                "&&",
+            ),
+            name="ex_gratuity_rules_no_overlap",
+            using="gist",
+            where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    country: Mapped[str] = mapped_column(String(2), nullable=False)
+    min_service_years: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    tier1_years: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    tier1_days_per_year: Mapped[Decimal] = mapped_column(SANumeric(6, 2), nullable=False)
+    tier2_days_per_year: Mapped[Decimal] = mapped_column(SANumeric(6, 2), nullable=False)
+    days_per_month: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    days_per_service_year: Mapped[Decimal] = mapped_column(SANumeric(6, 2), nullable=False)
+    cap_months: Mapped[Decimal] = mapped_column(SANumeric(6, 2), nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    source_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    source_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verified_on: Mapped[date] = mapped_column(Date, nullable=False)
+
+
 class TaxSlab(TimeStampedBase):
     """RLS: No — government-defined, platform-managed (7.6), same
     reasoning as `PtSlab`. Bracketed by `financial_year` + `regime` rather
@@ -535,7 +574,8 @@ class EmployeeBankAccount(TenantBase):
     bank_name: Mapped[str] = mapped_column(String(100), nullable=False)
     account_number_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     account_last4: Mapped[str] = mapped_column(String(4), nullable=False)
-    ifsc_code: Mapped[str] = mapped_column(String(11), nullable=False)
+    #: None for a country whose accounts are identified by IBAN alone (WP27).
+    ifsc_code: Mapped[str | None] = mapped_column(String(11), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(

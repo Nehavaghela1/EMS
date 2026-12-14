@@ -391,4 +391,52 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
     });
     expect(screen.getByText("owner@acme.com")).toBeInTheDocument();
   });
+
+  it("WP27: a UAE company is offered no Indian scheme and no Indian slab tab", async () => {
+    vi.mocked(payrollApi.getStatutoryConfig).mockResolvedValue({
+      ...mockStatutoryConfig,
+      pf_enabled: false,
+      esi_enabled: false,
+      pt_enabled: false,
+      tds_enabled: false,
+      country: "AE",
+      currency: "AED",
+      offered_schemes: ["eosb"],
+    });
+    renderSetupPage("/payroll/setup?tab=statutory");
+    expect(await screen.findByRole("note")).toHaveTextContent("the United Arab Emirates has no provident fund");
+    expect(screen.queryByText(/EPF Settings/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ESI Settings/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Professional Tax & TDS/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Auto-Populate/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "PT Slabs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tax Slabs" })).not.toBeInTheDocument();
+  });
+
+  it("WP27: saving sends only the settings the screen edits, never read-only fields", async () => {
+    vi.mocked(payrollApi.getStatutoryConfig).mockResolvedValue({
+      ...mockStatutoryConfig,
+      country: "IN",
+      offered_schemes: ["epf", "esi", "income_tax", "lwf", "professional_tax"],
+    });
+    vi.mocked(payrollApi.updateStatutoryConfig).mockResolvedValue(mockStatutoryConfig);
+    renderSetupPage("/payroll/setup?tab=statutory");
+    fireEvent.click(await screen.findByRole("button", { name: /Save Statutory Config/i }));
+    await waitFor(() => expect(payrollApi.updateStatutoryConfig).toHaveBeenCalled());
+    const sent = vi.mocked(payrollApi.updateStatutoryConfig).mock.calls[0][0];
+    expect(Object.keys(sent).sort()).toEqual(
+      [
+        "default_tax_regime",
+        "esi_enabled",
+        "lwf_employee_amount",
+        "lwf_enabled",
+        "lwf_months",
+        "pf_enabled",
+        "pf_restrict_to_ceiling",
+        "pt_enabled",
+        "pt_state",
+        "tds_enabled",
+      ].sort(),
+    );
+  });
 });
