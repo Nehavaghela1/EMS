@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { featureText } from "./featureNames";
@@ -68,8 +69,9 @@ function grantLabel(level: PermissionLevel, scope: PermissionScope): string {
 export function RolesPermissionsPage() {
   const [matrix, setMatrix] = useState<PermissionMatrix | null>(null);
   const [draft, setDraft] = useState<Draft>({});
+  const [searchParams] = useSearchParams();
   const [role, setRole] = useState<CompanyRole>("hr_admin");
-  const [activeArea, setActiveArea] = useState<string>("company");
+  const [activeArea, setActiveArea] = useState<string>(() => searchParams.get("area") || "company");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);

@@ -383,9 +383,15 @@ export function CompanyLocalePage({
     if (setting.type === "choices" && Array.isArray(value)) {
       const picked = value as string[];
       return (
-        <fieldset className="flex flex-wrap gap-3" aria-label={setting.label}>
+        <fieldset
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3"
+          aria-label={setting.label}
+        >
           {setting.choices.map((c) => (
-            <label key={c} className={`text-sm flex items-center gap-1 ${tone}`}>
+            <label
+              key={c}
+              className={`text-sm flex items-center gap-2 cursor-pointer select-none ${tone}`}
+            >
               <input
                 type="checkbox"
                 checked={picked.includes(c)}
