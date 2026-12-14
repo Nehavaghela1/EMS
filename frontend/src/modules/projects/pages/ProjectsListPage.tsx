@@ -4,17 +4,14 @@ import { fetchProjects, createProject, updateProject } from "../api";
 import type { Project, ProjectStatus } from "../types";
 import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
-import { apiClient } from "../../../app/api-client";
-import type { Page } from "../../../shared/api/pagination";
-import type { CompanyResponse } from "../../identity/api";
+import { canGrant } from "../../../app/useCan";
 
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { formatDate } from "../../../shared/utils/date";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 export function ProjectsListPage() {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [companies, setCompanies] = useState<CompanyResponse[]>([]);
-  const [selectedCompanyId, setSelectedCompanyId] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [showModal, setShowModal] = useState(false);
@@ -24,7 +21,6 @@ export function ProjectsListPage() {
   // Form State
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [formCompanyId, setFormCompanyId] = useState("");
   const [clientName, setClientName] = useState("");
   const [budget, setBudget] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -34,29 +30,14 @@ export function ProjectsListPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const { user } = useAuth();
+  const { money, mark } = useMoney();
   const { notify } = useToast();
-  const isSuperAdmin = user?.role === "super_admin";
-  const canManage = user?.role === "hr_admin" || isSuperAdmin || user?.role === "manager" || user?.role === "owner";
-
-  useEffect(() => {
-    if (isSuperAdmin) {
-      apiClient.get<Page<CompanyResponse>>("/companies", { params: { limit: 100 } })
-        .then((res) => {
-          setCompanies(res.data.items || []);
-        })
-        .catch((err) => {
-          console.error("Failed to load companies:", err);
-        });
-    }
-  }, [isSuperAdmin]);
+  const canManage = canGrant(user, "projects.projects", "operate", "team");
 
   async function loadProjects() {
     try {
       setLoading(true);
-      const data = await fetchProjects(
-        filterStatus === "all" ? undefined : filterStatus,
-        isSuperAdmin ? (selectedCompanyId === "all" ? undefined : selectedCompanyId) : undefined
-      );
+      const data = await fetchProjects(filterStatus === "all" ? undefined : filterStatus);
       setProjects(Array.isArray(data) ? data : (data as any)?.items || []);
     } catch (err: any) {
       notify(err?.response?.data?.error?.message || err?.message || "Failed to load projects", "error");
@@ -67,13 +48,12 @@ export function ProjectsListPage() {
 
   useEffect(() => {
     loadProjects();
-  }, [filterStatus, selectedCompanyId]);
+  }, [filterStatus]);
 
   function openCreateModal() {
     setEditingProjectId(null);
     setName("");
     setCode("");
-    setFormCompanyId("");
     setClientName("");
     setBudget("");
     setStartDate("");
@@ -87,7 +67,6 @@ export function ProjectsListPage() {
     setEditingProjectId(proj.id);
     setName(proj.name);
     setCode(proj.code);
-    setFormCompanyId(proj.company_id || "");
     setClientName(proj.client_name || "");
     setBudget(proj.budget ? String(proj.budget) : "");
     setStartDate(proj.start_date ? proj.start_date.slice(0, 10) : "");
@@ -121,7 +100,6 @@ export function ProjectsListPage() {
         await createProject({
           name,
           code,
-          company_id: isSuperAdmin && formCompanyId ? formCompanyId : undefined,
           client_name: clientName || undefined,
           budget: budget ? parseFloat(budget) : undefined,
           start_date: startDate || undefined,
@@ -162,42 +140,7 @@ export function ProjectsListPage() {
         }
       />
 
-      {/* Super Admin Company Selector & Filter Toolbar */}
       <div className="stack" style={{ gap: "1rem", marginBottom: "var(--space-5)" }}>
-        {isSuperAdmin && (
-          <div
-            className="card"
-            style={{
-              padding: "0.85rem 1.25rem",
-              background: "var(--surface-sunken, #f8fafc)",
-              border: "1px solid var(--border-color, #e2e8f0)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "1rem",
-            }}
-          >
-            <div>
-              <strong style={{ fontSize: "0.95rem" }}>🏢 Enterprise Company Filter</strong>
-              <p className="text-muted" style={{ margin: 0, fontSize: "0.8rem" }}>
-                Filter projects across all registered corporate organizations
-              </p>
-            </div>
-            <select
-              value={selectedCompanyId}
-              onChange={(e) => setSelectedCompanyId(e.target.value)}
-              style={{ width: "260px" }}
-            >
-              <option value="all">All Companies</option>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.code})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
 
         <div className="tab-bar project-tab-bar-mobile">
           {(["all", "planning", "active", "on_hold", "completed", "cancelled"] as const).map((st) => (
@@ -311,7 +254,7 @@ export function ProjectsListPage() {
               <div className="stack" style={{ gap: "0.75rem", marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border-color, #e2e8f0)" }}>
                 <div className="row" style={{ justifyContent: "space-between", fontSize: "0.85rem" }}>
                   <span>Budget:</span>
-                  <strong>{proj.budget ? `₹${Number(proj.budget).toLocaleString("en-IN", { minimumFractionDigits: 2 })}` : "N/A"}</strong>
+                  <strong>{proj.budget ? `${money(Number(proj.budget))}` : "N/A"}</strong>
                 </div>
 
                 {/* The burn bar showed a fixed 42% for every project (BUG-073); real spend is on
@@ -366,23 +309,6 @@ export function ProjectsListPage() {
               </button>
             </div>
             <form onSubmit={handleSave} className="stack gap-4">
-              {isSuperAdmin && !editingProjectId && (
-                <div className="field">
-                  <label>Assign to Company *</label>
-                  <select
-                    value={formCompanyId}
-                    onChange={(e) => setFormCompanyId(e.target.value)}
-                    required
-                  >
-                    <option value="">-- Select Target Company --</option>
-                    {companies.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               <div className="field">
                 <label>Project Name *</label>
@@ -429,7 +355,7 @@ export function ProjectsListPage() {
                   />
                 </div>
                 <div className="field">
-                  <label>Budget (₹)</label>
+                  <label>Budget ({mark})</label>
                   <input
                     type="number"
                     step="0.01"

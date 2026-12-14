@@ -9,6 +9,8 @@ import { useToast } from "../../../app/toast-context";
 import { getMyEmployee, listDepartments, updateEmployee, submitResignation, listEmployees, listExitReasons, withdrawResignation, exitStage, type Employee } from "../../hr/api";
 import { changePassword, listAdministrators, updateUserRole, getMyCompany, updateMyCompany, type AdminUser } from "../api";
 import { changePasswordSchema } from "../schemas";
+import { canGrant } from "../../../app/useCan";
+import { formatDate } from "../../../shared/utils/date";
 
 /**
  * Page 27 (Spec 14.3): own profile plus change-password, in one page —
@@ -49,7 +51,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" breadcrumb="Account" />
 
       {/* ── Admins & Access Control (Owner only) ─────────────── */}
-      {user?.role === "owner" && <AdminDelegationSection />}
+      {canGrant(user, "company.permissions", "configure", "company") && <AdminDelegationSection />}
 
       {/* Profile Section: If linked employee exists, show full employee profile; if owner without employee record, show Owner Profile */}
       {user?.employee ? (
@@ -70,7 +72,9 @@ export function SettingsPage() {
             }}
           />
         ) : null
-      ) : user?.role === "owner" ? (
+      ) : /* Left on role: who the account is, not what it may do. An owner can exist with
+           no employee record (the company's founding account); no permission says that. */
+      user?.role === "owner" ? (
         <OwnerProfileSection user={user} notify={notify} />
       ) : (
         <div className="card mb-6">
@@ -91,7 +95,7 @@ export function SettingsPage() {
       <ChangePasswordSection notify={notify} />
 
       {/* Enterprise Branding & Theme Settings (Owner, HR Admin, Super Admin only) */}
-      {(user?.role === "owner" || user?.role === "hr_admin" || user?.role === "super_admin") && (
+      {canGrant(user, "company.profile", "operate", "company") && (
         <EnterpriseBrandingSection notify={notify} />
       )}
     </div>
@@ -265,7 +269,7 @@ function AdminDelegationSection() {
                     : admin.email[0].toUpperCase();
                   const isOwner = admin.role === "owner";
                   const memberSince = admin.hire_date
-                    ? new Date(admin.hire_date).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" })
+                    ? formatDate(admin.hire_date)
                     : "—";
 
                   return (
@@ -1684,6 +1688,7 @@ function ProfileSection({
                   </span>
                 )}
 
+                {/* Left on role: a label for who this is (the owner), not a permission. */}
                 {user?.role === "owner" && (
                   <span
                     style={{

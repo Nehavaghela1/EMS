@@ -21,6 +21,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_name_formatter
 from app.core.pagination import PageParams
 from app.core.regions import (
     COUNTRY_REGIONS_MAP,
@@ -340,7 +341,9 @@ class DashboardService:
         if cached is not None:
             return cached
 
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id, now=utcnow())
         if user.role in (UserRole.hr_admin, UserRole.owner):
             data = self._hr_admin_data(company_id, today)
         elif user.role == UserRole.manager:
@@ -925,6 +928,9 @@ class RegionService:
                 name=entry["name"],
                 payroll_ready=is_payroll_ready(code),
                 states=list(entry["states"]),
+                currency=entry.get("currency", ""),
+                timezone=entry.get("timezone", ""),
+                date_format=entry.get("date_format", ""),
             )
             for code, entry in COUNTRY_REGIONS_MAP.items()
         ]
@@ -1548,7 +1554,9 @@ class GlobalSearchService:
         if len(trimmed) < 2 or len(trimmed) > 100:
             raise ValidationError("Search query must be between 2 and 100 characters.")
 
-        raw_results = self.repo.search_all(company_id, user, trimmed)
+        raw_results = self.repo.search_all(
+            company_id, user, trimmed, company_name_formatter(self.db, company_id)
+        )
         items = [SearchResultItem(**r) for r in raw_results]
         return GlobalSearchResponse(query=trimmed, total_results=len(items), results=items)
 
@@ -1757,12 +1765,17 @@ class ApprovalEngine:
             dept = DepartmentRepository(self.db).get_by_id(
                 requester.department_id, requester.company_id
             )
-            if dept is None or dept.head_employee_id is None:
+            if dept is None:
                 return set()
-            head = self.employees.get_by_id_any_status(dept.head_employee_id, requester.company_id)
-            if head is None or not head.is_active or head.deleted_at is not None:
-                return set()
-            return {head.id} if head.id != requester.id else set()
+            # WP39: the deputy head may act for the head at this level.
+            ids: set[uuid.UUID] = set()
+            for person_id in (dept.head_employee_id, dept.deputy_head_employee_id):
+                if person_id is None or person_id == requester.id:
+                    continue
+                person = self.employees.get_by_id_any_status(person_id, requester.company_id)
+                if person is not None and person.is_active and person.deleted_at is None:
+                    ids.add(person.id)
+            return ids
         if kind == "employee":
             emp_id = uuid.UUID(level["employee_id"])
             person = self.employees.get_by_id_any_status(emp_id, requester.company_id)
@@ -2000,11 +2013,12 @@ class ApprovalFlowService:
         self.employees = EmployeeRepository(db)
 
     def _names(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+        name_of = company_name_formatter(self.db, company_id)
         out: dict[uuid.UUID, str] = {}
         for emp_id in ids:
             emp = self.employees.get_by_id_any_status(emp_id, company_id)
             if emp is not None:
-                out[emp_id] = " ".join(p for p in (emp.first_name, emp.last_name) if p)
+                out[emp_id] = name_of(emp)
         return out
 
     def _flow_out(self, flow: Any) -> "ApprovalFlowOut":
@@ -2303,8 +2317,24 @@ class TemplateService:
         text = render_text(row.body, values)
         return render_text(row.subject, values).replace("\n", " "), text, _text_to_html(text)
 
-    def _out(self, spec: Any, row: Any) -> TemplateOut:
+    def _samples(self, company_id: uuid.UUID, spec: Any) -> dict[str, str]:
+        """WP35: the examples written the way the real message is: the company's date
+        format and currency, read now, so they follow a change of the setting."""
+        from app.core.locale import company_date_formatter
+        from app.core.template_catalogue import sample_values
+        from app.modules.identity.models import Company
+
+        company = self.db.get(Company, company_id)
+        return sample_values(
+            spec,
+            company_date_formatter(self.db, company_id),
+            company.currency if company is not None else "",
+        )
+
+    def _out(self, spec: Any, row: Any, company_id: uuid.UUID) -> TemplateOut:
         from app.modules.platform.schemas import MergeFieldOut, TemplateOut
+
+        samples = self._samples(company_id, spec)
 
         return TemplateOut(
             key=spec.key,
@@ -2312,7 +2342,7 @@ class TemplateService:
             description=spec.description,
             kind=spec.kind,
             fields=[
-                MergeFieldOut(name=f.name, description=f.description, sample=f.sample)
+                MergeFieldOut(name=f.name, description=f.description, sample=samples[f.name])
                 for f in spec.fields
             ],
             subject=row.subject if row else spec.default_subject,
@@ -2326,10 +2356,10 @@ class TemplateService:
         from app.core.template_catalogue import TEMPLATES
 
         rows = {r.key: r for r in self.repo.all(company_id)}
-        return [self._out(spec, rows.get(key)) for key, spec in TEMPLATES.items()]
+        return [self._out(spec, rows.get(key), company_id) for key, spec in TEMPLATES.items()]
 
     def get_template(self, company_id: uuid.UUID, key: str) -> TemplateOut:
-        return self._out(self._spec(key), self.repo.get(company_id, key))
+        return self._out(self._spec(key), self.repo.get(company_id, key), company_id)
 
     def save_template(self, actor: User, key: str, data: Any) -> TemplateOut:
         from app.core.template_catalogue import unknown_fields
@@ -2351,7 +2381,7 @@ class TemplateService:
             details={"key": key},
         )
         self.db.commit()
-        return self._out(spec, row)
+        return self._out(spec, row, actor.company_id)
 
     def reset_template(self, actor: User, key: str) -> TemplateOut:
         spec = self._spec(key)
@@ -2366,11 +2396,11 @@ class TemplateService:
                 details={"key": key},
             )
             self.db.commit()
-        return self._out(spec, None)
+        return self._out(spec, None, actor.company_id)
 
     def preview(self, company_id: uuid.UUID, key: str, data: Any) -> TemplatePreviewOut:
         """Render unsaved wording with the sample values, for the editor."""
-        from app.core.template_catalogue import render_text, sample_values, unknown_fields
+        from app.core.template_catalogue import render_text, unknown_fields
 
         spec = self._spec(key)
         unknown = unknown_fields(spec, data.subject, data.body)
@@ -2379,7 +2409,7 @@ class TemplateService:
                 "These merge fields do not exist for this template: " + ", ".join(unknown) + ".",
                 details={"fields": unknown},
             )
-        values = sample_values(spec)
+        values = self._samples(company_id, spec)
         text = render_text(data.body, values)
         return TemplatePreviewOut(
             subject=render_text(data.subject, values), text=text, html=_text_to_html(text)
@@ -2529,13 +2559,19 @@ class ImportExportService:
         self.db = db
         self.audit = AuditService(db)
 
-    @staticmethod
-    def _form(key: str) -> Any:
+    def _form(self, key: str, company_id: Any = None) -> Any:
+        """The form; for employees and a company, with that company's mandatory fields
+        marked required and its active custom fields added as ``custom_<key>`` columns
+        (work prompt 25)."""
         from app.core.import_catalogue import FORMS
 
         form = FORMS.get(key)
         if form is None:
             raise NotFoundError("Import form not found.")
+        if key == "employees" and company_id is not None:
+            from app.modules.hr.service import EmployeeFieldService
+
+            form = EmployeeFieldService(self.db).import_form(company_id, form)
         return form
 
     def _allowed(self, user: User, key: str | None) -> bool:
@@ -2555,10 +2591,13 @@ class ImportExportService:
 
     def forms(self, user: User) -> list[Any]:
         from app.core.import_catalogue import FORMS
+        from app.core.locale import company_date_format, format_date
         from app.modules.platform.schemas import ImportColumnOut, ImportFormOut
 
+        choice = company_date_format(self.db, user.company_id)
         out = []
-        for form in FORMS.values():
+        for base in FORMS.values():
+            form = self._form(base.key, user.company_id)
             can_import = self._allowed(user, form.import_permission)
             can_export = self._allowed(user, form.export_permission)
             if not (can_import or can_export):
@@ -2575,8 +2614,12 @@ class ImportExportService:
                             name=c.name,
                             label=c.label,
                             required=c.required,
-                            hint=c.hint,
-                            example=c.example,
+                            hint=f"{choice} (the company's date format)" if c.is_date else c.hint,
+                            example=(
+                                format_date(date.fromisoformat(c.example), choice)
+                                if c.is_date
+                                else c.example
+                            ),
                         )
                         for c in form.columns
                     ],
@@ -2584,11 +2627,11 @@ class ImportExportService:
             )
         return out
 
-    def template(self, key: str) -> bytes:
+    def template(self, key: str, company_id: Any = None) -> bytes:
         import csv
         import io
 
-        form = self._form(key)
+        form = self._form(key, company_id)
         buf = io.StringIO()
         csv.writer(buf).writerow([c.name for c in form.columns])
         return buf.getvalue().encode("utf-8-sig")
@@ -2601,7 +2644,7 @@ class ImportExportService:
         from app.core.import_catalogue import MAX_IMPORT_BYTES, MAX_IMPORT_ROWS
         from app.modules.platform.schemas import ImportResultOut, ImportRowError
 
-        form = self._form(key)
+        form = self._form(key, user.company_id)
         if len(content) > MAX_IMPORT_BYTES:
             raise PayloadTooLargeError("The file is larger than 1 MB.")
         try:
@@ -2624,7 +2667,12 @@ class ImportExportService:
         if len(rows) > MAX_IMPORT_ROWS:
             raise ValidationError(f"A file can have at most {MAX_IMPORT_ROWS} rows.")
 
+        from app.core.locale import company_date_format, parse_date
+
         handler = _import_handler(self.db, key)
+        choice = company_date_format(self.db, user.company_id)
+        date_columns = [c.name for c in form.columns if c.is_date]
+        read_only = [c.name for c in form.columns if c.read_only]
         imported = 0
         failed: list[ImportRowError] = []
         seen: set[str] = set()
@@ -2634,9 +2682,19 @@ class ImportExportService:
                 for k, v in raw.items()
                 if k is not None
             }
+            for name in read_only:
+                row.pop(name, None)  # WP35: shown by the export, never imported
             errors = [
                 f"{c.name}: required" for c in form.columns if c.required and not row.get(c.name)
             ]
+            # Dates are typed in the company's format; the services take ISO.
+            for name in date_columns:
+                value = row.get(name)
+                if value:
+                    try:
+                        row[name] = parse_date(value, choice).isoformat()
+                    except ValueError:
+                        errors.append(f"{name}: not a date in the {choice} format")
             if not errors and form.unique_column:
                 value = (row.get(form.unique_column) or "").lower()
                 if value in seen:
@@ -2670,22 +2728,34 @@ class ImportExportService:
         import io
 
         from app.core.csv_safety import csv_safe_cell
+        from app.core.locale import company_date_formatter
+        from app.core.timezone import company_today
 
         form = self._form(key)
         if form.export_permission is None:
             raise NotFoundError("Import form not found.")
         handler = _import_handler(self.db, key)
         rows = (
-            handler.export_rows(user.company_id, year or utcnow().year)
+            handler.export_rows(
+                user.company_id,
+                year or company_today(self.db, user.company_id, now=utcnow()).year,
+            )
             if key == "holidays"
             else handler.export_rows(user.company_id)
         )
+        # Services give ISO dates; the file uses the company's format, which import reads.
+        fmt_date = company_date_formatter(self.db, user.company_id)
+        date_columns = {c.name for c in form.columns if c.is_date}
         buf = io.StringIO()
         writer = csv.writer(buf)
         names = [c.name for c in form.columns]
         writer.writerow(names)
         for r in rows:
-            writer.writerow([csv_safe_cell(r.get(n)) for n in names])
+            cells = [
+                fmt_date(date.fromisoformat(r[n])) if n in date_columns and r.get(n) else r.get(n)
+                for n in names
+            ]
+            writer.writerow([csv_safe_cell(c) for c in cells])
         self.audit.record(
             company_id=user.company_id,
             actor=user,

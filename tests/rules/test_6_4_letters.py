@@ -148,8 +148,23 @@ def test_L5_hr_issues_directly_for_someone_who_left(client, db, company_a):
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["status"] == "issued"
-    lwd = (utcnow().date() - timedelta(days=1)).strftime("%d %b %Y")
-    assert f"close of business on {lwd}" in resp.json()["body"]
+    # Dates in a letter follow locale.date_format (default DD/MM/YYYY).
+    lwd = utcnow().date() - timedelta(days=1)
+    assert f"close of business on {lwd:%d/%m/%Y}" in resp.json()["body"]
+    # The company switches to DD MMM YYYY: the next letter is written that way.
+    changed = client.put(
+        "/api/v1/companies/me/settings",
+        headers=company_a.hr_headers,
+        json={"values": {"locale.date_format": "DD MMM YYYY"}},
+    )
+    assert changed.status_code == 200, changed.text
+    again = client.post(
+        f"{URL}/issue",
+        headers=company_a.hr_headers,
+        json={"employee_id": str(emp.id), "letter_type": "experience"},
+    )
+    assert again.status_code == 201, again.text
+    assert f"{lwd:%d %b %Y}" in again.json()["body"]
     bonafide = client.post(
         f"{URL}/issue",
         headers=company_a.hr_headers,

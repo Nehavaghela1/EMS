@@ -1,20 +1,21 @@
-import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     EmailStr,
     Field,
     TypeAdapter,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
-from app.core.time import utcnow
+from app.core.regions import canonical_nationality
 from app.core.validators import clean_phone
 from app.modules.hr.models import (
     EmploymentType,
@@ -23,6 +24,18 @@ from app.modules.hr.models import (
     InvitationStatus,
     ProfileChangeStatus,
 )
+
+#: Never echoes the value typed: a nationality is personal data (work prompt 32).
+NATIONALITY_MESSAGE = "Nationality must be a two-letter country code from the country list."
+
+
+def _nationality(v: str | None) -> str | None:
+    if v is None or not str(v).strip():
+        return None
+    code = canonical_nationality(str(v))
+    if code is None:
+        raise ValueError(NATIONALITY_MESSAGE)
+    return code
 
 
 class DepartmentCreateRequest(BaseModel):
@@ -34,6 +47,9 @@ class DepartmentCreateRequest(BaseModel):
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
     clearance_function: Literal["it", "finance", "hr"] | None = None
+    deputy_head_employee_id: uuid.UUID | None = None
+    cost_centre: str | None = Field(default=None, max_length=30)
+    headcount_limit: int | None = Field(default=None, ge=1, le=100000)
 
     @field_validator("name")
     @classmethod
@@ -53,6 +69,10 @@ class DepartmentUpdateRequest(BaseModel):
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
     clearance_function: Literal["it", "finance", "hr"] | None = None
+    deputy_head_employee_id: uuid.UUID | None = None
+    cost_centre: str | None = Field(default=None, max_length=30)
+    headcount_limit: int | None = Field(default=None, ge=1, le=100000)
+    is_active: bool | None = None
 
     @field_validator("name")
     @classmethod
@@ -74,6 +94,11 @@ class DepartmentResponse(BaseModel):
     head_employee_id: uuid.UUID | None
     clearance_function: Literal["it", "finance", "hr"] | None = None
     employee_count: int
+    is_active: bool = True
+    deputy_head_employee_id: uuid.UUID | None = None
+    cost_centre: str | None = None
+    headcount_limit: int | None = None
+    over_limit: bool = False
     created_at: datetime
 
 
@@ -99,7 +124,11 @@ class EmployeeCreateRequest(BaseModel):
     department_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     position: str | None = Field(default=None, max_length=150)
-    level: Literal["L1", "L2", "L3"] | None = None
+    # A grade code from the company's grades (L1, L2 and L3 ship ticked).
+    level: str | None = Field(default=None, max_length=10)
+    designation_id: uuid.UUID | None = None
+    grade_id: uuid.UUID | None = None
+    employment_type_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
     second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType = EmploymentType.full_time
@@ -107,6 +136,12 @@ class EmployeeCreateRequest(BaseModel):
     probation_end_date: date | None = None
     notice_period_days: int | None = Field(default=None, ge=0, le=365)
     is_attendance_exempt: bool = False
+    # Work prompt 32: ISO 3166-1 alpha-2, optional.
+    nationality: str | None = None
+    # Work prompt 25: the company's custom fields, by key.
+    custom_fields: dict[str, Any] | None = None
+
+    _check_nationality = field_validator("nationality")(_nationality)
 
     @model_validator(mode="after")
     def _probation_not_before_hire(self) -> "EmployeeCreateRequest":
@@ -190,7 +225,11 @@ class EmployeeUpdateRequest(BaseModel):
     department_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     position: str | None = Field(default=None, max_length=150)
-    level: Literal["L1", "L2", "L3"] | None = None
+    # A grade code from the company's grades (L1, L2 and L3 ship ticked).
+    level: str | None = Field(default=None, max_length=10)
+    designation_id: uuid.UUID | None = None
+    grade_id: uuid.UUID | None = None
+    employment_type_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
     second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType | None = None
@@ -199,18 +238,25 @@ class EmployeeUpdateRequest(BaseModel):
     notice_period_days: int | None = Field(default=None, ge=0, le=365)
     attendance_pay_mode: Literal["fixed", "hourly_prorata"] | None = None
     is_attendance_exempt: bool | None = None
-    pan: str | None = None
+    #: WP34: the tax identifier (India: PAN). Its format is the company country's, checked by
+    #: the service from the pack; "pan" is still accepted from older clients.
+    tax_id: str | None = Field(default=None, validation_alias=AliasChoices("tax_id", "pan"))
+    # Work prompt 32: HR only (not a contact field); null clears it.
+    nationality: str | None = None
+    custom_fields: dict[str, Any] | None = None
 
-    @field_validator("pan")
+    _check_nationality = field_validator("nationality")(_nationality)
+
+    @field_validator("tax_id")
     @classmethod
-    def validate_pan(cls, v: str | None) -> str | None:
+    def validate_tax_id(cls, v: str | None) -> str | None:
         if v is None:
             return None
         s = v.strip().upper()
         if not s:
             return None
-        if not re.match(r"^[A-Z]{5}[0-9]{4}[A-Z]$", s):
-            raise ValueError("Invalid PAN format. Must be 10 characters in the format AAAAA9999A.")
+        if len(s) > 30:
+            raise ValueError("The tax identifier must be at most 30 characters.")
         return s
 
     @model_validator(mode="before")
@@ -296,7 +342,42 @@ class EmployeeUpdateRequest(BaseModel):
         return v
 
 
+def _custom_value(v: Any) -> Any:
+    t = v.field.field_type
+    if t == "number":
+        return None if v.value_number is None else format(v.value_number.normalize(), "f")
+    if t == "date":
+        return None if v.value_date is None else v.value_date.isoformat()
+    if t == "checkbox":
+        return v.value_bool
+    return v.value_text
+
+
 class EmployeeResponse(BaseModel):
+    """Work prompt 25: a field the company hides is not in this JSON at all (the
+    serializer drops it for the request's company, set by the employees router), and
+    ``custom_fields`` holds the active custom fields' values by key."""
+
+    @model_serializer(mode="wrap")
+    def _drop_hidden(self, handler: Any) -> Any:
+        from app.core.employee_fields import hidden_employee_keys
+
+        data = handler(self)
+        if isinstance(data, dict):
+            for key in hidden_employee_keys.get():
+                data.pop(key, None)
+        return data
+
+    @field_validator("custom_fields", mode="before")
+    @classmethod
+    def _custom_from_values(cls, v: Any) -> Any:
+        if isinstance(v, dict) or v is None:
+            return v or {}
+        return {x.field.key: _custom_value(x) for x in v if x.field.is_active}
+
+    custom_fields: dict[str, Any] = Field(
+        default_factory=dict, validation_alias=AliasChoices("custom_fields", "custom_values")
+    )
     id: uuid.UUID
     user_id: uuid.UUID | None
     system_role: str | None = None
@@ -316,6 +397,9 @@ class EmployeeResponse(BaseModel):
     department: DepartmentResponse | None = None
     position: str | None
     level: str | None
+    designation_id: uuid.UUID | None = None
+    grade_id: uuid.UUID | None = None
+    employment_type_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None
     second_reporting_manager_id: uuid.UUID | None = None
     employment_type: EmploymentType
@@ -352,7 +436,8 @@ class EmployeeResponse(BaseModel):
     manager_email: str | None = None
     manager_position: str | None = None
     second_manager_name: str | None = None
-    pan_last3: str | None = None
+    #: WP34: the last three characters of the tax identifier (India: PAN), from the column.
+    tax_id_last3: str | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -375,8 +460,22 @@ class EmployeeCreateResponse(EmployeeResponse):
 
 class EmployeePanRevealResponse(BaseModel):
     employee_id: uuid.UUID
-    pan: str
-    pan_last3: str
+    tax_id: str
+    tax_id_last3: str
+
+
+class EmployeeNationalityOut(BaseModel):
+    """Work prompt 32: the one response that carries a nationality. The employee reads
+    their own; anyone else only an employee their reach covers (route 22's rule)."""
+
+    employee_id: uuid.UUID
+    nationality: str | None
+    nationality_name: str | None
+
+
+class NationalityOption(BaseModel):
+    code: str
+    name: str
 
 
 class ManagerSearchResponse(BaseModel):
@@ -553,6 +652,8 @@ class FnFFinanceClearanceResponse(BaseModel):
     severance_pay: Decimal = Decimal("0.00")
     pending_reimbursements: Decimal = Decimal("0.00")
     gratuity_bonus: Decimal = Decimal("0.00")
+    #: WP27: the statutory end-of-service gratuity where the country has one (UAE); 0 else.
+    end_of_service_gratuity: Decimal = Decimal("0.00")
     asset_deductions: Decimal = Decimal("0.00")
     it_clearance: bool = False
     hr_clearance: bool = False
@@ -586,6 +687,8 @@ class FnFSettlementResponse(BaseModel):
     severance_pay: Decimal = Decimal("0.00")
     pending_reimbursements: Decimal = Decimal("0.00")
     gratuity_bonus: Decimal = Decimal("0.00")
+    #: WP27: the statutory end-of-service gratuity where the country has one (UAE); 0 else.
+    end_of_service_gratuity: Decimal = Decimal("0.00")
     asset_deductions: Decimal = Decimal("0.00")
     it_clearance: bool = False
     hr_clearance: bool = False
@@ -878,13 +981,6 @@ class EmployeeEducationCreate(BaseModel):
             return s
         return v
 
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
-        return v
-
     @model_validator(mode="after")
     def check_end_after_start(self) -> "EmployeeEducationCreate":
         if self.end_date and self.start_date and self.end_date < self.start_date:
@@ -912,13 +1008,6 @@ class EmployeeEducationUpdate(BaseModel):
             if not s:
                 raise ValueError("Field cannot be empty.")
             return s
-        return v
-
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
         return v
 
     @model_validator(mode="before")
@@ -976,13 +1065,6 @@ class EmployeeExperienceCreate(BaseModel):
             return s
         return v
 
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
-        return v
-
     @model_validator(mode="after")
     def check_end_after_start(self) -> "EmployeeExperienceCreate":
         if self.end_date and self.start_date and self.end_date < self.start_date:
@@ -1009,13 +1091,6 @@ class EmployeeExperienceUpdate(BaseModel):
             if not s:
                 raise ValueError("Field cannot be empty.")
             return s
-        return v
-
-    @field_validator("start_date", "end_date")
-    @classmethod
-    def check_dates_not_future(cls, v: date | None) -> date | None:
-        if v is not None and v > utcnow().date():
-            raise ValueError("Date cannot be in the future.")
         return v
 
     @model_validator(mode="before")
@@ -1356,6 +1431,165 @@ class OrgChartPerson(BaseModel):
     position: str | None
     department: str | None
     reporting_manager_id: uuid.UUID | None
+
+
+# --- People lists: designations, grades, employment types (work prompt 24) ---
+
+PeopleListKind = Literal["designations", "grades", "employment-types"]
+EmploymentCategory = Literal["full_time", "part_time", "contract", "intern", "freelancer"]
+
+
+class PeopleListItemOut(BaseModel):
+    """One row of a company's designations, grades or employment types.
+    ``department_id`` is set only on designations, ``category`` only on employment
+    types (how payroll treats the type). ``in_use`` counts the employees, current or
+    past, pointing at the row: a row in use can be deactivated but not deleted."""
+
+    id: uuid.UUID
+    name: str
+    code: str | None
+    is_active: bool
+    display_order: int
+    department_id: uuid.UUID | None = None
+    category: EmploymentCategory | None = None
+    in_use: int = 0
+
+
+class PeopleListItemCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=150)
+    code: str | None = Field(default=None, max_length=30)
+    department_id: uuid.UUID | None = None
+    category: EmploymentCategory | None = None
+
+    @field_validator("name", "code")
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class PeopleListItemUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    code: str | None = Field(default=None, max_length=30)
+    is_active: bool | None = None
+    department_id: uuid.UUID | None = None
+    category: EmploymentCategory | None = None
+
+    @field_validator("name", "code")
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class PeopleListOrder(BaseModel):
+    """Every row of the list, in the new order (drag to reorder)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[uuid.UUID] = Field(..., min_length=1, max_length=500)
+
+
+# --- Employee fields an owner controls (work prompt 25) ---
+
+CustomFieldType = Literal["text", "number", "date", "dropdown", "checkbox", "file"]
+
+
+class FieldSectionOut(BaseModel):
+    key: str
+    name: str
+    display_order: int
+
+
+class EmployeeFieldOut(BaseModel):
+    """One row of the field screen: a standard field (``kind`` standard, ``key`` its
+    field key) or a custom one (``kind`` custom, ``id`` set)."""
+
+    kind: Literal["standard", "custom"]
+    key: str
+    id: uuid.UUID | None = None
+    label: str
+    section: str
+    display_order: int
+    visible: bool
+    mandatory: bool
+    protected: bool = False
+    field_type: str | None = None
+    options: list[str] | None = None
+    is_active: bool = True
+
+
+class EmployeeFieldLayout(BaseModel):
+    sections: list[FieldSectionOut]
+    fields: list[EmployeeFieldOut]
+    custom_field_limit: int
+
+
+class StandardFieldUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    visible: bool | None = None
+    mandatory: bool | None = None
+    section: str | None = Field(default=None, min_length=1, max_length=50)
+    display_order: int | None = Field(default=None, ge=0, le=10000)
+
+
+class CustomFieldCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(..., min_length=1, max_length=100)
+    key: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,49}$")
+    field_type: CustomFieldType
+    options: list[str] | None = Field(default=None, max_length=100)
+    section: str = Field(default="basic", min_length=1, max_length=50)
+    mandatory: bool = False
+
+
+class CustomFieldUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=100)
+    options: list[str] | None = Field(default=None, max_length=100)
+    section: str | None = Field(default=None, min_length=1, max_length=50)
+    display_order: int | None = Field(default=None, ge=0, le=10000)
+    mandatory: bool | None = None
+    is_active: bool | None = None
+
+
+class FieldSectionIn(BaseModel):
+    key: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,49}$")
+    name: str = Field(..., min_length=1, max_length=100)
+
+
+class FieldSectionsWrite(BaseModel):
+    """The whole section list, in order. A section still holding a field cannot be
+    dropped."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sections: list[FieldSectionIn] = Field(..., min_length=1, max_length=30)
+
+
+class FieldOrderItem(BaseModel):
+    kind: Literal["standard", "custom"]
+    key: str = Field(..., min_length=1, max_length=50)
+    section: str = Field(..., min_length=1, max_length=50)
+
+
+class FieldOrderWrite(BaseModel):
+    """Every field, in its new section and order (drag to reorder)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[FieldOrderItem] = Field(..., min_length=1, max_length=200)
 
 
 # -- WP42: Contacts, email verification, privacy, celebrations ----------------

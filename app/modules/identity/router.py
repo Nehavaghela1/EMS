@@ -56,6 +56,8 @@ from app.modules.identity.schemas import (
     PermissionMatrixUpdateRequest,
     ResetPasswordRequest,
     SessionResponse,
+    SettingOverridesResponse,
+    SettingOverridesUpdateRequest,
     SettingsResponse,
     SettingsUpdateRequest,
     SwitchWorkspaceRequest,
@@ -568,6 +570,43 @@ def update_company_settings(
 ):
     """All-or-nothing; each setting's own permission is checked in the service."""
     return SettingsService(db).update_settings(user, data)
+
+
+@companies_router.get("/me/settings/{key}/overrides", response_model=SettingOverridesResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_setting_overrides(
+    request: Request,
+    key: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """List per-person / per-group / per-department overrides for an overridable setting."""
+    return SettingsService(db).get_overrides(user, key)
+
+
+@companies_router.put("/me/settings/{key}/overrides", response_model=SettingOverridesResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def set_setting_overrides(
+    request: Request,
+    key: str,
+    data: SettingOverridesUpdateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """Replace all overrides for an overridable setting."""
+    return SettingsService(db).set_overrides(user, key, data)
+
+
+@companies_router.delete("/me/settings/{key}", response_model=SettingsResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reset_company_setting(
+    request: Request,
+    key: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """Reset a company setting back to its catalogue default."""
+    return SettingsService(db).reset_setting(user, key)
 
 
 @companies_router.get("/notice-period-defaults", response_model=NoticePeriodDefaults)

@@ -115,6 +115,18 @@ def validate_subdomain_string(v: str | None) -> str | None:
 
 
 # Company
+def _business_id(v: object, *, max_length: int) -> str:
+    """A company identifier, trimmed and upper-cased. Its FORMAT depends on the company's
+    country and is checked by the service from the country's pack (WP34); here only the
+    stored length is enforced."""
+    if not isinstance(v, str):
+        raise ValueError("The identifier must be text.")
+    val = v.strip().upper()
+    if len(val) > max_length:
+        raise ValueError(f"The identifier must be at most {max_length} characters.")
+    return val
+
+
 class CompanyRegisterRequest(BaseModel):
     """Route 12 — company self-registration. Admin password and workspace
     subdomain can be specified upfront.
@@ -168,23 +180,17 @@ class CompanyRegisterRequest(BaseModel):
         if v is None:
             return None
         if not isinstance(v, str) or not v.strip():
-            raise ValueError("PAN number is required.")
-        val = v.strip().upper()
-        if not re.match(r"^[A-Z]{5}[0-9]{4}[A-Z]{1}$", val):
-            raise ValueError("Invalid PAN format. Expected format: ABCDE1234F.")
-        return val
+            raise ValueError("The identifier cannot be blank.")
+        # WP34: the format is the company country's (checked by the service, from its pack).
+        return _business_id(v, max_length=10)
 
     @field_validator("gst_number", mode="before")
     @classmethod
     def _validate_gst(cls, v: str | None) -> str | None:
         if v is None:
             return None
-        val = v.strip().upper()
-        if not val:
-            return None
-        if not re.match(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$", val):
-            raise ValueError("Invalid GSTIN format. Expected 15-character GSTIN format.")
-        return val
+        # WP34: the format is the company country's (checked by the service, from its pack).
+        return _business_id(v, max_length=20) or None
 
     @field_validator("company_email", mode="before")
     @classmethod
@@ -440,24 +446,15 @@ class AdminCompanyUpdateRequest(CompanyProfileUpdateRequest):
     def _validate_pan(cls, v: str | None) -> str | None:
         if v is None:
             return None
-        val = v.strip().upper()
-        if not val:
-            return None
-        if not re.match(r"^[A-Z]{5}[0-9]{4}[A-Z]{1}$", val):
-            raise ValueError("Invalid PAN format. Expected format: ABCDE1234F.")
-        return val
+        return _business_id(v, max_length=10) or None
 
     @field_validator("gst_number", mode="before")
     @classmethod
     def _validate_gst(cls, v: str | None) -> str | None:
         if v is None:
             return None
-        val = v.strip().upper()
-        if not val:
-            return None
-        if not re.match(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$", val):
-            raise ValueError("Invalid GSTIN format. Expected 15-character GSTIN format.")
-        return val
+        # WP34: the format is the company country's (checked by the service, from its pack).
+        return _business_id(v, max_length=20) or None
 
 
 # Auth
@@ -614,6 +611,24 @@ class EmployeeSummary(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class CompanyLocaleOut(BaseModel):
+    """Work prompt 34: how this company's screens write money, dates and identifiers, all
+    from its country (pack) and its settings. The screens never guess a country."""
+
+    country: str
+    currency: str
+    date_format: str
+    timezone: str
+    #: BCP 47 locale for grouping numbers (India groups in its own way), from the country.
+    number_locale: str | None = None
+    #: The employee tax identifier's name ("PAN"), or None where the country has none.
+    tax_id_label: str | None = None
+    #: How a bank account is identified: "ifsc", "iban", or None (not payroll ready).
+    bank_identifier: str | None = None
+    #: What the bank-branch code is called ("IFSC code"); None where an IBAN alone serves.
+    branch_code_label: str | None = None
+
+
 class MeResponse(BaseModel):
     """Route 5. `permissions` is a small, deterministic, role-derived
     capability list — the spec defines no dedicated permissions table or
@@ -634,6 +649,8 @@ class MeResponse(BaseModel):
     #: feature key they have any access to: {"level", "scope", "mode"}. The screens use
     #: it to show only what the person may open (the server still checks every call).
     grants: dict[str, dict[str, str]] = {}
+    #: WP34: the company's locale (None for a super admin, who has no company).
+    locale: CompanyLocaleOut | None = None
 
 
 class ActivationPreviewResponse(BaseModel):
@@ -673,7 +690,11 @@ class CreateWorkspaceRequest(BaseModel):
     company_email: EmailStr | None = None
     subdomain: str | None = None
     country: str = "IN"
-    currency: str = "INR"
+    #: WP34: omitted means the country's currency. Time zone and date format are optional
+    #: too (the country's when omitted) and are now kept, never dropped.
+    currency: str | None = None
+    timezone: str | None = None
+    date_format: str | None = None
     seed_departments: bool = True
     seed_shift: bool = True
 
@@ -699,10 +720,14 @@ class CreateWorkspaceRequest(BaseModel):
 
     @field_validator("currency", mode="before")
     @classmethod
-    def _validate_currency(cls, v: str) -> str:
+    def _validate_currency(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
         if not isinstance(v, str):
             raise ValueError("Currency must be text.")
         v = v.strip().upper()
+        if not v:
+            return None
         if not re.fullmatch(r"[A-Z]{3}", v):
             raise ValueError("Currency must be 3 uppercase letters.")
         return v
@@ -1046,7 +1071,39 @@ class SettingResponse(BaseModel):
     value: Any
     default: Any
     is_overridden: bool
+    is_default: bool = True
+    overridable: bool = False
+    override_count: int = 0
     editable: bool
+
+
+class SettingOverrideItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope_type: Literal["employee", "employment_type", "department", "location", "group"]
+    scope_value: str = Field(min_length=1, max_length=120)
+    value: Any
+    note: str | None = Field(default=None, max_length=255)
+
+
+class SettingOverrideResponse(BaseModel):
+    id: uuid.UUID
+    key: str
+    scope_type: str
+    scope_value: str
+    value: Any
+    note: str | None = None
+
+
+class SettingOverridesResponse(BaseModel):
+    key: str
+    overrides: list[SettingOverrideResponse]
+
+
+class SettingOverridesUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    overrides: list[SettingOverrideItem] = Field(max_length=200)
 
 
 class SettingsResponse(BaseModel):

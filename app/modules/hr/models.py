@@ -24,6 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import relationship as orm_relationship
 
 from app.db.base import TenantBase
 
@@ -51,8 +52,29 @@ class Department(TenantBase):
             unique=True,
             postgresql_where=text("code IS NOT NULL AND deleted_at IS NULL"),
         ),
+        CheckConstraint(
+            "headcount_limit IS NULL OR headcount_limit > 0",
+            name="ck_departments_headcount_limit",
+        ),
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+    # WP39: an inactive department keeps its history but takes no new employees or
+    # sub-departments. Deactivating needs it empty first.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    # WP39: acts alongside the head (department-head approvals, department view).
+    deputy_head_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "employees.id",
+            use_alter=True,
+            name="fk_departments_deputy_head_employee_id_employees",
+        ),
+        nullable=True,
+    )
+    cost_centre: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    headcount_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Phase 6 (6.1): a short code (HR, ENG-BLR) and a parent, for the department tree.
     code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -73,6 +95,117 @@ class Department(TenantBase):
             "employees.id", use_alter=True, name="fk_departments_head_employee_id_employees"
         ),
         nullable=True,
+    )
+
+
+class Designation(TenantBase):
+    """RLS: Yes. A job title the company uses (work prompt 24). Shipped ticked
+    (app/db/seed/people_lists.py); the owner renames, reorders, deactivates and adds.
+    An employee points at one through ``designation_id``; ``Employee.position`` keeps
+    its name as text for display, search and exports. Deactivated, never deleted,
+    while an employee points at it."""
+
+    __tablename__ = "designations"
+    __table_args__ = (
+        Index(
+            "uq_designations_company_lower_name",
+            "company_id",
+            text("lower(name)"),
+            unique=True,
+        ),
+    )
+    # A company's own list goes with the company (like the projects tables); an
+    # employee pointing at a row still blocks deleting that row.
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+
+
+class Grade(TenantBase):
+    """RLS: Yes. A grade (band) in an explicit order, lowest first (work prompt 24).
+    Other modules will read the order (salary ranges, leave entitlement), so it is
+    stored, never alphabetical. ``Employee.level`` keeps the grade's code as text."""
+
+    __tablename__ = "grades"
+    __table_args__ = (
+        Index("uq_grades_company_lower_name", "company_id", text("lower(name)"), unique=True),
+        Index("uq_grades_company_lower_code", "company_id", text("lower(code)"), unique=True),
+    )
+    # A company's own list goes with the company (like the projects tables); an
+    # employee pointing at a row still blocks deleting that row.
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+
+
+class EmploymentTypeOption(TenantBase):
+    """RLS: Yes. An employment type the company uses (work prompt 24): today's five
+    plus consultant and apprentice, and any the owner adds. ``category`` is how
+    payroll treats it (one of the fixed :class:`EmploymentType` values: contract and
+    freelancer are paid by the hour); ``Employee.employment_type`` keeps the category,
+    so every payroll rule reads exactly what it read before. A type in use is
+    deactivated, never deleted."""
+
+    __tablename__ = "employment_types"
+    __table_args__ = (
+        Index(
+            "uq_employment_types_company_lower_name",
+            "company_id",
+            text("lower(name)"),
+            unique=True,
+        ),
+        Index(
+            "uq_employment_types_company_lower_code",
+            "company_id",
+            text("lower(code)"),
+            unique=True,
+        ),
+        CheckConstraint(
+            "category IN ('full_time', 'part_time', 'contract', 'intern', 'freelancer')",
+            name="ck_employment_types_category",
+        ),
+    )
+    # A company's own list goes with the company (like the projects tables); an
+    # employee pointing at a row still blocks deleting that row.
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    code: Mapped[str] = mapped_column(String(30), nullable=False)
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
     )
 
 
@@ -130,6 +263,10 @@ class Employee(TenantBase):
         Index("ix_employees_company_id_is_active", "company_id", "is_active"),
         Index("ix_employees_reporting_manager_id", "reporting_manager_id"),
         CheckConstraint("reporting_manager_id <> id", name="ck_employees_manager_not_self"),
+        CheckConstraint(
+            "nationality IS NULL OR nationality ~ '^[A-Z]{2}$'",
+            name="ck_employees_nationality_code",
+        ),
     )
 
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -159,6 +296,23 @@ class Employee(TenantBase):
     )
     position: Mapped[str | None] = mapped_column(String(150), nullable=True)
     level: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Work prompt 24: the lists behind position, level and employment_type. The text
+    # and enum columns stay as the denormalised value every reader already uses; the
+    # service keeps them in step with these.
+    designation_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("designations.id"), nullable=True
+    )
+    grade_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("grades.id"), nullable=True
+    )
+    employment_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employment_types.id"), nullable=True
+    )
+    # Work prompt 25: the person's custom field values, loaded with the employee so the
+    # response can carry them without a query per person.
+    custom_values: Mapped[list["EmployeeCustomFieldValue"]] = orm_relationship(
+        lazy="selectin", viewonly=True
+    )
     reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=True
     )
@@ -191,8 +345,15 @@ class Employee(TenantBase):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_attendance_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    pan_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    pan_last3: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # WP34: the employee's tax identifier, whatever the country calls it (India: PAN). Its
+    # label and format come from the country's pack. Encrypted; the ciphertext keeps its
+    # original associated-data label (app/core/encryption.py TAX_ID_AAD_COLUMN).
+    tax_id_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    tax_id_last3: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # Work prompt 32: ISO 3166-1 alpha-2 (app/core/regions.py ISO_COUNTRIES). Personal data:
+    # read only by the employee and callers whose reach covers them, never logged or
+    # audited, and not part of EmployeeResponse. Decides schemes that cover nationals only.
+    nationality: Mapped[str | None] = mapped_column(String(2), nullable=True)
     invitation_status: Mapped[InvitationStatus] = mapped_column(
         Enum(InvitationStatus, name="invitation_status"),
         nullable=False,
@@ -655,6 +816,117 @@ class EmployeeClearanceTick(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     ticked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# --- Employee fields an owner controls (work prompt 25) ---
+
+
+_COMPANY_CASCADE = "companies.id"
+
+
+class EmployeeFieldSetting(TenantBase):
+    """RLS: Yes. One company's override for one standard employee field
+    (app/core/employee_fields.py). A row exists only for an override; no row means the
+    shipped default (shown, optional, its own section). Protected fields never get one."""
+
+    __tablename__ = "employee_field_settings"
+    __table_args__ = (
+        Index("uq_employee_field_settings_company_key", "company_id", "field_key", unique=True),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    field_key: Mapped[str] = mapped_column(String(50), nullable=False)
+    visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    section: Mapped[str] = mapped_column(String(50), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class EmployeeFieldSection(TenantBase):
+    """RLS: Yes. A company's own section list. Rows exist only once the owner renames,
+    reorders or adds a section; until then the shipped sections apply."""
+
+    __tablename__ = "employee_field_sections"
+    __table_args__ = (
+        Index("uq_employee_field_sections_company_key", "company_id", "key", unique=True),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    key: Mapped[str] = mapped_column(String(50), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class EmployeeCustomField(TenantBase):
+    """RLS: Yes. A field the company added. Its type and key never change once created;
+    a field is deactivated, never deleted, so stored values stay. At most 50 per company."""
+
+    __tablename__ = "employee_custom_fields"
+    __table_args__ = (
+        Index("uq_employee_custom_fields_company_key", "company_id", "key", unique=True),
+        CheckConstraint(
+            "field_type IN ('text', 'number', 'date', 'dropdown', 'checkbox', 'file')",
+            name="ck_employee_custom_fields_type",
+        ),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    label: Mapped[str] = mapped_column(String(100), nullable=False)
+    key: Mapped[str] = mapped_column(String(50), nullable=False)
+    field_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    options: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    section: Mapped[str] = mapped_column(String(50), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class EmployeeCustomFieldValue(TenantBase):
+    """RLS: Yes. One employee's value for one custom field, in the column for its type,
+    so values can be queried, exported and imported. A file value holds the vault
+    file's id in ``value_text``."""
+
+    __tablename__ = "employee_custom_field_values"
+    __table_args__ = (
+        Index(
+            "uq_employee_custom_field_values_employee_field",
+            "employee_id",
+            "field_id",
+            unique=True,
+        ),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    field_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("employee_custom_fields.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    value_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    value_number: Mapped[Decimal | None] = mapped_column(SANumeric(18, 4), nullable=True)
+    value_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    value_bool: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    field: Mapped[EmployeeCustomField] = orm_relationship(lazy="joined", viewonly=True)
 
 
 class EmployeeContact(TenantBase):

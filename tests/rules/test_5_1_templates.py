@@ -141,7 +141,9 @@ def test_T6_reset_and_audit(client, db, company_a):
         )
         .order_by(AuditLog.created_at)
     ).all()
-    assert actions == ["TEMPLATE_SAVED", "TEMPLATE_RESET"]
+    # Both rows share one test transaction, so created_at is equal and the
+    # order is not defined (CI run 49206921222 got them reversed).
+    assert sorted(actions) == ["TEMPLATE_RESET", "TEMPLATE_SAVED"]
 
 
 def test_T7_the_leave_email_goes_out_in_the_companys_wording(client, db, company_a, email_outbox):

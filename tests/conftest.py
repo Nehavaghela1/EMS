@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core import email as email_module
 from app.core.config import settings
+from app.core.payroll_packs import switch_defaults
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
 from app.db.session import get_db
@@ -424,8 +425,17 @@ def _make_tenant(db: Session, *, name: str, code: str) -> TenantContext:
     db.add(CompanySettings(company_id=company.id))
     # There is no default professional-tax state any more (5.2): a test company that runs
     # payroll chooses one, exactly as a real company must.
-    db.add(StatutoryConfig(company_id=company.id, country="IN", pt_state="Gujarat"))
+    db.add(
+        StatutoryConfig(
+            company_id=company.id, country="IN", pt_state="Gujarat", **switch_defaults("IN")
+        )
+    )
     db.flush()
+    # Every real company gets its designations, grades and employment types at
+    # approval or workspace creation (work prompt 24); a test company gets the same.
+    from app.db.seed.people_lists import seed_people_lists
+
+    seed_people_lists(db, company.id)
 
     hr_headers = _make_user_headers(db, company.id, UserRole.hr_admin)
     manager_headers = _make_user_headers(db, company.id, UserRole.manager)

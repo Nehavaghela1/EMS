@@ -186,6 +186,7 @@ export interface Shift {
   end_time: string;
   break_minutes: number;
   night_allowance: string | null;
+  shift_allowance?: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -196,6 +197,7 @@ export interface ShiftInput {
   end_time: string;
   break_minutes?: number;
   night_allowance?: string;
+  shift_allowance?: string;
 }
 
 export async function listShifts(page: number, limit: number): Promise<Page<Shift>> {
@@ -256,6 +258,8 @@ export interface Holiday {
   date: string;
   is_optional: boolean;
   applies_to_department_id: string | null;
+  applies_to_location_id?: string | null;
+  description?: string | null;
 }
 
 export interface HolidayImportResponse {
@@ -277,6 +281,8 @@ export interface HolidayCreateInput {
   date: string;
   is_optional?: boolean;
   applies_to_department_id?: string | null;
+  applies_to_location_id?: string | null;
+  description?: string | null;
 }
 
 export async function createHoliday(input: HolidayCreateInput): Promise<Holiday> {
@@ -286,6 +292,61 @@ export async function createHoliday(input: HolidayCreateInput): Promise<Holiday>
 
 export async function deleteHoliday(id: string): Promise<void> {
   await apiClient.delete(`/holidays/${id}`);
+}
+
+// --- WP38: edit, copy a year, optional holidays ---------------------------------
+
+export async function updateHoliday(id: string, input: HolidayCreateInput): Promise<Holiday> {
+  const { data } = await apiClient.put<Holiday>(`/holidays/${id}`, input);
+  return data;
+}
+
+export async function copyHolidayYear(
+  fromYear: number,
+  toYear: number,
+): Promise<{ copied: number; skipped: number }> {
+  const { data } = await apiClient.post<{ copied: number; skipped: number }>("/holidays/copy-year", {
+    from_year: fromYear,
+    to_year: toYear,
+  });
+  return data;
+}
+
+export interface MyOptionalHolidays {
+  year: number;
+  allowed: number;
+  used: number;
+  holidays: { holiday: Holiday; taken: boolean; claim_id: string | null }[];
+}
+
+export async function getMyOptionalHolidays(year: number): Promise<MyOptionalHolidays> {
+  const { data } = await apiClient.get<MyOptionalHolidays>("/holidays/optional", { params: { year } });
+  return data;
+}
+
+export async function takeOptionalHoliday(holidayId: string, employeeId?: string): Promise<void> {
+  await apiClient.post(`/holidays/${holidayId}/take`, employeeId ? { employee_id: employeeId } : {});
+}
+
+export async function cancelOptionalHoliday(claimId: string): Promise<void> {
+  await apiClient.delete(`/holidays/optional/claims/${claimId}`);
+}
+
+export interface OptionalHolidayClaim {
+  id: string;
+  holiday_id: string;
+  employee_id: string;
+  holiday_name: string;
+  holiday_date: string;
+  employee_name: string;
+  created_at: string;
+}
+
+export async function listOptionalHolidayClaims(year: number): Promise<OptionalHolidayClaim[]> {
+  const { data } = await apiClient.get<OptionalHolidayClaim[]>("/holidays/optional/claims", {
+    params: { year },
+  });
+  return data;
 }
 
 export interface RegionalHolidayItem {
@@ -570,5 +631,99 @@ export async function previewLeaveYearChange(startMonth: number): Promise<LeaveY
 
 export async function changeLeaveYear(startMonth: number): Promise<LeaveYearPreview> {
   const { data } = await apiClient.post<LeaveYearPreview>("/leave-year/change", { start_month: startMonth });
+  return data;
+}
+
+// --- WP37: rotations, roster and one-day overrides -------------------------------
+
+/** One day of a rotation: a shift id, or null for a day off. */
+export type RotationDay = string | null;
+
+export interface ShiftRotation {
+  id: string;
+  name: string;
+  pattern: RotationDay[];
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface RotationAssignment {
+  id: string;
+  rotation_id: string;
+  employee_id: string | null;
+  department_id: string | null;
+  group_id: string | null;
+  anchor_date: string;
+  effective_to: string | null;
+}
+
+export interface RosterDay {
+  date: string;
+  shift_id: string | null;
+  shift_name: string | null;
+  source: "override" | "direct" | "rotation" | null;
+  day_off: boolean;
+}
+
+export interface RosterRow {
+  employee_id: string;
+  employee_name: string;
+  employee_code: string | null;
+  days: RosterDay[];
+}
+
+export async function listRotations(): Promise<ShiftRotation[]> {
+  const { data } = await apiClient.get<ShiftRotation[]>("/shifts/rotations");
+  return data;
+}
+
+export async function saveRotation(
+  input: { name: string; pattern: RotationDay[]; is_active?: boolean },
+  id?: string,
+): Promise<ShiftRotation> {
+  const { data } = id
+    ? await apiClient.put<ShiftRotation>(`/shifts/rotations/${id}`, input)
+    : await apiClient.post<ShiftRotation>("/shifts/rotations", input);
+  return data;
+}
+
+export async function deleteRotation(id: string): Promise<void> {
+  await apiClient.delete(`/shifts/rotations/${id}`);
+}
+
+export async function listRotationAssignments(): Promise<RotationAssignment[]> {
+  const { data } = await apiClient.get<RotationAssignment[]>("/shifts/rotation-assignments");
+  return data;
+}
+
+export async function assignRotation(input: {
+  rotation_id: string;
+  employee_id?: string;
+  department_id?: string;
+  group_id?: string;
+  anchor_date: string;
+  effective_to?: string | null;
+}): Promise<RotationAssignment> {
+  const { data } = await apiClient.post<RotationAssignment>("/shifts/rotation-assignments", input);
+  return data;
+}
+
+export async function unassignRotation(id: string): Promise<void> {
+  await apiClient.delete(`/shifts/rotation-assignments/${id}`);
+}
+
+export async function setShiftOverride(input: {
+  employee_id: string;
+  date: string;
+  shift_id: string | null;
+  note?: string | null;
+}): Promise<void> {
+  await apiClient.put("/shifts/overrides", input);
+}
+
+export async function getRoster(from: string, to: string): Promise<{ rows: RosterRow[] }> {
+  const { data } = await apiClient.get<{ rows: RosterRow[] }>("/shifts/roster", {
+    params: { from, to },
+  });
   return data;
 }

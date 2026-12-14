@@ -7,6 +7,7 @@ import { DepartmentListPage } from "../pages/DepartmentListPage";
 import * as AuthContextModule from "../../../app/auth-context";
 import * as HrApi from "../api";
 import * as ToastContextModule from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -21,7 +22,7 @@ const DEPTS: HrApi.Department[] = [
 function renderPage() {
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
     status: "authenticated",
-    user: { id: "u", email: "hr@x.test", role: "hr_admin", company_id: "c", is_active: true, must_change_password: false, employee: null, permissions: [] },
+    user: { id: "u", email: "hr@x.test", role: "hr_admin", grants: defaultGrants("hr_admin"), company_id: "c", is_active: true, must_change_password: false, employee: null, permissions: [] },
     login: vi.fn(),
     establishSession: vi.fn(),
     logout: vi.fn(),

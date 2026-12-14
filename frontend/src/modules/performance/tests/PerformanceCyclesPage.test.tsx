@@ -6,6 +6,7 @@ import * as hrApi from "../../hr/api";
 import { ToastProvider } from "../../../app/toast-context";
 
 import * as AuthContextModule from "../../../app/auth-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -73,6 +74,7 @@ const mockHrUser: AuthContextModule.CurrentUser = {
   id: "usr-hr-1",
   email: "hr@acme.com",
   role: "hr_admin",
+  grants: defaultGrants("hr_admin"),
   company_id: "cmp-acme",
   is_active: true,
   must_change_password: false,
@@ -83,7 +85,7 @@ const mockHrUser: AuthContextModule.CurrentUser = {
 function stubAuth(role: "hr_admin" | "manager") {
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
     status: "authenticated",
-    user: { ...mockHrUser, role },
+    user: { ...mockHrUser, role, grants: defaultGrants(role) },
     login: vi.fn(),
     establishSession: vi.fn(),
     logout: vi.fn(),

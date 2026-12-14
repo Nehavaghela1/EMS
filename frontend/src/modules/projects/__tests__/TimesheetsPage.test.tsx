@@ -8,6 +8,7 @@ import * as hrApi from "../../hr/api";
 import { ToastProvider } from "../../../app/toast-context";
 import { TimerProvider } from "../../../app/timer-context";
 import * as AuthContextModule from "../../../app/auth-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -71,6 +72,7 @@ function setupAuth(userRole = "hr_admin", employeeId: string = "emp-mgr") {
       id: "u-1",
       email: "admin@company.com",
       role: userRole as any,
+      grants: defaultGrants(userRole),
       company_id: "comp-1",
       is_active: true,
       must_change_password: false,

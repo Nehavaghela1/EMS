@@ -1,6 +1,8 @@
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -9,11 +11,14 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_tenant_db, require_permission
+from app.core.dependencies import get_current_user, get_tenant_db, require_permission
+from app.core.employee_fields import hidden_employee_keys
 from app.core.exceptions import NotFoundError
 from app.core.jobs import authorize_export_job, register_job
+from app.core.locale import company_name_formatter
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
+from app.core.regions import nationality_options
 from app.modules.hr.contacts_service import ContactPrivacyService
 from app.modules.hr.models import Department, Employee, EmploymentType
 from app.modules.hr.schemas import (
@@ -29,6 +34,8 @@ from app.modules.hr.schemas import (
     ContactCreateRequest,
     ContactResponse,
     ContactVerifyRequest,
+    CustomFieldCreate,
+    CustomFieldUpdate,
     DepartmentCreateRequest,
     DepartmentResponse,
     DepartmentTreeNode,
@@ -50,7 +57,10 @@ from app.modules.hr.schemas import (
     EmployeeExperienceUpdate,
     EmployeeExportJobResponse,
     EmployeeExportRequest,
+    EmployeeFieldLayout,
+    EmployeeFieldOut,
     EmployeeInviteInfo,
+    EmployeeNationalityOut,
     EmployeePanRevealResponse,
     EmployeeResponse,
     EmployeeSkillCreate,
@@ -58,6 +68,8 @@ from app.modules.hr.schemas import (
     EmployeeSkillUpdate,
     EmployeeUpdateRequest,
     ExitReasonOut,
+    FieldOrderWrite,
+    FieldSectionsWrite,
     FnFClearanceUpdateRequest,
     FnFFinanceClearanceResponse,
     FnFHRClearanceResponse,
@@ -76,7 +88,13 @@ from app.modules.hr.schemas import (
     ManagerSearchResponse,
     MeContactsResponse,
     MePrivacyUpdateRequest,
+    NationalityOption,
     OrgChartPerson,
+    PeopleListItemCreate,
+    PeopleListItemOut,
+    PeopleListItemUpdate,
+    PeopleListKind,
+    PeopleListOrder,
     PrivacyChoicesResponse,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
@@ -84,15 +102,18 @@ from app.modules.hr.schemas import (
     ProfileChangeOut,
     ResignationApproveRequest,
     ResignationSubmitRequest,
+    StandardFieldUpdate,
     TerminationRequest,
 )
 from app.modules.hr.service import (
     ClearanceChecklistService,
     DepartmentService,
+    EmployeeFieldService,
     EmployeeSectionService,
     EmployeeService,
     GroupService,
     LetterService,
+    PeopleListService,
     ProfileChangeService,
 )
 from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User, UserRole
@@ -100,11 +121,33 @@ from app.modules.platform.service import AuditService
 from app.workers.celery_app import celery_app
 
 departments_router = APIRouter(prefix="/departments", tags=["Departments"])
-employees_router = APIRouter(prefix="/employees", tags=["Employees"])
+
+
+async def bind_employee_field_visibility(
+    db: Session = Depends(get_tenant_db), user: User = Depends(get_current_user)
+) -> None:
+    """Work prompt 25: the response keys this company hides, for the employee response
+    serializer. Async on purpose: a context variable set here is seen when FastAPI
+    serializes the response; one set in a sync (threadpool) dependency would be lost."""
+    if user.company_id is None:
+        return
+    from starlette.concurrency import run_in_threadpool
+
+    keys = await run_in_threadpool(EmployeeFieldService(db).hidden_response_keys, user.company_id)
+    hidden_employee_keys.set(keys)
+
+
+employees_router = APIRouter(
+    prefix="/employees",
+    tags=["Employees"],
+    dependencies=[Depends(bind_employee_field_visibility)],
+)
+employee_fields_router = APIRouter(prefix="/employee-fields", tags=["Employee fields"])
 groups_router = APIRouter(prefix="/groups", tags=["Groups"])
 profile_changes_router = APIRouter(prefix="/profile-changes", tags=["Profile changes"])
 letters_router = APIRouter(prefix="/letters", tags=["Letters"])
 clearance_checklist_router = APIRouter(prefix="/clearance-checklist", tags=["Exit"])
+people_lists_router = APIRouter(prefix="/people-lists", tags=["People lists"])
 me_contacts_router = APIRouter(prefix="/me", tags=["My account"])
 people_router = APIRouter(prefix="/people", tags=["People"])
 
@@ -120,6 +163,13 @@ def _to_department_response(department: Department, employee_count: int) -> Depa
         clearance_function=department.clearance_function,
         employee_count=employee_count,
         created_at=department.created_at,
+        is_active=department.is_active,
+        deputy_head_employee_id=department.deputy_head_employee_id,
+        cost_centre=department.cost_centre,
+        headcount_limit=department.headcount_limit,
+        over_limit=(
+            department.headcount_limit is not None and employee_count > department.headcount_limit
+        ),
     )
 
 
@@ -138,12 +188,13 @@ def department_tree(
 def list_departments(
     q: str | None = None,
     sort: str | None = None,
+    active_only: bool = False,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
     user: User = Depends(require_permission("hr.departments", PermissionLevel.view)),
 ):
     items, total, pages, counts = DepartmentService(db).list_departments(
-        user.company_id, q=q, sort=sort, page_params=params
+        user.company_id, q=q, sort=sort, page_params=params, active_only=active_only
     )
     return Page(
         items=[_to_department_response(d, counts.get(d.id, 0)) for d in items],
@@ -215,7 +266,9 @@ def _to_employee_response(
     manager: Employee | None = None,
     system_role: str | None = None,
     viewer_user: User | None = None,
+    name_of: Callable[[Employee], str] | None = None,
 ) -> EmployeeResponse:
+    """``name_of`` is the company's name formatter; needed only with ``manager``."""
     resp = EmployeeResponse.model_validate(employee)
     if system_role is not None:
         resp.system_role = system_role
@@ -226,7 +279,8 @@ def _to_employee_response(
     if company_map and employee.company_id in company_map:
         resp.company_name = company_map[employee.company_id]
     if manager:
-        resp.manager_name = f"{manager.first_name} {manager.last_name or ''}".strip()
+        assert name_of is not None
+        resp.manager_name = name_of(manager)
         resp.manager_email = manager.email
         resp.manager_position = manager.position
 
@@ -240,12 +294,6 @@ def _to_employee_response(
         if not is_hr_or_owner and not is_self:
             resp.personal_email = None
 
-    # Compute masked PAN if pan_last3 or pan_enc is present
-    if employee.pan_last3:
-        resp.pan_last3 = employee.pan_last3
-    else:
-        resp.pan_last3 = None
-
     return resp
 
 
@@ -253,8 +301,15 @@ def _to_employee_create_response(employee: Employee, sent_to: str) -> EmployeeCr
     # Always set by EmployeeService.create_employee/resend_invite in the same
     # transaction that generated the activation token — never actually None here.
     assert employee.activation_expires_at is not None
+    # Dump with every field so the create response validates; its own serializer then
+    # drops what the company hides, as for every employee response.
+    token = hidden_employee_keys.set(frozenset())
+    try:
+        base = EmployeeResponse.model_validate(employee).model_dump()
+    finally:
+        hidden_employee_keys.reset(token)
     return EmployeeCreateResponse(
-        **EmployeeResponse.model_validate(employee).model_dump(),
+        **base,
         invite=EmployeeInviteInfo(sent_to=sent_to, expires_at=employee.activation_expires_at),
     )
 
@@ -366,6 +421,27 @@ def create_employee(
     return _to_employee_create_response(employee, sent_to)
 
 
+@employees_router.get("/nationality-options", response_model=list[NationalityOption])
+def list_nationality_options(
+    user: User = Depends(require_permission("hr.employees", PermissionLevel.view)),
+):
+    """Work prompt 32: the ISO country list the backend validates a nationality against."""
+    return nationality_options()
+
+
+@employees_router.get("/{employee_id}/nationality", response_model=EmployeeNationalityOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_employee_nationality(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.employees", PermissionLevel.view)),
+):
+    """Work prompt 32: personal data, its own route so no response a manager or peer can
+    already read carries it. Own, or an employee the caller's reach covers; else 404."""
+    return EmployeeService(db).nationality(user.company_id, employee_id, user)
+
+
 @employees_router.get("/me", response_model=EmployeeResponse)
 def get_my_employee(
     db: Session = Depends(get_tenant_db),
@@ -389,11 +465,12 @@ def reveal_my_pan(
     user: User = Depends(require_permission("hr.pan", PermissionLevel.operate)),
 ):
     """Return decrypted PAN for caller's own employee record.
-    Rate-limited 5/minute. Audited with pan_last3. Cache-Control: private, no-store.
+    Rate-limited 5/minute. Audited with the last three characters only.
+    Cache-Control: private, no-store.
     """
     response.headers["Cache-Control"] = "private, no-store"
     emp_id, pan, last3 = EmployeeService(db).reveal_pan(user.company_id, None, user)
-    return EmployeePanRevealResponse(employee_id=emp_id, pan=pan, pan_last3=last3)
+    return EmployeePanRevealResponse(employee_id=emp_id, tax_id=pan, tax_id_last3=last3)
 
 
 @employees_router.get("/resignations", response_model=list[EmployeeResponse])
@@ -440,8 +517,9 @@ def _build_full_employee_response(
     system_role = None
     if employee.user_id:
         system_role = db.scalar(select(User.role).where(User.id == employee.user_id))
+    name_of = company_name_formatter(db, employee.company_id)
     resp = _to_employee_response(
-        employee, company_map, manager, system_role, viewer_user=viewer_user
+        employee, company_map, manager, system_role, viewer_user=viewer_user, name_of=name_of
     )
     if employee.second_reporting_manager_id:
         second = db.scalar(
@@ -451,7 +529,7 @@ def _build_full_employee_response(
             )
         )
         if second:
-            resp.second_manager_name = f"{second.first_name} {second.last_name or ''}".strip()
+            resp.second_manager_name = name_of(second)
     return resp
 
 
@@ -784,11 +862,12 @@ def reveal_employee_pan(
     """Return decrypted PAN for specific employee record.
     Allowed for owner, hr_admin, or employee themselves on their own record.
     super_admin refused. Cross-company 404.
-    Rate-limited 5/minute. Audited with pan_last3. Cache-Control: private, no-store.
+    Rate-limited 5/minute. Audited with the last three characters only.
+    Cache-Control: private, no-store.
     """
     response.headers["Cache-Control"] = "private, no-store"
     emp_id, pan, last3 = EmployeeService(db).reveal_pan(user.company_id, employee_id, user)
-    return EmployeePanRevealResponse(employee_id=emp_id, pan=pan, pan_last3=last3)
+    return EmployeePanRevealResponse(employee_id=emp_id, tax_id=pan, tax_id_last3=last3)
 
 
 @employees_router.delete("/{employee_id}", status_code=204)
@@ -1428,6 +1507,155 @@ def remove_clearance_item(
 ):
     ClearanceChecklistService(db).remove_item(user, item_id)
     return Response(status_code=204)
+
+
+# --- People lists: designations, grades, employment types (work prompt 24) ---
+
+
+@people_lists_router.get("/{kind}", response_model=list[PeopleListItemOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_people_list(
+    request: Request,
+    kind: PeopleListKind,
+    include_inactive: bool = Query(True),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).items(user.company_id, kind, include_inactive)
+
+
+@people_lists_router.post("/{kind}", response_model=PeopleListItemOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_people_list_item(
+    request: Request,
+    kind: PeopleListKind,
+    data: PeopleListItemCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).create(user, kind, data)
+
+
+@people_lists_router.put("/{kind}/order", response_model=list[PeopleListItemOut])
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reorder_people_list(
+    request: Request,
+    kind: PeopleListKind,
+    data: PeopleListOrder,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).reorder(user, kind, data)
+
+
+@people_lists_router.patch("/{kind}/{item_id}", response_model=PeopleListItemOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_people_list_item(
+    request: Request,
+    kind: PeopleListKind,
+    item_id: uuid.UUID,
+    data: PeopleListItemUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    return PeopleListService(db).update(user, kind, item_id, data)
+
+
+@people_lists_router.delete("/{kind}/{item_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_people_list_item(
+    request: Request,
+    kind: PeopleListKind,
+    item_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.people_lists", PermissionLevel.configure, PermissionScope.company)
+    ),
+):
+    PeopleListService(db).delete(user, kind, item_id)
+    return Response(status_code=204)
+
+
+# --- Employee fields an owner controls (work prompt 25) ---
+
+
+def _fields_guard(level: PermissionLevel) -> Any:
+    return require_permission("hr.employee_fields", level, PermissionScope.company)
+
+
+@employee_fields_router.get("", response_model=EmployeeFieldLayout)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_employee_fields(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_fields_guard(PermissionLevel.view)),
+):
+    return EmployeeFieldService(db).layout(user.company_id)
+
+
+@employee_fields_router.patch("/standard/{field_key}", response_model=EmployeeFieldOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_standard_field(
+    request: Request,
+    field_key: str,
+    data: StandardFieldUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_fields_guard(PermissionLevel.configure)),
+):
+    return EmployeeFieldService(db).update_standard(user, field_key, data)
+
+
+@employee_fields_router.post("/custom", response_model=EmployeeFieldOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_custom_field(
+    request: Request,
+    data: CustomFieldCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_fields_guard(PermissionLevel.configure)),
+):
+    return EmployeeFieldService(db).create_custom(user, data)
+
+
+@employee_fields_router.patch("/custom/{field_id}", response_model=EmployeeFieldOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_custom_field(
+    request: Request,
+    field_id: uuid.UUID,
+    data: CustomFieldUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_fields_guard(PermissionLevel.configure)),
+):
+    return EmployeeFieldService(db).update_custom(user, field_id, data)
+
+
+@employee_fields_router.put("/sections", response_model=EmployeeFieldLayout)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def write_field_sections(
+    request: Request,
+    data: FieldSectionsWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_fields_guard(PermissionLevel.configure)),
+):
+    return EmployeeFieldService(db).write_sections(user, data)
+
+
+@employee_fields_router.put("/order", response_model=EmployeeFieldLayout)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def write_field_order(
+    request: Request,
+    data: FieldOrderWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_fields_guard(PermissionLevel.configure)),
+):
+    return EmployeeFieldService(db).write_order(user, data)
 
 
 # -- WP42: My account contacts, verification, privacy & celebrations ----------

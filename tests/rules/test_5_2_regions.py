@@ -112,7 +112,17 @@ def test_C1_get_regions_lists_each_country_for_any_logged_in_user(
     countries = {c["code"]: c for c in resp.json()}
     assert sorted(countries) == ["AE", "AU", "CA", "GB", "IN", "SG", "US"], sorted(countries)
     for entry in countries.values():
-        assert set(entry) == {"code", "name", "payroll_ready", "states"}, set(entry)
+        # WP34: each country also carries the defaults a new company there starts with.
+        assert set(entry) == {
+            "code",
+            "name",
+            "payroll_ready",
+            "states",
+            "currency",
+            "timezone",
+            "date_format",
+        }, set(entry)
+    assert (countries["AE"]["currency"], countries["AE"]["timezone"]) == ("AED", "Asia/Dubai")
     assert countries["IN"]["name"] == "India" and "Gujarat" in countries["IN"]["states"]
     assert len(countries["IN"]["states"]) == 36, "C1: 28 states and 8 union territories"
 
@@ -140,12 +150,13 @@ def test_C1_regions_are_limited_to_60_per_minute(
 # ------------------------------------------------------------------- C2
 
 
-def test_C2_only_india_is_payroll_ready_and_the_flag_comes_from_the_constant(
+def test_C2_the_ready_countries_and_the_flag_comes_from_the_constant(
     client: TestClient, company_a: TenantContext
 ) -> None:
     regions = _regions_module()
     ready = getattr(regions, "PAYROLL_READY_COUNTRIES", None)
-    assert ready == {"IN"}, f"C2: PAYROLL_READY_COUNTRIES must be {{'IN'}}, got {ready}"
+    # Work prompt 27 made the United Arab Emirates the second payroll-ready country.
+    assert ready == {"IN", "AE"}, f"C2: PAYROLL_READY_COUNTRIES must be IN and AE, got {ready}"
     flags = {
         c["code"]: c["payroll_ready"]
         for c in client.get(REGIONS, headers=company_a.hr_headers).json()
@@ -154,7 +165,7 @@ def test_C2_only_india_is_payroll_ready_and_the_flag_comes_from_the_constant(
         "IN": True,
         "US": False,
         "GB": False,
-        "AE": False,
+        "AE": True,
         "SG": False,
         "CA": False,
         "AU": False,
@@ -394,9 +405,16 @@ def _need_country_columns(db: Session) -> None:
 
 def test_C6_seeded_rows_are_india(db: Session) -> None:
     _need_country_columns(db)
+    # Since work prompt 32 the seed also holds the UAE's GPSSA row: every statutory_rates
+    # row is India's except that one, and professional-tax slabs are India's only.
+    allowed = {"statutory_rates": {"IN", "AE"}, "pt_slabs": {"IN"}}
     for table in ("statutory_rates", "pt_slabs"):
         countries = {r[0] for r in db.execute(text(f"SELECT DISTINCT country FROM {table}"))}  # noqa: S608
-        assert countries == {"IN"}, f"C6: seeded {table} rows must be IN: {countries}"
+        assert "IN" in countries and countries <= allowed[table], f"C6: seeded {table}: {countries}"
+    ae_schemes = {
+        r[0] for r in db.execute(text("SELECT scheme FROM statutory_rates WHERE country = 'AE'"))
+    }
+    assert ae_schemes <= {"gpssa"}, f"C6: only GPSSA is seeded for AE: {ae_schemes}"
 
 
 def test_C6_the_overlap_constraints_include_the_country(db: Session) -> None:
@@ -426,10 +444,18 @@ def test_C6_the_write_routes_take_a_country_and_lookups_stay_per_country(
 ) -> None:
     gb = client.post(
         f"{P}/statutory-rates",
-        json=_rate_body(country="GB", scheme="epf", effective_from="2030-01-01"),
+        json=_rate_body(country="GB", scheme="nic", effective_from="2030-01-01"),
         headers=super_admin_headers,
     )
     assert gb.status_code == 201 and gb.json()["country"] == "GB", f"C6: {gb.text}"
+    # WP35: a scheme is checked against the country's own; India's EPF is not a GB scheme
+    # (this test used to store one, the bug WP35 closes).
+    wrong = client.post(
+        f"{P}/statutory-rates",
+        json=_rate_body(country="GB", scheme="epf", effective_from="2030-01-01"),
+        headers=super_admin_headers,
+    )
+    assert wrong.status_code == 422, wrong.text
     unknown = client.post(
         f"{P}/statutory-rates",
         json=_rate_body(country="ZZ"),
@@ -444,8 +470,8 @@ def test_C6_the_write_routes_take_a_country_and_lookups_stay_per_country(
     assert default.status_code == 201 and default.json()["country"] == "IN", default.text
     india = client.get(f"{P}/statutory-rates?country=IN&scheme=epf", headers=super_admin_headers)
     assert all(r["country"] == "IN" for r in india.json()["items"]), "C6: list filters by country"
-    both = client.get(f"{P}/statutory-rates?scheme=epf", headers=super_admin_headers)
-    assert {"GB", "IN"} <= {r["country"] for r in both.json()["items"]}
+    gb_rows = client.get(f"{P}/statutory-rates?scheme=nic", headers=super_admin_headers)
+    assert {r["country"] for r in gb_rows.json()["items"]} == {"GB"}
 
 
 def _cfg() -> Config:

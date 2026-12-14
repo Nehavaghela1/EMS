@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { createWorkspace, type CreateWorkspaceInput } from "../api";
 import { useAuth } from "../../../app/auth-context";
+import { listSupportedRegions } from "../../payroll/api";
 
 export function CreateWorkspacePage() {
   const navigate = useNavigate();
@@ -12,13 +14,27 @@ export function CreateWorkspacePage() {
 
   const [formData, setFormData] = useState<CreateWorkspaceInput>({
     company_name: "",
-    country: "IN",
+    country: "",
     subdomain: "",
-    currency: "INR",
-    timezone: "Asia/Kolkata",
+    currency: "",
+    timezone: "",
     seed_departments: true,
     seed_shift: true,
   });
+
+  // The countries, and each one's currency, timezone and date format, come from the server
+  // (/regions); the screen holds no country list of its own (work prompt 34).
+  const regions = useQuery({ queryKey: ["regions"], queryFn: listSupportedRegions });
+  const chooseCountry = (code: string) => {
+    const region = regions.data?.find((r) => r.code === code);
+    setFormData({
+      ...formData,
+      country: code,
+      currency: region?.currency ?? "",
+      timezone: region?.timezone ?? "",
+      date_format: region?.date_format ?? "",
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,7 +46,12 @@ export function CreateWorkspacePage() {
     setIsSubmitting(true);
     setError(null);
     try {
-      const response = await createWorkspace(formData);
+      const response = await createWorkspace({
+        ...formData,
+        currency: formData.currency || undefined,
+        timezone: formData.timezone || undefined,
+        date_format: formData.date_format || undefined,
+      });
       await establishSession(response.access_token);
       window.location.href = "/dashboard";
     } catch (err: any) {
@@ -101,19 +122,20 @@ export function CreateWorkspacePage() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">Country</label>
+                  <label htmlFor="ws_country" className="block text-sm font-medium text-slate-700 mb-2">Country</label>
                   <select
+                    id="ws_country"
                     value={formData.country}
-                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                    onChange={(e) => chooseCountry(e.target.value)}
+                    required
                     className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
                   >
-                    <option value="IN">India (IN)</option>
-                    <option value="US">United States (US)</option>
-                    <option value="GB">United Kingdom (GB)</option>
-                    <option value="SG">Singapore (SG)</option>
-                    <option value="AU">Australia (AU)</option>
-                    <option value="CA">Canada (CA)</option>
-                    <option value="AE">United Arab Emirates (AE)</option>
+                    <option value="">Choose a country</option>
+                    {regions.data?.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.name} ({r.code})
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -143,31 +165,25 @@ export function CreateWorkspacePage() {
 
               <div className="grid grid-cols-2 gap-6">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">Base Currency</label>
-                  <select
-                    value={formData.currency}
-                    onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
+                  <label htmlFor="ws_currency" className="block text-sm font-medium text-slate-700 mb-2">Base Currency</label>
+                  <input
+                    id="ws_currency"
+                    value={formData.currency ?? ""}
+                    onChange={(e) => setFormData({ ...formData, currency: e.target.value.toUpperCase() })}
+                    maxLength={3}
+                    placeholder="Set by the country"
                     className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
-                  >
-                    <option value="INR">₹ INR - Indian Rupee</option>
-                    <option value="USD">$ USD - US Dollar</option>
-                    <option value="EUR">€ EUR - Euro</option>
-                    <option value="GBP">£ GBP - British Pound</option>
-                    <option value="SGD">$ SGD - Singapore Dollar</option>
-                  </select>
+                  />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">Timezone</label>
-                  <select
-                    value={formData.timezone}
+                  <label htmlFor="ws_timezone" className="block text-sm font-medium text-slate-700 mb-2">Timezone</label>
+                  <input
+                    id="ws_timezone"
+                    value={formData.timezone ?? ""}
                     onChange={(e) => setFormData({ ...formData, timezone: e.target.value })}
+                    placeholder="Set by the country"
                     className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
-                  >
-                    <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
-                    <option value="America/New_York">America/New_York (EST)</option>
-                    <option value="Europe/London">Europe/London (GMT)</option>
-                    <option value="Asia/Singapore">Asia/Singapore (SGT)</option>
-                  </select>
+                  />
                 </div>
               </div>
               

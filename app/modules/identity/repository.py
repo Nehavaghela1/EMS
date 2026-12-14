@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -11,6 +12,7 @@ from app.core.time import utcnow
 from app.modules.identity.models import (
     Company,
     CompanyLocation,
+    CompanySettingOverride,
     CompanySettings,
     CompanySettingValue,
     CompanyStatus,
@@ -66,6 +68,66 @@ class CompanySettingValueRepository:
                 CompanySettingValue.key == key,
             )
         )
+
+
+class CompanySettingOverrideRepository:
+    """Per-person / per-group / per-department / per-location / per-employment-type
+    overrides for overridable registry settings (WP41)."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_for_key(self, company_id: uuid.UUID, key: str) -> Sequence[CompanySettingOverride]:
+        return self.db.scalars(
+            select(CompanySettingOverride)
+            .where(
+                CompanySettingOverride.company_id == company_id,
+                CompanySettingOverride.key == key,
+                CompanySettingOverride.deleted_at.is_(None),
+            )
+            .order_by(CompanySettingOverride.created_at.asc())
+        ).all()
+
+    def counts_by_key(self, company_id: uuid.UUID) -> dict[str, int]:
+        rows = self.db.execute(
+            select(CompanySettingOverride.key, func.count(CompanySettingOverride.id))
+            .where(
+                CompanySettingOverride.company_id == company_id,
+                CompanySettingOverride.deleted_at.is_(None),
+            )
+            .group_by(CompanySettingOverride.key)
+        ).all()
+        return {str(k): int(c) for k, c in rows}
+
+    def replace_for_key(
+        self,
+        company_id: uuid.UUID,
+        key: str,
+        items: list[dict[str, Any]],
+    ) -> Sequence[CompanySettingOverride]:
+        self.db.execute(
+            delete(CompanySettingOverride).where(
+                CompanySettingOverride.company_id == company_id,
+                CompanySettingOverride.key == key,
+            )
+        )
+        now = utcnow()
+        created: list[CompanySettingOverride] = []
+        for item in items:
+            row = CompanySettingOverride(
+                company_id=company_id,
+                key=key,
+                scope_type=item["scope_type"],
+                scope_value=item["scope_value"],
+                value=item["value"],
+                note=item.get("note"),
+                created_at=now,
+                updated_at=now,
+            )
+            self.db.add(row)
+            created.append(row)
+        self.db.flush()
+        return created
 
 
 class RolePermissionRepository:

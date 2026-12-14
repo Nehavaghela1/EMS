@@ -55,6 +55,7 @@ from app.core.settings_catalogue import (
     to_json,
 )
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.core.token_denylist import revoke_access_token
 from app.db.rls import bind_tenant_to_session, set_tenant_context
 from app.modules.hr.models import Employee, InvitationStatus
@@ -76,6 +77,7 @@ from app.modules.identity.models import (
 from app.modules.identity.repository import (
     CompanyLocationRepository,
     CompanyRepository,
+    CompanySettingOverrideRepository,
     CompanySettingsRepository,
     CompanySettingValueRepository,
     RefreshTokenRepository,
@@ -87,6 +89,7 @@ from app.modules.identity.schemas import (
     AdminCompanyUpdateRequest,
     ChangePasswordRequest,
     CompanyAttendanceSettingsUpdateRequest,
+    CompanyLocaleOut,
     CompanyLocationCreate,
     CompanyLocationUpdate,
     CompanyProfileUpdateRequest,
@@ -100,6 +103,9 @@ from app.modules.identity.schemas import (
     PermissionMatrixUpdateRequest,
     PermissionRow,
     ResetPasswordRequest,
+    SettingOverrideResponse,
+    SettingOverridesResponse,
+    SettingOverridesUpdateRequest,
     SettingResponse,
     SettingsResponse,
     SettingsUpdateRequest,
@@ -139,6 +145,27 @@ _ROLE_PERMISSIONS: dict[UserRole, list[str]] = {
     ],
     UserRole.super_admin: ["manage_platform", "approve_companies"],
 }
+
+
+def _pack_currency(country: str | None) -> dict[str, str]:
+    """A new company's currency: its payroll pack's (WP27), else its country's (WP34)."""
+    from app.core.payroll_packs import pack_for
+    from app.core.regions import country_currency
+
+    pack = pack_for(country)
+    currency = pack.currency if pack is not None else country_currency(country)
+    return {"currency": currency} if currency else {}
+
+
+def _check_business_ids(country: str | None, values: dict[str, str | None]) -> None:
+    """WP34: a company's identifiers follow its country's pack (India: PAN and GSTIN; the
+    UAE: a TRN, and no PAN). The first problem is refused with 422, naming the field."""
+    from app.core.payroll_packs import business_id_problem
+
+    for field_name, value in values.items():
+        problem = business_id_problem(country, field_name, value)
+        if problem:
+            raise ValidationError(problem, details={"field": field_name})
 
 
 class InvalidCredentialsError(UnauthorizedError):
@@ -706,6 +733,29 @@ class AuthService:
             employee=EmployeeSummary.model_validate(employee) if employee else None,
             permissions=_ROLE_PERMISSIONS.get(user.role, []),
             grants=self._grants(user),
+            locale=self._locale(user),
+        )
+
+    def _locale(self, user: User) -> CompanyLocaleOut | None:
+        """WP34: the company's money, date and identifier conventions for its screens."""
+        from app.core.payroll_packs import pack_for
+        from app.core.regions import number_locale
+
+        company = user.company
+        if user.role == UserRole.super_admin or company is None:
+            return None
+        bind_tenant_to_session(self.db, company_id=user.company_id, is_platform_admin=False)
+        values = SettingsService(self.db).values(user.company_id)
+        pack = pack_for(company.country)
+        return CompanyLocaleOut(
+            country=company.country,
+            currency=company.currency,
+            date_format=str(values["locale.date_format"]),
+            timezone=str(values["locale.timezone"]),
+            number_locale=number_locale(company.country),
+            tax_id_label=pack.tax_id_label if pack is not None else None,
+            bank_identifier=pack.bank_identifier if pack is not None else None,
+            branch_code_label=pack.branch_code_label if pack is not None else None,
         )
 
     def _grants(self, user: User) -> dict[str, dict[str, str]]:
@@ -975,6 +1025,9 @@ class CompanyService:
             raise ConflictError("A company with this email already exists.")
         if data.subdomain and self.company_repo.get_by_subdomain(data.subdomain):
             raise ConflictError("That subdomain is already taken.")
+        _check_business_ids(
+            data.country, {"pan_number": data.pan_number, "gst_number": data.gst_number}
+        )
 
         password_hash = hash_password(data.password) if data.password else None
 
@@ -989,6 +1042,9 @@ class CompanyService:
                 pan_number=data.pan_number,
                 gst_number=data.gst_number,
                 country=data.country,
+                # WP27: a company's currency follows its country's payroll pack (INR, AED);
+                # a country without one keeps the column default.
+                **_pack_currency(data.country),
                 subdomain=data.subdomain.strip().lower() if data.subdomain else None,
                 company_size=data.company_size.strip() if data.company_size else None,
                 admin_password_hash=password_hash,
@@ -1064,6 +1120,8 @@ class CompanyService:
         )
 
         self.db.add(CompanySettings(company_id=company.id))
+        # WP34: a new company's time zone and date format start from its country.
+        SettingsService(self.db).seed_locale(company.id, company.country)
 
         if company.industry:
             preset = self.industry_preset_repo.get_by_name(company.industry)
@@ -1081,6 +1139,11 @@ class CompanyService:
                         is_paid=leave_type["is_paid"],
                         is_encashable=leave_type["is_encashable"],
                     )
+
+        # Work prompt 24: designations, grades and employment types ship ticked.
+        from app.db.seed.people_lists import seed_people_lists
+
+        seed_people_lists(self.db, company.id)
 
         if company.admin_password_hash:
             user_hashed_pw = company.admin_password_hash
@@ -1128,7 +1191,7 @@ class CompanyService:
             email=company.email,
             employee_code="ADMIN-001",
             position="Owner / Org Head",
-            hire_date=utcnow().date(),
+            hire_date=company_today(self.db, company.id, now=utcnow()),
             is_active=True,
             invitation_status=InvitationStatus.activated,
             user_id=owner_user.id,
@@ -1409,6 +1472,10 @@ class CompanyService:
         if company is None:
             raise NotFoundError("Company not found.")
         updates = data.model_dump(exclude_unset=True)
+        _check_business_ids(
+            updates.get("country") or company.country,
+            {k: updates[k] for k in ("pan_number", "gst_number") if k in updates},
+        )
         self.company_repo.update(company, **updates)
         self.db.commit()
         return company
@@ -1447,7 +1514,7 @@ class CompanyService:
                 phone=None,
                 industry=None,
                 country=data.country,
-                currency=data.currency,
+                **({"currency": data.currency} if data.currency else _pack_currency(data.country)),
                 subdomain=data.subdomain.strip().lower() if data.subdomain else None,
                 company_size=None,
                 admin_password_hash=current_user.hashed_password,
@@ -1458,6 +1525,12 @@ class CompanyService:
             bind_tenant_to_session(self.db, company_id=company.id, is_platform_admin=True)
 
             self.db.add(CompanySettings(company_id=company.id))
+            # WP34: the time zone and date format follow the country unless chosen here.
+            SettingsService(self.db).seed_locale(
+                company.id,
+                company.country,
+                {"locale.timezone": data.timezone, "locale.date_format": data.date_format},
+            )
 
             if data.seed_departments:
                 for dept_name in ["Engineering", "Sales", "Human Resources", "Finance"]:
@@ -1475,6 +1548,10 @@ class CompanyService:
                     start_time=time(9, 0),
                     end_time=time(18, 0),
                 )
+
+            from app.db.seed.people_lists import seed_people_lists
+
+            seed_people_lists(self.db, company.id)
 
             new_admin = self.user_repo.create(
                 company_id=company.id,
@@ -1509,7 +1586,7 @@ class CompanyService:
                 email=current_user.email,
                 employee_code="ADMIN-001",
                 position="HR Admin / Org Head",
-                hire_date=utcnow().date(),
+                hire_date=company_today(self.db, company.id, now=utcnow()),
                 is_active=True,
                 invitation_status=InvitationStatus.activated,
                 user_id=new_admin.id,
@@ -2377,6 +2454,7 @@ class SettingsService:
         self.db = db
         self.repo = CompanySettingValueRepository(db)
         self.settings_repo = CompanySettingsRepository(db)
+        self.override_repo = CompanySettingOverrideRepository(db)
 
     # -- reading ----------------------------------------------------------
 
@@ -2414,6 +2492,54 @@ class SettingsService:
     def value(self, company_id: uuid.UUID, key: str) -> Any:
         return self.values(company_id)[key]
 
+    def value_for(self, company_id: uuid.UUID, key: str, employee: Any) -> Any:
+        """Resolve a setting for one employee in priority order:
+        employee -> employment_type -> department -> location ->
+        group (lowest priority number first, then oldest) -> company value -> default."""
+        spec = SETTINGS[key]
+        if spec.overridable and employee is not None:
+            overrides = self.override_repo.list_for_key(company_id, key)
+            if overrides:
+                by_scope = {
+                    (o.scope_type, o.scope_value): from_json(spec, o.value) for o in overrides
+                }
+                emp_id = getattr(employee, "id", None)
+                if emp_id is not None and ("employee", str(emp_id)) in by_scope:
+                    return by_scope[("employee", str(emp_id))]
+                emp_type = getattr(employee, "employment_type", None)
+                if emp_type is not None:
+                    emp_type_val = (
+                        emp_type.value if isinstance(emp_type, enum.Enum) else str(emp_type)
+                    )
+                    if ("employment_type", emp_type_val) in by_scope:
+                        return by_scope[("employment_type", emp_type_val)]
+                dept_id = getattr(employee, "department_id", None)
+                if dept_id is not None and ("department", str(dept_id)) in by_scope:
+                    return by_scope[("department", str(dept_id))]
+                loc_id = getattr(employee, "location_id", None)
+                if loc_id is not None and ("location", str(loc_id)) in by_scope:
+                    return by_scope[("location", str(loc_id))]
+                group_overrides = {sv: val for (st, sv), val in by_scope.items() if st == "group"}
+                if group_overrides and emp_id is not None:
+                    from app.modules.hr.models import EmployeeGroup
+                    from app.modules.hr.service import GroupService
+
+                    groups = self.db.scalars(
+                        select(EmployeeGroup)
+                        .where(
+                            EmployeeGroup.company_id == company_id,
+                            EmployeeGroup.deleted_at.is_(None),
+                        )
+                        .order_by(EmployeeGroup.created_at.asc())
+                    ).all()
+                    group_svc = GroupService(self.db)
+                    for grp in groups:
+                        if str(grp.id) in group_overrides and group_svc.is_member(
+                            company_id, grp.id, emp_id
+                        ):
+                            return group_overrides[str(grp.id)]
+        return self.value(company_id, key)
+
     def _allowed(self, actor: User, spec: SettingSpec, level: PermissionLevel) -> bool:
         return has_permission(
             self.db,
@@ -2428,10 +2554,12 @@ class SettingsService:
 
     def list_settings(self, actor: User) -> SettingsResponse:
         current = self.values(actor.company_id)
+        counts = self.override_repo.counts_by_key(actor.company_id)
         items: list[SettingResponse] = []
         for key, spec in SETTINGS.items():
             if not self._allowed(actor, spec, PermissionLevel.view):
                 continue
+            is_overridden = current[key] != spec.default
             items.append(
                 SettingResponse(
                     key=key,
@@ -2444,7 +2572,10 @@ class SettingsService:
                     maximum=str(spec.maximum) if spec.maximum is not None else None,
                     value=to_json(spec, current[key]),
                     default=to_json(spec, spec.default),
-                    is_overridden=current[key] != spec.default,
+                    is_overridden=is_overridden,
+                    is_default=not is_overridden,
+                    overridable=spec.overridable,
+                    override_count=counts.get(key, 0),
                     editable=self._allowed(actor, spec, spec.change_level),
                 )
             )
@@ -2521,6 +2652,27 @@ class SettingsService:
             )
         return changes
 
+    def seed_locale(
+        self, company_id: uuid.UUID, country: str | None, chosen: dict[str, Any] | None = None
+    ) -> None:
+        """Work prompt 34: a NEW company's time zone and date format start from its
+        country (`regions.locale_defaults`), unless the person creating it chose one.
+        Called only when a company is created; an existing company's values never move.
+        No commit (the caller's transaction)."""
+        from app.core.regions import locale_defaults
+
+        wanted: dict[str, Any] = dict(locale_defaults(country))
+        for key, raw in (chosen or {}).items():
+            if raw is not None:
+                wanted[key] = raw
+        parsed: dict[str, Any] = {}
+        for key, raw in wanted.items():
+            try:
+                parsed[key] = parse_value(SETTINGS[key], raw)
+            except InvalidSettingValue as exc:
+                raise ValidationError(str(exc), details={"field": key}) from exc
+        self.store(company_id, parsed)
+
     def snapshot(self, company_id: uuid.UUID) -> "CompanySettingsView":
         """Every setting the attendance, leave, payroll and projects code reads, in one
         read-only object with the old column names. Always present: defaults fill in."""
@@ -2549,6 +2701,134 @@ class SettingsService:
                 entity_id=actor.company_id,
                 details={"changes": changes},
             )
+        self.db.commit()
+        return self.list_settings(actor)
+
+    def _require_setting_configure(self, actor: User, key: str) -> SettingSpec:
+        spec = SETTINGS.get(key)
+        if spec is None or not self._allowed(actor, spec, PermissionLevel.view):
+            raise NotFoundError(f"Setting '{key}' not found.")
+        if not self._allowed(actor, spec, spec.change_level):
+            raise ForbiddenError(f"You may not configure {spec.label}.")
+        return spec
+
+    def _validate_override_scope(
+        self, company_id: uuid.UUID, scope_type: str, scope_value: str
+    ) -> None:
+        if scope_type == "employment_type":
+            if not scope_value.strip():
+                raise ValidationError("Employment type cannot be empty.")
+            return
+        try:
+            target_id = uuid.UUID(scope_value)
+        except ValueError as exc:
+            raise ValidationError(f"Unknown {scope_type} id: {scope_value}.") from exc
+
+        from app.modules.hr.models import Department, Employee, EmployeeGroup
+
+        model_map: dict[str, Any] = {
+            "employee": Employee,
+            "department": Department,
+            "location": CompanyLocation,
+            "group": EmployeeGroup,
+        }
+        model = model_map.get(scope_type)
+        if model is None:
+            raise ValidationError(f"Unsupported scope_type: {scope_type}.")
+        exists = self.db.scalar(
+            select(model.id).where(
+                model.id == target_id,
+                model.company_id == company_id,
+                model.deleted_at.is_(None),
+            )
+        )
+        if exists is None:
+            raise ValidationError(f"Unknown {scope_type} id: {scope_value}.")
+
+    def get_overrides(self, actor: User, key: str) -> SettingOverridesResponse:
+        spec = self._require_setting_configure(actor, key)
+        if not spec.overridable:
+            raise ValidationError(f"Setting '{key}' is not overridable.")
+        rows = self.override_repo.list_for_key(actor.company_id, key)
+        return SettingOverridesResponse(
+            key=key,
+            overrides=[
+                SettingOverrideResponse(
+                    id=r.id,
+                    key=r.key,
+                    scope_type=r.scope_type,
+                    scope_value=r.scope_value,
+                    value=r.value,
+                    note=r.note,
+                )
+                for r in rows
+            ],
+        )
+
+    def set_overrides(
+        self, actor: User, key: str, data: SettingOverridesUpdateRequest
+    ) -> SettingOverridesResponse:
+        spec = self._require_setting_configure(actor, key)
+        if not spec.overridable:
+            raise ValidationError(f"Setting '{key}' is not overridable.")
+        seen: set[tuple[str, str]] = set()
+        prepared: list[dict[str, Any]] = []
+        for item in data.overrides:
+            pair = (item.scope_type, item.scope_value)
+            if pair in seen:
+                raise ValidationError(
+                    f"Duplicate override for {item.scope_type} '{item.scope_value}'."
+                )
+            seen.add(pair)
+            self._validate_override_scope(actor.company_id, item.scope_type, item.scope_value)
+            try:
+                parsed_val = parse_value(spec, item.value)
+            except InvalidSettingValue as exc:
+                raise ValidationError(str(exc)) from exc
+            prepared.append(
+                {
+                    "scope_type": item.scope_type,
+                    "scope_value": item.scope_value,
+                    "value": to_json(spec, parsed_val),
+                    "note": item.note,
+                }
+            )
+        rows = self.override_repo.replace_for_key(actor.company_id, key, prepared)
+        AuditService(self.db).record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="SETTING_OVERRIDES_SET",
+            entity_type="company",
+            entity_id=actor.company_id,
+            details={"key": key, "count": len(prepared)},
+        )
+        self.db.commit()
+        return SettingOverridesResponse(
+            key=key,
+            overrides=[
+                SettingOverrideResponse(
+                    id=r.id,
+                    key=r.key,
+                    scope_type=r.scope_type,
+                    scope_value=r.scope_value,
+                    value=r.value,
+                    note=r.note,
+                )
+                for r in rows
+            ],
+        )
+
+    def reset_setting(self, actor: User, key: str) -> SettingsResponse:
+        spec = self._require_setting_configure(actor, key)
+        self.store(actor.company_id, {key: spec.default})
+        AuditService(self.db).record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="SETTING_RESET",
+            entity_type="company",
+            entity_id=actor.company_id,
+            details={"key": key},
+        )
         self.db.commit()
         return self.list_settings(actor)
 

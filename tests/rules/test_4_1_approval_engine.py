@@ -47,6 +47,7 @@ from app.modules.platform.models import (
 from app.modules.platform.repository import ApprovalRepository
 from app.modules.platform.service import ApprovalEngine, ApprovalOutcome
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 
 FLOWS = "/api/v1/approval-flows"
 FORMS = "/api/v1/approval-forms"
@@ -65,7 +66,7 @@ def _emp(
         json={
             "first_name": fields.pop("first_name", "E"),
             "email": f"{uuid.uuid4().hex[:10]}@example.com",
-            "hire_date": utcnow().date().isoformat(),
+            "hire_date": default_company_today().isoformat(),
             **fields,
         },
     )

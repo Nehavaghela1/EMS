@@ -22,6 +22,12 @@ export const AttendanceSettings = () => (
   <CompanyLocalePage title="Work week and hours" sections={["work_week", "attendance_hours"]} showProfile={false} />
 );
 export const LeaveSettings = () => <CompanyLocalePage title="Leave year" sections={["leave_year"]} showProfile={false} />;
+export const DepartmentRuleSettings = () => (
+  <CompanyLocalePage title="Department rules" sections={["departments"]} showProfile={false} />
+);
+export const OptionalHolidaySettings = () => (
+  <CompanyLocalePage title="Optional holidays" sections={["holidays"]} showProfile={false} />
+);
 export const PayrollSettings = () => (
   <CompanyLocalePage title="Pay basis and raises" sections={["payroll"]} showProfile={false} />
 );

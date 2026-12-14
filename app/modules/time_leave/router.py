@@ -16,7 +16,6 @@ from app.core.exceptions import NotFoundError, ValidationError
 from app.core.jobs import authorize_export_job
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
-from app.core.time import utcnow
 from app.core.upload_validation import MAX_FILE_UPLOAD_BYTES, read_upload_file_capped
 from app.modules.hr.models import Department, Employee
 from app.modules.identity.models import PermissionLevel, PermissionScope, User
@@ -46,10 +45,13 @@ from app.modules.time_leave.schemas import (
     CalendarResponse,
     CheckInRequest,
     EmployeeShiftResponse,
+    HolidayCopyYearRequest,
+    HolidayCopyYearResponse,
     HolidayCreateRequest,
     HolidayImportRegionalRequest,
     HolidayImportResponse,
     HolidayResponse,
+    HolidayUpdateRequest,
     JobQueuedResponse,
     LeaveApplyRequest,
     LeaveBalanceResponse,
@@ -61,6 +63,12 @@ from app.modules.time_leave.schemas import (
     LeaveTypeUpdateRequest,
     LeaveYearChangePreview,
     LeaveYearChangeRequest,
+    MyOptionalHolidaysResponse,
+    OptionalHolidayClaimResponse,
+    OptionalHolidayTakeRequest,
+    RosterResponse,
+    RotationAssignmentCreate,
+    RotationAssignmentResponse,
     SettleMonthRequest,
     SettleMonthResult,
     ShiftAssignmentUpdateRequest,
@@ -68,7 +76,11 @@ from app.modules.time_leave.schemas import (
     ShiftCreateRequest,
     ShiftDepartmentAssignRequest,
     ShiftDepartmentAssignResult,
+    ShiftOverrideResponse,
+    ShiftOverrideWrite,
     ShiftResponse,
+    ShiftRotationResponse,
+    ShiftRotationWrite,
     ShiftUpdateRequest,
     WorkCalendarOut,
     WorkCalendarWrite,
@@ -80,6 +92,7 @@ from app.modules.time_leave.service import (
     LeaveService,
     LeaveTypeService,
     LeaveYearService,
+    ShiftRotationService,
     ShiftService,
     WorkCalendarService,
 )
@@ -442,6 +455,127 @@ def delete_attendance(
     AttendanceService(db).delete_attendance(user.company_id, attendance_id, user)
 
 
+# ── WP37: rotations, assignments, day overrides and the roster ─────────────────────
+# Registered before /shifts/{shift_id} so the fixed paths win.
+
+_SHIFTS_CONFIGURE = require_permission(
+    "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+)
+
+
+@shifts_router.get("/rotations", response_model=list[ShiftRotationResponse])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_shift_rotations(
+    request: Request,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.shifts", PermissionLevel.view)),
+):
+    return ShiftRotationService(db).list_rotations(user.company_id)
+
+
+@shifts_router.post("/rotations", response_model=ShiftRotationResponse, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_shift_rotation(
+    request: Request,
+    data: ShiftRotationWrite,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_SHIFTS_CONFIGURE),
+):
+    return ShiftRotationService(db).create_rotation(user.company_id, data, actor=user)
+
+
+@shifts_router.put("/rotations/{rotation_id}", response_model=ShiftRotationResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_shift_rotation(
+    rotation_id: uuid.UUID,
+    request: Request,
+    data: ShiftRotationWrite,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_SHIFTS_CONFIGURE),
+):
+    return ShiftRotationService(db).update_rotation(user.company_id, rotation_id, data, user)
+
+
+@shifts_router.delete("/rotations/{rotation_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_shift_rotation(
+    rotation_id: uuid.UUID,
+    request: Request,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_SHIFTS_CONFIGURE),
+):
+    ShiftRotationService(db).delete_rotation(user.company_id, rotation_id, user)
+
+
+@shifts_router.get("/rotation-assignments", response_model=list[RotationAssignmentResponse])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_rotation_assignments(
+    request: Request,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.shifts", PermissionLevel.view)),
+):
+    return ShiftRotationService(db).list_assignments(user.company_id)
+
+
+@shifts_router.post(
+    "/rotation-assignments", response_model=RotationAssignmentResponse, status_code=201
+)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_rotation_assignment(
+    request: Request,
+    data: RotationAssignmentCreate,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_SHIFTS_CONFIGURE),
+):
+    return ShiftRotationService(db).assign(user.company_id, data, actor=user)
+
+
+@shifts_router.delete("/rotation-assignments/{assignment_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_rotation_assignment(
+    assignment_id: uuid.UUID,
+    request: Request,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_SHIFTS_CONFIGURE),
+):
+    ShiftRotationService(db).unassign(user.company_id, assignment_id, user)
+
+
+@shifts_router.put("/overrides", response_model=ShiftOverrideResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def set_shift_override(
+    request: Request,
+    data: ShiftOverrideWrite,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_SHIFTS_CONFIGURE),
+):
+    return ShiftRotationService(db).set_override(user.company_id, data, actor=user)
+
+
+@shifts_router.delete("/overrides/{override_id}", status_code=204)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def delete_shift_override(
+    override_id: uuid.UUID,
+    request: Request,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_SHIFTS_CONFIGURE),
+):
+    ShiftRotationService(db).remove_override(user.company_id, override_id, user)
+
+
+@shifts_router.get("/roster", response_model=RosterResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_shift_roster(
+    request: Request,
+    start: date = Query(..., alias="from"),
+    end: date = Query(..., alias="to"),
+    department_id: uuid.UUID | None = None,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.shifts", PermissionLevel.view)),
+):
+    return ShiftRotationService(db).roster(user.company_id, user, start, end, department_id)
+
+
 @shifts_router.get("", response_model=Page[ShiftResponse])
 @limiter.limit("60/minute", key_func=get_user_or_ip_key)
 def list_shifts(
@@ -456,6 +590,7 @@ def list_shifts(
     if not service.can_see_shift_pay(user):
         for r in responses:
             r.night_allowance = None
+            r.shift_allowance = None
     return Page(
         items=responses,
         page=params.page,
@@ -594,8 +729,7 @@ def list_holidays(
     db=Depends(get_tenant_db),
     user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
 ):
-    target_year = year if year is not None else utcnow().date().year
-    holidays = HolidayService(db).list_holidays(user.company_id, target_year)
+    holidays = HolidayService(db).list_holidays(user.company_id, year)
     return [_to_holiday_response(h) for h in holidays]
 
 
@@ -628,6 +762,87 @@ def delete_holiday(
     ),
 ):
     HolidayService(db).delete_holiday(user.company_id, holiday_id, user)
+
+
+# ── WP38: edit, copy a year, optional holidays ──────────────────────────────────────
+
+_HOLIDAYS_CONFIGURE = require_permission(
+    "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+)
+
+
+@holidays_router.put("/{holiday_id}", response_model=HolidayResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_holiday(
+    request: Request,
+    holiday_id: uuid.UUID,
+    data: HolidayUpdateRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_HOLIDAYS_CONFIGURE),
+):
+    holiday = HolidayService(db).update_holiday(user.company_id, holiday_id, data, user)
+    return _to_holiday_response(holiday)
+
+
+@holidays_router.post("/copy-year", response_model=HolidayCopyYearResponse)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def copy_holiday_year(
+    request: Request,
+    data: HolidayCopyYearRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_HOLIDAYS_CONFIGURE),
+):
+    copied, skipped = HolidayService(db).copy_year(
+        user.company_id, data.from_year, data.to_year, user
+    )
+    return {"copied": copied, "skipped": skipped}
+
+
+@holidays_router.get("/optional", response_model=MyOptionalHolidaysResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def my_optional_holidays(
+    request: Request,
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    employee_id: uuid.UUID | None = None,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
+):
+    return HolidayService(db).my_optional(user.company_id, user, year, employee_id)
+
+
+@holidays_router.post("/{holiday_id}/take", status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def take_optional_holiday(
+    request: Request,
+    holiday_id: uuid.UUID,
+    data: OptionalHolidayTakeRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
+):
+    claim = HolidayService(db).take_optional(user.company_id, holiday_id, user, data.employee_id)
+    return {"id": claim.id, "holiday_id": claim.holiday_id, "employee_id": claim.employee_id}
+
+
+@holidays_router.get("/optional/claims", response_model=list[OptionalHolidayClaimResponse])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_optional_holiday_claims(
+    request: Request,
+    year: int = Query(ge=2000, le=2100),
+    db=Depends(get_tenant_db),
+    user: User = Depends(_HOLIDAYS_CONFIGURE),
+):
+    return HolidayService(db).list_claims(user.company_id, year)
+
+
+@holidays_router.delete("/optional/claims/{claim_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def cancel_optional_holiday(
+    request: Request,
+    claim_id: uuid.UUID,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
+):
+    HolidayService(db).cancel_optional(user.company_id, claim_id, user)
 
 
 @holidays_router.get("/regions")

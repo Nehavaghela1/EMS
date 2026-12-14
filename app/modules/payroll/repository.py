@@ -13,6 +13,7 @@ from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
     EmployeeStatutoryOverride,
+    GratuityRule,
     OvertimePolicy,
     PayrollAdjustment,
     PayrollHold,
@@ -33,6 +34,7 @@ from app.modules.payroll.models import (
     TaxRegime,
     TaxSlab,
 )
+from app.modules.payroll.payslip_engine import TAX_LINE_CODE
 from app.modules.platform.models import FileObject
 
 # A claim in one of these states keeps its receipt and counts for the duplicate check.
@@ -109,6 +111,48 @@ class SalaryStructureRepository:
 
         structure.deleted_at = utcnow()
         self.db.flush()
+
+    def list_active(self, company_id: uuid.UUID) -> list[SalaryStructure]:
+        return list(
+            self.db.scalars(
+                select(SalaryStructure).where(
+                    SalaryStructure.company_id == company_id,
+                    SalaryStructure.deleted_at.is_(None),
+                    SalaryStructure.is_active.is_(True),
+                )
+            ).all()
+        )
+
+    def known_scope_ids(
+        self,
+        company_id: uuid.UUID,
+        location_ids: list[uuid.UUID],
+        department_ids: list[uuid.UUID],
+        group_ids: list[uuid.UUID],
+    ) -> tuple[set[uuid.UUID], set[uuid.UUID], set[uuid.UUID]]:
+        """WP40: which of the given locations, departments and groups exist in this company
+        (not deleted)."""
+        from app.modules.hr.models import Department, EmployeeGroup
+        from app.modules.identity.models import CompanyLocation
+
+        def known(model: Any, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+            if not ids:
+                return set()
+            return set(
+                self.db.scalars(
+                    select(model.id).where(
+                        model.company_id == company_id,
+                        model.id.in_(ids),
+                        model.deleted_at.is_(None),
+                    )
+                ).all()
+            )
+
+        return (
+            known(CompanyLocation, location_ids),
+            known(Department, department_ids),
+            known(EmployeeGroup, group_ids),
+        )
 
     def list_current_and_future_salaries(
         self, structure_id: uuid.UUID, company_id: uuid.UUID, today: date
@@ -458,6 +502,23 @@ class TaxSlabRepository:
         self.db.add(slab)
         self.db.flush()
         return slab
+
+
+class GratuityRuleRepository:
+    """WP27: a country's end-of-service gratuity rule in force on a date."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get_in_force(self, country: str, on_date: date) -> GratuityRule | None:
+        return self.db.scalar(
+            select(GratuityRule).where(
+                GratuityRule.country == country,
+                GratuityRule.deleted_at.is_(None),
+                GratuityRule.effective_from <= on_date,
+                or_(GratuityRule.effective_to.is_(None), GratuityRule.effective_to >= on_date),
+            )
+        )
 
 
 class StatutoryRateRepository:
@@ -821,14 +882,17 @@ class PayrollItemRepository:
         company_id: uuid.UUID,
         employee_id: uuid.UUID,
         start_year: int,
+        start_month: int,
         exclude_run_id: uuid.UUID | None = None,
     ) -> Decimal:
-        """Sums gross_salary for the employee across approved/paid runs in the financial year
-        (April of start_year through March of start_year + 1), excluding the specified run
-        if provided (e.g. current rebuild).
+        """Sums the taxable gross for the employee across approved/paid runs in the financial
+        year that began in month `start_month` of `start_year` (the country's fiscal year, from
+        its pack, WP33), excluding the specified run if provided (e.g. current rebuild).
+        WP40: an item made before the taxable gross was kept counts its whole gross.
         """
+        taxable = func.coalesce(PayrollItem.taxable_gross, PayrollItem.gross_salary)
         stmt = (
-            select(func.coalesce(func.sum(PayrollItem.gross_salary), Decimal("0.00")))
+            select(func.coalesce(func.sum(taxable), Decimal("0.00")))
             .join(PayrollRun, PayrollItem.payroll_run_id == PayrollRun.id)
             .where(
                 PayrollItem.company_id == company_id,
@@ -837,8 +901,8 @@ class PayrollItemRepository:
                 PayrollItem.deleted_at.is_(None),
                 PayrollRun.deleted_at.is_(None),
                 or_(
-                    and_(PayrollRun.year == start_year, PayrollRun.month >= 4),
-                    and_(PayrollRun.year == start_year + 1, PayrollRun.month <= 3),
+                    and_(PayrollRun.year == start_year, PayrollRun.month >= start_month),
+                    and_(PayrollRun.year == start_year + 1, PayrollRun.month < start_month),
                 ),
             )
         )
@@ -852,10 +916,11 @@ class PayrollItemRepository:
         company_id: uuid.UUID,
         employee_id: uuid.UUID,
         start_year: int,
+        start_month: int,
         exclude_run_id: uuid.UUID | None = None,
     ) -> Decimal:
         """Sums TDS deducted for the employee across approved/paid runs in the financial year
-        (April of start_year through March of start_year + 1), reading from deductions_json,
+        that began in month `start_month` of `start_year` (WP33), reading from deductions_json,
         and excluding the specified run if provided.
         """
         stmt = (
@@ -868,8 +933,8 @@ class PayrollItemRepository:
                 PayrollItem.deleted_at.is_(None),
                 PayrollRun.deleted_at.is_(None),
                 or_(
-                    and_(PayrollRun.year == start_year, PayrollRun.month >= 4),
-                    and_(PayrollRun.year == start_year + 1, PayrollRun.month <= 3),
+                    and_(PayrollRun.year == start_year, PayrollRun.month >= start_month),
+                    and_(PayrollRun.year == start_year + 1, PayrollRun.month < start_month),
                 ),
             )
         )
@@ -881,7 +946,7 @@ class PayrollItemRepository:
         for deductions in rows:
             if isinstance(deductions, list):
                 for d in deductions:
-                    if isinstance(d, dict) and d.get("code") == "TDS":
+                    if isinstance(d, dict) and d.get("code") == TAX_LINE_CODE:
                         total_tds += Decimal(str(d.get("amount", "0.00")))
         return total_tds
 
@@ -1121,16 +1186,13 @@ class PayrollRunPaymentRepository:
 
 class PayrollReadinessRepository:
     """The payroll run gate's checks (phase 8, package 8.1). Queries only; each returns
-    (employee id, employee name, detail) rows for the month."""
+    (employee id, employee, detail) rows for the month. The service writes the name in the
+    company's ``locale.name_display`` order."""
 
     LIMIT = 500
 
     def __init__(self, db: Session):
         self.db = db
-
-    @staticmethod
-    def _name(e: Employee) -> str:
-        return f"{e.first_name} {e.last_name or ''}".strip()
 
     def pending_leaves(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         from app.modules.time_leave.models import Leave, LeaveStatus
@@ -1147,7 +1209,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, self._name(e), f"{lv.start_date} to {lv.end_date}") for lv, e in rows]
+        return [(e.id, e, f"{lv.start_date} to {lv.end_date}") for lv, e in rows]
 
     def pending_regularizations(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         from app.modules.time_leave.models import (
@@ -1171,7 +1233,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, self._name(e), str(a.date)) for a, e in rows]
+        return [(e.id, e, str(a.date)) for a, e in rows]
 
     def unresolved_attendance(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         from app.modules.time_leave.models import Attendance, AttendanceStatus
@@ -1190,7 +1252,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, self._name(e), f"{a.date}: {a.status.value}") for a, e in rows]
+        return [(e.id, e, f"{a.date}: {a.status.value}") for a, e in rows]
 
     def attendance_not_settled(self, company_id: uuid.UUID, start: date) -> bool:
         from app.modules.time_leave.models import AttendancePolicy, AttendanceSettlement
@@ -1223,7 +1285,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, self._name(e), f"{r.expense_date}: {r.amount}") for r, e in rows]
+        return [(e.id, e, f"{r.expense_date}: {r.amount}") for r, e in rows]
 
     def exits_without_fnf(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         from app.modules.hr.models import ResignationStatus
@@ -1240,7 +1302,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, self._name(e), f"last day {e.last_working_date}") for e in rows]
+        return [(e.id, e, f"last day {e.last_working_date}") for e in rows]
 
     def missing_salary(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         has_salary = (
@@ -1269,7 +1331,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, self._name(e), "no salary") for e in rows]
+        return [(e.id, e, "no salary") for e in rows]
 
 
 class PayrollAdjustmentRepository:

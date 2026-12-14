@@ -65,6 +65,13 @@ class SalaryComponentCreateRequest(BaseModel):
     is_taxable: bool = True
     is_statutory: bool = False
     display_order: int = Field(default=0, ge=0, le=1000)
+    # WP40: the component's own settings (see SalaryComponent).
+    in_pf_wage: bool = False
+    in_esi_wage: bool = True
+    is_prorated: bool = True
+    rounding: Literal["cent", "unit_nearest", "unit_up"] = "cent"
+    hide_when_zero: bool = False
+    payslip_name: _COMPONENT_NAME | None = None
 
     @model_validator(mode="after")
     def _value_limits(self) -> "SalaryComponentCreateRequest":
@@ -90,8 +97,17 @@ class SalaryComponentResponse(BaseModel):
     is_taxable: bool
     is_statutory: bool
     display_order: int
+    in_pf_wage: bool = False
+    in_esi_wage: bool = True
+    is_prorated: bool = True
+    rounding: str = "cent"
+    hide_when_zero: bool = False
+    payslip_name: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+_SCOPE_IDS = Field(default=None, max_length=200)
 
 
 class SalaryStructureCreateRequest(BaseModel):
@@ -101,6 +117,11 @@ class SalaryStructureCreateRequest(BaseModel):
     country: _COUNTRY = "IN"
     level: _LEVEL | None = None
     components: list[SalaryComponentCreateRequest] = Field(default_factory=list, max_length=30)
+    # WP40: who the structure is meant for (empty: anyone), and whether that is enforced.
+    location_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    department_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    group_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    restrict_to_scope: bool = False
 
 
 class SalaryStructureUpdateRequest(BaseModel):
@@ -117,6 +138,10 @@ class SalaryStructureUpdateRequest(BaseModel):
     level: _LEVEL | None = None
     is_active: bool | None = None
     components: list[SalaryComponentCreateRequest] | None = Field(default=None, max_length=30)
+    location_ids: list[uuid.UUID] | None = _SCOPE_IDS
+    department_ids: list[uuid.UUID] | None = _SCOPE_IDS
+    group_ids: list[uuid.UUID] | None = _SCOPE_IDS
+    restrict_to_scope: bool | None = None
     # The edition the caller read. Sent back on save, it is refused when the
     # structure has been changed by someone else in the meantime. Optional so
     # an older client still works, in which case last save wins as before.
@@ -124,7 +149,15 @@ class SalaryStructureUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _required_fields_are_not_null(self) -> "SalaryStructureUpdateRequest":
-        for field in ("name", "is_active", "components"):
+        for field in (
+            "name",
+            "is_active",
+            "components",
+            "location_ids",
+            "department_ids",
+            "group_ids",
+            "restrict_to_scope",
+        ):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} may not be null.")
         return self
@@ -143,6 +176,10 @@ class SalaryStructureResponse(BaseModel):
     created_by_email: str | None = None
     updated_by_email: str | None = None
     components: list[SalaryComponentResponse]
+    location_ids: list[uuid.UUID] = []
+    department_ids: list[uuid.UUID] = []
+    group_ids: list[uuid.UUID] = []
+    restrict_to_scope: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -155,11 +192,29 @@ class SalaryStructureListItem(BaseModel):
     is_active: bool
     version: int
     component_count: int
+    location_ids: list[uuid.UUID] = []
+    department_ids: list[uuid.UUID] = []
+    group_ids: list[uuid.UUID] = []
+    restrict_to_scope: bool = False
     created_at: datetime
     updated_at: datetime
     # Email, as the audit log identifies people, rather than a second style.
     created_by_email: str | None = None
     updated_by_email: str | None = None
+
+
+class SalaryStructureSuggestion(BaseModel):
+    """WP40: an active structure on an employee's salary screen. `fits`: the employee is in
+    everything the structure is set for; `matched_on` names what it matched ("location",
+    "department", "group", "level"), empty for a structure meant for anyone or one that does
+    not fit."""
+
+    id: uuid.UUID
+    name: str
+    level: str | None
+    restrict_to_scope: bool
+    fits: bool
+    matched_on: list[str]
 
 
 class SalaryAssignRequest(BaseModel):
@@ -222,6 +277,9 @@ PAYOUT_ACCOUNT_MASK = "********"
 _ACCOUNT_NUMBER = re.compile(r"[0-9]{9,18}")
 _MASKED_ACCOUNT_NUMBER = re.compile(r"\*+[0-9]{0,4}")
 _IFSC_CODE = re.compile(r"[A-Z]{4}0[A-Z0-9]{6}")
+#: WP27: an IBAN (country code, two check digits, then the account); the country and its
+#: length are checked against the company's payroll pack in the service.
+IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
 
 
 def mask_payout_account_number(last4: str | None) -> str | None:
@@ -264,6 +322,8 @@ class StatutoryConfigResponse(BaseModel):
     esi_enabled: bool
     pt_enabled: bool
     pt_state: str | None
+    pt_state_source: str = "company"
+    pt_exempt_states: list[str] = []
     lwf_enabled: bool
     lwf_employee_amount: Decimal | None
     lwf_months: list[int] | None
@@ -275,6 +335,14 @@ class StatutoryConfigResponse(BaseModel):
     payout_enabled: bool = False
     # Read-only: the platform rates in force today, each with its official source. Filled by
     # the service; a company cannot change them (5.2).
+    #: WP27: the statutory schemes the company's country has; nothing else is offered.
+    offered_schemes: list[str] = []
+    currency: str | None = None
+    #: WP32: the country's percentage schemes with no column of their own, on or off, and
+    #: their display names (the UAE: {"gpssa": ...}). Empty for a country with none.
+    scheme_switches: dict[str, bool] = {}
+    scheme_labels: dict[str, str] = {}
+    country_name: str | None = None
     effective_rates: list[StatutoryRateResponse] = []
 
     # `payout_account_number` is not a column: the service fills it (masked, or the plain
@@ -290,10 +358,18 @@ class StatutoryConfigUpdateRequest(BaseModel):
     esi_enabled: bool | None = None
     pt_enabled: bool | None = None
     pt_state: str | None = None
+    #: WP40: "company" (every employee pays the slabs of `pt_state`) or "work_location".
+    pt_state_source: Literal["company", "work_location"] | None = None
+    pt_exempt_states: (
+        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]]
+        | None
+    ) = Field(default=None, max_length=60)
     lwf_enabled: bool | None = None
     lwf_employee_amount: Decimal | None = None
     lwf_months: list[int] | None = None
     tds_enabled: bool | None = None
+    #: WP32: switch the country's percentage schemes on or off by key ({"gpssa": true}).
+    scheme_switches: dict[str, bool] | None = None
     default_tax_regime: TaxRegime | None = None
     payout_bank_name: str | None = None
     payout_account_number: str | None = None
@@ -319,7 +395,12 @@ class StatutoryConfigUpdateRequest(BaseModel):
         value = value.strip()
         if is_masked_account_number(value) or _ACCOUNT_NUMBER.fullmatch(value):
             return value
-        raise ValueError("Account number must be 9 to 18 digits.")
+        # WP34: the company's own payout account follows the same rule as an employee's: an
+        # IBAN where the country uses one (the service checks which).
+        compact = value.replace(" ", "").upper()
+        if IBAN.fullmatch(compact):
+            return compact
+        raise ValueError("Account number must be 9 to 18 digits, or an IBAN.")
 
     @field_validator("payout_ifsc_code")
     @classmethod
@@ -335,6 +416,9 @@ class StatutoryConfigUpdateRequest(BaseModel):
     def _enabled_is_not_null(self) -> "StatutoryConfigUpdateRequest":
         if "payout_enabled" in self.model_fields_set and self.payout_enabled is None:
             raise ValueError("payout_enabled must be true or false.")
+        for field in ("pt_state_source", "pt_exempt_states"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} may not be null.")
         return self
 
 
@@ -347,6 +431,7 @@ class PtSlabResponse(BaseModel):
     monthly_amount: Decimal
     special_month: int | None
     special_month_amount: Decimal | None
+    leaver_rule: str | None = None
     effective_from: date
     effective_to: date | None
     source_url: str
@@ -445,6 +530,9 @@ class PtSlabPutRequest(_SourcedWrite):
     country: _COUNTRY_CODE = "IN"
     state: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
     effective_from: date
+    # Work prompt 33: how this state charges a leaver in their last month ("days_worked":
+    # the month's amount for the days worked; none: the full month's amount).
+    leaver_rule: Literal["days_worked"] | None = None
     slabs: Annotated[list[PtSlabRowInput], Field(min_length=1)]
 
     _effective_from_in_range = field_validator("effective_from")(_check_effective_from)
@@ -515,6 +603,7 @@ class PayrollRunResponse(BaseModel):
     total_employer_cost: Decimal | None
     approved_by: uuid.UUID | None
     approved_at: datetime | None
+    pay_date: date | None = None
     error_message: str | None
     skipped_json: list[dict] | None = None
     is_attendance_unlocked: bool = False
@@ -562,6 +651,9 @@ class PayrollItemResponse(BaseModel):
     # Bank account number: full on the employee's own payslip, masked on anyone else's,
     # None when no bank account is on record.
     payout_account_number: str | None = None
+    #: WP34: the currency the amounts are in, and the net pay in words (the country's way).
+    currency: str | None = None
+    net_pay_in_words: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -625,8 +717,10 @@ class BankAccountRequest(BaseModel):
 
     account_holder: str
     bank_name: str
+    #: An Indian account number (9 to 18 digits) or, where the country uses one, an IBAN.
     account_number: str
-    ifsc_code: str
+    #: Required where the country identifies a branch by IFSC (India); absent for IBAN.
+    ifsc_code: str | None = None
 
     @field_validator("account_holder")
     @classmethod
@@ -651,13 +745,18 @@ class BankAccountRequest(BaseModel):
         value = value.strip()
         if "•" in value or "\u2022" in value:
             raise ValueError("Account number cannot contain bullet characters.")
+        compact = value.replace(" ", "").upper()
+        if IBAN.fullmatch(compact):
+            return compact
         if is_masked_account_number(value) or _ACCOUNT_NUMBER.fullmatch(value):
             return value
-        raise ValueError("Account number must be 9 to 18 digits.")
+        raise ValueError("Account number must be 9 to 18 digits, or an IBAN.")
 
     @field_validator("ifsc_code")
     @classmethod
-    def _ifsc(cls, value: str) -> str:
+    def _ifsc(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip().upper()
         if not _IFSC_CODE.fullmatch(value):
             raise ValueError("IFSC code must be 4 letters, a zero, then 6 letters or digits.")
@@ -670,7 +769,7 @@ class BankAccountResponse(BaseModel):
     bank_name: str
     # Eight asterisks and the last four digits; the whole number only on an audited reveal.
     account_number: str
-    ifsc_code: str
+    ifsc_code: str | None
     updated_at: datetime
 
 

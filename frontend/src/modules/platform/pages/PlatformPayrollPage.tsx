@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { listPlatformPayrollStats, type CompanyMonthlyPayrollStats } from "../api";
+import { formatMoney as formatMoneyIn } from "../../../shared/utils/money";
 
 /** Net paid across every company, by month. One chart rather than five: it is
  * the clearest single proof the product is doing its job. The data comes from
@@ -16,8 +17,11 @@ function monthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
-function formatMoney(value: number): string {
-  return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+/** Whole units in the given currency. Each company is paid in its own currency, so a
+ * cross-company total carries a symbol only when every row shares one; with mixed
+ * currencies it is written as a plain number (work prompt 34). */
+function formatMoney(value: number, currency?: string | null, numberLocale?: string | null): string {
+  return formatMoneyIn(value, { currency: currency || null, numberLocale }, "0");
 }
 
 /** The last twelve months ending with the current one, oldest first. */
@@ -66,6 +70,10 @@ export function PlatformPayrollPage() {
   });
 
   const rows: CompanyMonthlyPayrollStats[] = stats.data?.items ?? [];
+  const currencies = new Set(rows.map((r) => r.currency || ""));
+  const shared = currencies.size === 1 ? [...currencies][0] : null;
+  const locales = new Set(rows.map((r) => r.number_locale ?? ""));
+  const sharedLocale = locales.size === 1 ? [...locales][0] || null : null;
 
   const byMonth = useMemo(() => {
     const totals = new Map<string, number>();
@@ -130,7 +138,7 @@ export function PlatformPayrollPage() {
               <div className="text-xs text-muted" style={{ textTransform: "uppercase" }}>
                 Net paid this month
               </div>
-              <div style={{ fontSize: "1.75rem", fontWeight: 500 }}>{formatMoney(thisMonth)}</div>
+              <div style={{ fontSize: "1.75rem", fontWeight: 500 }}>{formatMoney(thisMonth, shared, sharedLocale)}</div>
               {change !== null && (
                 <div className="text-xs" style={{ color: change >= 0 ? "#15803d" : "#b91c1c" }}>
                   {change >= 0 ? "▲" : "▼"} {Math.abs(change).toFixed(1)}% on last month
@@ -149,7 +157,7 @@ export function PlatformPayrollPage() {
                 Paid over twelve months
               </div>
               <div style={{ fontSize: "1.75rem", fontWeight: 500 }}>
-                {formatMoney(byMonth.reduce((sum, m) => sum + m.value, 0))}
+                {formatMoney(byMonth.reduce((sum, m) => sum + m.value, 0), shared, sharedLocale)}
               </div>
               <div className="text-xs text-muted">Every company, every run</div>
             </div>
@@ -161,10 +169,10 @@ export function PlatformPayrollPage() {
             <div
               style={{ display: "flex", alignItems: "flex-end", gap: "6px", height: "180px", marginTop: "1rem" }}
               role="img"
-              aria-label={`Net paid by month: ${byMonth.map((m) => `${m.label} ${formatMoney(m.value)}`).join(", ")}`}
+              aria-label={`Net paid by month: ${byMonth.map((m) => `${m.label} ${formatMoney(m.value, shared, sharedLocale)}`).join(", ")}`}
             >
               {byMonth.map((m) => (
-                <div key={m.key} style={{ flex: 1, textAlign: "center" }} title={`${m.label} ${m.year}: ${formatMoney(m.value)}`}>
+                <div key={m.key} style={{ flex: 1, textAlign: "center" }} title={`${m.label} ${m.year}: ${formatMoney(m.value, shared, sharedLocale)}`}>
                   <div
                     style={{
                       height: `${Math.max((m.value / peak) * 150, m.value > 0 ? 3 : 1)}px`,
@@ -203,13 +211,13 @@ export function PlatformPayrollPage() {
                     </td>
                     <td style={{ padding: "10px 12px", textAlign: "right" }}>{r.total_employees_in_run}</td>
                     <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: 500 }}>
-                      {formatMoney(Number(r.total_net_paid || 0))}
+                      {formatMoney(Number(r.total_net_paid || 0), r.currency, r.number_locale)}
                     </td>
                     <td style={{ padding: "10px 12px", textAlign: "right" }}>
-                      {formatMoney(Number(r.total_employer_cost || 0))}
+                      {formatMoney(Number(r.total_employer_cost || 0), r.currency, r.number_locale)}
                     </td>
                     <td style={{ padding: "10px 12px", textAlign: "right" }}>
-                      {formatMoney(Number(r.total_statutory_contributions || 0))}
+                      {formatMoney(Number(r.total_statutory_contributions || 0), r.currency, r.number_locale)}
                     </td>
                   </tr>
                 ))}

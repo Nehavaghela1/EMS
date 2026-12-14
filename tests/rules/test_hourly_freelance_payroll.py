@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError
+from app.core.payroll_packs import switch_defaults
 from app.core.security import hash_password
 from app.db.rls import bind_tenant_to_session
 from app.db.seed.pt_slabs import seed_pt_slabs
@@ -107,6 +108,8 @@ def hourly_payroll_env(db: Session):
         company_id=cid,
         country="IN",
         pt_state="Gujarat",
+        # WP33: the model carries no country's defaults; an Indian company's come from its pack.
+        **switch_defaults("IN"),
     )
     db.add(stat)
     db.flush()

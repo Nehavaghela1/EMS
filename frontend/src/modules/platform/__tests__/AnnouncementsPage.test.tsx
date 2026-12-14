@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { AnnouncementsPage } from "../pages/AnnouncementsPage";
 import * as platform from "../api";
 import * as AuthContextModule from "../../../app/auth-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 /** Package 1.10 (closes the 3.1 delete-button gaps). */
 
@@ -16,7 +17,7 @@ const POSTS: platform.Announcement[] = [
 function as(role: AuthContextModule.UserRole, id: string) {
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
     status: "authenticated",
-    user: { id, email: "x@x.test", role, company_id: "c", is_active: true, must_change_password: false, employee: null, permissions: [] },
+    user: { id, email: "x@x.test", role, grants: defaultGrants(role), company_id: "c", is_active: true, must_change_password: false, employee: null, permissions: [] },
     login: vi.fn(),
     establishSession: vi.fn(),
     logout: vi.fn(),

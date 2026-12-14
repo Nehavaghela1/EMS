@@ -1,15 +1,14 @@
 import { useState } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { AttendancePoliciesTab } from "../components/AttendancePoliciesTab";
-import { LeavePolicyTab } from "../components/LeavePolicyTab";
 import { WorkCalendarsTab } from "../components/WorkCalendarsTab";
 
-/** Policies (phase 7, package 7.4): one screen, three tabs: attendance, calendar, leave. */
+/** Policies (phase 7, package 7.4): attendance policies and work calendars. Leave types
+ * moved to their own screen under Settings → Leave (work prompt 23). */
 
 const TABS = [
   { id: "attendance", label: "Attendance" },
   { id: "calendar", label: "Calendar" },
-  { id: "leave", label: "Leave" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -38,7 +37,6 @@ export function PoliciesPage() {
       <div role="tabpanel" className="px-8 py-6 flex-1 overflow-auto max-w-5xl">
         {tab === "attendance" && <AttendancePoliciesTab />}
         {tab === "calendar" && <WorkCalendarsTab />}
-        {tab === "leave" && <LeavePolicyTab />}
       </div>
     </div>
   );

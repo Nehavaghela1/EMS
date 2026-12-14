@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from datetime import date as date_cls
 
 from app.core.config import settings
+from app.core.locale import company_date_formatter
 from app.db.rls import bind_tenant_to_session
 from app.db.session import SessionLocal
 from app.modules.hr.models import Employee
@@ -65,6 +66,7 @@ def export_attendance_csv_task(
 
         os.makedirs(settings.EXPORT_DIR, exist_ok=True)
         file_name = f"attendance_{cid}_{uuid.uuid4().hex[:8]}.csv"
+        fmt_date = company_date_formatter(db, cid)
         file_path = os.path.join(settings.EXPORT_DIR, file_name)
         with open(file_path, "w", newline="") as f:
             writer = csv.writer(f)
@@ -88,7 +90,7 @@ def export_attendance_csv_task(
                         emp.employee_code if emp else "",
                         emp.first_name if emp else "",
                         emp.last_name if emp else "",
-                        row.date.isoformat(),
+                        fmt_date(row.date),
                         row.check_in.isoformat() if row.check_in else "",
                         row.check_out.isoformat() if row.check_out else "",
                         row.status.value,

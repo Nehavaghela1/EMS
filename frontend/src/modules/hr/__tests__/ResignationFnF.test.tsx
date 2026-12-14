@@ -9,6 +9,9 @@ import * as AuthContextModule from "../../../app/auth-context";
 import * as HrApi from "../api";
 import * as TimeLeaveApi from "../../time_leave/api";
 import * as ToastContextModule from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
+// Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
+import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -45,6 +48,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
     id: "usr-hr-1",
     email: "hr@company.com",
     role: "hr_admin",
+    grants: defaultGrants("hr_admin"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,
@@ -56,6 +60,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
     id: "usr-emp-1",
     email: "emp@company.com",
     role: "employee",
+    grants: defaultGrants("employee"),
     company_id: "cmp-1",
     is_active: true,
     must_change_password: false,
@@ -165,7 +170,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
 
     vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
       status: "authenticated",
-      user,
+      user: { ...user, locale: user.locale ?? INDIA_LOCALE },
       login: vi.fn(),
       establishSession: vi.fn(),
       logout: vi.fn(),
@@ -388,6 +393,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
       ...hrUser,
       id: "usr-mgr-1",
       role: "manager",
+      grants: defaultGrants("manager"),
       employee: { id: "emp-mgr-1", employee_code: "M1", first_name: "Mona", last_name: "Lead", department_id: null, position: "Lead" },
     };
     for (const viewer of [managerUser, employeeUser]) {

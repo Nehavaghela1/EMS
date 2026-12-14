@@ -1,0 +1,254 @@
+import { useEffect, useState, type DragEvent } from "react";
+import { PageHeader } from "../../../shared/components/PageHeader";
+import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
+import {
+  createPeopleListItem,
+  deletePeopleListItem,
+  listPeopleList,
+  reorderPeopleList,
+  updatePeopleListItem,
+  type EmploymentType,
+  type PeopleListItem,
+  type PeopleListKind,
+} from "../../hr/api";
+
+/**
+ * Designations, grades and employment types (work prompt 24). Each list ships ticked;
+ * the owner unticks what the company does not use, renames inline, drags to reorder
+ * (or uses the arrows), and adds its own at the bottom. A row someone has cannot be
+ * deleted, only unticked; the server enforces that and this screen only hides the
+ * Delete button for it.
+ */
+
+const COPY: Record<PeopleListKind, { title: string; intro: string; noun: string }> = {
+  designations: {
+    title: "Designations",
+    intro: "The job titles people can have. Untick the ones your company does not use.",
+    noun: "designation",
+  },
+  grades: {
+    title: "Grades",
+    intro:
+      "Grades in order, lowest first. The order matters: salary ranges and leave rules will read it.",
+    noun: "grade",
+  },
+  "employment-types": {
+    title: "Employment types",
+    intro: "How people are employed. Each type says how payroll treats it.",
+    noun: "employment type",
+  },
+};
+
+const CATEGORIES: { value: EmploymentType; label: string }[] = [
+  { value: "full_time", label: "Paid as full time" },
+  { value: "part_time", label: "Paid as part time" },
+  { value: "contract", label: "Paid by the hour (contract)" },
+  { value: "intern", label: "Paid as intern" },
+  { value: "freelancer", label: "Paid by the hour (freelancer)" },
+];
+
+export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
+  const copy = COPY[kind];
+  const canEdit = useCan("hr.people_lists", "configure", "company");
+  const [rows, setRows] = useState<PeopleListItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ name: "", code: "", category: "full_time" as EmploymentType });
+
+  async function reload() {
+    setRows(await listPeopleList(kind));
+  }
+
+  useEffect(() => {
+    setRows(null);
+    setError(null);
+    reload().catch((err: unknown) => setError(parseApiError(err).message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind]);
+
+  async function act(fn: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await fn();
+      await reload();
+    } catch (err: unknown) {
+      setError(parseApiError(err).message);
+    }
+  }
+
+  function move(from: number, to: number) {
+    if (!rows || to < 0 || to >= rows.length || from === to) return;
+    const ids = rows.map((r) => r.id);
+    const [id] = ids.splice(from, 1);
+    ids.splice(to, 0, id);
+    void act(() => reorderPeopleList(kind, ids));
+  }
+
+  function onDrop(e: DragEvent<HTMLLIElement>, index: number) {
+    e.preventDefault();
+    if (!rows || dragId === null) return;
+    move(
+      rows.findIndex((r) => r.id === dragId),
+      index,
+    );
+    setDragId(null);
+  }
+
+  function saveName() {
+    if (!editing) return;
+    const name = editing.name.trim();
+    const row = rows?.find((r) => r.id === editing.id);
+    setEditing(null);
+    if (!name || !row || name === row.name) return;
+    void act(() => updatePeopleListItem(kind, row.id, { name }));
+  }
+
+  const needsCode = kind === "grades";
+  const canAdd = draft.name.trim() !== "" && (!needsCode || draft.code.trim() !== "");
+
+  return (
+    <div className="flex flex-col h-full bg-white">
+      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
+        <PageHeader title={copy.title} />
+      </div>
+      <div className="px-8 py-6 flex-1 overflow-auto max-w-3xl">
+        {error && (
+          <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
+            {error}
+          </p>
+        )}
+        <p className="mb-6 text-sm text-slate-500">{copy.intro}</p>
+        {rows === null ? (
+          !error && <p className="text-slate-400">Loading…</p>
+        ) : (
+          <ul aria-label={copy.title} className="divide-y divide-slate-100 border-y border-slate-200">
+            {rows.map((r, i) => (
+              <li
+                key={r.id}
+                draggable={canEdit}
+                onDragStart={() => setDragId(r.id)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => onDrop(e, i)}
+                className="py-2 flex items-center gap-3 text-sm"
+              >
+                {canEdit && (
+                  <span aria-hidden="true" className="cursor-move text-slate-400">
+                    ⋮⋮
+                  </span>
+                )}
+                <input
+                  type="checkbox"
+                  aria-label={`Use ${r.name}`}
+                  checked={r.is_active}
+                  disabled={!canEdit}
+                  onChange={(e) => act(() => updatePeopleListItem(kind, r.id, { is_active: e.target.checked }))}
+                />
+                {editing?.id === r.id ? (
+                  <input
+                    aria-label={`Rename ${r.name}`}
+                    autoFocus
+                    value={editing.name}
+                    maxLength={150}
+                    onChange={(e) => setEditing({ id: r.id, name: e.target.value })}
+                    onBlur={saveName}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") saveName();
+                      if (e.key === "Escape") setEditing(null);
+                    }}
+                    className="flex-1 border border-slate-300 rounded-md px-2 py-1"
+                  />
+                ) : canEdit ? (
+                  <button
+                    type="button"
+                    title="Click to rename"
+                    onClick={() => setEditing({ id: r.id, name: r.name })}
+                    className={`flex-1 text-left ${r.is_active ? "text-slate-900" : "text-slate-400 line-through"}`}
+                  >
+                    {r.name}
+                  </button>
+                ) : (
+                  <span className={`flex-1 ${r.is_active ? "" : "text-slate-400"}`}>{r.name}</span>
+                )}
+                {r.code && kind !== "employment-types" && <span className="text-slate-500">{r.code}</span>}
+                {r.category && (
+                  <span className="text-slate-500">{CATEGORIES.find((c) => c.value === r.category)?.label}</span>
+                )}
+                {r.in_use > 0 && <span className="text-slate-400">{r.in_use} in use</span>}
+                {canEdit && (
+                  <>
+                    <button type="button" aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)} className="text-slate-500 disabled:opacity-30">
+                      ↑
+                    </button>
+                    <button type="button" aria-label={`Move ${r.name} down`} disabled={i === rows.length - 1} onClick={() => move(i, i + 1)} className="text-slate-500 disabled:opacity-30">
+                      ↓
+                    </button>
+                    {r.in_use === 0 && (
+                      <button type="button" aria-label={`Delete ${r.name}`} onClick={() => act(() => deletePeopleListItem(kind, r.id))} className="text-slate-500 hover:underline">
+                        Delete
+                      </button>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canEdit && rows !== null && (
+          <form
+            className="mt-4 flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!canAdd) return;
+              void act(async () => {
+                await createPeopleListItem(kind, {
+                  name: draft.name.trim(),
+                  ...(needsCode ? { code: draft.code.trim() } : {}),
+                  ...(kind === "employment-types" ? { category: draft.category } : {}),
+                });
+                setDraft({ name: "", code: "", category: "full_time" });
+              });
+            }}
+          >
+            <input
+              aria-label={`New ${copy.noun} name`}
+              value={draft.name}
+              maxLength={150}
+              onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+              placeholder={`Name of the ${copy.noun}`}
+              className="flex-1 border border-slate-300 rounded-md px-3 py-2 text-sm"
+            />
+            {needsCode && (
+              <input
+                aria-label="New grade code"
+                value={draft.code}
+                maxLength={10}
+                onChange={(e) => setDraft((d) => ({ ...d, code: e.target.value }))}
+                placeholder="Code, e.g. L4"
+                className="w-32 border border-slate-300 rounded-md px-3 py-2 text-sm"
+              />
+            )}
+            {kind === "employment-types" && (
+              <select
+                aria-label="How payroll treats it"
+                value={draft.category}
+                onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value as EmploymentType }))}
+                className="border border-slate-300 rounded-md px-3 py-2 text-sm"
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button type="submit" disabled={!canAdd} className="px-3 py-2 bg-indigo-600 text-white text-sm rounded-md disabled:opacity-50">
+              + Add your own
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

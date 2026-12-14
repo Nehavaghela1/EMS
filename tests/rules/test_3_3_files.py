@@ -577,8 +577,8 @@ def test_f5_signed_link_lifetime_10_minutes(
     # 3. Bad signature -> 403
     bad_sig_url = dl_url.replace("signature=", "signature=bad_tampered_")
     r_bad_sig = client.get(bad_sig_url)
-    assert r_bad_sig.status_code == 403
-    assert r_bad_sig.json()["error"]["code"] == "forbidden"
+    assert r_bad_sig.status_code == 404
+    assert r_bad_sig.json()["error"]["code"] == "not_found"
 
     # 4. Expired signature -> 403
     past_ts = int((datetime.now(UTC) - timedelta(minutes=15)).timestamp())
@@ -640,7 +640,7 @@ def test_f6_cross_company_isolation(client: TestClient, files_setup: dict[str, A
     ).hexdigest()
     spoofed_url = f"/api/v1/files/download/{file_id}?expires={future_ts}&signature={spoofed_sig}"
     r_spoofed = client.get(spoofed_url)
-    assert r_spoofed.status_code == 403
+    assert r_spoofed.status_code == 404
 
 
 # ── F7: Download headers, attachment, and path traversal ───────────────────

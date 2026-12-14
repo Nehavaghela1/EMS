@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c9e1f3a5b7d2"
-down_revision: str | None = "a3e5c7b9d1f2"
+down_revision: str | None = "b8d2e4f6a1c3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

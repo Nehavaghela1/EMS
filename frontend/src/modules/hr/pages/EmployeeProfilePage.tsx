@@ -6,11 +6,13 @@ import { ClearanceChecklistCard } from "../components/ClearanceChecklistCard";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
+import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import {
   deactivateEmployee,
   getEmployee,
+  getEmployeeNationality,
   reactivateEmployee,
   resendInvite,
   updateEmployee,
@@ -62,6 +64,7 @@ import { AttendanceCalendar } from "../../time_leave/components/AttendanceCalend
 import { apiClient } from "../../../app/api-client";
 import { EmployeeDocumentsCard } from "../components/EmployeeDocumentsCard";
 import { ProbationHistoryCard } from "../components/ProbationHistoryCard";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 
 interface InviteState {
@@ -76,10 +79,13 @@ interface InviteState {
  * the full note. Only "details" has an API to render.
  */
 export function EmployeeProfilePage() {
+  const { money, mark } = useMoney();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
+  // WP34: the tax identifier's name is the country's (India: PAN); none where it has none.
+  const taxIdLabel = user?.locale ? user.locale.tax_id_label ?? null : "Tax ID";
   const { notify } = useToast();
   const queryClient = useQueryClient();
 
@@ -136,6 +142,14 @@ export function EmployeeProfilePage() {
     enabled: Boolean(id),
   });
 
+  // WP32: nationality is on its own route; out of the viewer's reach it is a 404, shown as "—".
+  const nationalityQuery = useQuery({
+    queryKey: ["employee-nationality", id],
+    queryFn: () => getEmployeeNationality(id as string),
+    enabled: Boolean(id),
+    retry: false,
+  });
+
   const assignedShiftQuery = useQuery({
     queryKey: ["shift", "assigned", id],
     queryFn: () => getAssignedShift(id as string),
@@ -164,7 +178,9 @@ export function EmployeeProfilePage() {
   });
 
   const invite = resent ?? (location.state as InviteState | null)?.invite;
-  const isHr = user?.role === "hr_admin" || user?.role === "owner" || user?.role === "super_admin";
+  // C3: each area asks the matrix for its own key.
+  const isHr = canGrant(user, "hr.employees", "operate", "company");
+  const canChangeAdminRole = canGrant(user, "company.permissions", "configure", "company");
 
   async function handleResendInvite() {
     if (!id) return;
@@ -268,8 +284,6 @@ export function EmployeeProfilePage() {
   const [revealingAccountNo, setRevealingAccountNo] = useState(false);
   const [revealedPan, setRevealedPan] = useState<string | null>(null);
   const [revealingPan, setRevealingPan] = useState(false);
-  const [showIfscCode, setShowIfscCode] = useState(false);
-  const [showAadhaarNo, setShowAadhaarNo] = useState(false);
 
   // Close modals on Escape key without leaving employee profile page
   useEffect(() => {
@@ -384,7 +398,7 @@ export function EmployeeProfilePage() {
         last_name: personalForm.last_name.trim() || null,
       };
       if (isHr && personalForm.pan.trim()) {
-        payload.pan = personalForm.pan.trim().toUpperCase();
+        payload.tax_id = personalForm.pan.trim().toUpperCase();
       }
       await updateEmployee(id, payload);
       notify("Personal details updated successfully.");
@@ -834,7 +848,7 @@ export function EmployeeProfilePage() {
                         </button>
                       )}
 
-                      {user?.role === 'owner' && e.user_id && e.user_id !== user.id && e.system_role === 'employee' && (
+                      {canChangeAdminRole && e.user_id && e.user_id !== user?.id && e.system_role === 'employee' && (
                         <button
                           type="button"
                           style={{ width: "100%", textAlign: "left", padding: "8px 16px", border: "none", background: "transparent", fontSize: "0.83rem", fontWeight: 500, color: "#9333ea", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
@@ -844,7 +858,7 @@ export function EmployeeProfilePage() {
                         </button>
                       )}
 
-                      {user?.role === 'owner' && e.user_id && e.user_id !== user.id && e.system_role === 'hr_admin' && (
+                      {canChangeAdminRole && e.user_id && e.user_id !== user?.id && e.system_role === 'hr_admin' && (
                         <button
                           type="button"
                           style={{ width: "100%", textAlign: "left", padding: "8px 16px", border: "none", background: "transparent", fontSize: "0.83rem", fontWeight: 500, color: "#f97316", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
@@ -1062,7 +1076,7 @@ export function EmployeeProfilePage() {
                   </svg>
                 ),
               },
-              ...(isHr || user?.role === "manager"
+              ...(canGrant(user, "hr.employees", "view", "team")
                 ? [
                     {
                       id: "probation",
@@ -1296,14 +1310,14 @@ export function EmployeeProfilePage() {
                   label="Provident Fund (EPF)"
                   value={
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: isHr ? "#16a34a" : "#475569" }}>
-                      ✓ Enabled (12% of Basic)
+                      ✓ Enabled (rate from the statutory table)
                     </span>
                   }
                   isLocked={!isHr}
                 />
                 <Field
                   label="ESI (Employee State Insurance)"
-                  value={<span style={{ color: "#64748b" }}>✕ Not Applicable (Salary above ₹21,000 threshold)</span>}
+                  value={<span style={{ color: "#64748b" }}>✕ Not Applicable (salary above the ESI wage ceiling)</span>}
                   isLocked={!isHr}
                 />
                 <Field
@@ -1369,21 +1383,27 @@ export function EmployeeProfilePage() {
                 )}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem 2rem" }}>
-                <Field label="Date of Birth" value="01/01/1998" isLocked={!isHr} />
+                <Field label="Date of Birth" value="—" isLocked={!isHr} />
                 <Field
                   label="Personal Email Address"
                   value={e.personal_email || "—"}
                 />
                 <Field label="Father's / Guardian's Name" value="—" isLocked={!isHr} />
-                <Field label="Residential Address" value="Gujarat, India" isLocked={!isHr} />
                 <Field
-                  label="Permanent Account Number (PAN)"
+                  label="Nationality"
+                  value={nationalityQuery.data?.nationality_name ?? (nationalityQuery.isSuccess ? "Not recorded" : "—")}
+                  isLocked={!isHr}
+                />
+                <Field label="Residential Address" value="—" isLocked={!isHr} />
+                {taxIdLabel && (
+                <Field
+                  label={taxIdLabel}
                   value={
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
                       <span>
-                        {revealedPan ?? (e.pan_last3 ? `•••••••${e.pan_last3}` : "Not on record")}
+                        {revealedPan ?? (e.tax_id_last3 ? `•••••••${e.tax_id_last3}` : "Not on record")}
                       </span>
-                      {e.pan_last3 && (
+                      {e.tax_id_last3 && (
                         <button
                           type="button"
                           disabled={revealingPan}
@@ -1395,7 +1415,7 @@ export function EmployeeProfilePage() {
                               setRevealingPan(true);
                               try {
                                 const res = await revealEmployeePan(e.id);
-                                setRevealedPan(res.pan);
+                                setRevealedPan(res.tax_id);
                               } catch (err: unknown) {
                                 notify(parseApiError(err).message, "error");
                               } finally {
@@ -1413,40 +1433,14 @@ export function EmployeeProfilePage() {
                             padding: 0,
                           }}
                         >
-                          {revealedPan !== null ? "Hide" : revealingPan ? "Loading…" : "Show PAN"}
+                          {revealedPan !== null ? "Hide" : revealingPan ? "Loading…" : `Show ${taxIdLabel}`}
                         </button>
                       )}
                     </span>
                   }
                   isLocked={!isHr}
                 />
-                <Field
-                  label="Aadhaar Number"
-                  value={
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-                      <span>{showAadhaarNo ? "5482 1928 8931" : "XXXX XXXX 8931"}</span>
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setShowAadhaarNo(!showAadhaarNo);
-                        }}
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          color: "#2563eb",
-                          fontSize: "0.78rem",
-                          fontWeight: 500,
-                          cursor: "pointer",
-                          padding: 0,
-                        }}
-                      >
-                        {showAadhaarNo ? "Hide" : "Show Aadhaar"}
-                      </button>
-                    </span>
-                  }
-                  isLocked={!isHr}
-                />
+                )}
               </div>
             </div>
 
@@ -1546,30 +1540,6 @@ export function EmployeeProfilePage() {
                   }
                   isLocked={!isHr}
                 />
-                <Field
-                  label="IFSC Code"
-                  value={
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-                      <span>{showIfscCode ? "BARB0GHATLO" : "BARBXXXXTLO"}</span>
-                      <button
-                        type="button"
-                        onClick={() => setShowIfscCode(!showIfscCode)}
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          color: "#2563eb",
-                          fontSize: "0.78rem",
-                          fontWeight: 500,
-                          cursor: "pointer",
-                          padding: 0,
-                        }}
-                      >
-                        {showIfscCode ? "Hide" : "Show IFSC"}
-                      </button>
-                    </span>
-                  }
-                  isLocked={!isHr}
-                />
               </div>
             </div>
             <CareerHistoryCard employeeId={e.id} />
@@ -1578,7 +1548,7 @@ export function EmployeeProfilePage() {
 
         {/* TAB 2: SALARY DETAILS */}
         {activeTab === "salary" && (
-          <EmployeeSalaryTab employeeId={e.id} companyId={e.company_id} isHr={isHr} />
+          <EmployeeSalaryTab employeeId={e.id} companyId={e.company_id} isHr={canGrant(user, "payroll.salary", "operate", "company")} />
         )}
 
         {/* TAB 3: PAYSLIPS & FORMS */}
@@ -1606,7 +1576,7 @@ export function EmployeeProfilePage() {
 
         {/* TAB 6: RESIGNATION & FNF */}
         {activeTab === "exit" && (
-          <ResignationAndFnFCard employee={e} isHr={isHr} onRefresh={() => queryClient.invalidateQueries({ queryKey: ["employee", id] })} />
+          <ResignationAndFnFCard employee={e} isHr={canGrant(user, "hr.resignations", "operate", "company")} onRefresh={() => queryClient.invalidateQueries({ queryKey: ["employee", id] })} />
         )}
 
         <ConfirmDialog
@@ -1925,7 +1895,7 @@ export function EmployeeProfilePage() {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                   <div>
                     <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
-                      Amount (₹) <span style={{ color: "#ef4444" }}>*</span>
+                      Amount ({mark}) <span style={{ color: "#ef4444" }}>*</span>
                     </label>
                     <input
                       type="number"
@@ -1995,7 +1965,7 @@ export function EmployeeProfilePage() {
                       notify("Please enter a valid deduction amount.", "error");
                       return;
                     }
-                    notify(`Deduction of ₹${Number(deductionAmount).toLocaleString("en-IN")} scheduled.`);
+                    notify(`Deduction of ${money(Number(deductionAmount), "auto")} scheduled.`);
                     setShowDeductionModal(false);
                     setDeductionName("");
                     setDeductionAmount("");
@@ -2084,7 +2054,7 @@ export function EmployeeProfilePage() {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                   <div>
                     <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
-                      Employer Cost / Month (₹)
+                      Employer Cost / Month ({mark})
                     </label>
                     <input
                       type="number"
@@ -2541,13 +2511,14 @@ export function EmployeeProfilePage() {
               <form onSubmit={handleSaveBasic}>
                 <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    {/* C3: shown only to someone who may change it, never as a locked field. */}
+                    {isHr && (
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
                         First Name <span style={{ color: "#ef4444" }}>*</span>
                       </label>
                       <input
                         type="text"
-                        disabled={!isHr}
                         value={basicForm.first_name}
                         onChange={(ev) => setBasicForm({ ...basicForm, first_name: ev.target.value })}
                         style={{
@@ -2563,6 +2534,7 @@ export function EmployeeProfilePage() {
                         required
                       />
                     </div>
+                    )}
 
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
@@ -2578,13 +2550,14 @@ export function EmployeeProfilePage() {
                   </div>
 
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    {/* C3: shown only to someone who may change it, never as a locked field. */}
+                    {isHr && (
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
                         Work Email <span style={{ color: "#ef4444" }}>*</span>
                       </label>
                       <input
                         type="email"
-                        disabled={!isHr}
                         value={basicForm.email}
                         onChange={(ev) => setBasicForm({ ...basicForm, email: ev.target.value })}
                         style={{
@@ -2600,6 +2573,7 @@ export function EmployeeProfilePage() {
                         required
                       />
                     </div>
+                    )}
 
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
@@ -2820,17 +2794,17 @@ export function EmployeeProfilePage() {
                     />
                   </div>
 
-                  {isHr && (
+                  {isHr && taxIdLabel && (
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
-                        Permanent Account Number (PAN) <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 400 }}>(HR Only • 10 characters e.g. ABCDE1234F)</span>
+                        {taxIdLabel} <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 400 }}>(HR Only)</span>
                       </label>
                       <input
                         type="text"
                         value={personalForm.pan}
-                        maxLength={10}
+                        maxLength={30}
                         onChange={(ev) => setPersonalForm({ ...personalForm, pan: ev.target.value.toUpperCase() })}
-                        placeholder={e?.pan_last3 ? `•••••••${e.pan_last3} (leave blank to keep unchanged)` : "e.g. ABCDE1234F"}
+                        placeholder={e?.tax_id_last3 ? `•••••••${e.tax_id_last3} (leave blank to keep unchanged)` : ""}
                         style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", textTransform: "uppercase", fontFamily: "monospace" }}
                       />
                     </div>
@@ -2934,7 +2908,7 @@ export function EmployeeProfilePage() {
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                           <div>
                             <div style={{ fontSize: "0.86rem", fontWeight: 600, color: "#0f172a" }}>Professional Tax (PT)</div>
-                            <div style={{ fontSize: "0.76rem", color: "#64748b" }}>State-level slab deduction ({statutoryForm.pt_state || "Gujarat"})</div>
+                            <div style={{ fontSize: "0.76rem", color: "#64748b" }}>State-level slab deduction ({statutoryForm.pt_state || "state not set"})</div>
                           </div>
                           <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer", fontSize: "0.84rem" }}>
                             <input
@@ -2966,7 +2940,7 @@ export function EmployeeProfilePage() {
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                           <div>
                             <div style={{ fontSize: "0.86rem", fontWeight: 600, color: "#0f172a" }}>Employee State Insurance (ESI)</div>
-                            <div style={{ fontSize: "0.76rem", color: "#64748b" }}>Applicable when monthly wages are below ₹21,000</div>
+                            <div style={{ fontSize: "0.76rem", color: "#64748b" }}>Applicable when monthly wages are below the ESI wage ceiling</div>
                           </div>
                           <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer", fontSize: "0.84rem" }}>
                             <input
@@ -3415,6 +3389,7 @@ function ResignationAndFnFCard({
   isHr: boolean;
   onRefresh: () => void;
 }) {
+  const { money, mark } = useMoney();
   const { user } = useAuth();
   const { notify } = useToast();
   const [submitting, setSubmitting] = useState(false);
@@ -3424,7 +3399,7 @@ function ResignationAndFnFCard({
 
   // Department-specific and hierarchical delegation
   const loggedInEmp = user?.employee;
-  const isManager = user?.role === "manager";
+  const isManager = canGrant(user, "hr.clearance", "operate", "team");
   const userPosition = (loggedInEmp?.position || "").toLowerCase();
 
   const isItLead = isHr || (isManager && (userPosition.includes("it") || userPosition.includes("tech")));
@@ -4083,7 +4058,7 @@ function ResignationAndFnFCard({
 
               <div className="form-grid">
                 <div className="field">
-                  <label htmlFor="term_severance">Severance Pay (₹)</label>
+                  <label htmlFor="term_severance">Severance Pay ({mark})</label>
                   <input
                     id="term_severance"
                     type="number"
@@ -4095,7 +4070,7 @@ function ResignationAndFnFCard({
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="term_notice_pay">Notice Pay in Lieu (₹)</label>
+                  <label htmlFor="term_notice_pay">Notice Pay in Lieu ({mark})</label>
                   <input
                     id="term_notice_pay"
                     type="number"
@@ -4361,12 +4336,12 @@ function ResignationAndFnFCard({
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "16px", padding: "12px 16px", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0", marginBottom: "20px" }}>
                   <div>
                     <span style={{ fontSize: "11px", color: "#64748b", textTransform: "uppercase", fontWeight: 600, display: "block" }}>Monthly Gross Pay</span>
-                    <strong style={{ fontSize: "14px", color: "#1e293b" }}>₹{Number(fnfQuery.data.monthly_gross_salary || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                    <strong style={{ fontSize: "14px", color: "#1e293b" }}>{money(Number(fnfQuery.data.monthly_gross_salary || 0))}</strong>
                   </div>
                   <div style={{ width: "1px", background: "#cbd5e1" }} />
                   <div>
                     <span style={{ fontSize: "11px", color: "#64748b", textTransform: "uppercase", fontWeight: 600, display: "block" }}>Per-Day Rate (30d Base)</span>
-                    <strong style={{ fontSize: "14px", color: "#1e293b" }}>₹{Number(fnfQuery.data.per_day_salary || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })} / day</strong>
+                    <strong style={{ fontSize: "14px", color: "#1e293b" }}>{money(Number(fnfQuery.data.per_day_salary || 0))} / day</strong>
                   </div>
                   <div style={{ width: "1px", background: "#cbd5e1" }} />
                   <div>
@@ -4394,36 +4369,36 @@ function ResignationAndFnFCard({
                     <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
                         <span style={{ color: "#334155" }}>Prorated Unpaid Salary ({fnfQuery.data.unpaid_salary_days}d)</span>
-                        <strong style={{ color: "#166534" }}>+ ₹{Number(fnfQuery.data.unpaid_salary_amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                        <strong style={{ color: "#166534" }}>+ {money(Number(fnfQuery.data.unpaid_salary_amount))}</strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
                         <span style={{ color: "#334155" }}>Leave Encashment ({fnfQuery.data.encashable_leave_days}d)</span>
-                        <strong style={{ color: "#166534" }}>+ ₹{Number(fnfQuery.data.leave_encashment_amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                        <strong style={{ color: "#166534" }}>+ {money(Number(fnfQuery.data.leave_encashment_amount))}</strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
                         <span style={{ color: "#334155" }}>Severance / Notice in Lieu</span>
-                        <strong style={{ color: "#166534" }}>+ ₹{Number(fnfQuery.data.severance_pay).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                        <strong style={{ color: "#166534" }}>+ {money(Number(fnfQuery.data.severance_pay))}</strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
                         <span style={{ color: "#334155" }}>Pending Approved Reimbursements</span>
-                        <strong style={{ color: "#166534" }}>+ ₹{Number(fnfQuery.data.pending_reimbursements).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                        <strong style={{ color: "#166534" }}>+ {money(Number(fnfQuery.data.pending_reimbursements))}</strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
                         <span style={{ color: "#334155" }}>Gratuity / Performance Bonus</span>
-                        <strong style={{ color: "#166534" }}>+ ₹{Number(fnfQuery.data.gratuity_bonus).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                        <strong style={{ color: "#166534" }}>+ {money(Number(fnfQuery.data.gratuity_bonus))}</strong>
                       </div>
                     </div>
 
                     <div style={{ marginTop: "14px", paddingTop: "10px", borderTop: "1px dashed #86efac", display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "13px", color: "#14532d" }}>
                       <span>Total Gross Credits</span>
                       <span>
-                        ₹{(
+                        {money((
                           Number(fnfQuery.data.unpaid_salary_amount) +
                           Number(fnfQuery.data.leave_encashment_amount) +
                           Number(fnfQuery.data.severance_pay) +
                           Number(fnfQuery.data.pending_reimbursements) +
                           Number(fnfQuery.data.gratuity_bonus)
-                        ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        ))}
                       </span>
                     </div>
                   </div>
@@ -4443,21 +4418,21 @@ function ResignationAndFnFCard({
                           <span style={{ color: "#334155", display: "block" }}>Notice Shortfall Deduction</span>
                           <span style={{ fontSize: "11px", color: "#64748b" }}>({fnfQuery.data.notice_recovery_days} days shortfall)</span>
                         </div>
-                        <strong style={{ color: "#b91c1c" }}>- ₹{Number(fnfQuery.data.notice_recovery_amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                        <strong style={{ color: "#b91c1c" }}>- {money(Number(fnfQuery.data.notice_recovery_amount))}</strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
                         <span style={{ color: "#334155" }}>Asset Damage / Penalty Deductions</span>
-                        <strong style={{ color: "#b91c1c" }}>- ₹{Number(fnfQuery.data.asset_deductions).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>
+                        <strong style={{ color: "#b91c1c" }}>- {money(Number(fnfQuery.data.asset_deductions))}</strong>
                       </div>
                     </div>
 
                     <div style={{ marginTop: "38px", paddingTop: "10px", borderTop: "1px dashed #fca5a5", display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "13px", color: "#7f1d1d" }}>
                       <span>Total Recoveries / Deductions</span>
                       <span>
-                        - ₹{(
+                        - {money((
                           Number(fnfQuery.data.notice_recovery_amount) +
                           Number(fnfQuery.data.asset_deductions)
-                        ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        ))}
                       </span>
                     </div>
                   </div>
@@ -4472,7 +4447,7 @@ function ResignationAndFnFCard({
                     </div>
                     <div className="grid grid-3 gap-3">
                       <div className="field">
-                        <label style={{ fontSize: "11px", fontWeight: 600 }}>Pending Reimbursements (₹)</label>
+                        <label style={{ fontSize: "11px", fontWeight: 600 }}>Pending Reimbursements ({mark})</label>
                         <input
                           type="number"
                           step="0.01"
@@ -4481,7 +4456,7 @@ function ResignationAndFnFCard({
                         />
                       </div>
                       <div className="field">
-                        <label style={{ fontSize: "11px", fontWeight: 600 }}>Gratuity / Bonus (₹)</label>
+                        <label style={{ fontSize: "11px", fontWeight: 600 }}>Gratuity / Bonus ({mark})</label>
                         <input
                           type="number"
                           step="0.01"
@@ -4490,7 +4465,7 @@ function ResignationAndFnFCard({
                         />
                       </div>
                       <div className="field">
-                        <label style={{ fontSize: "11px", fontWeight: 600 }}>Asset Damage / Deductions (₹)</label>
+                        <label style={{ fontSize: "11px", fontWeight: 600 }}>Asset Damage / Deductions ({mark})</label>
                         <input
                           type="number"
                           step="0.01"
@@ -4543,8 +4518,8 @@ function ResignationAndFnFCard({
                         <div style={{ fontSize: "11px", textTransform: "uppercase", color: "#64748b", fontWeight: 600 }}>Final Net Settlement</div>
                         <div style={{ fontSize: "24px", fontWeight: 800, color: isPositive ? "#166534" : "#b91c1c", letterSpacing: "-0.02em" }}>
                           {isPositive
-                            ? `₹${netAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
-                            : `-₹${Math.abs(netAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+                            ? `${money(netAmount)}`
+                            : `-${money(Math.abs(netAmount))}`}
                         </div>
                       </div>
                     </div>
@@ -4621,7 +4596,7 @@ function ResignationAndFnFCard({
             <p style={{ fontSize: "13px", color: "#475569", lineHeight: 1.5, margin: "0 0 16px 0" }}>
               You are about to finalize and lock the settlement of{" "}
               <strong style={{ color: "#0f172a" }}>
-                ₹{Number(fnfQuery.data.total_settlement_amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                {money(Number(fnfQuery.data.total_settlement_amount))}
               </strong>{" "}
               for <strong style={{ color: "#0f172a" }}>{`${employee.first_name} ${employee.last_name || ""}`.trim()}</strong>.
             </p>
@@ -4687,6 +4662,10 @@ interface EmployeeSalaryData {
 }
 
 function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string; companyId?: string | null; isHr: boolean }) {
+  const { money, mark } = useMoney();
+  const { user: viewer } = useAuth();
+  // WP34: the bank-branch code (India: IFSC) only where the country has one.
+  const branchLabel = viewer?.locale ? viewer.locale.branch_code_label ?? null : "Branch code";
   const { notify } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -4744,7 +4723,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
         account_holder: bankHolder.trim(),
         bank_name: bankName.trim(),
         account_number: bankNumber.trim(),
-        ifsc_code: bankIfsc.trim().toUpperCase(),
+        ifsc_code: branchLabel ? bankIfsc.trim().toUpperCase() : null,
       });
       notify("Bank account details saved successfully", "success");
       setShowBankModal(false);
@@ -4860,7 +4839,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
               <div className="card" style={{ background: "var(--color-bg)", padding: "1rem" }}>
                 <div className="text-muted text-xs font-semibold uppercase">Annual CTC</div>
                 <div className="text-xl font-bold" style={{ color: "var(--color-primary, #2563eb)", marginTop: "4px" }}>
-                  ₹{Number(sal.ctc).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {money(Number(sal.ctc))}
                 </div>
                 <div className="text-muted text-xs" style={{ marginTop: "2px" }}>
                   Structure: <strong>{sal.structure_name}</strong>
@@ -4871,7 +4850,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                 <div className="text-muted text-xs font-semibold uppercase">Monthly Gross Pay</div>
                 <div className="text-xl font-bold text-success" style={{ marginTop: "4px" }}>
                   {/* The API returns structure amounts against the annual CTC (BUG-039). */}
-                  ₹{(Number(sal.gross_earnings) / 12).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {money((Number(sal.gross_earnings) / 12))}
                 </div>
                 <div className="text-muted text-xs" style={{ marginTop: "2px" }}>
                   Before statutory deductions
@@ -4899,7 +4878,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                   <thead>
                     <tr>
                       <th>Component</th>
-                      <th style={{ textAlign: "right" }}>Amount (₹)</th>
+                      <th style={{ textAlign: "right" }}>Amount ({mark})</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -4907,14 +4886,14 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                       <tr key={e.code}>
                         <td>{e.name}</td>
                         <td style={{ textAlign: "right", fontWeight: 600 }}>
-                          ₹{Number(e.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          {money(Number(e.amount))}
                         </td>
                       </tr>
                     ))}
                     <tr style={{ borderTop: "2px solid var(--color-border)", fontWeight: 700 }}>
                       <td>Total Gross</td>
                       <td style={{ textAlign: "right", color: "#16a34a" }}>
-                        ₹{Number(sal.gross_earnings).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        {money(Number(sal.gross_earnings))}
                       </td>
                     </tr>
                   </tbody>
@@ -4933,7 +4912,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                     <thead>
                       <tr>
                         <th>Component</th>
-                        <th style={{ textAlign: "right" }}>Amount (₹)</th>
+                        <th style={{ textAlign: "right" }}>Amount ({mark})</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -4941,7 +4920,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                         <tr key={d.code}>
                           <td>{d.name}</td>
                           <td style={{ textAlign: "right", fontWeight: 600, color: "#dc2626" }}>
-                            - ₹{Number(d.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            - {money(Number(d.amount))}
                           </td>
                         </tr>
                       ))}
@@ -4970,7 +4949,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                 if (bankQuery.data) {
                   setBankHolder(bankQuery.data.account_holder);
                   setBankName(bankQuery.data.bank_name);
-                  setBankIfsc(bankQuery.data.ifsc_code);
+                  setBankIfsc(bankQuery.data.ifsc_code ?? "");
                 }
                 setBankNumber("");
                 setShowBankModal(true);
@@ -5002,13 +4981,15 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
               </div>
             </div>
             <div className="card" style={{ background: "var(--color-bg)", padding: "1rem" }}>
-              <div className="text-muted text-xs font-semibold uppercase">Bank Name & IFSC</div>
+              <div className="text-muted text-xs font-semibold uppercase">Bank Name{branchLabel ? ` & ${branchLabel}` : ""}</div>
               <div className="text-md font-semibold" style={{ marginTop: "4px" }}>
                 {bankQuery.data.bank_name}
               </div>
+              {branchLabel && (
               <div className="text-muted text-xs" style={{ marginTop: "2px" }}>
-                IFSC: <strong>{bankQuery.data.ifsc_code}</strong>
+                {branchLabel}: <strong>{bankQuery.data.ifsc_code}</strong>
               </div>
+              )}
             </div>
             <div className="card" style={{ background: "var(--color-bg)", padding: "1rem" }}>
               <div className="text-muted text-xs font-semibold uppercase">Account Number</div>
@@ -5078,7 +5059,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
               <tr>
                 <th>Effective Period</th>
                 <th>Structure</th>
-                <th style={{ textAlign: "right" }}>Annual CTC (₹)</th>
+                <th style={{ textAlign: "right" }}>Annual CTC ({mark})</th>
                 <th>Revision Reason</th>
                 <th>Created</th>
               </tr>
@@ -5093,7 +5074,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                   </td>
                   <td>{hist.structure_name}</td>
                   <td style={{ textAlign: "right", fontWeight: 600 }}>
-                    ₹{Number(hist.ctc).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    {money(Number(hist.ctc))}
                   </td>
                   <td>{hist.revision_reason || "Initial assignment"}</td>
                   <td className="text-muted text-xs">{formatDateTime(hist.created_at)}</td>
@@ -5175,9 +5156,10 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                 </span>
               </div>
 
+              {branchLabel && (
               <div className="field">
                 <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155" }}>
-                  IFSC Code <span style={{ color: "#dc2626" }}>*</span>
+                  {branchLabel} <span style={{ color: "#dc2626" }}>*</span>
                 </label>
                 <input
                   type="text"
@@ -5189,6 +5171,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                   style={{ height: "38px", borderRadius: "6px" }}
                 />
               </div>
+              )}
 
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "1rem" }}>
                 <button
@@ -5238,13 +5221,13 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                   <div>
                     <span>Previous CTC : </span>
                     <strong style={{ color: "#0f172a" }}>
-                      ₹{sal ? Number(sal.ctc).toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "0.00"}
+                      {money(sal ? Number(sal.ctc) : 0)}
                     </strong>
                   </div>
                   <div>
                     <span>Previous Monthly Salary : </span>
                     <strong style={{ color: "#0f172a" }}>
-                      ₹{sal ? (Number(sal.gross_earnings) / 12).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}
+                      {money(sal ? Number(sal.gross_earnings) / 12 : 0)}
                     </strong>
                   </div>
                   <div>
@@ -5328,7 +5311,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                   Revised Annual CTC <span style={{ color: "#dc2626" }}>*</span>
                 </label>
                 <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-                  <span style={{ position: "absolute", left: "10px", color: "#64748b", fontWeight: 600 }}>₹</span>
+                  <span style={{ position: "absolute", left: "10px", color: "#64748b", fontWeight: 600 }}>{mark}</span>
                   <input
                     type="number"
                     value={assignCtc}
@@ -5397,7 +5380,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                       rows.push({
                         code: comp.code,
                         name: comp.name,
-                        calcTypeLabel: `Fixed ₹${Math.round(fixedM).toLocaleString("en-IN")}/mo`,
+                        calcTypeLabel: `Fixed ${money(Math.round(fixedM), "auto")}/mo`,
                         monthlyAmount: fixedM,
                         annualAmount: compAnnual,
                       });
@@ -5447,10 +5430,10 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                             <td style={{ padding: "10px 12px", fontWeight: 600, color: "#0f172a" }}>{row.name}</td>
                             <td style={{ padding: "10px 12px", color: "#64748b" }}>{row.calcTypeLabel}</td>
                             <td style={{ padding: "10px 12px", textAlign: "right", color: "#0f172a" }}>
-                              ₹{Math.round(row.monthlyAmount).toLocaleString("en-IN")}
+                              {money(Math.round(row.monthlyAmount), "auto")}
                             </td>
                             <td style={{ padding: "10px 12px", textAlign: "right", color: "#0f172a" }}>
-                              ₹{Math.round(row.annualAmount).toLocaleString("en-IN")}
+                              {money(Math.round(row.annualAmount), "auto")}
                             </td>
                           </tr>
                         ))}
@@ -5461,8 +5444,8 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f0f4ff", padding: "12px 16px", borderRadius: "6px", marginTop: "12px", fontWeight: 700, color: "#1e3a8a", fontSize: "0.95rem" }}>
                       <span>Cost to Company</span>
                       <div style={{ display: "flex", gap: "24px" }}>
-                        <span>₹{Math.round(monthly).toLocaleString("en-IN")} /mo</span>
-                        <span>₹{Math.round(annual).toLocaleString("en-IN")} /yr</span>
+                        <span>{money(Math.round(monthly), "auto")} /mo</span>
+                        <span>{money(Math.round(annual), "auto")} /yr</span>
                       </div>
                     </div>
                   </div>
@@ -5539,6 +5522,7 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
 }
 
 function EmployeePayslipsTab({ employeeId }: { employeeId: string }) {
+  const { money } = useMoney();
   const currentYear = new Date().getFullYear();
   const [selectedPayslipForModal, setSelectedPayslipForModal] = useState<PayrollItem | null>(null);
 
@@ -5743,7 +5727,7 @@ function EmployeePayslipsTab({ employeeId }: { employeeId: string }) {
                   <div>
                     <div style={{ fontSize: "0.78rem", color: "#166534", textTransform: "uppercase", fontWeight: 600 }}>Total Net Pay</div>
                     <div style={{ fontSize: "1.75rem", fontWeight: 800, color: "#15803d" }}>
-                      ₹{Number(selectedPayslipForModal.net_salary).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      {money(Number(selectedPayslipForModal.net_salary))}
                     </div>
                   </div>
                   <div style={{ textAlign: "right", fontSize: "0.82rem", color: "#166534" }}>
@@ -5761,13 +5745,13 @@ function EmployeePayslipsTab({ employeeId }: { employeeId: string }) {
                         <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                           <td style={{ padding: "6px 0", color: "#64748b" }}>Gross Base Salary</td>
                           <td style={{ padding: "6px 0", textAlign: "right", fontWeight: 600 }}>
-                            ₹{Number(selectedPayslipForModal.gross_salary).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            {money(Number(selectedPayslipForModal.gross_salary))}
                           </td>
                         </tr>
                         <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                           <td style={{ padding: "6px 0", color: "#64748b" }}>Approved Reimbursements</td>
                           <td style={{ padding: "6px 0", textAlign: "right", fontWeight: 600, color: "#2563eb" }}>
-                            + ₹{Number(selectedPayslipForModal.reimbursement_amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            + {money(Number(selectedPayslipForModal.reimbursement_amount))}
                           </td>
                         </tr>
                       </tbody>
@@ -5781,7 +5765,7 @@ function EmployeePayslipsTab({ employeeId }: { employeeId: string }) {
                         <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                           <td style={{ padding: "6px 0", color: "#64748b" }}>Statutory Deductions & PT</td>
                           <td style={{ padding: "6px 0", textAlign: "right", fontWeight: 600, color: "#dc2626" }}>
-                            - ₹{Number(selectedPayslipForModal.total_deductions).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            - {money(Number(selectedPayslipForModal.total_deductions))}
                           </td>
                         </tr>
                       </tbody>
@@ -5854,18 +5838,6 @@ function EmployeeDossierPrintView({ employee: e }: { employee: Employee }) {
         </table>
       </div>
 
-      <div className="dossier-section">
-        <h3 style={{ margin: "0 0 1rem", fontSize: "1.1rem", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>Compensation & Payroll Snapshot (HR Confidential)</h3>
-        <table>
-          <tbody>
-            <tr><td className="td-label">Annual CTC</td><td className="td-value">₹1,41,000 / year</td></tr>
-            <tr><td className="td-label">Monthly Gross Salary</td><td className="td-value">₹11,750.00 / month</td></tr>
-            <tr><td className="td-label">Effective Daily Rate (30d base)</td><td className="td-value">₹391.67 / day</td></tr>
-            <tr><td className="td-label">Statutory IDs (Masked)</td><td className="td-value">PAN: XXXXX1234X | Bank: •••• 4412</td></tr>
-          </tbody>
-        </table>
-      </div>
-
       {!e.is_active && (
         <div className="dossier-section">
           <h3 style={{ margin: "0 0 1rem", fontSize: "1.1rem", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>Separation Record</h3>
@@ -5874,7 +5846,6 @@ function EmployeeDossierPrintView({ employee: e }: { employee: Employee }) {
               <tr><td className="td-label">Separation Track</td><td className="td-value">Voluntary Resignation</td></tr>
               <tr><td className="td-label">Last Working Day (LWD)</td><td className="td-value">01/10/2026</td></tr>
               <tr><td className="td-label">FnF Settlement Status</td><td className="td-value">Settled & Released on {new Date().toLocaleDateString("en-GB")}</td></tr>
-              <tr><td className="td-label">Final Net Balance</td><td className="td-value">-₹5,875.05 (Net Recovery)</td></tr>
             </tbody>
           </table>
         </div>

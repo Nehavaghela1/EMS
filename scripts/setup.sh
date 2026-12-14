@@ -126,6 +126,12 @@ DATABASE_URL="postgresql+psycopg2://ems_app:${PG_APP_PASSWORD}@${PG_HOST}:${PG_P
   python3 -m app.db.seed.tax_slabs \
   || fail "Seeding tax_slabs failed — see the error above."
 
+# End-of-service gratuity rules by country (WP27): the UAE row an AE settlement needs.
+echo "==> Seeding gratuity rules (gratuity_rules)..."
+DATABASE_URL="postgresql+psycopg2://ems_app:${PG_APP_PASSWORD}@${PG_HOST}:${PG_PORT}/${PG_DB}" \
+  python3 -m app.db.seed.gratuity_rules \
+  || fail "Seeding gratuity_rules failed — see the error above."
+
 # The government pages the daily rate check reads (5.9). Nothing is fetched at seed time, and a
 # re-run never resets a source's runtime fields (last result, stored hash, active flag).
 echo "==> Seeding rate-check sources (rate_sources)..."

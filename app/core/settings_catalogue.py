@@ -69,6 +69,8 @@ class SettingSpec:
     #: A typed column on ``company_settings`` that holds this setting instead of a
     #: registry row.
     column: str | None = None
+    #: Whether this setting can have per-person / per-group / per-department overrides (WP41).
+    overridable: bool = False
 
 
 class InvalidSettingValue(ValueError):
@@ -119,6 +121,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=[6, 7],
         permission="company.attendance_settings",
         column="weekend_days",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.full_day_hours",
@@ -131,6 +134,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         maximum=Decimal("24"),
         places=2,
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.half_day_hours_threshold",
@@ -143,6 +147,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         maximum=Decimal("24"),
         places=2,
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.pay_mode",
@@ -153,6 +158,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default="fixed",
         choices=("fixed", "hourly_prorata"),
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.worked_hours_basis",
@@ -163,6 +169,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default="intervals",
         choices=("intervals", "span"),
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="leave.year_start_month",
@@ -175,6 +182,61 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         maximum=Decimal("12"),
         permission="time_leave.leave_types",
         column="leave_year_start_month",
+    ),
+    # -- WP39: department rules ---------------------------------------------------
+    SettingSpec(
+        key="hr.department_code_required",
+        section="departments",
+        label="Every department needs a code",
+        description="A department cannot be saved without a short code (for example ENG-BLR).",
+        type=SettingType.boolean,
+        default=False,
+        permission="hr.departments",
+    ),
+    SettingSpec(
+        key="hr.department_max_depth",
+        section="departments",
+        label="Levels allowed in the department tree",
+        description="1 means no sub-departments. A department cannot be placed deeper than this.",
+        type=SettingType.integer,
+        default=5,
+        minimum=Decimal("1"),
+        maximum=Decimal("10"),
+        permission="hr.departments",
+    ),
+    SettingSpec(
+        key="hr.department_headcount_limit",
+        section="departments",
+        label="When a department is at its headcount limit",
+        description="Warn: people can still be added and the department shows as over its "
+        "limit. Block: adding or moving someone in is refused.",
+        type=SettingType.choice,
+        default="warn",
+        choices=("warn", "block"),
+        permission="hr.departments",
+    ),
+    SettingSpec(
+        key="hr.department_head_sees_department",
+        section="departments",
+        label="Department heads see their whole department",
+        description="The head and deputy head see attendance, leave and the shift roster of "
+        "everyone in their department and its sub-departments, not only their direct reports.",
+        type=SettingType.boolean,
+        default=False,
+        permission="hr.departments",
+    ),
+    # -- WP38: optional holidays ------------------------------------------------
+    SettingSpec(
+        key="leave.optional_holidays_per_year",
+        section="holidays",
+        label="Optional holidays each person may take a year",
+        description="How many holidays marked optional one employee may take in a calendar "
+        "year. 0 means optional holidays are shown but cannot be taken.",
+        type=SettingType.integer,
+        default=2,
+        minimum=Decimal("0"),
+        maximum=Decimal("30"),
+        permission="time_leave.holidays",
     ),
     SettingSpec(
         key="payroll.working_days_basis",
@@ -212,6 +274,48 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default="1",
         choices=("1", "10", "100"),
         permission="payroll.structures",
+        change_level=PermissionLevel.operate,
+    ),
+    # -- WP40: pay day and attendance cut-off -----------------------------------
+    SettingSpec(
+        key="payroll.pay_day_rule",
+        section="payroll",
+        label="Pay day",
+        description=(
+            "When salaries are paid: the last working day of the month, the last day of the "
+            "month, or a set day of the next month. Printed as the pay date on payslips."
+        ),
+        type=SettingType.choice,
+        default="last_working_day",
+        choices=("last_working_day", "last_day", "day_of_next_month"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="payroll.pay_day_of_month",
+        section="payroll",
+        label="Day of the next month",
+        description="Used when the pay day is a set day of the next month.",
+        type=SettingType.integer,
+        default=1,
+        minimum=Decimal("1"),
+        maximum=Decimal("28"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="payroll.attendance_cutoff_day",
+        section="payroll",
+        label="Attendance cut-off day",
+        description=(
+            "Unpaid days after this day of the month are not cut from this month's pay; they "
+            "are recovered on the next run as a loss-of-pay correction. 0 means the month end."
+        ),
+        type=SettingType.integer,
+        default=0,
+        minimum=Decimal("0"),
+        maximum=Decimal("28"),
+        permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     # -- phase 8 (8.1): the payroll run gate ------------------------------------
@@ -566,7 +670,7 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
     if t is SettingType.timezone:
         if raw not in available_timezones():
             raise InvalidSettingValue(
-                f"{spec.label} must be a known time zone, such as Asia/Kolkata."
+                f"{spec.label} must be a known time zone, such as Europe/London."
             )
         return raw
     # weekdays: ISO weekday numbers, Monday = 1. At least one working day must remain.

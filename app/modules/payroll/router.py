@@ -61,6 +61,7 @@ from app.modules.payroll.schemas import (
     SalaryStructureCreateRequest,
     SalaryStructureListItem,
     SalaryStructureResponse,
+    SalaryStructureSuggestion,
     SalaryStructureUpdateRequest,
     SendPayslipsRequest,
     SendPayslipsResponse,
@@ -166,6 +167,10 @@ def list_structures(
                 is_active=s.is_active,
                 version=s.version,
                 component_count=len(s.components),
+                location_ids=s.location_ids or [],
+                department_ids=s.department_ids or [],
+                group_ids=s.group_ids or [],
+                restrict_to_scope=s.restrict_to_scope,
                 created_at=s.created_at,
                 updated_at=s.updated_at,
                 created_by_email=getattr(s.created_by_user, "email", None),
@@ -179,6 +184,33 @@ def list_structures(
         pages=pages,
         has_next=params.page < pages,
     )
+
+
+@structures_router.get(
+    "/for-employee/{employee_id}", response_model=list[SalaryStructureSuggestion]
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def suggest_structures(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.salary", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """WP40: the active structures that fit this employee, most specific first."""
+    fits = EmployeeSalaryService(db).suggest_structures(user.company_id, employee_id)
+    return [
+        SalaryStructureSuggestion(
+            id=s.id,
+            name=s.name,
+            level=s.level,
+            restrict_to_scope=s.restrict_to_scope,
+            fits=matched is not None,
+            matched_on=matched or [],
+        )
+        for s, matched in fits
+    ]
 
 
 @structures_router.get("/{structure_id}", response_model=SalaryStructureResponse)

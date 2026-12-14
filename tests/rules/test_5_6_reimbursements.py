@@ -51,6 +51,7 @@ from app.modules.payroll.service import ReimbursementService
 from app.modules.platform.models import AuditLog, FileObject, Notification
 from app.modules.platform.service import AuditService
 from tests.conftest import REPO_ROOT, TenantContext, upload_receipt
+from tests.date_helpers import default_company_today
 from tests.rules.test_5_4_payroll_runs import (
     RUNS,
     _extra_user,
@@ -91,7 +92,7 @@ _numbers = itertools.count(1)
 
 
 def _day(back: int):
-    return utcnow().date() - timedelta(days=back)
+    return default_company_today() - timedelta(days=back)
 
 
 def _receipt(db: Session, ctx: TenantContext, user: User, file_type: str = PDF) -> str:

@@ -32,9 +32,18 @@ git diff --cached --name-only | grep -qx 'dump.rdb'; [ $? -ne 0 ]; chk $?
 
 if [ "${1:-}" = "--full" ]; then
   step "full suite, TZ=UTC"
-  # -rfs: name any failing test in the summary (a one-off failure must be findable).
-  TZ=UTC pytest -q -rfs 2>&1 | grep -E "^(FAILED|ERROR|SKIPPED)|passed|failed"
-  chk ${PIPESTATUS[0]}
+  # -rfs names any failing test; on a failure the traceback is printed too, so a
+  # one-off failure can be diagnosed from this output alone. The full log goes to a
+  # temporary file outside the repository.
+  log=$(mktemp -t ems-gate-pytest)
+  TZ=UTC pytest -q -rfs --tb=short > "$log" 2>&1
+  status=$?
+  grep -E "^(FAILED|ERROR|SKIPPED)|passed|failed" "$log"
+  if [ "$status" -ne 0 ]; then
+    echo "--- failure details (full log: $log) ---"
+    sed -n '/= FAILURES =/,/short test summary info/p' "$log" | head -120
+  fi
+  chk $status
 fi
 
 printf '\n'

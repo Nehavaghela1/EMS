@@ -6,12 +6,15 @@ import * as hrApi from "../../hr/api";
 import * as identityApi from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+// Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
+import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
 vi.mock("../../identity/api");
 
 const mockUser: AuthContextModule.CurrentUser = {
+  locale: INDIA_LOCALE,
   id: "usr-emp-1",
   email: "john@acme.com",
   role: "employee",

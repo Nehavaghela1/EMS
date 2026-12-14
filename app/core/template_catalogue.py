@@ -14,8 +14,11 @@ names a field its catalogue entry does not list is refused when it is saved.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Literal
 
 #: ``{{ employee.first_name }}``: letters, digits and underscores, dot-separated.
 PLACEHOLDER = re.compile(r"\{\{\s*([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\s*\}\}")
@@ -25,7 +28,11 @@ PLACEHOLDER = re.compile(r"\{\{\s*([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\s*\}\}
 class MergeField:
     name: str
     description: str
+    #: For a "date" field an ISO date, for a "period" two ISO dates joined by "/", for a
+    #: "money" field an amount: the preview writes them with the same formatters as the
+    #: real message (the company's date format and currency, work prompt 35).
     sample: str
+    kind: Literal["text", "date", "period", "money"] = "text"
 
 
 @dataclass(frozen=True)
@@ -48,12 +55,12 @@ _LETTER_FIELDS = (
     MergeField("employee.code", "Employee code", "ACME-0042"),
     MergeField("employee.position", "Job title", "Senior Accountant"),
     MergeField("employee.department", "Department", "Finance"),
-    MergeField("employee.hire_date", "Date of joining", "01 Apr 2022"),
-    MergeField("employee.last_working_date", "Last working day", "30 Nov 2026"),
+    MergeField("employee.hire_date", "Date of joining", "2022-04-01", "date"),
+    MergeField("employee.last_working_date", "Last working day", "2026-11-30", "date"),
     MergeField(
-        "employee.address", "Current residential address", "12 MG Road, Bengaluru 560001, India"
+        "employee.address", "Current residential address", "Flat 4, 12 Example Road, Example City"
     ),
-    MergeField("letter.date", "The date the letter is issued", "10 Dec 2026"),
+    MergeField("letter.date", "The date the letter is issued", "2026-12-10", "date"),
     MergeField("letter.purpose", "What the employee needs the letter for", "a bank account"),
     MergeField("issuer.name", "Name of the person who issues the letter", "Priya Shah"),
     MergeField("issuer.position", "Their job title", "HR Manager"),
@@ -69,8 +76,8 @@ _TEMPLATES = (
             _FIRST_NAME,
             _COMPANY,
             MergeField("leave.decision", "approved, rejected or cancelled", "approved"),
-            MergeField("leave.start_date", "First day of the leave", "2026-12-14"),
-            MergeField("leave.end_date", "Last day of the leave", "2026-12-18"),
+            MergeField("leave.start_date", "First day of the leave", "2026-12-14", "date"),
+            MergeField("leave.end_date", "Last day of the leave", "2026-12-18", "date"),
             MergeField("leave.rejection_reason", "Why it was rejected (empty otherwise)", ""),
         ),
         default_subject="Your leave request was {{ leave.decision }}",
@@ -90,11 +97,11 @@ _TEMPLATES = (
             _COMPANY,
             MergeField("payslip.month", "Month name", "December"),
             MergeField("payslip.year", "Year", "2026"),
-            MergeField("payslip.pay_period", "Pay period", "01 Dec 2026 to 31 Dec 2026"),
-            MergeField("payslip.pay_date", "Pay date", "31 Dec 2026"),
-            MergeField("payslip.gross_pay", "Gross pay with currency", "INR 50000.00"),
-            MergeField("payslip.deductions", "Total deductions with currency", "INR 5000.00"),
-            MergeField("payslip.net_pay", "Net pay with currency", "INR 45000.00"),
+            MergeField("payslip.pay_period", "Pay period", "2026-12-01/2026-12-31", "period"),
+            MergeField("payslip.pay_date", "Pay date", "2026-12-31", "date"),
+            MergeField("payslip.gross_pay", "Gross pay with currency", "50000.00", "money"),
+            MergeField("payslip.deductions", "Total deductions with currency", "5000.00", "money"),
+            MergeField("payslip.net_pay", "Net pay with currency", "45000.00", "money"),
             MergeField("payslip.link", "Link to the payslip in EMS", "https://ems.example/payslip"),
         ),
         default_subject="Your payslip for {{ payslip.month }} {{ payslip.year }} is ready",
@@ -215,5 +222,28 @@ def render_text(text: str, values: Mapping[str, str]) -> str:
     return PLACEHOLDER.sub(lambda m: str(values.get(m.group(1), "")), text)
 
 
-def sample_values(spec: TemplateSpec) -> dict[str, str]:
-    return {f.name: f.sample for f in spec.fields}
+def sample_values(
+    spec: TemplateSpec,
+    fmt_date: Callable[[date], str] | None = None,
+    currency: str = "",
+) -> dict[str, str]:
+    """The preview values, written the way the real message writes them: dates with the
+    company's formatter, money with its currency (`money_format.money_with_code`)."""
+    from app.core.locale import format_date
+    from app.core.money_format import money_with_code, pay_period_text
+
+    write = fmt_date or format_date
+    out: dict[str, str] = {}
+    for f in spec.fields:
+        if f.kind == "date":
+            out[f.name] = write(date.fromisoformat(f.sample))
+        elif f.kind == "period":
+            start, end = f.sample.split("/")
+            out[f.name] = pay_period_text(
+                write(date.fromisoformat(start)), write(date.fromisoformat(end))
+            )
+        elif f.kind == "money":
+            out[f.name] = money_with_code(Decimal(f.sample), currency)
+        else:
+            out[f.name] = f.sample
+    return out

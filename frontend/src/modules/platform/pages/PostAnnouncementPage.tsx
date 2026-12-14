@@ -21,6 +21,8 @@ const ROLES = [
 ];
 
 export function PostAnnouncementPage() {
+  // Left on role: the server allows company-wide and any-group posts by role
+  // (platform/service.py, HR_LEVEL_ROLES); no key separates HR from a manager here.
   const isHr = useHasRole("hr_admin");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");

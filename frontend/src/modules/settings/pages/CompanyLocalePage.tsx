@@ -4,10 +4,13 @@ import { parseApiError } from "../../../shared/api/errors";
 import {
   getCompanySettings,
   getMyCompany,
+  getSettingOverrides,
+  setSettingOverrides,
   updateCompanySettings,
   updateMyCompany,
   type CompanyResponse,
   type CompanySetting,
+  type SettingOverride,
   type SettingValue,
   type UpdateMyCompanyInput,
 } from "../../identity/api";
@@ -67,10 +70,35 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     keys: ["leave.year_start_month"],
   },
   {
+    id: "departments",
+    title: "Department rules",
+    description:
+      "Rules every department follows. Who may create or change departments is set in Roles and permissions (the Departments row).",
+    keys: [
+      "hr.department_code_required",
+      "hr.department_max_depth",
+      "hr.department_headcount_limit",
+      "hr.department_head_sees_department",
+    ],
+  },
+  {
+    id: "holidays",
+    title: "Optional holidays",
+    description: "How many holidays marked optional each person may take in a year.",
+    keys: ["leave.optional_holidays_per_year"],
+  },
+  {
     id: "payroll",
     title: "Payroll",
-    description: "How a month's salary is divided when days are unpaid.",
-    keys: ["payroll.working_days_basis", "payroll.raise_round_to"],
+    description:
+      "How a month's salary is divided when days are unpaid, when it is paid, and the day attendance is counted up to.",
+    keys: [
+      "payroll.working_days_basis",
+      "payroll.raise_round_to",
+      "payroll.pay_day_rule",
+      "payroll.pay_day_of_month",
+      "payroll.attendance_cutoff_day",
+    ],
   },
   {
     id: "employee_codes",
@@ -114,6 +142,9 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 const CHOICE_LABELS: Record<string, string> = {
+  last_working_day: "Last working day of the month",
+  last_day: "Last day of the month",
+  day_of_next_month: "A set day of the next month",
   first_last: "First name, then last name",
   optional: "Optional (each person chooses)",
   required: "Required for everyone",
@@ -197,6 +228,55 @@ export function CompanyLocalePage({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [drawerSetting, setDrawerSetting] = useState<CompanySetting | null>(null);
+  const [overrides, setOverrides] = useState<SettingOverride[]>([]);
+  const [overridesLoading, setOverridesLoading] = useState(false);
+  const [overridesSaving, setOverridesSaving] = useState(false);
+  const [overridesError, setOverridesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!drawerSetting) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerSetting(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerSetting]);
+
+  async function openOverrides(setting: CompanySetting) {
+    setDrawerSetting(setting);
+    setOverridesError(null);
+    setOverridesLoading(true);
+    try {
+      const list = await getSettingOverrides(setting.key);
+      setOverrides(list);
+    } catch (e) {
+      setOverridesError(parseApiError(e).message);
+    } finally {
+      setOverridesLoading(false);
+    }
+  }
+
+  async function saveOverrides() {
+    if (!drawerSetting) return;
+    setOverridesSaving(true);
+    setOverridesError(null);
+    try {
+      const saved = await setSettingOverrides(drawerSetting.key, overrides);
+      setSettings((prev) =>
+        prev
+          ? prev.map((s) =>
+              s.key === drawerSetting.key ? { ...s, override_count: saved.length } : s,
+            )
+          : prev,
+      );
+      setDrawerSetting(null);
+    } catch (e) {
+      setOverridesError(parseApiError(e).message);
+    } finally {
+      setOverridesSaving(false);
+    }
+  }
 
   useEffect(() => {
     Promise.all([getMyCompany(), getCompanySettings()])
@@ -454,9 +534,20 @@ export function CompanyLocalePage({
                         className="grid grid-cols-3 gap-4 py-2 border-b border-slate-200 items-start"
                       >
                         <div>
-                          <label htmlFor={`setting-${setting.key}`} className="text-sm text-slate-800">
-                            {setting.label}
-                          </label>
+                          <div className="flex items-center gap-2">
+                            <label htmlFor={`setting-${setting.key}`} className="text-sm text-slate-800">
+                              {setting.label}
+                            </label>
+                            {setting.is_default !== false && !setting.is_overridden ? (
+                              <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                Default
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                                Changed
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-500">{setting.description}</p>
                         </div>
                         <div className="col-span-2">
@@ -475,6 +566,17 @@ export function CompanyLocalePage({
                               )}
                             </div>
                           )}
+                          {setting.overridable && setting.editable && (
+                            <div className="mt-1">
+                              <button
+                                type="button"
+                                onClick={() => openOverrides(setting)}
+                                className="text-xs text-indigo-600 hover:underline"
+                              >
+                                Different for some people ({setting.override_count ?? 0})
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -485,6 +587,148 @@ export function CompanyLocalePage({
           </>
         )}
       </div>
+      {drawerSetting && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/30"
+          onClick={() => setDrawerSetting(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Overrides for ${drawerSetting.label}`}
+        >
+          <div
+            className="w-full max-w-lg bg-white h-full shadow-xl flex flex-col p-6 overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  {drawerSetting.label} — Specific policies
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Override this setting for specific employees, departments, locations, groups, or employment types. Press Esc to close.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerSetting(null)}
+                className="text-slate-400 hover:text-slate-600 text-sm px-2 py-1"
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+
+            {overridesError && (
+              <div className="mb-3 rounded bg-red-50 px-3 py-2 text-xs text-red-700">
+                {overridesError}
+              </div>
+            )}
+
+            {overridesLoading ? (
+              <p className="text-sm text-slate-500">Loading overrides…</p>
+            ) : (
+              <div className="space-y-3 flex-1">
+                {overrides.length === 0 && (
+                  <p className="text-sm text-slate-500">
+                    No specific overrides yet. Everyone uses the company setting.
+                  </p>
+                )}
+                {overrides.map((ov, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center border border-slate-200 rounded-md p-2.5"
+                  >
+                    <select
+                      aria-label="Applies to"
+                      value={ov.scope_type}
+                      onChange={(e) => {
+                        const next = [...overrides];
+                        next[idx] = {
+                          ...ov,
+                          scope_type: e.target.value as SettingOverride["scope_type"],
+                        };
+                        setOverrides(next);
+                      }}
+                      className="sm:col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                    >
+                      <option value="employee">Employee</option>
+                      <option value="employment_type">Employment type</option>
+                      <option value="department">Department</option>
+                      <option value="location">Location</option>
+                      <option value="group">Group</option>
+                    </select>
+                    <input
+                      type="text"
+                      aria-label="Target ID or value"
+                      placeholder="ID or type"
+                      value={ov.scope_value}
+                      onChange={(e) => {
+                        const next = [...overrides];
+                        next[idx] = { ...ov, scope_value: e.target.value };
+                        setOverrides(next);
+                      }}
+                      className="sm:col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Override value"
+                      value={String(ov.value ?? "")}
+                      onChange={(e) => {
+                        const next = [...overrides];
+                        next[idx] = { ...ov, value: e.target.value };
+                        setOverrides(next);
+                      }}
+                      className="sm:col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setOverrides(overrides.filter((_, i) => i !== idx))}
+                      className="sm:col-span-1 text-xs text-red-600 hover:underline"
+                      aria-label="Remove override"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOverrides([
+                      ...overrides,
+                      {
+                        scope_type: "department",
+                        scope_value: "",
+                        value: drawerSetting.value,
+                      },
+                    ])
+                  }
+                  className="text-xs font-medium text-indigo-600 hover:underline"
+                >
+                  + Add override
+                </button>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 mt-4">
+              <button
+                type="button"
+                onClick={() => setDrawerSetting(null)}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={overridesSaving}
+                onClick={saveOverrides}
+                className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {overridesSaving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
