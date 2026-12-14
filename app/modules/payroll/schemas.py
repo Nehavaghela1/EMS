@@ -65,6 +65,13 @@ class SalaryComponentCreateRequest(BaseModel):
     is_taxable: bool = True
     is_statutory: bool = False
     display_order: int = Field(default=0, ge=0, le=1000)
+    # WP40: the component's own settings (see SalaryComponent).
+    in_pf_wage: bool = False
+    in_esi_wage: bool = True
+    is_prorated: bool = True
+    rounding: Literal["cent", "unit_nearest", "unit_up"] = "cent"
+    hide_when_zero: bool = False
+    payslip_name: _COMPONENT_NAME | None = None
 
     @model_validator(mode="after")
     def _value_limits(self) -> "SalaryComponentCreateRequest":
@@ -90,8 +97,17 @@ class SalaryComponentResponse(BaseModel):
     is_taxable: bool
     is_statutory: bool
     display_order: int
+    in_pf_wage: bool = False
+    in_esi_wage: bool = True
+    is_prorated: bool = True
+    rounding: str = "cent"
+    hide_when_zero: bool = False
+    payslip_name: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+_SCOPE_IDS = Field(default=None, max_length=200)
 
 
 class SalaryStructureCreateRequest(BaseModel):
@@ -101,6 +117,11 @@ class SalaryStructureCreateRequest(BaseModel):
     country: _COUNTRY = "IN"
     level: _LEVEL | None = None
     components: list[SalaryComponentCreateRequest] = Field(default_factory=list, max_length=30)
+    # WP40: who the structure is meant for (empty: anyone), and whether that is enforced.
+    location_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    department_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    group_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    restrict_to_scope: bool = False
 
 
 class SalaryStructureUpdateRequest(BaseModel):
@@ -117,6 +138,10 @@ class SalaryStructureUpdateRequest(BaseModel):
     level: _LEVEL | None = None
     is_active: bool | None = None
     components: list[SalaryComponentCreateRequest] | None = Field(default=None, max_length=30)
+    location_ids: list[uuid.UUID] | None = _SCOPE_IDS
+    department_ids: list[uuid.UUID] | None = _SCOPE_IDS
+    group_ids: list[uuid.UUID] | None = _SCOPE_IDS
+    restrict_to_scope: bool | None = None
     # The edition the caller read. Sent back on save, it is refused when the
     # structure has been changed by someone else in the meantime. Optional so
     # an older client still works, in which case last save wins as before.
@@ -124,7 +149,15 @@ class SalaryStructureUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _required_fields_are_not_null(self) -> "SalaryStructureUpdateRequest":
-        for field in ("name", "is_active", "components"):
+        for field in (
+            "name",
+            "is_active",
+            "components",
+            "location_ids",
+            "department_ids",
+            "group_ids",
+            "restrict_to_scope",
+        ):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} may not be null.")
         return self
@@ -143,6 +176,10 @@ class SalaryStructureResponse(BaseModel):
     created_by_email: str | None = None
     updated_by_email: str | None = None
     components: list[SalaryComponentResponse]
+    location_ids: list[uuid.UUID] = []
+    department_ids: list[uuid.UUID] = []
+    group_ids: list[uuid.UUID] = []
+    restrict_to_scope: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -155,11 +192,29 @@ class SalaryStructureListItem(BaseModel):
     is_active: bool
     version: int
     component_count: int
+    location_ids: list[uuid.UUID] = []
+    department_ids: list[uuid.UUID] = []
+    group_ids: list[uuid.UUID] = []
+    restrict_to_scope: bool = False
     created_at: datetime
     updated_at: datetime
     # Email, as the audit log identifies people, rather than a second style.
     created_by_email: str | None = None
     updated_by_email: str | None = None
+
+
+class SalaryStructureSuggestion(BaseModel):
+    """WP40: an active structure on an employee's salary screen. `fits`: the employee is in
+    everything the structure is set for; `matched_on` names what it matched ("location",
+    "department", "group", "level"), empty for a structure meant for anyone or one that does
+    not fit."""
+
+    id: uuid.UUID
+    name: str
+    level: str | None
+    restrict_to_scope: bool
+    fits: bool
+    matched_on: list[str]
 
 
 class SalaryAssignRequest(BaseModel):
@@ -267,6 +322,8 @@ class StatutoryConfigResponse(BaseModel):
     esi_enabled: bool
     pt_enabled: bool
     pt_state: str | None
+    pt_state_source: str = "company"
+    pt_exempt_states: list[str] = []
     lwf_enabled: bool
     lwf_employee_amount: Decimal | None
     lwf_months: list[int] | None
@@ -301,6 +358,12 @@ class StatutoryConfigUpdateRequest(BaseModel):
     esi_enabled: bool | None = None
     pt_enabled: bool | None = None
     pt_state: str | None = None
+    #: WP40: "company" (every employee pays the slabs of `pt_state`) or "work_location".
+    pt_state_source: Literal["company", "work_location"] | None = None
+    pt_exempt_states: (
+        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]]
+        | None
+    ) = Field(default=None, max_length=60)
     lwf_enabled: bool | None = None
     lwf_employee_amount: Decimal | None = None
     lwf_months: list[int] | None = None
@@ -353,6 +416,9 @@ class StatutoryConfigUpdateRequest(BaseModel):
     def _enabled_is_not_null(self) -> "StatutoryConfigUpdateRequest":
         if "payout_enabled" in self.model_fields_set and self.payout_enabled is None:
             raise ValueError("payout_enabled must be true or false.")
+        for field in ("pt_state_source", "pt_exempt_states"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} may not be null.")
         return self
 
 
@@ -537,6 +603,7 @@ class PayrollRunResponse(BaseModel):
     total_employer_cost: Decimal | None
     approved_by: uuid.UUID | None
     approved_at: datetime | None
+    pay_date: date | None = None
     error_message: str | None
     skipped_json: list[dict] | None = None
     is_attendance_unlocked: bool = False

@@ -1066,4 +1066,8 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/holidays/optional/claims/{claim_id}"): RouteRequirement(
         "time_leave.holidays", PermissionLevel.view, PermissionScope.own
     ),
+    # WP40: salary structures that fit an employee.
+    ("GET", "/api/v1/payroll/structures/for-employee/{employee_id}"): RouteRequirement(
+        "payroll.salary", PermissionLevel.operate, PermissionScope.company
+    ),
 }

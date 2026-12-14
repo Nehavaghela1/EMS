@@ -102,6 +102,7 @@ COMPANY_ROUTES = {
     ("GET", f"{P}/employees/{{employee_id}}/bank-account"),
     ("PUT", f"{P}/employees/{{employee_id}}/bank-account"),
     ("POST", f"{P}/employees/{{employee_id}}/bank-account/reveal"),
+    ("GET", f"{P}/structures/for-employee/{{employee_id}}"),
     ("GET", f"{P}/runs/{{id}}/payment-file"),
     ("GET", f"{P}/annual-earnings/me"),
     ("GET", f"{P}/annual-earnings/me/export"),

@@ -87,8 +87,15 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
   {
     id: "payroll",
     title: "Payroll",
-    description: "How a month's salary is divided when days are unpaid.",
-    keys: ["payroll.working_days_basis", "payroll.raise_round_to"],
+    description:
+      "How a month's salary is divided when days are unpaid, when it is paid, and the day attendance is counted up to.",
+    keys: [
+      "payroll.working_days_basis",
+      "payroll.raise_round_to",
+      "payroll.pay_day_rule",
+      "payroll.pay_day_of_month",
+      "payroll.attendance_cutoff_day",
+    ],
   },
   {
     id: "employee_codes",
@@ -132,6 +139,9 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 const CHOICE_LABELS: Record<string, string> = {
+  last_working_day: "Last working day of the month",
+  last_day: "Last day of the month",
+  day_of_next_month: "A set day of the next month",
   first_last: "First name, then last name",
   optional: "Optional (each person chooses)",
   required: "Required for everyone",

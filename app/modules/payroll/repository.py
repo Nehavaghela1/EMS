@@ -112,6 +112,48 @@ class SalaryStructureRepository:
         structure.deleted_at = utcnow()
         self.db.flush()
 
+    def list_active(self, company_id: uuid.UUID) -> list[SalaryStructure]:
+        return list(
+            self.db.scalars(
+                select(SalaryStructure).where(
+                    SalaryStructure.company_id == company_id,
+                    SalaryStructure.deleted_at.is_(None),
+                    SalaryStructure.is_active.is_(True),
+                )
+            ).all()
+        )
+
+    def known_scope_ids(
+        self,
+        company_id: uuid.UUID,
+        location_ids: list[uuid.UUID],
+        department_ids: list[uuid.UUID],
+        group_ids: list[uuid.UUID],
+    ) -> tuple[set[uuid.UUID], set[uuid.UUID], set[uuid.UUID]]:
+        """WP40: which of the given locations, departments and groups exist in this company
+        (not deleted)."""
+        from app.modules.hr.models import Department, EmployeeGroup
+        from app.modules.identity.models import CompanyLocation
+
+        def known(model: Any, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+            if not ids:
+                return set()
+            return set(
+                self.db.scalars(
+                    select(model.id).where(
+                        model.company_id == company_id,
+                        model.id.in_(ids),
+                        model.deleted_at.is_(None),
+                    )
+                ).all()
+            )
+
+        return (
+            known(CompanyLocation, location_ids),
+            known(Department, department_ids),
+            known(EmployeeGroup, group_ids),
+        )
+
     def list_current_and_future_salaries(
         self, structure_id: uuid.UUID, company_id: uuid.UUID, today: date
     ) -> list[EmployeeSalary]:
@@ -843,13 +885,14 @@ class PayrollItemRepository:
         start_month: int,
         exclude_run_id: uuid.UUID | None = None,
     ) -> Decimal:
-        """Sums gross_salary for the employee across approved/paid runs in the financial year
-        that began in month `start_month` of `start_year` (the country's fiscal year, from its
-        pack, WP33), excluding the specified run
-        if provided (e.g. current rebuild).
+        """Sums the taxable gross for the employee across approved/paid runs in the financial
+        year that began in month `start_month` of `start_year` (the country's fiscal year, from
+        its pack, WP33), excluding the specified run if provided (e.g. current rebuild).
+        WP40: an item made before the taxable gross was kept counts its whole gross.
         """
+        taxable = func.coalesce(PayrollItem.taxable_gross, PayrollItem.gross_salary)
         stmt = (
-            select(func.coalesce(func.sum(PayrollItem.gross_salary), Decimal("0.00")))
+            select(func.coalesce(func.sum(taxable), Decimal("0.00")))
             .join(PayrollRun, PayrollItem.payroll_run_id == PayrollRun.id)
             .where(
                 PayrollItem.company_id == company_id,

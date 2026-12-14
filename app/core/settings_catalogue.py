@@ -269,6 +269,48 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="payroll.structures",
         change_level=PermissionLevel.operate,
     ),
+    # -- WP40: pay day and attendance cut-off -----------------------------------
+    SettingSpec(
+        key="payroll.pay_day_rule",
+        section="payroll",
+        label="Pay day",
+        description=(
+            "When salaries are paid: the last working day of the month, the last day of the "
+            "month, or a set day of the next month. Printed as the pay date on payslips."
+        ),
+        type=SettingType.choice,
+        default="last_working_day",
+        choices=("last_working_day", "last_day", "day_of_next_month"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="payroll.pay_day_of_month",
+        section="payroll",
+        label="Day of the next month",
+        description="Used when the pay day is a set day of the next month.",
+        type=SettingType.integer,
+        default=1,
+        minimum=Decimal("1"),
+        maximum=Decimal("28"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="payroll.attendance_cutoff_day",
+        section="payroll",
+        label="Attendance cut-off day",
+        description=(
+            "Unpaid days after this day of the month are not cut from this month's pay; they "
+            "are recovered on the next run as a loss-of-pay correction. 0 means the month end."
+        ),
+        type=SettingType.integer,
+        default=0,
+        minimum=Decimal("0"),
+        maximum=Decimal("28"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
     # -- phase 8 (8.1): the payroll run gate ------------------------------------
     SettingSpec(
         key="payroll.lop_correction_months",

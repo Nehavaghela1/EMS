@@ -1651,7 +1651,7 @@ export function PayrollRunPage() {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.84rem" }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid #e2e8f0", color: "#64748b", fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "left" }}>
-                  <th style={{ padding: "12px 16px" }}>APPROVED ON</th>
+                  <th style={{ padding: "12px 16px" }}>PAY DATE</th>
                   <th style={{ padding: "12px 16px" }}>PAYROLL TYPE</th>
                   <th style={{ padding: "12px 16px" }}>DETAILS</th>
                   <th style={{ padding: "12px 16px" }}>PAYROLL STATUS</th>
@@ -1689,7 +1689,12 @@ export function PayrollRunPage() {
                         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                       >
                         <td style={{ padding: "14px 16px", color: "#334155", fontWeight: 500 }}>
-                          {r.approved_at ? new Date(r.approved_at).toLocaleDateString("en-GB") : "—"}
+                          {/* WP40: the run's pay date; runs made before it show the approval day. */}
+                          {r.pay_date
+                            ? new Date(`${r.pay_date}T00:00:00`).toLocaleDateString("en-GB")
+                            : r.approved_at
+                              ? new Date(r.approved_at).toLocaleDateString("en-GB")
+                              : "—"}
                         </td>
                         <td style={{ padding: "14px 16px", color: "#0f172a", fontWeight: 600 }}>
                           {isSettlement ? "Bulk Final Settlement Payroll" : r.run_type === "off_cycle" ? "Off-Cycle Payroll" : "Regular Payroll"}

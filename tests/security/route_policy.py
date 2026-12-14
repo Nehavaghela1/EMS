@@ -561,6 +561,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/payroll/statutory-config"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/structures"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/structures"): ROLES(UserRole.hr_admin),
+    # WP40: the structures to offer for one employee (who assigns salaries).
+    ("GET", "/api/v1/payroll/structures/for-employee/{employee_id}"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/payroll/structures/{structure_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/structures/{structure_id}"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/payroll/structures/{structure_id}"): ROLES(UserRole.hr_admin),
