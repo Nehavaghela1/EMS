@@ -13,6 +13,7 @@ from app.modules.payroll.models import (
     EmployeeBankAccount,
     EmployeeSalary,
     EmployeeStatutoryOverride,
+    GratuityRule,
     OvertimePolicy,
     PayrollAdjustment,
     PayrollHold,
@@ -458,6 +459,23 @@ class TaxSlabRepository:
         self.db.add(slab)
         self.db.flush()
         return slab
+
+
+class GratuityRuleRepository:
+    """WP27: a country's end-of-service gratuity rule in force on a date."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get_in_force(self, country: str, on_date: date) -> GratuityRule | None:
+        return self.db.scalar(
+            select(GratuityRule).where(
+                GratuityRule.country == country,
+                GratuityRule.deleted_at.is_(None),
+                GratuityRule.effective_from <= on_date,
+                or_(GratuityRule.effective_to.is_(None), GratuityRule.effective_to >= on_date),
+            )
+        )
 
 
 class StatutoryRateRepository:

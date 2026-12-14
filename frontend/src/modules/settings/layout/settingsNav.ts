@@ -43,6 +43,10 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Employee codes", to: "/settings/employee-codes", key: "hr.employees", min: "operate" },
       { label: "Departments", to: "/departments", key: "hr.departments", min: "configure", external: true },
+      { label: "Employee fields", to: "/settings/employee-fields", key: "hr.employee_fields", min: "configure" },
+      { label: "Designations", to: "/settings/designations", key: "hr.people_lists", min: "configure" },
+      { label: "Grades", to: "/settings/grades", key: "hr.people_lists", min: "configure" },
+      { label: "Employment types", to: "/settings/employment-types", key: "hr.people_lists", min: "configure" },
       { label: "Profile changes", to: "/settings/profile-changes", key: "hr.employees", min: "operate" },
       { label: "Exit reasons", to: "/settings/exit-reasons", key: "hr.employees", min: "operate" },
       { label: "Exit clearance checklist", to: "/settings/clearance-checklist", key: "hr.clearance_checklist", min: "configure" },
@@ -71,6 +75,12 @@ export const SETTINGS_NAV: SettingsGroup[] = [
       { label: "Run checks", to: "/settings/payroll-checks", key: "payroll.runs", min: "operate" },
       { label: "Structures and statutory", to: "/payroll/setup", key: "payroll.structures", min: "configure", external: true },
       { label: "Overtime", to: "/settings/overtime", key: "payroll.overtime", min: "configure" },
+    ],
+  },
+  {
+    title: "Performance",
+    items: [
+      { label: "Cycles and question bank", to: "/settings/performance", key: "performance.cycles", min: "configure" },
     ],
   },
   {

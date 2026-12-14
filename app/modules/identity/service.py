@@ -142,6 +142,13 @@ _ROLE_PERMISSIONS: dict[UserRole, list[str]] = {
 }
 
 
+def _pack_currency(country: str | None) -> dict[str, str]:
+    from app.core.payroll_packs import pack_for
+
+    pack = pack_for(country)
+    return {"currency": pack.currency} if pack is not None else {}
+
+
 class InvalidCredentialsError(UnauthorizedError):
     """Deliberately generic — wrong email and wrong password look identical
     to the caller (9.3)."""
@@ -990,6 +997,9 @@ class CompanyService:
                 pan_number=data.pan_number,
                 gst_number=data.gst_number,
                 country=data.country,
+                # WP27: a company's currency follows its country's payroll pack (INR, AED);
+                # a country without one keeps the column default.
+                **_pack_currency(data.country),
                 subdomain=data.subdomain.strip().lower() if data.subdomain else None,
                 company_size=data.company_size.strip() if data.company_size else None,
                 admin_password_hash=password_hash,
@@ -1082,6 +1092,11 @@ class CompanyService:
                         is_paid=leave_type["is_paid"],
                         is_encashable=leave_type["is_encashable"],
                     )
+
+        # Work prompt 24: designations, grades and employment types ship ticked.
+        from app.db.seed.people_lists import seed_people_lists
+
+        seed_people_lists(self.db, company.id)
 
         if company.admin_password_hash:
             user_hashed_pw = company.admin_password_hash
@@ -1476,6 +1491,10 @@ class CompanyService:
                     start_time=time(9, 0),
                     end_time=time(18, 0),
                 )
+
+            from app.db.seed.people_lists import seed_people_lists
+
+            seed_people_lists(self.db, company.id)
 
             new_admin = self.user_repo.create(
                 company_id=company.id,

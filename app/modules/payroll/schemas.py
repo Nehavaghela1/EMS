@@ -222,6 +222,9 @@ PAYOUT_ACCOUNT_MASK = "********"
 _ACCOUNT_NUMBER = re.compile(r"[0-9]{9,18}")
 _MASKED_ACCOUNT_NUMBER = re.compile(r"\*+[0-9]{0,4}")
 _IFSC_CODE = re.compile(r"[A-Z]{4}0[A-Z0-9]{6}")
+#: WP27: an IBAN (country code, two check digits, then the account); the country and its
+#: length are checked against the company's payroll pack in the service.
+IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
 
 
 def mask_payout_account_number(last4: str | None) -> str | None:
@@ -275,6 +278,9 @@ class StatutoryConfigResponse(BaseModel):
     payout_enabled: bool = False
     # Read-only: the platform rates in force today, each with its official source. Filled by
     # the service; a company cannot change them (5.2).
+    #: WP27: the statutory schemes the company's country has; nothing else is offered.
+    offered_schemes: list[str] = []
+    currency: str | None = None
     effective_rates: list[StatutoryRateResponse] = []
 
     # `payout_account_number` is not a column: the service fills it (masked, or the plain
@@ -625,8 +631,10 @@ class BankAccountRequest(BaseModel):
 
     account_holder: str
     bank_name: str
+    #: An Indian account number (9 to 18 digits) or, where the country uses one, an IBAN.
     account_number: str
-    ifsc_code: str
+    #: Required where the country identifies a branch by IFSC (India); absent for IBAN.
+    ifsc_code: str | None = None
 
     @field_validator("account_holder")
     @classmethod
@@ -651,13 +659,18 @@ class BankAccountRequest(BaseModel):
         value = value.strip()
         if "•" in value or "\u2022" in value:
             raise ValueError("Account number cannot contain bullet characters.")
+        compact = value.replace(" ", "").upper()
+        if IBAN.fullmatch(compact):
+            return compact
         if is_masked_account_number(value) or _ACCOUNT_NUMBER.fullmatch(value):
             return value
-        raise ValueError("Account number must be 9 to 18 digits.")
+        raise ValueError("Account number must be 9 to 18 digits, or an IBAN.")
 
     @field_validator("ifsc_code")
     @classmethod
-    def _ifsc(cls, value: str) -> str:
+    def _ifsc(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip().upper()
         if not _IFSC_CODE.fullmatch(value):
             raise ValueError("IFSC code must be 4 letters, a zero, then 6 letters or digits.")
@@ -670,7 +683,7 @@ class BankAccountResponse(BaseModel):
     bank_name: str
     # Eight asterisks and the last four digits; the whole number only on an audited reveal.
     account_number: str
-    ifsc_code: str
+    ifsc_code: str | None
     updated_at: datetime
 
 

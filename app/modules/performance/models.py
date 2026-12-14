@@ -8,6 +8,8 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -17,6 +19,7 @@ from sqlalchemy import Enum as SAEnum
 from sqlalchemy import (
     Numeric as SANumeric,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -74,6 +77,31 @@ class PerformanceCycle(TenantBase):
     #: Phase 9 (9.4): the employees this cycle is for; None means everyone.
     group_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
+    # -- WP26: how this cycle reviews people. Editable only while the cycle is a draft.
+    rating_scale: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="one_to_five", server_default="one_to_five"
+    )
+    #: One label per rating point, lowest first.
+    rating_labels: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    self_review_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    #: self | manager | both
+    reviewers: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="both", server_default="both"
+    )
+    min_service_months: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    #: Section name -> whole-number weight; must total 100 before the cycle opens.
+    section_weightages: Mapped[dict] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=lambda: {"Goals": 70, "Competencies": 30},
+        server_default=text("""'{"Goals": 100}'::jsonb"""),
     )
 
     goals: Mapped[list["PerformanceGoal"]] = relationship(
@@ -277,3 +305,104 @@ class SeparationDecision(TenantBase):
     last_working_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     notice_choice: Mapped[str | None] = mapped_column(String(50), nullable=True)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+_COMPANY_CASCADE = "companies.id"
+
+
+class PerformanceQuestion(TenantBase):
+    """RLS: Yes. One version of one question in a company's bank (WP26).
+
+    A question keeps every version it ever had: ``root_id`` ties them together and
+    ``is_current`` marks the one the bank shows. A version a non-draft cycle uses is
+    never changed; editing it writes a new version instead, so a past review still
+    reads as it was answered."""
+
+    __tablename__ = "performance_questions"
+    __table_args__ = (Index("ix_performance_questions_company_root", "company_id", "root_id"),)
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    root_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    competency: Mapped[str] = mapped_column(String(100), nullable=False)
+    #: rating | yes_no | text
+    answer_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    #: self | manager | both
+    applies_to: Mapped[str] = mapped_column(String(10), nullable=False, default="both")
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class PerformanceCycleQuestion(TenantBase):
+    """RLS: Yes. A question version a cycle asks, in the cycle's order (WP26)."""
+
+    __tablename__ = "performance_cycle_questions"
+    __table_args__ = (
+        UniqueConstraint("cycle_id", "question_id", name="uq_performance_cycle_questions"),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("performance_questions.id"), nullable=False
+    )
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    question: Mapped["PerformanceQuestion"] = relationship(lazy="joined")
+
+
+class PerformanceAnswer(TenantBase):
+    """RLS: Yes. One reviewer's answer to one question version for one employee (WP26)."""
+
+    __tablename__ = "performance_answers"
+    __table_args__ = (
+        UniqueConstraint(
+            "cycle_id",
+            "employee_id",
+            "reviewer_role",
+            "question_id",
+            name="uq_performance_answers_one_per_question",
+        ),
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(_COMPANY_CASCADE, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    reviewer_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    #: self | manager
+    reviewer_role: Mapped[str] = mapped_column(String(10), nullable=False)
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("performance_questions.id"), nullable=False
+    )
+    rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    yes_no: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    text_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    question: Mapped["PerformanceQuestion"] = relationship(lazy="joined")

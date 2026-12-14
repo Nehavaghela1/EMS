@@ -30,17 +30,20 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.rate_limit import limiter
-from app.core.time import utcnow
 from app.db.rls import bind_tenant_to_session
 from app.modules.identity.models import UserRole
 from app.modules.payroll.models import PayrollItem, PayrollRun, PayrollRunStatus
 from app.modules.platform.models import AuditLog, Notification
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 from tests.rules.test_5_4_payroll_runs import (
     RUNS,
     _extra_user,
     _filled_world,
     _make_run,
+)
+from tests.rules.test_5_4_payroll_runs import (
+    _seed_statutory as _seed_statutory,  # autouse: the PF and ESI rows a run needs
 )
 from tests.rules.test_5_4_payroll_runs import (
     world as world,
@@ -73,7 +76,7 @@ def test_P1_P2_record_payment_happy_path(client: TestClient, db: Session, world:
 
     # Call endpoint to record payment
     url = f"/api/v1/payroll/runs/{run.id}/payments"
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
     payload = {
         "payments": [
             {
@@ -116,7 +119,7 @@ def test_P3_payments_forbidden_for_employee_manager_superadmin(
 def test_P7_already_paid_cannot_be_modified(client: TestClient, db: Session, world: dict):
     run, items = _setup_approved_run(client, db, world)
     url = f"/api/v1/payroll/runs/{run.id}/payments"
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
 
     payload = {
         "payments": [
@@ -178,7 +181,7 @@ def test_2_failed_item_can_later_be_marked_paid(client: TestClient, db: Session,
     """2. An item marked failed can later be marked paid, and ends with payment_status 'paid'."""
     run, items = _setup_approved_run(client, db, world)
     url = f"/api/v1/payroll/runs/{run.id}/payments"
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
 
     # Step 1: mark as failed
     p_fail = {
@@ -225,7 +228,7 @@ def test_3_run_status_becomes_paid_only_when_every_item_is_paid(
     run, items = _setup_approved_run(client, db, world)
     assert len(items) >= 2, "Test requires at least 2 items in run"
     url = f"/api/v1/payroll/runs/{run.id}/payments"
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
 
     # Mark all but the last item as paid
     first_batch = [
@@ -268,7 +271,7 @@ def test_4_validation_dates_and_bank_reference(client: TestClient, db: Session, 
     """
     run, items = _setup_approved_run(client, db, world)
     url = f"/api/v1/payroll/runs/{run.id}/payments"
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
     item_id = str(items[0].id)
 
     # 4a: paid_on in future
@@ -321,7 +324,7 @@ def test_5_audit_logs_record_clean_details(client: TestClient, db: Session, worl
     """
     run, items = _setup_approved_run(client, db, world)
     url = f"/api/v1/payroll/runs/{run.id}/payments"
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
     sent_ref = "UTR_SUPER_SECRET_REF_999"
     payload = {
         "payments": [
@@ -368,7 +371,7 @@ def test_6_notifications_sent_only_for_paid_employees(client: TestClient, db: Se
     """
     run, items = _setup_approved_run(client, db, world)
     url = f"/api/v1/payroll/runs/{run.id}/payments"
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
     paid_item = items[0]
     pending_item = items[1]
 
@@ -480,7 +483,7 @@ def test_9_payment_csv_unchanged_after_recording_payments(
     # Record payment for an item
     run = db.get(PayrollRun, uuid.UUID(run_id))
     items = db.query(PayrollItem).filter(PayrollItem.payroll_run_id == run.id).all()
-    today_utc = utcnow().date()
+    today_utc = default_company_today()
     p_url = f"/api/v1/payroll/runs/{run_id}/payments"
     p_resp = client.post(
         p_url,

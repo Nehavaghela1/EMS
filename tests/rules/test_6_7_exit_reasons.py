@@ -14,9 +14,9 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.core.time import utcnow
 from app.modules.identity.models import UserRole
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 from tests.rules.test_4_1_approval_engine import _emp
 from tests.rules.test_4_3_profile_changes import _headers
 
@@ -25,7 +25,7 @@ SETTINGS = "/api/v1/companies/me/settings"
 
 
 def _resign(client: TestClient, headers: dict, emp_id, code: str | None):
-    today = utcnow().date()
+    today = default_company_today()
     body = {
         "resignation_date": str(today),
         "last_working_date": str(today + timedelta(days=30)),
@@ -37,7 +37,7 @@ def _resign(client: TestClient, headers: dict, emp_id, code: str | None):
 
 
 def _terminate(client: TestClient, tenant: TenantContext, emp_id, code: str | None):
-    body = {"termination_date": str(utcnow().date()), "reason": "Ended"}
+    body = {"termination_date": str(default_company_today()), "reason": "Ended"}
     if code is not None:
         body["reason_code"] = code
     return client.post(f"{URL}/{emp_id}/terminate", headers=tenant.hr_headers, json=body)
@@ -89,7 +89,7 @@ def test_X3_reason_required(client, db: Session, company_a):
 
 
 def test_X4_attrition_report(client, db: Session, company_a):
-    today = utcnow().date()
+    today = default_company_today()
     for code in ("performance", "performance", "redundancy", None):
         emp, _ = _emp(client, db, company_a, None)
         assert _terminate(client, company_a, emp.id, code).status_code == 200

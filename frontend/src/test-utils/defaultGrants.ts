@@ -35,6 +35,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "hr.employee_fields": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.employees": {
       "level": "view",
       "mode": "default",
@@ -49,6 +54,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "operate",
       "mode": "default",
       "scope": "own"
+    },
+    "hr.people_lists": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
     },
     "hr.profile_changes": {
       "level": "operate",
@@ -297,6 +307,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "hr.employee_fields": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.employees": {
       "level": "operate",
       "mode": "default",
@@ -339,6 +354,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "hr.pan": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.people_lists": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -664,6 +684,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "team"
     },
+    "hr.employee_fields": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.employees": {
       "level": "view",
       "mode": "default",
@@ -683,6 +708,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "operate",
       "mode": "default",
       "scope": "own"
+    },
+    "hr.people_lists": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
     },
     "hr.profile_changes": {
       "level": "operate",
@@ -946,6 +976,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "hr.employee_fields": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.employees": {
       "level": "operate",
       "mode": "default",
@@ -988,6 +1023,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "hr.pan": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.people_lists": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },

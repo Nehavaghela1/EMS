@@ -16,12 +16,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, hash_password
-from app.core.time import utcnow
 from app.db.rls import bind_tenant_to_session
 from app.modules.hr.models import Employee, EmploymentType, InvitationStatus
 from app.modules.identity.models import Company, CompanyStatus, User, UserRole
 from app.modules.payroll.models import EmployeeSalary, SalaryStructure
 from app.modules.platform.models import Notification
+from tests.date_helpers import default_company_today
 
 
 def _auth_headers(user: User) -> dict[str, str]:
@@ -76,7 +76,7 @@ def gap_setup(db: Session) -> dict[str, Any]:
             email=u.email,
             employee_code=f"E-{uuid.uuid4().hex[:6].upper()}",
             employment_type=EmploymentType.full_time,
-            hire_date=utcnow().date() - timedelta(days=200),
+            hire_date=default_company_today() - timedelta(days=200),
             invitation_status=InvitationStatus.activated,
             reporting_manager_id=reporting_manager_id,
             is_active=True,
@@ -140,7 +140,7 @@ def _create_project_and_task(
             "code": f"P{uuid.uuid4().hex[:4].upper()}",
             "budget": budget,
             "manager_id": str(gap_setup["pm_e"].id),
-            "start_date": (utcnow().date() - timedelta(days=60)).isoformat(),
+            "start_date": (default_company_today() - timedelta(days=60)).isoformat(),
         },
         headers=pm_h,
     )
@@ -198,7 +198,7 @@ def test_a1_a2_work_date_before_any_salary_row_gives_zero_cost_and_no_salary_dat
         structure_id=gap_setup["struct"].id,
         ctc=Decimal("1200000.00"),
         hourly_rate=Decimal("1000.00"),
-        effective_from=utcnow().date() + timedelta(days=1),
+        effective_from=default_company_today() + timedelta(days=1),
         effective_to=None,
         created_by=gap_setup["hr_u"].id,
     )
@@ -206,7 +206,7 @@ def test_a1_a2_work_date_before_any_salary_row_gives_zero_cost_and_no_salary_dat
     db.commit()
 
     # Log time on today's date (before salary row)
-    work_date = (utcnow().date() - timedelta(days=2)).isoformat()
+    work_date = (default_company_today() - timedelta(days=2)).isoformat()
     r = client.post(
         "/api/v1/projects/time-entries",
         json={
@@ -249,7 +249,7 @@ def test_a1_a5_later_salary_is_never_used_for_earlier_date(
         employee_id=gap_setup["emp_e"].id,
         structure_id=gap_setup["struct"].id,
         ctc=Decimal("2112000.00"),
-        effective_from=utcnow().date() + timedelta(days=10),
+        effective_from=default_company_today() + timedelta(days=10),
         effective_to=None,
         created_by=gap_setup["hr_u"].id,
     )
@@ -257,7 +257,7 @@ def test_a1_a5_later_salary_is_never_used_for_earlier_date(
     db.commit()
 
     # Time entry logged 5 days ago
-    work_date = (utcnow().date() - timedelta(days=5)).isoformat()
+    work_date = (default_company_today() - timedelta(days=5)).isoformat()
     r = client.post(
         "/api/v1/projects/time-entries",
         json={
@@ -301,14 +301,14 @@ def test_a3_a5_176_divisor_asserted_on_known_ctc(
         employee_id=gap_setup["emp_e"].id,
         structure_id=gap_setup["struct"].id,
         ctc=Decimal("2112000.00"),
-        effective_from=utcnow().date() - timedelta(days=30),
+        effective_from=default_company_today() - timedelta(days=30),
         effective_to=None,
         created_by=gap_setup["hr_u"].id,
     )
     db.add(salary)
     db.commit()
 
-    work_date = (utcnow().date() - timedelta(days=1)).isoformat()
+    work_date = (default_company_today() - timedelta(days=1)).isoformat()
     r = client.post(
         "/api/v1/projects/time-entries",
         json={
@@ -355,15 +355,15 @@ def test_a4_a5_two_entries_each_round_up_gives_sum_equal_to_lines(
         structure_id=gap_setup["struct"].id,
         ctc=Decimal("1200000.00"),
         hourly_rate=Decimal("10.05"),
-        effective_from=utcnow().date() - timedelta(days=30),
+        effective_from=default_company_today() - timedelta(days=30),
         effective_to=None,
         created_by=gap_setup["hr_u"].id,
     )
     db.add(salary)
     db.commit()
 
-    date1 = (utcnow().date() - timedelta(days=2)).isoformat()
-    date2 = (utcnow().date() - timedelta(days=1)).isoformat()
+    date1 = (default_company_today() - timedelta(days=2)).isoformat()
+    date2 = (default_company_today() - timedelta(days=1)).isoformat()
 
     r1 = client.post(
         "/api/v1/projects/time-entries",
@@ -421,7 +421,7 @@ def test_b3_tz_asia_kolkata_today_utc_accepted_and_daily_cap(
     proj_id, task_id = _create_project_and_task(client, gap_setup)
     emp_h = _auth_headers(gap_setup["emp_u"])
 
-    today_utc = utcnow().date().isoformat()
+    today_utc = default_company_today().isoformat()
 
     # 1. First entry of 14 hours dated today in UTC is accepted
     r1 = client.post(
@@ -701,7 +701,7 @@ def test_c1_pip_created_and_evaluated_notifications(
     db.query(Notification).filter(Notification.company_id == gap_setup["cid"]).delete()
     db.commit()
 
-    today = utcnow().date()
+    today = default_company_today()
     r_pip = client.post(
         "/api/v1/performance/pips",
         json={
@@ -797,7 +797,7 @@ def test_c2_time_entry_submitted_and_approved_rejected_notifications(
     db.query(Notification).filter(Notification.company_id == gap_setup["cid"]).delete()
     db.commit()
 
-    work_date = (utcnow().date() - timedelta(days=1)).isoformat()
+    work_date = (default_company_today() - timedelta(days=1)).isoformat()
     r = client.post(
         "/api/v1/projects/time-entries",
         json={
@@ -878,7 +878,7 @@ def test_c3_c4_w4_budget_threshold_alerts_moved_to_celery_task(
         structure_id=gap_setup["struct"].id,
         ctc=Decimal("1200000.00"),
         hourly_rate=Decimal("1000.00"),
-        effective_from=utcnow().date() - timedelta(days=30),
+        effective_from=default_company_today() - timedelta(days=30),
         effective_to=None,
         created_by=gap_setup["hr_u"].id,
     )
@@ -895,7 +895,7 @@ def test_c3_c4_w4_budget_threshold_alerts_moved_to_celery_task(
         json={
             "project_id": proj_id_str,
             "task_id": task_id_str,
-            "date": (utcnow().date() - timedelta(days=2)).isoformat(),
+            "date": (default_company_today() - timedelta(days=2)).isoformat(),
             "hours": "8.00",
             "description": "80% threshold work",
         },
@@ -972,7 +972,7 @@ def test_c3_c4_w4_budget_threshold_alerts_moved_to_celery_task(
         json={
             "project_id": proj_id_str,
             "task_id": task_id_str,
-            "date": (utcnow().date() - timedelta(days=1)).isoformat(),
+            "date": (default_company_today() - timedelta(days=1)).isoformat(),
             "hours": "2.00",
             "description": "Crossing 100% threshold",
         },
@@ -1032,7 +1032,7 @@ def test_c3_no_budget_never_alerts(
         structure_id=gap_setup["struct"].id,
         ctc=Decimal("1200000.00"),
         hourly_rate=Decimal("1000.00"),
-        effective_from=utcnow().date() - timedelta(days=30),
+        effective_from=default_company_today() - timedelta(days=30),
         effective_to=None,
         created_by=gap_setup["hr_u"].id,
     )
@@ -1048,7 +1048,7 @@ def test_c3_no_budget_never_alerts(
         json={
             "project_id": proj_id,
             "task_id": task_id,
-            "date": (utcnow().date() - timedelta(days=1)).isoformat(),
+            "date": (default_company_today() - timedelta(days=1)).isoformat(),
             "hours": "10.00",
             "description": "Unbudgeted work",
         },
@@ -1082,7 +1082,7 @@ def test_c3_no_budget_never_alerts(
 def test_d4_draft_pip_cannot_be_evaluated(client: TestClient, gap_setup: dict[str, Any]):
     """D4: A draft PIP cannot be evaluated (409 Conflict)."""
     pm_h = _auth_headers(gap_setup["pm_u"])
-    today = utcnow().date()
+    today = default_company_today()
 
     r_pip = client.post(
         "/api/v1/performance/pips",
@@ -1109,7 +1109,7 @@ def test_d4_draft_pip_cannot_be_evaluated(client: TestClient, gap_setup: dict[st
 def test_d4_extend_pip_validation(client: TestClient, gap_setup: dict[str, Any]):
     """D4: Extend with an earlier date is 422; extend with no reason is 422."""
     pm_h = _auth_headers(gap_setup["pm_u"])
-    today = utcnow().date()
+    today = default_company_today()
     end_date = today + timedelta(days=30)
 
     r_pip = client.post(
@@ -1174,7 +1174,7 @@ def test_d4_checkin_notes_permissions_and_immutability(
     emp_h = _auth_headers(gap_setup["emp_u"])
     mentor_h = _auth_headers(gap_setup["mentor_u"])
     other_h = _auth_headers(gap_setup["other_emp_u"])
-    today = utcnow().date()
+    today = default_company_today()
 
     r_pip = client.post(
         "/api/v1/performance/pips",
@@ -1246,7 +1246,7 @@ def test_d4_extended_pip_can_fail_with_atomic_termination(
     in one commit.
     """
     pm_h = _auth_headers(gap_setup["pm_u"])
-    today = utcnow().date()
+    today = default_company_today()
     end_date = today + timedelta(days=30)
 
     r_pip = client.post(
@@ -1297,7 +1297,7 @@ def test_d4_extended_pip_can_fail_with_atomic_termination(
         headers=hr_h,
         json={
             "decision": "separate",
-            "last_working_date": str(utcnow().date()),
+            "last_working_date": str(default_company_today()),
             "notice_choice": "waived",
         },
     )
@@ -1418,7 +1418,7 @@ def test_z4_approve_time_entry_rollback_when_audit_fails(
     emp_h = _auth_headers(gap_setup["emp_u"])
 
     # Submit a time entry
-    today = utcnow().date()
+    today = default_company_today()
     r_sub = client.post(
         "/api/v1/projects/time-entries",
         json={

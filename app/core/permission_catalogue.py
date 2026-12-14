@@ -203,6 +203,24 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
+    "hr.employee_fields": (
+        "Employee fields: shown, mandatory, sections and custom fields",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "hr.people_lists": (
+        "Designations, grades and employment types",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.company),
+            UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
     "hr.letters": (
         "Ask for and download your own letters",
         {

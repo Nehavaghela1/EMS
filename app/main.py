@@ -18,9 +18,11 @@ from app.db.session import SessionLocal
 from app.modules.hr.router import (
     clearance_checklist_router,
     departments_router,
+    employee_fields_router,
     employees_router,
     groups_router,
     letters_router,
+    people_lists_router,
     profile_changes_router,
 )
 from app.modules.identity.router import companies_router, users_router
@@ -133,6 +135,8 @@ app.include_router(notification_events_router, prefix=settings.API_V1_PREFIX)
 app.include_router(profile_changes_router, prefix=settings.API_V1_PREFIX)
 app.include_router(letters_router, prefix=settings.API_V1_PREFIX)
 app.include_router(clearance_checklist_router, prefix=settings.API_V1_PREFIX)
+app.include_router(people_lists_router, prefix=settings.API_V1_PREFIX)
+app.include_router(employee_fields_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)
 app.include_router(shifts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(holidays_router, prefix=settings.API_V1_PREFIX)

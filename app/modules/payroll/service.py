@@ -26,6 +26,13 @@ from app.core.exceptions import (
 )
 from app.core.locale import company_date_formatter, company_name_formatter
 from app.core.pagination import PageParams
+from app.core.payroll_packs import (
+    SCHEME_NAMES,
+    SWITCH_SCHEMES,
+    excluded,
+    pack_for,
+    switch_defaults,
+)
 from app.core.regions import (
     DEFAULT_COUNTRY,
     allowed_country_codes,
@@ -108,6 +115,7 @@ from app.modules.payroll.repository import (
     TaxSlabRepository,
 )
 from app.modules.payroll.schemas import (
+    IBAN,
     AnnualEarningsMonthInfo,
     AnnualEarningsResponse,
     AnnualEarningsRowItem,
@@ -818,6 +826,49 @@ RECEIPT_IN_USE_MESSAGE = "This receipt is already attached to another claim."
 DUPLICATE_CLAIM_MESSAGE = "A claim for the same date, type and amount already exists."
 
 
+def scheme_on(config: Any, switch: str, country: str) -> bool:
+    """WP27: a statutory switch counts only when the company's country has that scheme, so an
+    Indian scheme never reaches a UAE company even if a stored switch says on."""
+    return bool(getattr(config, switch)) and not excluded(country, SWITCH_SCHEMES[switch])
+
+
+class GratuityService:
+    """WP27: a country's statutory end-of-service gratuity, from its `gratuity_rules` row.
+    Every figure is read from the row; nothing here is a statutory number."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import GratuityRuleRepository
+
+        self.db = db
+        self.repo = GratuityRuleRepository(db)
+
+    def end_of_service(
+        self, country: str, monthly_basic: Decimal, hire_date: date, last_day: date
+    ) -> Decimal:
+        rule = self.repo.get_in_force(country, last_day)
+        if rule is None:
+            raise MissingRateError(
+                f"No end-of-service gratuity rule for {country_name(country)} is in force on "
+                f"{last_day}; ask the platform administrator to add it."
+            )
+        return eosb_amount(rule, monthly_basic, hire_date, last_day)
+
+
+def eosb_amount(rule: Any, monthly_basic: Decimal, hire_date: date, last_day: date) -> Decimal:
+    """Days of basic wage per year of service, tiered, pro rata for a part year, capped.
+    Service counts from the joining date to the last working day, both included."""
+    days = Decimal((last_day - hire_date).days + 1)
+    years = days / rule.days_per_service_year
+    if monthly_basic <= 0 or years < rule.min_service_years:
+        return Decimal("0.00")
+    first = min(years, rule.tier1_years)
+    after = max(years - rule.tier1_years, Decimal("0"))
+    wage_days = first * rule.tier1_days_per_year + after * rule.tier2_days_per_year
+    amount = monthly_basic / rule.days_per_month * wage_days
+    amount = min(amount, monthly_basic * rule.cap_months)
+    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 class StatutoryConfigService:
     """Routes 85-86 (Spec 10.6)."""
 
@@ -841,7 +892,10 @@ class StatutoryConfigService:
         config = self.repo.get_by_company(company_id)
         if config is not None:
             return config
-        config = self.repo.create(company_id=company_id, country=self.company_country(company_id))
+        country = self.company_country(company_id)
+        config = self.repo.create(
+            company_id=company_id, country=country, **switch_defaults(country)
+        )
         self.db.commit()
         return config
 
@@ -879,7 +933,18 @@ class StatutoryConfigService:
         if payout_touched and actor.role not in PAYOUT_ROLES:
             raise ForbiddenError(PAYOUT_FORBIDDEN_MESSAGE)
         config = self.get_or_create(company_id)
-        self._check_professional_tax(config, changes, self.company_country(company_id))
+        country = self.company_country(company_id)
+        for switch, scheme in SWITCH_SCHEMES.items():
+            if changes.get(switch) and excluded(country, scheme):
+                raise ValidationError(
+                    f"{SCHEME_NAMES[scheme]} is not a statutory scheme in {country_name(country)}.",
+                    details={"field": switch},
+                )
+        if changes.get("pt_state") and excluded(country, "professional_tax"):
+            raise ValidationError(
+                f"{country_name(country)} has no professional tax.", details={"field": "pt_state"}
+            )
+        self._check_professional_tax(config, changes, country)
 
         number_columns: dict[str, object] = {}
         if "payout_account_number" in changes:
@@ -933,9 +998,13 @@ class StatutoryConfigService:
     ) -> StatutoryConfigResponse:
         country = self.company_country(config.company_id)
         response = StatutoryConfigResponse.model_validate(config)
+        pack = pack_for(country)
         response = response.model_copy(
             update={
                 "country": country,
+                "offered_schemes": sorted(pack.schemes) if pack is not None else [],
+                "currency": pack.currency if pack is not None else None,
+                **{switch: scheme_on(config, switch, country) for switch in SWITCH_SCHEMES},
                 "effective_rates": [
                     StatutoryRateResponse.model_validate(rate)
                     for rate in self.rate_repo.list_in_force(
@@ -1736,16 +1805,20 @@ class PayrollRunService:
         nothing is guessed, and there is no default state."""
         first_day = date(data.year, data.month, 1)
         when = f"{first_day}; ask the platform administrator to add it"
+        pf_on = scheme_on(statutory_config, "pf_enabled", country)
+        esi_on = scheme_on(statutory_config, "esi_enabled", country)
+        pt_on = scheme_on(statutory_config, "pt_enabled", country)
+        tds_on = scheme_on(statutory_config, "tds_enabled", country)
 
         pf_spec: PfRateSpec | None = None
-        if statutory_config.pf_enabled:
+        if pf_on:
             pf_row = self.rate_repo.get_in_force(country, "epf", first_day)
             if pf_row is None:
                 raise MissingRateError(f"No EPF rate is in force on {when}.")
             pf_spec = PfRateSpec(pf_row.employee_rate, pf_row.employer_rate, pf_row.wage_ceiling)
 
         esi_spec: EsiRateSpec | None = None
-        if statutory_config.esi_enabled:
+        if esi_on:
             esi_row = self.rate_repo.get_in_force(country, "esi", first_day)
             if esi_row is None:
                 raise MissingRateError(f"No ESI rate is in force on {when}.")
@@ -1757,17 +1830,17 @@ class PayrollRunService:
             )
 
         pt_state = statutory_config.pt_state
-        if statutory_config.pt_enabled and not pt_state:
+        if pt_on and not pt_state:
             raise MissingRateError(
                 "Professional tax is switched on but no professional-tax state is set; choose "
                 "the state in the company's statutory settings or switch professional tax off."
             )
         pt_rows = (
             self.pt_repo.list_for_state(country, pt_state, on_date=first_day)
-            if statutory_config.pt_enabled and pt_state
+            if pt_on and pt_state
             else []
         )
-        if statutory_config.pt_enabled and not pt_rows:
+        if pt_on and not pt_rows:
             raise MissingRateError(
                 f"No professional-tax slabs for {pt_state} are in force on {when}."
             )
@@ -1780,10 +1853,10 @@ class PayrollRunService:
             self.tax_repo.list_in_force(
                 country, fy_str, statutory_config.default_tax_regime, first_day
             )
-            if statutory_config.tds_enabled
+            if tds_on
             else []
         )
-        if statutory_config.tds_enabled and not tax_rows:
+        if tds_on and not tax_rows:
             raise MissingRateError(
                 f"No income-tax slabs for the {statutory_config.default_tax_regime.value} "
                 f"regime, financial year {fy_str}, are in force on {when}."
@@ -1802,16 +1875,17 @@ class PayrollRunService:
         name_of = company_name_formatter(self.db, company_id)
         # 5. Generate Payroll Items
         # Statutory config (made before the run row), PT slabs, Tax slabs
+        country = self.statutory_service.company_country(company_id)
         statutory_spec = StatutoryConfigSpec(
-            pf_enabled=statutory_config.pf_enabled,
+            pf_enabled=scheme_on(statutory_config, "pf_enabled", country),
             pf_restrict_to_ceiling=statutory_config.pf_restrict_to_ceiling,
-            esi_enabled=statutory_config.esi_enabled,
-            pt_enabled=statutory_config.pt_enabled,
+            esi_enabled=scheme_on(statutory_config, "esi_enabled", country),
+            pt_enabled=scheme_on(statutory_config, "pt_enabled", country),
             pt_state=statutory_config.pt_state,
-            lwf_enabled=statutory_config.lwf_enabled,
+            lwf_enabled=scheme_on(statutory_config, "lwf_enabled", country),
             lwf_employee_amount=statutory_config.lwf_employee_amount,
             lwf_months=tuple(statutory_config.lwf_months or []),
-            tds_enabled=statutory_config.tds_enabled,
+            tds_enabled=scheme_on(statutory_config, "tds_enabled", country),
             default_tax_regime=statutory_config.default_tax_regime.value,
         )
 
@@ -2228,22 +2302,26 @@ class PayrollRunService:
         override = StatutoryOverrideRepository(self.db).for_employee(company_id, employee_id)
         if override is None:
             return company_spec, company_slabs
+        country = self.statutory_service.company_country(company_id)
         spec = replace(
             company_spec,
-            pf_enabled=company_spec.pf_enabled
-            if override.pf_enabled is None
-            else override.pf_enabled,
-            esi_enabled=company_spec.esi_enabled
-            if override.esi_enabled is None
-            else override.esi_enabled,
-            pt_enabled=company_spec.pt_enabled
-            if override.pt_enabled is None
-            else override.pt_enabled,
+            # An override never switches on a scheme the company's country does not have.
+            pf_enabled=(
+                company_spec.pf_enabled if override.pf_enabled is None else override.pf_enabled
+            )
+            and not excluded(country, "epf"),
+            esi_enabled=(
+                company_spec.esi_enabled if override.esi_enabled is None else override.esi_enabled
+            )
+            and not excluded(country, "esi"),
+            pt_enabled=(
+                company_spec.pt_enabled if override.pt_enabled is None else override.pt_enabled
+            )
+            and not excluded(country, "professional_tax"),
             default_tax_regime=override.tax_regime or company_spec.default_tax_regime,
         )
         slabs = company_slabs
         if spec.tds_enabled and spec.default_tax_regime != company_spec.default_tax_regime:
-            country = self.statutory_service.company_country(company_id)
             rows = self.tax_repo.list_in_force(
                 country, fy_str, TaxRegime(spec.default_tax_regime), month_start
             )
@@ -2370,9 +2448,9 @@ class PayrollRunService:
                 ctc_annual=salary.ctc,
                 components=self._component_specs(structure),
                 statutory=StatutoryConfigSpec(
-                    pf_enabled=config.pf_enabled,
+                    pf_enabled=scheme_on(config, "pf_enabled", country),
                     pf_restrict_to_ceiling=config.pf_restrict_to_ceiling,
-                    esi_enabled=config.esi_enabled,
+                    esi_enabled=scheme_on(config, "esi_enabled", country),
                     pt_enabled=False,
                     tds_enabled=False,
                 ),
@@ -3503,15 +3581,20 @@ class PayslipService:
             if dept:
                 dept_name = dept.name
 
+        # WP27: the company's country decides the currency, the tax identifier row and how
+        # the net pay is worded; the work location is the company's city, never a literal.
+        pack = pack_for(company.country if company else None) or pack_for(DEFAULT_COUNTRY)
+        assert pack is not None
+        sym = pack.currency_symbol
         emp_details = [
             ("Employee Name", emp_name),
             ("Employee ID", employee.employee_code or "—"),
             ("Designation", employee.position or "—"),
             ("Department", dept_name),
             ("Date of Joining", doj),
-            ("PAN", pan_val),
+            *([(pack.tax_id_label, pan_val)] if pack.tax_id_label else []),
             ("Pay Period", period_title),
-            ("Work Location", "Ahmedabad"),
+            ("Work Location", (company.city if company else None) or "—"),
         ]
 
         # Earnings & Deductions
@@ -3519,16 +3602,16 @@ class PayslipService:
         for e in item.earnings_json or []:
             name = e.get("name") or e.get("code") or "Earning"
             amt = e.get("amount", "0.00")
-            earnings_list.append((name, f"₹{Decimal(str(amt)):,.2f}"))
+            earnings_list.append((name, f"{sym}{Decimal(str(amt)):,.2f}"))
 
         deductions_list: list[tuple[str, str]] = []
         for d in item.deductions_json or []:
             name = d.get("name") or d.get("code") or "Deduction"
             amt = d.get("amount", "0.00")
-            deductions_list.append((name, f"₹{Decimal(str(amt)):,.2f}"))
+            deductions_list.append((name, f"{sym}{Decimal(str(amt)):,.2f}"))
 
-        net_val = f"₹{item.net_salary:,.2f}"
-        reimb_val = f"₹{item.reimbursement_amount:,.2f}"
+        net_val = f"{sym}{item.net_salary:,.2f}"
+        reimb_val = f"{sym}{item.reimbursement_amount:,.2f}"
 
         # Indian words for net pay
         int_net = int(item.net_salary)
@@ -3578,6 +3661,15 @@ class PayslipService:
                     return b[n // 10] + (" " + a[n % 10] if n % 10 else "")
                 if n < 1000:
                     return a[n // 100] + " Hundred" + (" " + _w(n % 100) if n % 100 else "")
+                if pack.amount_words == "international":
+                    for size, word in (
+                        (10**9, " Billion"),
+                        (10**6, " Million"),
+                        (10**3, " Thousand"),
+                    ):
+                        if n >= size:
+                            rest = n % size
+                            return _w(n // size) + word + (" " + _w(rest) if rest else "")
                 if n < 100000:
                     return _w(n // 1000) + " Thousand" + (" " + _w(n % 1000) if n % 1000 else "")
                 if n < 10000000:
@@ -3586,7 +3678,7 @@ class PayslipService:
                     _w(n // 10000000) + " Crore" + (" " + _w(n % 10000000) if n % 10000000 else "")
                 )
 
-            return f"Indian Rupee {_w(num)} Only"
+            return f"{pack.currency_name} {_w(num)} Only"
 
         words = _in_words(int_net)
 
@@ -3602,6 +3694,7 @@ class PayslipService:
             earnings=earnings_list,
             deductions=deductions_list,
             reimbursements=reimb_val,
+            currency_symbol=sym,
             net_pay_words=words,
         )
 
@@ -3702,6 +3795,40 @@ class EmployeeBankAccountService:
         self.db.commit()
         return self._response(account, number)
 
+    @staticmethod
+    def _check_bank_format(country: str, data: BankAccountRequest) -> None:
+        """WP27: the account is identified the way the company's country does it. India: an
+        IFSC and a 9-18 digit number. The UAE: an IBAN of that country, and no IFSC."""
+        pack = pack_for(country)
+        if pack is None:
+            return
+        is_iban = IBAN.fullmatch(data.account_number) is not None
+        if pack.bank_identifier == "ifsc":
+            if data.ifsc_code is None:
+                raise ValidationError("IFSC code is required.", details={"field": "ifsc_code"})
+            if is_iban:
+                raise ValidationError(
+                    "Account number must be 9 to 18 digits.", details={"field": "account_number"}
+                )
+            return
+        if data.ifsc_code is not None:
+            raise ValidationError(
+                f"Accounts in {country_name(country)} have no IFSC code; give the IBAN.",
+                details={"field": "ifsc_code"},
+            )
+        if is_masked_account_number(data.account_number):
+            return
+        if not (
+            is_iban
+            and data.account_number.startswith(pack.country)
+            and len(data.account_number) == pack.iban_length
+        ):
+            raise ValidationError(
+                f"The account number must be a {country_name(country)} IBAN "
+                f"({pack.iban_length} characters starting {pack.country}).",
+                details={"field": "account_number"},
+            )
+
     def save(
         self, actor: User, employee_id: uuid.UUID | None, data: BankAccountRequest
     ) -> BankAccountResponse:
@@ -3711,6 +3838,7 @@ class EmployeeBankAccountService:
         if company is None or not is_payroll_ready(company.country):
             name = country_name(company.country) if company is not None else "this country"
             raise ConflictError(f"Payroll rules for {name} are not available yet")
+        self._check_bank_format(company.country, data)
 
         current = self.repo.get_active(employee.id, company_id, lock=True)
         blob, number_changed = self._number(current, data.account_number, company_id)

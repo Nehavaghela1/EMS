@@ -103,6 +103,10 @@ export interface StatutoryConfig {
   payout_account_number?: string | null;
   payout_ifsc_code?: string | null;
   payout_enabled?: boolean;
+  /** WP27: the company's country and the statutory schemes it has; nothing else is offered. */
+  country?: string;
+  currency?: string | null;
+  offered_schemes?: string[];
 }
 
 export interface PtSlab {

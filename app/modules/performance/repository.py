@@ -1,17 +1,20 @@
 import uuid
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.pagination import PageParams, paginate
 from app.modules.performance.models import (
     CycleStatus,
+    PerformanceAnswer,
     PerformanceCycle,
+    PerformanceCycleQuestion,
     PerformanceGoal,
     PerformanceGoalProgressHistory,
     PerformancePIP,
     PerformancePIPCheckIn,
+    PerformanceQuestion,
     PerformanceReview,
     PerformanceSummary,
     ReviewerRole,
@@ -386,4 +389,132 @@ class PerformancePIPRepository:
                 SeparationDecision.pip_id == pip_id,
                 SeparationDecision.deleted_at.is_(None),
             )
+        )
+
+
+class PerformanceQuestionRepository:
+    """WP26: the question bank, the questions a cycle asks, and the answers."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def current_questions(self, company_id: uuid.UUID) -> list[PerformanceQuestion]:
+        return list(
+            self.db.scalars(
+                select(PerformanceQuestion)
+                .where(
+                    PerformanceQuestion.company_id == company_id,
+                    PerformanceQuestion.is_current.is_(True),
+                    PerformanceQuestion.deleted_at.is_(None),
+                )
+                .order_by(PerformanceQuestion.display_order, PerformanceQuestion.created_at)
+            ).all()
+        )
+
+    def get_current(
+        self, company_id: uuid.UUID, question_id: uuid.UUID
+    ) -> PerformanceQuestion | None:
+        return self.db.scalar(
+            select(PerformanceQuestion).where(
+                PerformanceQuestion.company_id == company_id,
+                PerformanceQuestion.id == question_id,
+                PerformanceQuestion.is_current.is_(True),
+                PerformanceQuestion.deleted_at.is_(None),
+            )
+        )
+
+    def versions(self, company_id: uuid.UUID, root_id: uuid.UUID) -> list[PerformanceQuestion]:
+        return list(
+            self.db.scalars(
+                select(PerformanceQuestion).where(
+                    PerformanceQuestion.company_id == company_id,
+                    PerformanceQuestion.root_id == root_id,
+                )
+            ).all()
+        )
+
+    def max_order(self, company_id: uuid.UUID) -> int:
+        value = self.db.scalar(
+            select(func.max(PerformanceQuestion.display_order)).where(
+                PerformanceQuestion.company_id == company_id,
+                PerformanceQuestion.deleted_at.is_(None),
+            )
+        )
+        return int(value or 0)
+
+    def add(self, row: object) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def links_for_question(
+        self, company_id: uuid.UUID, question_ids: list[uuid.UUID]
+    ) -> list[tuple[PerformanceCycleQuestion, CycleStatus]]:
+        rows = self.db.execute(
+            select(PerformanceCycleQuestion, PerformanceCycle.status)
+            .join(PerformanceCycle, PerformanceCycle.id == PerformanceCycleQuestion.cycle_id)
+            .where(
+                PerformanceCycleQuestion.company_id == company_id,
+                PerformanceCycleQuestion.question_id.in_(question_ids),
+            )
+        ).all()
+        return [(link, status) for link, status in rows]
+
+    def cycle_links(
+        self, company_id: uuid.UUID, cycle_id: uuid.UUID
+    ) -> list[PerformanceCycleQuestion]:
+        return list(
+            self.db.scalars(
+                select(PerformanceCycleQuestion)
+                .where(
+                    PerformanceCycleQuestion.company_id == company_id,
+                    PerformanceCycleQuestion.cycle_id == cycle_id,
+                )
+                .order_by(PerformanceCycleQuestion.display_order)
+            ).all()
+        )
+
+    def replace_cycle_links(
+        self, company_id: uuid.UUID, cycle_id: uuid.UUID, question_ids: list[uuid.UUID]
+    ) -> None:
+        for link in self.cycle_links(company_id, cycle_id):
+            self.db.delete(link)
+        self.db.flush()
+        for order, question_id in enumerate(question_ids, start=1):
+            self.db.add(
+                PerformanceCycleQuestion(
+                    company_id=company_id,
+                    cycle_id=cycle_id,
+                    question_id=question_id,
+                    display_order=order,
+                )
+            )
+        self.db.flush()
+
+    def answers(
+        self, company_id: uuid.UUID, cycle_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[PerformanceAnswer]:
+        return list(
+            self.db.scalars(
+                select(PerformanceAnswer)
+                .where(
+                    PerformanceAnswer.company_id == company_id,
+                    PerformanceAnswer.cycle_id == cycle_id,
+                    PerformanceAnswer.employee_id == employee_id,
+                )
+                .order_by(PerformanceAnswer.reviewer_role, PerformanceAnswer.submitted_at)
+            ).all()
+        )
+
+    def answered_question_ids(
+        self, company_id: uuid.UUID, cycle_id: uuid.UUID, employee_id: uuid.UUID, role: str
+    ) -> set[uuid.UUID]:
+        return set(
+            self.db.scalars(
+                select(PerformanceAnswer.question_id).where(
+                    PerformanceAnswer.company_id == company_id,
+                    PerformanceAnswer.cycle_id == cycle_id,
+                    PerformanceAnswer.employee_id == employee_id,
+                    PerformanceAnswer.reviewer_role == role,
+                )
+            ).all()
         )

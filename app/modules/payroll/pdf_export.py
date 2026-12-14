@@ -82,14 +82,15 @@ def _ensure_unicode_fonts() -> tuple[str, str, str]:
     return _SANS_REGULAR, _SANS_BOLD, _SANS_OBLIQUE
 
 
-def _fmt_inr(val: Any) -> str:
+def _fmt_inr(val: Any, symbol: str = "₹") -> str:
+    """An amount with its currency symbol (WP27: the company's, rupee by default)."""
     if val is None or val == "":
-        return "₹0.00"
+        return f"{symbol}0.00"
     try:
         d = Decimal(str(val))
-        return f"₹{d:,.2f}"
+        return f"{symbol}{d:,.2f}"
     except Exception:
-        return f"₹{val}"
+        return f"{symbol}{val}"
 
 
 def generate_payslip_pdf(
@@ -105,8 +106,10 @@ def generate_payslip_pdf(
     deductions: list[tuple[str, str]],
     reimbursements: str,
     net_pay_words: str,
+    currency_symbol: str = "₹",
 ) -> bytes:
-    """Renders a single-page official Payslip PDF."""
+    """Renders a single-page official Payslip PDF. Amounts arrive formatted with
+    `currency_symbol` (WP27: the company's country's currency)."""
     font_reg, font_bold, font_oblique = _ensure_unicode_fonts()
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -337,11 +340,11 @@ def generate_payslip_pdf(
     # 3. Earnings & Deductions Tables (Side by Side)
     # Total Gross Earnings & Total Deductions
     total_earnings_val = sum(
-        (Decimal(str(amt).replace("₹", "").replace(",", "")) for _, amt in earnings),
+        (Decimal(str(amt).replace(currency_symbol, "").replace(",", "")) for _, amt in earnings),
         Decimal("0.00"),
     )
     total_deductions_val = sum(
-        (Decimal(str(amt).replace("₹", "").replace(",", "")) for _, amt in deductions),
+        (Decimal(str(amt).replace(currency_symbol, "").replace(",", "")) for _, amt in deductions),
         Decimal("0.00"),
     )
 
@@ -356,7 +359,7 @@ def generate_payslip_pdf(
     earn_rows.append(
         [
             Paragraph("<b>Gross Earnings</b>", table_cell_bold),
-            Paragraph(f"<b>{_fmt_inr(total_earnings_val)}</b>", table_num_bold),
+            Paragraph(f"<b>{_fmt_inr(total_earnings_val, currency_symbol)}</b>", table_num_bold),
         ]
     )
 
@@ -371,7 +374,7 @@ def generate_payslip_pdf(
     ded_rows.append(
         [
             Paragraph("<b>Total Deductions</b>", table_cell_bold),
-            Paragraph(f"<b>{_fmt_inr(total_deductions_val)}</b>", table_num_bold),
+            Paragraph(f"<b>{_fmt_inr(total_deductions_val, currency_symbol)}</b>", table_num_bold),
         ]
     )
 
@@ -431,12 +434,12 @@ def generate_payslip_pdf(
 
     # Reimbursement note if present
     try:
-        reimb_dec = Decimal(str(reimbursements).replace("₹", "").replace(",", ""))
+        reimb_dec = Decimal(str(reimbursements).replace(currency_symbol, "").replace(",", ""))
     except Exception:
         reimb_dec = Decimal("0.00")
     if reimb_dec > 0:
         reimb_p = Paragraph(
-            f"<font color='#16a34a'>+ Reimbursed Expenses (Tax-exempt): <b>{_fmt_inr(reimb_dec)}</b></font>",
+            f"<font color='#16a34a'>+ Reimbursed Expenses (Tax-exempt): <b>{_fmt_inr(reimb_dec, currency_symbol)}</b></font>",
             table_cell_bold,
         )
         story.append(reimb_p)

@@ -10,6 +10,11 @@ from app.modules.hr.repository import EmployeeRepository
 from app.modules.identity.models import PermissionLevel, PermissionScope, User, UserRole
 from app.modules.performance.models import CycleStatus
 from app.modules.performance.schemas import (
+    AnswerOut,
+    AnswersSubmit,
+    CycleConfigOut,
+    CycleConfigWrite,
+    CycleParticipantOut,
     GoalProgressHistoryResponse,
     GoalProgressUpdateRequest,
     GoalRejectRequest,
@@ -32,11 +37,15 @@ from app.modules.performance.schemas import (
     PIPExtendRequest,
     PIPSeparationDecisionRequest,
     PIPSeparationDecisionResponse,
+    QuestionCreate,
+    QuestionOrder,
+    QuestionOut,
+    QuestionUpdate,
     ReviewReopenRequest,
     SelfReviewRequest,
     SummaryFinalizeRequest,
 )
-from app.modules.performance.service import PerformanceService
+from app.modules.performance.service import PerformanceConfigService, PerformanceService
 
 performance_router = APIRouter(prefix="/performance", tags=["Performance Management"])
 
@@ -93,6 +102,115 @@ def update_performance_cycle(
     service = PerformanceService(db)
     cycle = service.update_cycle(user.company_id, id, data, user)
     return PerformanceCycleResponse.model_validate(cycle)
+
+
+# --- WP26: the question bank and each cycle's review settings ---------------
+
+_CONFIGURE_CYCLES = require_permission(
+    "performance.cycles", PermissionLevel.configure, PermissionScope.company
+)
+
+
+@performance_router.get("/questions", response_model=list[QuestionOut])
+def list_performance_questions(
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("performance.cycles", PermissionLevel.view)),
+):
+    questions = PerformanceConfigService(db).list_questions(user.company_id)
+    return [QuestionOut.model_validate(q) for q in questions]
+
+
+@performance_router.post("/questions", response_model=QuestionOut, status_code=201)
+def create_performance_question(
+    data: QuestionCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_CONFIGURE_CYCLES),
+):
+    question = PerformanceConfigService(db).create_question(user.company_id, data, user)
+    return QuestionOut.model_validate(question)
+
+
+@performance_router.put("/questions/order", response_model=list[QuestionOut])
+def reorder_performance_questions(
+    data: QuestionOrder,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_CONFIGURE_CYCLES),
+):
+    questions = PerformanceConfigService(db).reorder_questions(user.company_id, data.ids, user)
+    return [QuestionOut.model_validate(q) for q in questions]
+
+
+@performance_router.patch("/questions/{question_id}", response_model=QuestionOut)
+def update_performance_question(
+    question_id: uuid.UUID,
+    data: QuestionUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_CONFIGURE_CYCLES),
+):
+    question = PerformanceConfigService(db).update_question(
+        user.company_id, question_id, data, user
+    )
+    return QuestionOut.model_validate(question)
+
+
+@performance_router.delete("/questions/{question_id}", status_code=204)
+def delete_performance_question(
+    question_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_CONFIGURE_CYCLES),
+):
+    PerformanceConfigService(db).delete_question(user.company_id, question_id, user)
+
+
+@performance_router.get("/cycles/{id}/config", response_model=CycleConfigOut)
+def get_cycle_config(
+    id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("performance.cycles", PermissionLevel.view)),
+):
+    return PerformanceConfigService(db).config(user.company_id, id)
+
+
+@performance_router.put("/cycles/{id}/config", response_model=CycleConfigOut)
+def update_cycle_config(
+    id: uuid.UUID,
+    data: CycleConfigWrite,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_CONFIGURE_CYCLES),
+):
+    return PerformanceConfigService(db).update_config(user.company_id, id, data, user)
+
+
+@performance_router.get("/cycles/{id}/participants", response_model=list[CycleParticipantOut])
+def list_cycle_participants(
+    id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("performance.cycles", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    employees = PerformanceService(db).participants(user.company_id, id)
+    return [CycleParticipantOut(employee_id=e.id, hire_date=e.hire_date) for e in employees]
+
+
+@performance_router.post("/cycles/{id}/answers", response_model=list[AnswerOut], status_code=201)
+def submit_cycle_answers(
+    id: uuid.UUID,
+    data: AnswersSubmit,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("performance.reviews", PermissionLevel.operate)),
+):
+    return PerformanceConfigService(db).submit_answers(user.company_id, id, data, user)
+
+
+@performance_router.get("/cycles/{id}/answers/{employee_id}", response_model=list[AnswerOut])
+def list_cycle_answers(
+    id: uuid.UUID,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("performance.reviews", PermissionLevel.view)),
+):
+    return PerformanceConfigService(db).list_answers(user.company_id, id, employee_id, user)
 
 
 # --- Route 77: Report (before {employee_id} wildcard) ----------------------
