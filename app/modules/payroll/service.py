@@ -31,7 +31,13 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.locale import company_date_formatter, company_name_formatter
-from app.core.money_format import amount_in_words, currency_symbol, format_money
+from app.core.money_format import (
+    amount_in_words,
+    currency_symbol,
+    format_money,
+    money_with_code,
+    pay_period_text,
+)
 from app.core.pagination import PageParams
 from app.core.payroll_packs import (
     SCHEME_NAMES,
@@ -44,10 +50,12 @@ from app.core.payroll_packs import (
     fiscal_year_start_month,
     fiscal_year_start_year,
     pack_for,
+    rate_row_schemes,
     rated_schemes,
     switch_defaults,
 )
 from app.core.regions import (
+    COUNTRY_REGIONS_MAP,
     DEFAULT_COUNTRY,
     allowed_country_codes,
     canonical_country,
@@ -101,6 +109,7 @@ from app.modules.payroll.models import (
 )
 from app.modules.payroll.payment_files import PAYMENT_FILE_FORMATS, PaymentLine
 from app.modules.payroll.payslip_engine import (
+    TAX_LINE_CODE,
     TWO_PLACES,
     ComponentSpec,
     ContributionSpec,
@@ -114,6 +123,7 @@ from app.modules.payroll.payslip_engine import (
     StatutoryConfigSpec,
     TaxSlabSpec,
     calculate_payslip,
+    statutory_deduction_codes,
 )
 from app.modules.payroll.repository import (
     EmployeeBankAccountRepository,
@@ -1291,14 +1301,17 @@ class StatutoryRateService:
             country = _listed_country(country)
         if scheme is not None:
             scheme = scheme.strip().lower()
-            target_country = country or "IN"
-            from app.core.regions import COUNTRY_STATUTORY_SCHEMES_MAP
-
-            valid_schemes = set(COUNTRY_STATUTORY_SCHEMES_MAP.get(target_country, ["epf", "esi"]))
-            if target_country == "IN" and scheme not in valid_schemes:
+            # WP35: checked for every country (it used to be India only). With no country
+            # given, a scheme any listed country uses is accepted.
+            valid_schemes = (
+                set(rate_row_schemes(country))
+                if country is not None
+                else set().union(*(rate_row_schemes(c) for c in COUNTRY_REGIONS_MAP))
+            )
+            if scheme not in valid_schemes:
                 allowed_str = ", ".join(sorted(valid_schemes))
                 raise ValidationError(
-                    f"Scheme for {target_country} must be one of: {allowed_str}.",
+                    f"Scheme for {country or 'any country'} must be one of: {allowed_str}.",
                     details={"field": "scheme", "allowed": sorted(valid_schemes)},
                 )
         return self.repo.list_rates(page_params, scheme, on_date, country)
@@ -1310,10 +1323,9 @@ class StatutoryRateService:
         a scheme in one country never overlap: checked here (naming the dates) and by the
         database."""
         country = _listed_country(data.country)
-        from app.core.regions import COUNTRY_STATUTORY_SCHEMES_MAP
-
-        valid_schemes = set(COUNTRY_STATUTORY_SCHEMES_MAP.get(country, []))
-        if country == "IN" and data.scheme not in valid_schemes:
+        # WP35: every country's rows are checked against its own schemes.
+        valid_schemes = set(rate_row_schemes(country))
+        if data.scheme not in valid_schemes:
             raise ValidationError(
                 f"Scheme for {country} must be one of: {', '.join(sorted(valid_schemes))}.",
                 details={"field": "scheme", "allowed": sorted(valid_schemes)},
@@ -3450,7 +3462,7 @@ class PayrollRunService:
         fmt_date = company_date_formatter(self.db, company_id)
         start_date = fmt_date(date(run.year, run.month, 1))
         end_date = fmt_date(date(run.year, run.month, num_days))
-        pay_period = f"{start_date} - {end_date}"
+        pay_period = pay_period_text(start_date, end_date)
 
         pay_dt = local_date(
             run.approved_at or run.updated_at, company_timezone(self.db, company_id)
@@ -3525,9 +3537,9 @@ class PayrollRunService:
                     "payslip.year": str(run.year),
                     "payslip.pay_period": pay_period,
                     "payslip.pay_date": pay_date,
-                    "payslip.gross_pay": f"{currency} {gross:.2f}",
-                    "payslip.deductions": f"{currency} {deductions:.2f}",
-                    "payslip.net_pay": f"{currency} {net:.2f}",
+                    "payslip.gross_pay": money_with_code(gross, currency),
+                    "payslip.deductions": money_with_code(deductions, currency),
+                    "payslip.net_pay": money_with_code(net, currency),
                     "payslip.link": payslip_url,
                 },
                 fallback=functools.partial(
@@ -4518,14 +4530,28 @@ class TaxWorksheetService:
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
-        fy_start_year = year if month >= 4 else year - 1
+        # WP35: the country is the company's, never a guess. A missing statutory config used
+        # to mean India's slabs for any company; a country whose pack has no income tax is
+        # now refused instead of computed.
+        company = self.company_repo.get_by_id(company_id)
+        country = company.country if company is not None else None
+        pack = pack_for(country)
+        start_month = pack.fiscal_year_start_month if pack is not None else None
+        if pack is None or start_month is None or not pack.offers("income_tax"):
+            raise ConflictError(
+                f"Income tax is not worked out for companies in {country_name(country or '')}."
+            )
+        fy_start_year = fiscal_year_start_year(start_month, year, month)
         fy_str = f"{fy_start_year}-{fy_start_year + 1}"
 
         statutory_config = self.statutory_repo.get_by_company(company_id)
-        country = statutory_config.country if statutory_config else "IN"
-        regime = statutory_config.default_tax_regime if statutory_config else TaxRegime.new
+        regime = (
+            statutory_config.default_tax_regime
+            if statutory_config
+            else TaxRegime(pack.default_tax_regime or TaxRegime.new.value)
+        )
 
-        tax_slabs = self.tax_repo.list_for(country, fy_str, regime)
+        tax_slabs = self.tax_repo.list_for(pack.country, fy_str, regime)
         if not tax_slabs:
             msg = (
                 f"No income-tax slabs for the {regime.value} regime, "
@@ -4666,7 +4692,7 @@ class TaxWorksheetService:
             deductions_json = item.deductions_json or []
             m_tds = Decimal("0.00")
             for d in deductions_json:
-                if d.get("code") == "TDS":
+                if d.get("code") == TAX_LINE_CODE:
                     m_tds += Decimal(str(d.get("amount", "0.00")))
             if m == month and y == year:
                 actual_tds_this_month += m_tds
@@ -5086,6 +5112,9 @@ class AnnualEarningsService:
         reimbursement_vals: list[Decimal | None] = [None] * 12
         net_pay_vals: list[Decimal | None] = [None] * 12
 
+        company = self.company_repo.get_by_id(company_id)
+        statutory_codes = statutory_deduction_codes(company.country if company else None)
+
         for idx, (m, _y, _) in enumerate(month_defs):
             item = released_by_month.get(m)
             if item is None:
@@ -5104,15 +5133,18 @@ class AnnualEarningsService:
                 earning_comps[code]["amounts"][idx] = amt
 
             # Deductions, Statutories, Taxes
+            # WP35: the engine says which of its codes are statutory and which is income tax;
+            # the report used to look for "EPF" and "ESI", which the engine never wrote, so
+            # PF and ESI were filed under other deductions.
             for d in item.deductions_json or []:
                 code = d.get("code", "DED")
                 name = d.get("name", code)
                 amt = Decimal(str(d.get("amount", "0.00")))
-                if code == "TDS":
+                if code == TAX_LINE_CODE:
                     if code not in tax_comps:
                         tax_comps[code] = {"name": name, "amounts": [None] * 12}
                     tax_comps[code]["amounts"][idx] = amt
-                elif code in ("EPF", "PF", "ESI", "PT", "LWF"):
+                elif code in statutory_codes:
                     if code not in statutory_comps:
                         statutory_comps[code] = {"name": name, "amounts": [None] * 12}
                     statutory_comps[code]["amounts"][idx] = amt

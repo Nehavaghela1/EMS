@@ -34,6 +34,7 @@ from app.modules.payroll.models import (
     TaxRegime,
     TaxSlab,
 )
+from app.modules.payroll.payslip_engine import TAX_LINE_CODE
 from app.modules.platform.models import FileObject
 
 # A claim in one of these states keeps its receipt and counts for the duplicate check.
@@ -902,7 +903,7 @@ class PayrollItemRepository:
         for deductions in rows:
             if isinstance(deductions, list):
                 for d in deductions:
-                    if isinstance(d, dict) and d.get("code") == "TDS":
+                    if isinstance(d, dict) and d.get("code") == TAX_LINE_CODE:
                         total_tds += Decimal(str(d.get("amount", "0.00")))
         return total_tds
 

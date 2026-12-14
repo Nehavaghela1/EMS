@@ -321,6 +321,24 @@ def basic_or_fallback(country: str | None, basic: Decimal | None, gross: Decimal
     return gross * (percent / Decimal("100"))
 
 
+#: Work prompt 35: the schemes the engine writes as one fixed-code deduction line, and that
+#: line's code (the engine's PT_LINE_CODE / LWF_LINE_CODE are these values).
+FIXED_LINE_CODES: Mapping[str, str] = {"professional_tax": "PT", "lwf": "LWF"}
+
+
+def rate_row_schemes(country: str | None) -> frozenset[str]:
+    """Work prompt 35: the schemes a `statutory_rates` row may name for the country. A
+    payroll-ready country's come from its pack (the schemes the engine looks up by rate
+    row); any other listed country's from the regions list, so rows can be prepared
+    before its pack exists. Anything else is refused, for every country."""
+    pack = pack_for(country)
+    if pack is not None:
+        return frozenset((*pack.rated_schemes, *pack.contributions))
+    from app.core.regions import COUNTRY_STATUTORY_SCHEMES_MAP
+
+    return frozenset(COUNTRY_STATUTORY_SCHEMES_MAP.get((country or "").upper(), ()))
+
+
 def business_id_problem(country: str | None, field_name: str, value: str | None) -> str | None:
     """WP34: what is wrong with a company identifier for its country, or None. The pack
     names each identifier its country has, with its format; a field it does not name is

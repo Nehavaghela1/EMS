@@ -444,10 +444,18 @@ def test_C6_the_write_routes_take_a_country_and_lookups_stay_per_country(
 ) -> None:
     gb = client.post(
         f"{P}/statutory-rates",
-        json=_rate_body(country="GB", scheme="epf", effective_from="2030-01-01"),
+        json=_rate_body(country="GB", scheme="nic", effective_from="2030-01-01"),
         headers=super_admin_headers,
     )
     assert gb.status_code == 201 and gb.json()["country"] == "GB", f"C6: {gb.text}"
+    # WP35: a scheme is checked against the country's own; India's EPF is not a GB scheme
+    # (this test used to store one, the bug WP35 closes).
+    wrong = client.post(
+        f"{P}/statutory-rates",
+        json=_rate_body(country="GB", scheme="epf", effective_from="2030-01-01"),
+        headers=super_admin_headers,
+    )
+    assert wrong.status_code == 422, wrong.text
     unknown = client.post(
         f"{P}/statutory-rates",
         json=_rate_body(country="ZZ"),
@@ -462,8 +470,8 @@ def test_C6_the_write_routes_take_a_country_and_lookups_stay_per_country(
     assert default.status_code == 201 and default.json()["country"] == "IN", default.text
     india = client.get(f"{P}/statutory-rates?country=IN&scheme=epf", headers=super_admin_headers)
     assert all(r["country"] == "IN" for r in india.json()["items"]), "C6: list filters by country"
-    both = client.get(f"{P}/statutory-rates?scheme=epf", headers=super_admin_headers)
-    assert {"GB", "IN"} <= {r["country"] for r in both.json()["items"]}
+    gb_rows = client.get(f"{P}/statutory-rates?scheme=nic", headers=super_admin_headers)
+    assert {r["country"] for r in gb_rows.json()["items"]} == {"GB"}
 
 
 def _cfg() -> Config:
