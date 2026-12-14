@@ -15,10 +15,10 @@ import {
  * items stays a plain sign-off.
  */
 
-const FUNCTIONS: { key: ClearanceFunction; label: string }[] = [
-  { key: "it", label: "IT" },
-  { key: "finance", label: "Finance" },
-  { key: "hr", label: "HR" },
+const FUNCTIONS: { key: ClearanceFunction; label: string; example: string }[] = [
+  { key: "it", label: "IT", example: "Laptop returned" },
+  { key: "finance", label: "Finance", example: "Salary advance settled" },
+  { key: "hr", label: "HR", example: "Exit interview done" },
 ];
 
 export function ClearanceChecklistPage() {
@@ -56,8 +56,10 @@ export function ClearanceChecklistPage() {
           </p>
         )}
         <p className="mb-6 text-sm text-slate-500">
-          Each clearance can be signed off only after every item on its list is ticked for the
-          leaving employee. A clearance with no items is a plain sign-off.
+          When someone leaves, IT, Finance and HR each sign off their part of the exit. The items
+          you add here become that team's checklist on the leaving employee's clearance screen
+          (Exits &rarr; Clearance): every item must be ticked before that team can sign off. A team
+          with no items just signs off.
         </p>
         {items === null
           ? !error && <p className="text-slate-400">Loading…</p>
@@ -94,7 +96,7 @@ export function ClearanceChecklistPage() {
                       value={draft}
                       maxLength={200}
                       onChange={(e) => setDrafts((d) => ({ ...d, [f.key]: e.target.value }))}
-                      placeholder="For example: Laptop returned"
+                      placeholder={`For example: ${f.example}`}
                       className="flex-1 border border-slate-300 rounded-md px-3 py-2 text-sm"
                     />
                     <button

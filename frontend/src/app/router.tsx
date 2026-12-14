@@ -545,6 +545,40 @@ export function AppRouter() {
           </Protected>
         }
       />
+      {/* Pages that also live elsewhere open inside the Settings shell from the Settings
+          menu, so the tabs stay on screen (the standalone paths still work). */}
+      <Route
+        path="/settings/departments"
+        element={
+          <Protected path="/settings/departments">
+            <SettingsLayout><DepartmentListPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/shifts"
+        element={
+          <Protected path="/settings/shifts">
+            <SettingsLayout><ShiftsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/holidays"
+        element={
+          <Protected path="/settings/holidays">
+            <SettingsLayout><HolidaysPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/payroll-setup"
+        element={
+          <Protected path="/settings/payroll-setup">
+            <SettingsLayout><PayrollSetupPage /></SettingsLayout>
+          </Protected>
+        }
+      />
       <Route
         path="/settings/clearance-checklist"
         element={

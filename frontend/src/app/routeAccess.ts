@@ -84,6 +84,11 @@ export const ROUTE_ACCESS = {
   "/settings/profile-changes": { key: "hr.employees", level: "operate", scope: "company" },
   "/settings/exit-reasons": { key: "hr.employees", level: "operate", scope: "company" },
   "/settings/clearance-checklist": { key: "hr.clearance_checklist", level: "view", scope: "company" },
+  // The same pages as /departments, /shifts, /holidays and /payroll/setup, opened inside Settings.
+  "/settings/departments": { key: "hr.departments", level: "view" },
+  "/settings/shifts": { key: "time_leave.shifts", level: "view" },
+  "/settings/holidays": { key: "time_leave.holidays", level: "view" },
+  "/settings/payroll-setup": { key: "payroll.structures", level: "view", scope: "company" },
   "/settings/employee-fields": { key: "hr.employee_fields", level: "view", scope: "company" },
   "/settings/performance": { key: "performance.cycles", level: "configure", scope: "company" },
   "/settings/designations": { key: "hr.people_lists", level: "view", scope: "company" },

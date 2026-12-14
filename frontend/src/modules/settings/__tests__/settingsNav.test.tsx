@@ -206,7 +206,7 @@ describe("work prompt 23: configuration filed where people look", () => {
       }
     }
     expect(groupForPath("/settings/leave-types", visibleNav(makeOwner()))?.title).toBe("Leave");
-    expect(groupForPath("/shifts", visibleNav(makeOwner()))?.title).toBe("Attendance");
+    expect(groupForPath("/settings/shifts", visibleNav(makeOwner()))?.title).toBe("Attendance");
   });
 
   it("Leave types sits in Leave and not in Attendance; Shifts sits in Attendance", () => {
@@ -219,7 +219,7 @@ describe("work prompt 23: configuration filed where people look", () => {
     const item = (to: string) => SETTINGS_NAV.flatMap((g) => g.items).find((i) => i.to === to);
     expect(item("/settings/leave-types")).toMatchObject({ key: "time_leave.leave_types", min: "configure" });
     expect(item("/settings/leave")).toMatchObject({ key: "time_leave.leave_types", min: "configure" });
-    expect(item("/shifts")).toMatchObject({ key: "time_leave.shifts", min: "configure" });
+    expect(item("/settings/shifts")).toMatchObject({ key: "time_leave.shifts", min: "configure" });
 
     // view-only on both keys (the employee default) sees neither; configure sees both.
     const viewer = makeEmployee({

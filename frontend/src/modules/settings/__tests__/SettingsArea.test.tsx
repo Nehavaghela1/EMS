@@ -84,13 +84,14 @@ describe("10.1 Settings area", () => {
     expect(nav.current).toEqual(["Locations"]);
   });
 
-  it("marks the pages that leave Settings with an arrow", () => {
+  // Neha (14 Dec 2026): pages opened from Settings stay inside Settings, so the tabs stay
+  // on screen. Departments, Shifts, Holidays and Structures no longer leave with an arrow.
+  it("opens Departments, Shifts, Holidays and Structures inside Settings, with no arrow", () => {
     as("owner");
     open("/settings/employee-codes");
-    expect(screen.getByRole("link", { name: /Departments/ })).toHaveTextContent("↗");
-    expect(screen.getByRole("link", { name: /Employee codes/ })).not.toHaveTextContent("↗");
-    // Screen readers hear it in words; the arrow itself is hidden from them.
-    expect(screen.getByRole("link", { name: "Departments, opens outside Settings" })).toBeInTheDocument();
+    const departments = screen.getByRole("link", { name: "Departments" });
+    expect(departments).not.toHaveTextContent("↗");
+    expect(departments).toHaveAttribute("href", "/settings/departments");
   });
 
   it("left and right arrows move between tabs", async () => {
