@@ -22,7 +22,9 @@ from app.modules.hr.router import (
     employees_router,
     groups_router,
     letters_router,
+    me_contacts_router,
     people_lists_router,
+    people_router,
     profile_changes_router,
 )
 from app.modules.identity.router import companies_router, users_router
@@ -135,6 +137,8 @@ app.include_router(notification_events_router, prefix=settings.API_V1_PREFIX)
 app.include_router(profile_changes_router, prefix=settings.API_V1_PREFIX)
 app.include_router(letters_router, prefix=settings.API_V1_PREFIX)
 app.include_router(clearance_checklist_router, prefix=settings.API_V1_PREFIX)
+app.include_router(me_contacts_router, prefix=settings.API_V1_PREFIX)
+app.include_router(people_router, prefix=settings.API_V1_PREFIX)
 app.include_router(people_lists_router, prefix=settings.API_V1_PREFIX)
 app.include_router(employee_fields_router, prefix=settings.API_V1_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_V1_PREFIX)

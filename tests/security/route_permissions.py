@@ -703,6 +703,27 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/groups"): RouteRequirement(
         "hr.groups", PermissionLevel.view, PermissionScope.company
     ),
+    ("GET", "/api/v1/me/contacts"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/me/contacts/emails"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/me/contacts/emails/{contact_id}/verify"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/me/contacts/phones"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/me/contacts/{contact_id}"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/me/privacy"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/people/celebrations"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
     ("POST", "/api/v1/groups"): RouteRequirement(
         "hr.groups", PermissionLevel.configure, PermissionScope.company
     ),

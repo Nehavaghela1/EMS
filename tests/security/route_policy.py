@@ -206,6 +206,13 @@ POLICY: dict[tuple[str, str], Any] = {
     # Phase 2: the settings registry. Every company user may call both; each setting
     # asks the matrix itself (view to see it, its change level to change it).
     ("GET", "/api/v1/companies/me/settings"): AUTHENTICATED,
+    ("GET", "/api/v1/me/contacts"): AUTHENTICATED,
+    ("POST", "/api/v1/me/contacts/emails"): AUTHENTICATED,
+    ("POST", "/api/v1/me/contacts/emails/{contact_id}/verify"): AUTHENTICATED,
+    ("POST", "/api/v1/me/contacts/phones"): AUTHENTICATED,
+    ("DELETE", "/api/v1/me/contacts/{contact_id}"): AUTHENTICATED,
+    ("PUT", "/api/v1/me/privacy"): AUTHENTICATED,
+    ("GET", "/api/v1/people/celebrations"): AUTHENTICATED,
     ("PUT", "/api/v1/companies/me/settings"): AUTHENTICATED,
     ("GET", "/api/v1/companies/me/settings/{key}/overrides"): AUTHENTICATED,
     ("PUT", "/api/v1/companies/me/settings/{key}/overrides"): AUTHENTICATED,

@@ -1590,3 +1590,61 @@ class FieldOrderWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[FieldOrderItem] = Field(..., min_length=1, max_length=200)
+
+
+# -- WP42: Contacts, email verification, privacy, celebrations ----------------
+
+
+class ContactCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(min_length=3, max_length=255)
+    label: str = Field(default="personal", min_length=1, max_length=50)
+
+
+class ContactVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=4, max_length=12)
+
+
+class ContactResponse(BaseModel):
+    id: uuid.UUID
+    kind: str
+    value: str
+    label: str
+    is_primary: bool
+    verified_at: datetime | None = None
+
+
+class PrivacyChoicesResponse(BaseModel):
+    share_birthday: bool
+    share_anniversary: bool
+    share_mobile: bool
+
+
+class MeContactsResponse(BaseModel):
+    emails: list[ContactResponse]
+    phones: list[ContactResponse]
+    privacy: PrivacyChoicesResponse
+    self_edit_contacts: str
+    max_personal_emails: int
+    max_phones: int
+    self_editable_fields: list[str]
+    privacy_rules: dict[str, str]
+
+
+class MePrivacyUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    share_birthday: bool | None = None
+    share_anniversary: bool | None = None
+    share_mobile: bool | None = None
+
+
+class CelebrationItem(BaseModel):
+    employee_id: uuid.UUID
+    full_name: str
+    kind: Literal["birthday", "anniversary"]
+    date: date
+    years: int | None = None

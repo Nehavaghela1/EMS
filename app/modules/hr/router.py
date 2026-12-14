@@ -19,16 +19,21 @@ from app.core.locale import company_name_formatter
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.regions import nationality_options
+from app.modules.hr.contacts_service import ContactPrivacyService
 from app.modules.hr.models import Department, Employee, EmploymentType
 from app.modules.hr.schemas import (
     AttritionReport,
     BulkActionRequest,
     BulkActionResponse,
     CareerEventOut,
+    CelebrationItem,
     ChecklistItemCreate,
     ChecklistItemOut,
     ChecklistTick,
     ClearanceQueueItemResponse,
+    ContactCreateRequest,
+    ContactResponse,
+    ContactVerifyRequest,
     CustomFieldCreate,
     CustomFieldUpdate,
     DepartmentCreateRequest,
@@ -81,6 +86,8 @@ from app.modules.hr.schemas import (
     LetterRequestCreate,
     LetterTypeOut,
     ManagerSearchResponse,
+    MeContactsResponse,
+    MePrivacyUpdateRequest,
     NationalityOption,
     OrgChartPerson,
     PeopleListItemCreate,
@@ -88,6 +95,7 @@ from app.modules.hr.schemas import (
     PeopleListItemUpdate,
     PeopleListKind,
     PeopleListOrder,
+    PrivacyChoicesResponse,
     ProbationDecisionRequest,
     ProbationDecisionResponse,
     ProfileChangeCreate,
@@ -140,6 +148,8 @@ profile_changes_router = APIRouter(prefix="/profile-changes", tags=["Profile cha
 letters_router = APIRouter(prefix="/letters", tags=["Letters"])
 clearance_checklist_router = APIRouter(prefix="/clearance-checklist", tags=["Exit"])
 people_lists_router = APIRouter(prefix="/people-lists", tags=["People lists"])
+me_contacts_router = APIRouter(prefix="/me", tags=["My account"])
+people_router = APIRouter(prefix="/people", tags=["People"])
 
 
 def _to_department_response(department: Department, employee_count: int) -> DepartmentResponse:
@@ -1646,3 +1656,99 @@ def write_field_order(
     user: User = Depends(_fields_guard(PermissionLevel.configure)),
 ):
     return EmployeeFieldService(db).write_order(user, data)
+
+
+# -- WP42: My account contacts, verification, privacy & celebrations ----------
+
+
+@me_contacts_router.get("/contacts", response_model=MeContactsResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_my_contacts(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    return ContactPrivacyService(db).get_me_contacts(user)
+
+
+@me_contacts_router.post("/contacts/emails", response_model=ContactResponse, status_code=201)
+@limiter.limit("5/hour", key_func=get_user_or_ip_key)
+def add_my_email(
+    request: Request,
+    data: ContactCreateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    contact, _code = ContactPrivacyService(db).add_email(user, data)
+    return contact
+
+
+@me_contacts_router.post("/contacts/emails/{contact_id}/verify", response_model=ContactResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def verify_my_email(
+    request: Request,
+    contact_id: uuid.UUID,
+    data: ContactVerifyRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    return ContactPrivacyService(db).verify_email(user, contact_id, data.code)
+
+
+@me_contacts_router.post("/contacts/phones", response_model=ContactResponse, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def add_my_phone(
+    request: Request,
+    data: ContactCreateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    return ContactPrivacyService(db).add_phone(user, data)
+
+
+@me_contacts_router.delete("/contacts/{contact_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_my_contact(
+    request: Request,
+    contact_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    ContactPrivacyService(db).delete_contact(user, contact_id)
+    return Response(status_code=204)
+
+
+@me_contacts_router.put("/privacy", response_model=PrivacyChoicesResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_my_privacy(
+    request: Request,
+    data: MePrivacyUpdateRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    return ContactPrivacyService(db).update_privacy(user, data)
+
+
+@people_router.get("/celebrations", response_model=list[CelebrationItem])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_celebrations(
+    request: Request,
+    days: int = Query(default=7, ge=1, le=31),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    return ContactPrivacyService(db).celebrations(user, days=days)
