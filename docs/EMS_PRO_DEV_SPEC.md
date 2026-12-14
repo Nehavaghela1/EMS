@@ -1940,6 +1940,24 @@ Every write is audited (`SHIFT_ROTATION_*`, `SHIFT_ROTATION_ASSIGNED`, `SHIFT_RO
 
 **Shift pay.** For a payroll month, each employee's days are counted per resolved shift: attendance `present` counts 1, `half_day` counts 0.5. Each shift's `shift_allowance + night_allowance` is multiplied by those days and rounded half-up to 0.01. The total becomes one automatic one-off earning (`auto_source = shift_pay`, category `shift_pay`, taxable), shown in the run gate and made pending before a run. HR may overwrite the amount or dismiss it, exactly like overtime (8.8). As a one-off line it is in gross and taxable, and it is not part of the statutory (PF/ESI) wage base. Employees with no allowance-bearing shift get no line, so their payslips are unchanged.
 
+**Holiday configuration (WP38).**
+
+- `holidays.applies_to_location_id` (nullable FK to `company_locations`) and `holidays.description` (text, at most 500 characters). A holiday applies to an employee when its department, if set, is theirs **and** its location, if set, is theirs. The uniqueness index is (company, date, department, location), nulls not distinct, live rows only.
+- `optional_holiday_claims` (TenantBase, RLS): `holiday_id`, `employee_id`, soft delete. There is at most one live claim per holiday and employee.
+- A **day off** for an employee is either a mandatory holiday that applies to them, or an optional one they have taken. Every consumer reads it through one repository query (`HolidayRepository.list_in_range(..., location_id, employee_id)`): leave day counts, attendance written for leave, regularization refusal, payroll working days and loss of pay, and the attendance calendar.
+- The setting `leave.optional_holidays_per_year` (integer 0–30, default 2, permission `time_leave.holidays`) sets how many optional holidays one person may take per calendar year of the holiday's date.
+- **Taking an optional holiday** (`POST /holidays/{id}/take`): the employee takes one for themselves, or HR names `employee_id`; anyone else naming someone gets 404. Refusals:
+  - a holiday that is not found, or does not apply to the person: 404;
+  - a holiday that is not optional: 422;
+  - a date before the company's today: 422;
+  - a holiday already taken, or the yearly limit reached: 409;
+  - a pending or approved leave on that date: 409.
+- **Cancelling** (`DELETE /holidays/optional/claims/{id}`): the owner or HR, before the day only. A passed day stays as it was.
+- **Lists:** `GET /holidays/optional?year` returns the person's optional holidays, `allowed` and `used`. `GET /holidays/optional/claims?year` is HR only.
+- **Editing** (`PUT /holidays/{id}`) replaces every field. An optional holiday someone has taken cannot be moved to another date or made mandatory (409); a rename or description change is allowed.
+- **Copying a year** (`POST /holidays/copy-year {from_year, to_year}`) copies each holiday to the same day and month. It skips 29 February and any holiday already present for the same department and location, and returns `copied` and `skipped`. Festivals with moving dates must then be corrected by hand.
+- **Audit actions:** `HOLIDAY_UPDATED`, `HOLIDAYS_COPIED`, `OPTIONAL_HOLIDAY_TAKEN`, `OPTIONAL_HOLIDAY_CANCELLED`.
+
 **The payroll run gate (phase 8, package 8.1).**
 
 `GET /payroll/runs/readiness?month&year` (`payroll.runs` operate) lists every check with its severity, the count found, and up to 20 people. `POST /payroll/runs` refuses with 409 while any blocking check finds something (`details.checks`).

@@ -55,6 +55,7 @@ import {
   EmployeeCodeSettings,
   ExitReasonSettings,
   LeaveSettings,
+  OptionalHolidaySettings,
   NoticePeriodSettings,
   PayrollCheckSettings,
   PayrollSettings,
@@ -713,6 +714,14 @@ export function AppRouter() {
         element={
           <Protected path="/settings/leave">
             <SettingsLayout><LeaveSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/optional-holidays"
+        element={
+          <Protected path="/settings/optional-holidays">
+            <SettingsLayout><OptionalHolidaySettings /></SettingsLayout>
           </Protected>
         }
       />

@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,7 @@ from app.modules.time_leave.models import (
     LeaveBalance,
     LeaveStatus,
     LeaveType,
+    OptionalHolidayClaim,
     PunchDirection,
     PunchSource,
     RegularizationStatus,
@@ -854,26 +855,139 @@ class HolidayRepository:
         start_date: date,
         end_date: date,
         department_id: uuid.UUID | None,
+        *,
+        location_id: uuid.UUID | None = None,
+        employee_id: uuid.UUID | None = None,
     ) -> list[Holiday]:
-        """Mandatory holidays (the days off) that count against a leave spanning
-        [start_date, end_date] — company-wide (`applies_to_department_id IS NULL`)
-        plus the employee's own department's, if any (Spec 11.3). Optional
-        holidays are not days off and are left out."""
-        department_clause: ColumnElement[bool] = Holiday.applies_to_department_id.is_(None)
-        if department_id is not None:
-            department_clause = or_(
-                Holiday.applies_to_department_id.is_(None),
-                Holiday.applies_to_department_id == department_id,
-            )
+        """The holidays that are days off in [start_date, end_date] for one employee:
+        mandatory ones for the whole company, the employee's department and the
+        employee's location (Spec 11.3; WP38 adds the location), plus the optional ones
+        that employee has taken. Without ``employee_id`` no optional holiday counts."""
         stmt = select(Holiday).where(
             Holiday.company_id == company_id,
             Holiday.deleted_at.is_(None),
-            Holiday.is_optional.is_(False),
             Holiday.date >= start_date,
             Holiday.date <= end_date,
-            department_clause,
+            self.applies_clause(department_id, location_id),
+            self.day_off_clause(employee_id),
         )
         return list(self.db.scalars(stmt).all())
+
+    @staticmethod
+    def applies_clause(
+        department_id: uuid.UUID | None, location_id: uuid.UUID | None
+    ) -> ColumnElement[bool]:
+        """A holiday applies when its department (if any) and its location (if any) are
+        the employee's."""
+        dept: ColumnElement[bool] = Holiday.applies_to_department_id.is_(None)
+        if department_id is not None:
+            dept = or_(dept, Holiday.applies_to_department_id == department_id)
+        loc: ColumnElement[bool] = Holiday.applies_to_location_id.is_(None)
+        if location_id is not None:
+            loc = or_(loc, Holiday.applies_to_location_id == location_id)
+        return and_(dept, loc)
+
+    @staticmethod
+    def day_off_clause(employee_id: uuid.UUID | None) -> ColumnElement[bool]:
+        mandatory = Holiday.is_optional.is_(False)
+        if employee_id is None:
+            return mandatory
+        taken = (
+            select(OptionalHolidayClaim.id)
+            .where(
+                OptionalHolidayClaim.holiday_id == Holiday.id,
+                OptionalHolidayClaim.employee_id == employee_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+            )
+            .exists()
+        )
+        return or_(mandatory, taken)
+
+    def list_applicable_by_year(
+        self,
+        company_id: uuid.UUID,
+        year: int,
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None,
+        *,
+        optional_only: bool = False,
+    ) -> list[Holiday]:
+        stmt = select(Holiday).where(
+            Holiday.company_id == company_id,
+            Holiday.deleted_at.is_(None),
+            func.extract("year", Holiday.date) == year,
+            self.applies_clause(department_id, location_id),
+        )
+        if optional_only:
+            stmt = stmt.where(Holiday.is_optional.is_(True))
+        return list(self.db.scalars(stmt.order_by(Holiday.date.asc())).all())
+
+    def list_on_date(self, company_id: uuid.UUID, day: date) -> list[Holiday]:
+        stmt = select(Holiday).where(
+            Holiday.company_id == company_id,
+            Holiday.deleted_at.is_(None),
+            Holiday.date == day,
+        )
+        return list(self.db.scalars(stmt).all())
+
+    def has_live_claims(self, holiday_id: uuid.UUID) -> bool:
+        stmt = select(OptionalHolidayClaim.id).where(
+            OptionalHolidayClaim.holiday_id == holiday_id,
+            OptionalHolidayClaim.deleted_at.is_(None),
+        )
+        return self.db.scalar(stmt.limit(1)) is not None
+
+    # -- WP38: optional holiday claims -------------------------------------------------
+
+    def add_claim(self, company_id: uuid.UUID, holiday_id: uuid.UUID, employee_id: uuid.UUID):
+        claim = OptionalHolidayClaim(
+            company_id=company_id, holiday_id=holiday_id, employee_id=employee_id
+        )
+        self.db.add(claim)
+        self.db.flush()
+        return claim
+
+    def get_claim(self, company_id: uuid.UUID, claim_id: uuid.UUID) -> OptionalHolidayClaim | None:
+        return self.db.scalar(
+            select(OptionalHolidayClaim).where(
+                OptionalHolidayClaim.id == claim_id,
+                OptionalHolidayClaim.company_id == company_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+            )
+        )
+
+    def claims_for_employee_year(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int
+    ) -> list[tuple[OptionalHolidayClaim, Holiday]]:
+        stmt = (
+            select(OptionalHolidayClaim, Holiday)
+            .join(Holiday, Holiday.id == OptionalHolidayClaim.holiday_id)
+            .where(
+                OptionalHolidayClaim.company_id == company_id,
+                OptionalHolidayClaim.employee_id == employee_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+                Holiday.deleted_at.is_(None),
+                func.extract("year", Holiday.date) == year,
+            )
+        )
+        return [(c, h) for c, h in self.db.execute(stmt).all()]
+
+    def claims_for_year(
+        self, company_id: uuid.UUID, year: int
+    ) -> list[tuple[OptionalHolidayClaim, Holiday, Employee]]:
+        stmt = (
+            select(OptionalHolidayClaim, Holiday, Employee)
+            .join(Holiday, Holiday.id == OptionalHolidayClaim.holiday_id)
+            .join(Employee, Employee.id == OptionalHolidayClaim.employee_id)
+            .where(
+                OptionalHolidayClaim.company_id == company_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+                Holiday.deleted_at.is_(None),
+                func.extract("year", Holiday.date) == year,
+            )
+            .order_by(Holiday.date.asc(), Employee.first_name.asc())
+        )
+        return [(c, h, e) for c, h, e in self.db.execute(stmt).all()]
 
     def create(self, **kwargs) -> Holiday:
         holiday = Holiday(**kwargs)

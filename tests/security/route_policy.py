@@ -442,6 +442,13 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/holidays/regional-preview"): AUTHENTICATED,
     ("GET", "/api/v1/holidays/regions"): AUTHENTICATED,
     ("DELETE", "/api/v1/holidays/{holiday_id}"): ROLES(UserRole.hr_admin),
+    # WP38: edit, copy a year, optional holidays (take / cancel own; HR lists all).
+    ("PUT", "/api/v1/holidays/{holiday_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/holidays/copy-year"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/holidays/optional"): AUTHENTICATED,
+    ("POST", "/api/v1/holidays/{holiday_id}/take"): AUTHENTICATED,
+    ("GET", "/api/v1/holidays/optional/claims"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/holidays/optional/claims/{claim_id}"): AUTHENTICATED,
     ("GET", "/api/v1/industry-presets"): PUBLIC,
     ("GET", "/api/v1/jobs/{job_id}"): AUTHENTICATED,
     ("GET", "/api/v1/leave-types"): AUTHENTICATED,

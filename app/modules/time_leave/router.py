@@ -45,10 +45,13 @@ from app.modules.time_leave.schemas import (
     CalendarResponse,
     CheckInRequest,
     EmployeeShiftResponse,
+    HolidayCopyYearRequest,
+    HolidayCopyYearResponse,
     HolidayCreateRequest,
     HolidayImportRegionalRequest,
     HolidayImportResponse,
     HolidayResponse,
+    HolidayUpdateRequest,
     JobQueuedResponse,
     LeaveApplyRequest,
     LeaveBalanceResponse,
@@ -60,6 +63,9 @@ from app.modules.time_leave.schemas import (
     LeaveTypeUpdateRequest,
     LeaveYearChangePreview,
     LeaveYearChangeRequest,
+    MyOptionalHolidaysResponse,
+    OptionalHolidayClaimResponse,
+    OptionalHolidayTakeRequest,
     RosterResponse,
     RotationAssignmentCreate,
     RotationAssignmentResponse,
@@ -756,6 +762,87 @@ def delete_holiday(
     ),
 ):
     HolidayService(db).delete_holiday(user.company_id, holiday_id, user)
+
+
+# ── WP38: edit, copy a year, optional holidays ──────────────────────────────────────
+
+_HOLIDAYS_CONFIGURE = require_permission(
+    "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+)
+
+
+@holidays_router.put("/{holiday_id}", response_model=HolidayResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_holiday(
+    request: Request,
+    holiday_id: uuid.UUID,
+    data: HolidayUpdateRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_HOLIDAYS_CONFIGURE),
+):
+    holiday = HolidayService(db).update_holiday(user.company_id, holiday_id, data, user)
+    return _to_holiday_response(holiday)
+
+
+@holidays_router.post("/copy-year", response_model=HolidayCopyYearResponse)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def copy_holiday_year(
+    request: Request,
+    data: HolidayCopyYearRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_HOLIDAYS_CONFIGURE),
+):
+    copied, skipped = HolidayService(db).copy_year(
+        user.company_id, data.from_year, data.to_year, user
+    )
+    return {"copied": copied, "skipped": skipped}
+
+
+@holidays_router.get("/optional", response_model=MyOptionalHolidaysResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def my_optional_holidays(
+    request: Request,
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    employee_id: uuid.UUID | None = None,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
+):
+    return HolidayService(db).my_optional(user.company_id, user, year, employee_id)
+
+
+@holidays_router.post("/{holiday_id}/take", status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def take_optional_holiday(
+    request: Request,
+    holiday_id: uuid.UUID,
+    data: OptionalHolidayTakeRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
+):
+    claim = HolidayService(db).take_optional(user.company_id, holiday_id, user, data.employee_id)
+    return {"id": claim.id, "holiday_id": claim.holiday_id, "employee_id": claim.employee_id}
+
+
+@holidays_router.get("/optional/claims", response_model=list[OptionalHolidayClaimResponse])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_optional_holiday_claims(
+    request: Request,
+    year: int = Query(ge=2000, le=2100),
+    db=Depends(get_tenant_db),
+    user: User = Depends(_HOLIDAYS_CONFIGURE),
+):
+    return HolidayService(db).list_claims(user.company_id, year)
+
+
+@holidays_router.delete("/optional/claims/{claim_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def cancel_optional_holiday(
+    request: Request,
+    claim_id: uuid.UUID,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.holidays", PermissionLevel.view)),
+):
+    HolidayService(db).cancel_optional(user.company_id, claim_id, user)
 
 
 @holidays_router.get("/regions")
