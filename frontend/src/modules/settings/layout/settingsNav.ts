@@ -43,7 +43,6 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Employee codes", to: "/settings/employee-codes", key: "hr.employees", min: "operate" },
       { label: "Departments", to: "/settings/departments", key: "hr.departments", min: "configure" },
-      { label: "Department rules", to: "/settings/department-rules", key: "hr.departments", min: "configure" },
       { label: "Employee fields", to: "/settings/employee-fields", key: "hr.employee_fields", min: "configure" },
       { label: "Designations", to: "/settings/designations", key: "hr.people_lists", min: "configure" },
       { label: "Grades", to: "/settings/grades", key: "hr.people_lists", min: "configure" },
