@@ -968,21 +968,24 @@ def test_r09_export_csv_headers_and_safety(
                     or cell.startswith("@")
                 ), f"Unescaped cell in export: {cell}"
 
+    # WP35: the headers are the employee import form's column names, so the file imports
+    # back (they were "First Name" etc., which the importer refused).
     expected_hr_header = [
-        "Employee Code",
-        "First Name",
-        "Last Name",
-        "Work Email",
-        "Department",
-        "Position",
-        "Level",
-        "Employment Type",
-        "Reporting Manager",
-        "Location",
-        "Hire Date",
-        "Status",
-        "Phone",
-        "Personal Email",
+        "employee_code",
+        "first_name",
+        "last_name",
+        "email",
+        "department_code",
+        "position",
+        "level",
+        "employment_type",
+        "reporting_manager_code",
+        "location",
+        "hire_date",
+        "status",
+        "phone",
+        "personal_email",
+        "nationality",
     ]
     assert header_hr == expected_hr_header, (
         f"HR Header mismatch: {header_hr} != {expected_hr_header}"
@@ -1009,23 +1012,10 @@ def test_r09_export_csv_headers_and_safety(
     reader_mgr = csv.reader(io.StringIO(text_mgr))
     header_mgr = next(reader_mgr)
 
-    expected_mgr_header = [
-        "Employee Code",
-        "First Name",
-        "Last Name",
-        "Work Email",
-        "Department",
-        "Position",
-        "Level",
-        "Employment Type",
-        "Reporting Manager",
-        "Location",
-        "Hire Date",
-        "Status",
-    ]
+    expected_mgr_header = expected_hr_header[:12]  # WP35: import names, as for HR
     assert header_mgr == expected_mgr_header
-    assert "Phone" not in header_mgr
-    assert "Personal Email" not in header_mgr
+    assert "phone" not in header_mgr
+    assert "personal_email" not in header_mgr
 
 
 # ==============================================================================

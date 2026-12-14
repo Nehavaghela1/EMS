@@ -29,6 +29,9 @@ class ImportColumn:
     #: A date column is read and written in the company's ``locale.date_format``
     #: (``YYYY-MM-DD`` is also read). Its example is an ISO date, shown in that format.
     is_date: bool = False
+    #: Written by the export for the reader and accepted back, but never imported (WP35:
+    #: an exported file goes back in unchanged).
+    read_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,12 +92,26 @@ _FORMS = (
         import_permission="hr.import_employees",
         export_permission=None,
         columns=(
+            _C(
+                "employee_code",
+                "Employee code",
+                False,
+                "Empty adds a new employee; an existing code updates that employee, "
+                "changing only the cells that differ (an empty cell changes nothing)",
+                "",
+            ),
             _C("first_name", "First name", True, "Up to 100 characters", "Asha"),
             _C("last_name", "Last name", False, "Up to 100 characters", "Rao"),
             _C("email", "Work email", True, "Unique in the company", "asha.rao@example.com"),
             _C("hire_date", "Date of joining", True, "", "2026-04-01", is_date=True),
             _C("phone", "Phone", False, "", "9876543210"),
-            _C("department_code", "Department code", False, "An existing department", "FIN"),
+            _C(
+                "department_code",
+                "Department code",
+                False,
+                "An existing department's code (or its name when it has no code)",
+                "FIN",
+            ),
             _C("location", "Work location", False, "An existing location's name or code", ""),
             _C("position", "Job title", False, "Up to 150 characters", "Accountant"),
             _C(
@@ -124,6 +141,15 @@ _FORMS = (
                 False,
                 "A two-letter ISO country code (AE, IN, PK, PH, GB ...); leave empty if unknown",
                 "AE",
+            ),
+            _C("personal_email", "Personal email", False, "", ""),
+            _C(
+                "status",
+                "Status",
+                False,
+                "Written by the export (active or inactive); ignored on import",
+                "",
+                read_only=True,
             ),
         ),
         unique_column="email",

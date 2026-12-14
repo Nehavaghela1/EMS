@@ -321,8 +321,11 @@ class Employee(TenantBase):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_attendance_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    pan_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    pan_last3: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # WP34: the employee's tax identifier, whatever the country calls it (India: PAN). Its
+    # label and format come from the country's pack. Encrypted; the ciphertext keeps its
+    # original associated-data label (app/core/encryption.py TAX_ID_AAD_COLUMN).
+    tax_id_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    tax_id_last3: Mapped[str | None] = mapped_column(String(3), nullable=True)
     # Work prompt 32: ISO 3166-1 alpha-2 (app/core/regions.py ISO_COUNTRIES). Personal data:
     # read only by the employee and callers whose reach covers them, never logged or
     # audited, and not part of EmployeeResponse. Decides schemes that cover nationals only.

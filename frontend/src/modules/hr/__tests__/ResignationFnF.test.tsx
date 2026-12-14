@@ -10,6 +10,8 @@ import * as HrApi from "../api";
 import * as TimeLeaveApi from "../../time_leave/api";
 import * as ToastContextModule from "../../../app/toast-context";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
+// Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
+import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -168,7 +170,7 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
 
     vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
       status: "authenticated",
-      user,
+      user: { ...user, locale: user.locale ?? INDIA_LOCALE },
       login: vi.fn(),
       establishSession: vi.fn(),
       logout: vi.fn(),

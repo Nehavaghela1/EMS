@@ -112,7 +112,17 @@ def test_C1_get_regions_lists_each_country_for_any_logged_in_user(
     countries = {c["code"]: c for c in resp.json()}
     assert sorted(countries) == ["AE", "AU", "CA", "GB", "IN", "SG", "US"], sorted(countries)
     for entry in countries.values():
-        assert set(entry) == {"code", "name", "payroll_ready", "states"}, set(entry)
+        # WP34: each country also carries the defaults a new company there starts with.
+        assert set(entry) == {
+            "code",
+            "name",
+            "payroll_ready",
+            "states",
+            "currency",
+            "timezone",
+            "date_format",
+        }, set(entry)
+    assert (countries["AE"]["currency"], countries["AE"]["timezone"]) == ("AED", "Asia/Dubai")
     assert countries["IN"]["name"] == "India" and "Gujarat" in countries["IN"]["states"]
     assert len(countries["IN"]["states"]) == 36, "C1: 28 states and 8 union territories"
 
@@ -434,10 +444,18 @@ def test_C6_the_write_routes_take_a_country_and_lookups_stay_per_country(
 ) -> None:
     gb = client.post(
         f"{P}/statutory-rates",
-        json=_rate_body(country="GB", scheme="epf", effective_from="2030-01-01"),
+        json=_rate_body(country="GB", scheme="nic", effective_from="2030-01-01"),
         headers=super_admin_headers,
     )
     assert gb.status_code == 201 and gb.json()["country"] == "GB", f"C6: {gb.text}"
+    # WP35: a scheme is checked against the country's own; India's EPF is not a GB scheme
+    # (this test used to store one, the bug WP35 closes).
+    wrong = client.post(
+        f"{P}/statutory-rates",
+        json=_rate_body(country="GB", scheme="epf", effective_from="2030-01-01"),
+        headers=super_admin_headers,
+    )
+    assert wrong.status_code == 422, wrong.text
     unknown = client.post(
         f"{P}/statutory-rates",
         json=_rate_body(country="ZZ"),
@@ -452,8 +470,8 @@ def test_C6_the_write_routes_take_a_country_and_lookups_stay_per_country(
     assert default.status_code == 201 and default.json()["country"] == "IN", default.text
     india = client.get(f"{P}/statutory-rates?country=IN&scheme=epf", headers=super_admin_headers)
     assert all(r["country"] == "IN" for r in india.json()["items"]), "C6: list filters by country"
-    both = client.get(f"{P}/statutory-rates?scheme=epf", headers=super_admin_headers)
-    assert {"GB", "IN"} <= {r["country"] for r in both.json()["items"]}
+    gb_rows = client.get(f"{P}/statutory-rates?scheme=nic", headers=super_admin_headers)
+    assert {r["country"] for r in gb_rows.json()["items"]} == {"GB"}
 
 
 def _cfg() -> Config:

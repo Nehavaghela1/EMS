@@ -276,12 +276,6 @@ def _to_employee_response(
         if not is_hr_or_owner and not is_self:
             resp.personal_email = None
 
-    # Compute masked PAN if pan_last3 or pan_enc is present
-    if employee.pan_last3:
-        resp.pan_last3 = employee.pan_last3
-    else:
-        resp.pan_last3 = None
-
     return resp
 
 
@@ -453,11 +447,12 @@ def reveal_my_pan(
     user: User = Depends(require_permission("hr.pan", PermissionLevel.operate)),
 ):
     """Return decrypted PAN for caller's own employee record.
-    Rate-limited 5/minute. Audited with pan_last3. Cache-Control: private, no-store.
+    Rate-limited 5/minute. Audited with the last three characters only.
+    Cache-Control: private, no-store.
     """
     response.headers["Cache-Control"] = "private, no-store"
     emp_id, pan, last3 = EmployeeService(db).reveal_pan(user.company_id, None, user)
-    return EmployeePanRevealResponse(employee_id=emp_id, pan=pan, pan_last3=last3)
+    return EmployeePanRevealResponse(employee_id=emp_id, tax_id=pan, tax_id_last3=last3)
 
 
 @employees_router.get("/resignations", response_model=list[EmployeeResponse])
@@ -849,11 +844,12 @@ def reveal_employee_pan(
     """Return decrypted PAN for specific employee record.
     Allowed for owner, hr_admin, or employee themselves on their own record.
     super_admin refused. Cross-company 404.
-    Rate-limited 5/minute. Audited with pan_last3. Cache-Control: private, no-store.
+    Rate-limited 5/minute. Audited with the last three characters only.
+    Cache-Control: private, no-store.
     """
     response.headers["Cache-Control"] = "private, no-store"
     emp_id, pan, last3 = EmployeeService(db).reveal_pan(user.company_id, employee_id, user)
-    return EmployeePanRevealResponse(employee_id=emp_id, pan=pan, pan_last3=last3)
+    return EmployeePanRevealResponse(employee_id=emp_id, tax_id=pan, tax_id_last3=last3)
 
 
 @employees_router.delete("/{employee_id}", status_code=204)

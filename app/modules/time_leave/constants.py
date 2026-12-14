@@ -91,12 +91,13 @@ STATUTORY_HOLIDAYS_INDIA = {
 }
 
 
-def get_regional_statutory_holidays(state: str, year: int, country: str = "IN") -> list[dict]:
+def get_regional_statutory_holidays(state: str, year: int, country: str) -> list[dict]:
     """Returns statutory public holidays for a given country, state/region, and year.
     Accurately computes official gazetted holidays for India, United States, United Kingdom,
     UAE, Singapore, Canada, and Australia."""
-    norm_country = (country or "IN").strip().upper()
-    norm_state = (state or "Gujarat").strip()
+    # WP35: no India or Gujarat default; the one caller passes a validated country and state.
+    norm_country = (country or "").strip().upper()
+    norm_state = (state or "").strip()
 
     # 1. India
     if norm_country in ("IN", "INDIA"):

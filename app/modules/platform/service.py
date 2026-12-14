@@ -928,6 +928,9 @@ class RegionService:
                 name=entry["name"],
                 payroll_ready=is_payroll_ready(code),
                 states=list(entry["states"]),
+                currency=entry.get("currency", ""),
+                timezone=entry.get("timezone", ""),
+                date_format=entry.get("date_format", ""),
             )
             for code, entry in COUNTRY_REGIONS_MAP.items()
         ]
@@ -2309,8 +2312,24 @@ class TemplateService:
         text = render_text(row.body, values)
         return render_text(row.subject, values).replace("\n", " "), text, _text_to_html(text)
 
-    def _out(self, spec: Any, row: Any) -> TemplateOut:
+    def _samples(self, company_id: uuid.UUID, spec: Any) -> dict[str, str]:
+        """WP35: the examples written the way the real message is: the company's date
+        format and currency, read now, so they follow a change of the setting."""
+        from app.core.locale import company_date_formatter
+        from app.core.template_catalogue import sample_values
+        from app.modules.identity.models import Company
+
+        company = self.db.get(Company, company_id)
+        return sample_values(
+            spec,
+            company_date_formatter(self.db, company_id),
+            company.currency if company is not None else "",
+        )
+
+    def _out(self, spec: Any, row: Any, company_id: uuid.UUID) -> TemplateOut:
         from app.modules.platform.schemas import MergeFieldOut, TemplateOut
+
+        samples = self._samples(company_id, spec)
 
         return TemplateOut(
             key=spec.key,
@@ -2318,7 +2337,7 @@ class TemplateService:
             description=spec.description,
             kind=spec.kind,
             fields=[
-                MergeFieldOut(name=f.name, description=f.description, sample=f.sample)
+                MergeFieldOut(name=f.name, description=f.description, sample=samples[f.name])
                 for f in spec.fields
             ],
             subject=row.subject if row else spec.default_subject,
@@ -2332,10 +2351,10 @@ class TemplateService:
         from app.core.template_catalogue import TEMPLATES
 
         rows = {r.key: r for r in self.repo.all(company_id)}
-        return [self._out(spec, rows.get(key)) for key, spec in TEMPLATES.items()]
+        return [self._out(spec, rows.get(key), company_id) for key, spec in TEMPLATES.items()]
 
     def get_template(self, company_id: uuid.UUID, key: str) -> TemplateOut:
-        return self._out(self._spec(key), self.repo.get(company_id, key))
+        return self._out(self._spec(key), self.repo.get(company_id, key), company_id)
 
     def save_template(self, actor: User, key: str, data: Any) -> TemplateOut:
         from app.core.template_catalogue import unknown_fields
@@ -2357,7 +2376,7 @@ class TemplateService:
             details={"key": key},
         )
         self.db.commit()
-        return self._out(spec, row)
+        return self._out(spec, row, actor.company_id)
 
     def reset_template(self, actor: User, key: str) -> TemplateOut:
         spec = self._spec(key)
@@ -2372,11 +2391,11 @@ class TemplateService:
                 details={"key": key},
             )
             self.db.commit()
-        return self._out(spec, None)
+        return self._out(spec, None, actor.company_id)
 
     def preview(self, company_id: uuid.UUID, key: str, data: Any) -> TemplatePreviewOut:
         """Render unsaved wording with the sample values, for the editor."""
-        from app.core.template_catalogue import render_text, sample_values, unknown_fields
+        from app.core.template_catalogue import render_text, unknown_fields
 
         spec = self._spec(key)
         unknown = unknown_fields(spec, data.subject, data.body)
@@ -2385,7 +2404,7 @@ class TemplateService:
                 "These merge fields do not exist for this template: " + ", ".join(unknown) + ".",
                 details={"fields": unknown},
             )
-        values = sample_values(spec)
+        values = self._samples(company_id, spec)
         text = render_text(data.body, values)
         return TemplatePreviewOut(
             subject=render_text(data.subject, values), text=text, html=_text_to_html(text)
@@ -2648,6 +2667,7 @@ class ImportExportService:
         handler = _import_handler(self.db, key)
         choice = company_date_format(self.db, user.company_id)
         date_columns = [c.name for c in form.columns if c.is_date]
+        read_only = [c.name for c in form.columns if c.read_only]
         imported = 0
         failed: list[ImportRowError] = []
         seen: set[str] = set()
@@ -2657,6 +2677,8 @@ class ImportExportService:
                 for k, v in raw.items()
                 if k is not None
             }
+            for name in read_only:
+                row.pop(name, None)  # WP35: shown by the export, never imported
             errors = [
                 f"{c.name}: required" for c in form.columns if c.required and not row.get(c.name)
             ]

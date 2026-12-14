@@ -6,6 +6,8 @@ import { PayrollSetupPage } from "../pages/PayrollSetupPage";
 import * as payrollApi from "../api";
 import * as hrApi from "../../hr/api";
 import { ToastProvider } from "../../../app/toast-context";
+import * as AuthContextModule from "../../../app/auth-context";
+import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -154,6 +156,15 @@ function renderSetupPage(route = "/payroll/setup") {
 describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The screen writes money from the signed-in company's locale (work prompt 34).
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: { id: "u-hr", email: "hr@acme.test", role: "hr_admin", company_id: "c", locale: INDIA_LOCALE } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
     vi.mocked(payrollApi.listStructures).mockResolvedValue({
       items: mockStructures,
       total: 2,
@@ -321,7 +332,8 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
       expect(screen.getByText(/Income Tax Slabs/i)).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/300,000\.01/i)).toBeInTheDocument();
+    // Work prompt 34: an Indian company's screens group the Indian way, from its locale.
+    expect(screen.getByText(/3,00,000\.01/i)).toBeInTheDocument();
     expect(screen.getByText("5.00%")).toBeInTheDocument();
   });
 

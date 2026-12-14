@@ -332,7 +332,12 @@ class StatutoryConfigUpdateRequest(BaseModel):
         value = value.strip()
         if is_masked_account_number(value) or _ACCOUNT_NUMBER.fullmatch(value):
             return value
-        raise ValueError("Account number must be 9 to 18 digits.")
+        # WP34: the company's own payout account follows the same rule as an employee's: an
+        # IBAN where the country uses one (the service checks which).
+        compact = value.replace(" ", "").upper()
+        if IBAN.fullmatch(compact):
+            return compact
+        raise ValueError("Account number must be 9 to 18 digits, or an IBAN.")
 
     @field_validator("payout_ifsc_code")
     @classmethod
@@ -579,6 +584,9 @@ class PayrollItemResponse(BaseModel):
     # Bank account number: full on the employee's own payslip, masked on anyone else's,
     # None when no bank account is on record.
     payout_account_number: str | None = None
+    #: WP34: the currency the amounts are in, and the net pay in words (the country's way).
+    currency: str | None = None
+    net_pay_in_words: str | None = None
 
     model_config = {"from_attributes": True}
 

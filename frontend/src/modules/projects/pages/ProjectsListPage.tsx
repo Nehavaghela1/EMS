@@ -8,6 +8,7 @@ import { canGrant } from "../../../app/useCan";
 
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { formatDate } from "../../../shared/utils/date";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 export function ProjectsListPage() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -29,6 +30,7 @@ export function ProjectsListPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const { user } = useAuth();
+  const { money, mark } = useMoney();
   const { notify } = useToast();
   const canManage = canGrant(user, "projects.projects", "operate", "team");
 
@@ -252,7 +254,7 @@ export function ProjectsListPage() {
               <div className="stack" style={{ gap: "0.75rem", marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border-color, #e2e8f0)" }}>
                 <div className="row" style={{ justifyContent: "space-between", fontSize: "0.85rem" }}>
                   <span>Budget:</span>
-                  <strong>{proj.budget ? `₹${Number(proj.budget).toLocaleString("en-IN", { minimumFractionDigits: 2 })}` : "N/A"}</strong>
+                  <strong>{proj.budget ? `${money(Number(proj.budget))}` : "N/A"}</strong>
                 </div>
 
                 {/* The burn bar showed a fixed 42% for every project (BUG-073); real spend is on
@@ -353,7 +355,7 @@ export function ProjectsListPage() {
                   />
                 </div>
                 <div className="field">
-                  <label>Budget (₹)</label>
+                  <label>Budget ({mark})</label>
                   <input
                     type="number"
                     step="0.01"

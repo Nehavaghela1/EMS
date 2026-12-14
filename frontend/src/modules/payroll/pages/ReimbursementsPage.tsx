@@ -15,12 +15,14 @@ import { formatDate } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
 import { uploadFile } from "../../platform/api";
 import { canGrant } from "../../../app/useCan";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 const RECEIPT_TYPES = ["application/pdf", "image/png", "image/jpeg"];
 const RECEIPT_MAX_BYTES = 25 * 1024 * 1024;
 
 export function ReimbursementsPage() {
   const { user } = useAuth();
+  const { money, mark } = useMoney();
   const { notify } = useToast();
 
   const [claims, setClaims] = useState<Reimbursement[]>([]);
@@ -237,7 +239,7 @@ export function ReimbursementsPage() {
         <div className="card p-3" style={{ background: "#fefce8", border: "1px solid #fef08a" }}>
           <div className="text-xs uppercase font-semibold" style={{ color: "#854d0e" }}>⏳ Pending Approval ({pendingClaims.length})</div>
           <div className="text-xl font-bold mt-1" style={{ color: "#a16207" }}>
-            ₹{totalPending.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            {money(totalPending)}
           </div>
           <div className="text-xs text-muted mt-1">Awaiting manager/HR review</div>
         </div>
@@ -245,7 +247,7 @@ export function ReimbursementsPage() {
         <div className="card p-3" style={{ background: "#f0fdf4", border: "1px solid #bbf7d0" }}>
           <div className="text-xs uppercase font-semibold" style={{ color: "#166534" }}>⏳ Approved (Pending Payroll) ({approvedClaims.length})</div>
           <div className="text-xl font-bold mt-1 text-success">
-            ₹{totalApproved.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            {money(totalApproved)}
           </div>
           <div className="text-xs text-muted mt-1">Approved, awaiting next pay run</div>
         </div>
@@ -253,7 +255,7 @@ export function ReimbursementsPage() {
         <div className="card p-3" style={{ background: "#ecfeff", border: "1px solid #a5f3fc" }}>
           <div className="text-xs uppercase font-semibold" style={{ color: "#0e7490" }}>✅ Paid in Payroll ({paidClaims.length})</div>
           <div className="text-xl font-bold mt-1" style={{ color: "#0891b2" }}>
-            ₹{totalPaidInPayroll.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            {money(totalPaidInPayroll)}
           </div>
           <div className="text-xs text-muted mt-1">Credited in finalized payslips</div>
         </div>
@@ -261,7 +263,7 @@ export function ReimbursementsPage() {
         <div className="card p-3" style={{ background: "#fef2f2", border: "1px solid #fecaca" }}>
           <div className="text-xs uppercase font-semibold" style={{ color: "#991b1b" }}>❌ Rejected ({rejectedClaims.length})</div>
           <div className="text-xl font-bold mt-1" style={{ color: "#b91c1c" }}>
-            ₹{totalRejected.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            {money(totalRejected)}
           </div>
           <div className="text-xs text-muted mt-1">Declined claims</div>
         </div>
@@ -269,7 +271,7 @@ export function ReimbursementsPage() {
         <div className="card p-3" style={{ background: "#f1f5f9", border: "1px solid #cbd5e1" }}>
           <div className="text-xs uppercase font-semibold" style={{ color: "#475569" }}>↩️ Withdrawn ({withdrawnClaims.length})</div>
           <div className="text-xl font-bold mt-1" style={{ color: "#334155" }}>
-            ₹{totalWithdrawn.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            {money(totalWithdrawn)}
           </div>
           <div className="text-xs text-muted mt-1">Withdrawn by employee</div>
         </div>
@@ -335,7 +337,7 @@ export function ReimbursementsPage() {
                       </div>
                     </td>
                     <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }} className="fw-bold font-mono">
-                      ₹{Number(c.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      {money(Number(c.amount))}
                     </td>
                     <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>
                       {/* 3-state reimbursement lifecycle badges */}
@@ -419,7 +421,7 @@ export function ReimbursementsPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Amount (₹) *</label>
+                    <label>Amount ({mark}) *</label>
                     <input
                       type="number"
                       step="0.01"
@@ -576,7 +578,7 @@ export function ReimbursementsPage() {
                   <div style={{ fontSize: "1.2rem", fontWeight: 700, color: "#0f172a", display: "flex", alignItems: "baseline", gap: "8px" }}>
                     <span>{selectedClaim.type.toUpperCase()}</span>
                     <span style={{ color: "#94a3b8" }}>—</span>
-                    <span style={{ color: "#16a34a" }}>₹{Number(selectedClaim.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    <span style={{ color: "#16a34a" }}>{money(Number(selectedClaim.amount))}</span>
                   </div>
                 </div>
 

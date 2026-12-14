@@ -113,6 +113,9 @@ describe("Super admin platform statistics pages", () => {
             total_net_paid: "405000.00",
             total_employer_cost: "470000.00",
             total_statutory_contributions: "65000.00",
+            // The server sends each company's own currency and grouping (work prompt 34).
+            currency: "INR",
+            number_locale: "en-IN",
           },
           {
             company_id: "cmp-2",
@@ -125,6 +128,9 @@ describe("Super admin platform statistics pages", () => {
             total_net_paid: "95000.00",
             total_employer_cost: "110000.00",
             total_statutory_contributions: "15000.00",
+            // The server sends each company's own currency and grouping (work prompt 34).
+            currency: "INR",
+            number_locale: "en-IN",
           },
         ],
         total: 2,
