@@ -10,7 +10,8 @@ move. The UAE pack has no income tax and none of India's schemes; its end-of-ser
 gratuity is worked out from the `gratuity_rules` table.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Literal
 
 #: The company statutory switch for each scheme it controls (statutory_configs columns).
@@ -29,7 +30,24 @@ SCHEME_NAMES: dict[str, str] = {
     "lwf": "Labour welfare fund",
     "income_tax": "Income tax (TDS)",
     "eosb": "End-of-service gratuity",
+    "gpssa": "Pension and social security (GPSSA)",
 }
+
+
+@dataclass(frozen=True)
+class ContributionScheme:
+    """A scheme worked out as an employee and an employer percentage of a wage, from the
+    scheme's effective-dated `statutory_rates` row of the company's country (work prompt 32).
+    The pack says who it covers and on what wage; the row says how much."""
+
+    #: Short name printed on payslip lines and in messages ("GPSSA"); line codes are the
+    #: scheme key upper-cased with _EE / _ER.
+    label: str
+    #: "everyone", or "nationals": only employees whose nationality is the company's country.
+    covers: Literal["everyone", "nationals"]
+    #: The wage the percentages apply to: the month's earned basic, or its earned gross
+    #: (before one-off lines), capped at the row's wage ceiling.
+    wage_base: Literal["basic", "gross"]
 
 
 @dataclass(frozen=True)
@@ -53,9 +71,27 @@ class PayrollPack:
     amount_words: Literal["indian", "international"]
     #: The minor unit's name in an amount in words.
     minor_unit: str
+    #: Percentage schemes switched on per company in `statutory_configs.scheme_switches` and
+    #: computed generically from their rate rows (each key is also in `schemes`).
+    contributions: Mapping[str, ContributionScheme] = field(default_factory=dict)
 
     def offers(self, scheme: str) -> bool:
         return scheme in self.schemes
+
+    def covers(self, scheme: str, nationality: str | None) -> bool | None:
+        """Does this contribution scheme apply to an employee of this nationality? None when
+        it depends on a nationality that is not recorded: the caller must not guess."""
+        rule = self.contributions.get(scheme)
+        if rule is None:
+            return False
+        if rule.covers == "everyone":
+            return True
+        if not nationality:
+            return None
+        # KNOWN GAP (work prompt 32): GCC nationals working in another GCC state are covered
+        # by their home state's scheme under the GCC reciprocal arrangement (the "GCC
+        # extension"). Not implemented: such an employee gets no line here.
+        return nationality.upper() == self.country
 
 
 PACKS: dict[str, PayrollPack] = {
@@ -77,13 +113,18 @@ PACKS: dict[str, PayrollPack] = {
         currency="AED",
         currency_name="UAE Dirham",
         currency_symbol="AED ",
-        schemes=frozenset({"eosb"}),
+        schemes=frozenset({"eosb", "gpssa"}),
         fiscal_year_start_month=1,
         bank_identifier="iban",
         iban_length=23,
         tax_id_label=None,
         amount_words="international",
         minor_unit="Fils",
+        # GPSSA: UAE nationals only. Its base is taken as the contract salary (earned gross);
+        # NOT independently verified, on the UAE accountant's list with the rate row.
+        contributions={
+            "gpssa": ContributionScheme(label="GPSSA", covers="nationals", wage_base="gross")
+        },
     ),
 }
 
@@ -103,6 +144,18 @@ def excluded(country: str | None, scheme: str) -> bool:
     left exactly as they were."""
     pack = pack_for(country)
     return pack is not None and not pack.offers(scheme)
+
+
+def contributions(country: str | None) -> Mapping[str, ContributionScheme]:
+    """The country's percentage schemes, by scheme key (none for a country without a pack)."""
+    pack = pack_for(country)
+    return pack.contributions if pack is not None else {}
+
+
+def contribution_on(stored: Mapping[str, object] | None, scheme: str, country: str | None) -> bool:
+    """A contribution scheme counts only when the company's country has it AND the company
+    switched it on. A stored "on" for a scheme its country lacks changes nothing."""
+    return scheme in contributions(country) and bool((stored or {}).get(scheme))
 
 
 def switch_defaults(country: str | None) -> dict[str, bool]:

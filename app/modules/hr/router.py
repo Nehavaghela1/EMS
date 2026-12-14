@@ -18,6 +18,7 @@ from app.core.jobs import authorize_export_job, register_job
 from app.core.locale import company_name_formatter
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
+from app.core.regions import nationality_options
 from app.modules.hr.models import Department, Employee, EmploymentType
 from app.modules.hr.schemas import (
     AttritionReport,
@@ -54,6 +55,7 @@ from app.modules.hr.schemas import (
     EmployeeFieldLayout,
     EmployeeFieldOut,
     EmployeeInviteInfo,
+    EmployeeNationalityOut,
     EmployeePanRevealResponse,
     EmployeeResponse,
     EmployeeSkillCreate,
@@ -79,6 +81,7 @@ from app.modules.hr.schemas import (
     LetterRequestCreate,
     LetterTypeOut,
     ManagerSearchResponse,
+    NationalityOption,
     OrgChartPerson,
     PeopleListItemCreate,
     PeopleListItemOut,
@@ -404,6 +407,27 @@ def create_employee(
 ):
     employee, sent_to = EmployeeService(db).create_employee(user.company_id, data, user)
     return _to_employee_create_response(employee, sent_to)
+
+
+@employees_router.get("/nationality-options", response_model=list[NationalityOption])
+def list_nationality_options(
+    user: User = Depends(require_permission("hr.employees", PermissionLevel.view)),
+):
+    """Work prompt 32: the ISO country list the backend validates a nationality against."""
+    return nationality_options()
+
+
+@employees_router.get("/{employee_id}/nationality", response_model=EmployeeNationalityOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_employee_nationality(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("hr.employees", PermissionLevel.view)),
+):
+    """Work prompt 32: personal data, its own route so no response a manager or peer can
+    already read carries it. Own, or an employee the caller's reach covers; else 404."""
+    return EmployeeService(db).nationality(user.company_id, employee_id, user)
 
 
 @employees_router.get("/me", response_model=EmployeeResponse)

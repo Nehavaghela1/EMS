@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -400,11 +401,12 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
       pt_enabled: false,
       tds_enabled: false,
       country: "AE",
+      country_name: "United Arab Emirates",
       currency: "AED",
       offered_schemes: ["eosb"],
     });
     renderSetupPage("/payroll/setup?tab=statutory");
-    expect(await screen.findByRole("note")).toHaveTextContent("the United Arab Emirates has no provident fund");
+    expect(await screen.findByRole("note")).toHaveTextContent("United Arab Emirates has no provident fund");
     expect(screen.queryByText(/EPF Settings/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/ESI Settings/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Professional Tax & TDS/i)).not.toBeInTheDocument();
@@ -438,5 +440,32 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
         "tds_enabled",
       ].sort(),
     );
+  });
+
+  it("WP32: a UAE company switches GPSSA on from the server's list and nothing Indian is sent", async () => {
+    const user = userEvent.setup();
+    vi.mocked(payrollApi.getStatutoryConfig).mockResolvedValue({
+      ...mockStatutoryConfig,
+      pf_enabled: false,
+      esi_enabled: false,
+      pt_enabled: false,
+      tds_enabled: false,
+      country: "AE",
+      country_name: "United Arab Emirates",
+      currency: "AED",
+      offered_schemes: ["eosb", "gpssa"],
+      scheme_switches: { gpssa: false },
+      scheme_labels: { gpssa: "Pension and social security (GPSSA)" },
+    });
+    vi.mocked(payrollApi.updateStatutoryConfig).mockResolvedValue(mockStatutoryConfig);
+    renderSetupPage("/payroll/setup?tab=statutory");
+    const gpssa = await screen.findByRole("checkbox", { name: /Enable Pension and social security \(GPSSA\)/ });
+    expect(gpssa).not.toBeChecked();
+    expect(screen.queryByText(/EPF Settings/i)).not.toBeInTheDocument();
+    await user.click(gpssa);
+    await user.click(screen.getByRole("button", { name: /Save Statutory Config/i }));
+    await waitFor(() => expect(payrollApi.updateStatutoryConfig).toHaveBeenCalled());
+    const sent = vi.mocked(payrollApi.updateStatutoryConfig).mock.calls[0][0];
+    expect(sent).toEqual({ scheme_switches: { gpssa: true } });
   });
 });

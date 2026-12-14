@@ -228,6 +228,11 @@ class StatutoryConfig(TenantBase):
     lwf_months: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger), nullable=True)
 
     tds_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Work prompt 32: on/off for the country's percentage schemes that have no column above
+    # (the pack's `contributions`, e.g. the UAE's GPSSA), by scheme key. A missing key is off.
+    scheme_switches: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     default_tax_regime: Mapped[TaxRegime] = mapped_column(
         SAEnum(TaxRegime, name="statutory_config_tax_regime"), nullable=False, default=TaxRegime.new
     )

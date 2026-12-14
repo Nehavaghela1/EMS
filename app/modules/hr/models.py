@@ -319,6 +319,10 @@ class Employee(TenantBase):
     is_attendance_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pan_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     pan_last3: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # Work prompt 32: ISO 3166-1 alpha-2 (app/core/regions.py ISO_COUNTRIES). Personal data:
+    # read only by the employee and callers whose reach covers them, never logged or
+    # audited, and not part of EmployeeResponse. Decides schemes that cover nationals only.
+    nationality: Mapped[str | None] = mapped_column(String(2), nullable=True)
     invitation_status: Mapped[InvitationStatus] = mapped_column(
         Enum(InvitationStatus, name="invitation_status"),
         nullable=False,

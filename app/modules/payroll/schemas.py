@@ -281,6 +281,11 @@ class StatutoryConfigResponse(BaseModel):
     #: WP27: the statutory schemes the company's country has; nothing else is offered.
     offered_schemes: list[str] = []
     currency: str | None = None
+    #: WP32: the country's percentage schemes with no column of their own, on or off, and
+    #: their display names (the UAE: {"gpssa": ...}). Empty for a country with none.
+    scheme_switches: dict[str, bool] = {}
+    scheme_labels: dict[str, str] = {}
+    country_name: str | None = None
     effective_rates: list[StatutoryRateResponse] = []
 
     # `payout_account_number` is not a column: the service fills it (masked, or the plain
@@ -300,6 +305,8 @@ class StatutoryConfigUpdateRequest(BaseModel):
     lwf_employee_amount: Decimal | None = None
     lwf_months: list[int] | None = None
     tds_enabled: bool | None = None
+    #: WP32: switch the country's percentage schemes on or off by key ({"gpssa": true}).
+    scheme_switches: dict[str, bool] | None = None
     default_tax_regime: TaxRegime | None = None
     payout_bank_name: str | None = None
     payout_account_number: str | None = None

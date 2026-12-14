@@ -381,7 +381,12 @@ export function PayrollSetupPage() {
     default_tax_regime: "income_tax",
   };
   const offersSwitch = (key: string) => has(SWITCH_SCHEME[key]);
-  const isIndia = (statConfig?.country ?? "IN") === "IN";
+  // The presets fill the provident-fund and professional-tax settings: shown only where
+  // the country has them (the server says which).
+  const offersPresets = has("epf");
+  // WP32: the country's own schemes, switched on here by key, labelled by the server.
+  const schemeSwitches = statConfig?.scheme_switches ?? {};
+  const schemeKeys = Object.keys(schemeSwitches).sort();
 
   async function handleSaveStatutory(e: React.FormEvent) {
     e.preventDefault();
@@ -393,6 +398,7 @@ export function PayrollSetupPage() {
       const editable = Object.fromEntries(
         STATUTORY_EDITABLE.filter((key) => offersSwitch(key)).map((key) => [key, statConfig[key]]),
       ) as Partial<StatutoryConfig>;
+      if (schemeKeys.length > 0) editable.scheme_switches = schemeSwitches;
       const updated = await updateStatutoryConfig(editable as StatutoryConfig);
       setStatConfig(updated);
       notify("Statutory configuration updated successfully", "success");
@@ -1061,11 +1067,34 @@ export function PayrollSetupPage() {
             <form onSubmit={handleSaveStatutory} className="stack gap-4">
               {!["epf", "esi", "professional_tax", "income_tax"].some(has) && (
                 <p role="note" style={{ margin: 0, padding: "12px 16px", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "0.86rem", color: "#334155" }}>
-                  Payroll in {statConfig.country === "AE" ? "the United Arab Emirates" : "your country"} has no provident fund, ESI, professional tax or
-                  income tax, so there is nothing to switch on here. End-of-service gratuity is worked out in each leaver's full and final settlement.
+                  Payroll in {statConfig.country_name ?? "your country"} has no provident fund, ESI, professional tax or income tax.
+                  {has("eosb") && " End-of-service gratuity is worked out in each leaver's full and final settlement."}
                 </p>
               )}
-              {isIndia && (
+              {schemeKeys.length > 0 && (
+                <fieldset style={{ border: "1px solid #e2e8f0", borderRadius: "8px", padding: "12px 16px", margin: 0 }}>
+                  <legend style={{ fontSize: "0.95rem", fontWeight: 600, color: "#0f172a", padding: "0 6px" }}>
+                    Contributions in {statConfig.country_name ?? "your country"}
+                  </legend>
+                  {schemeKeys.map((key) => (
+                    <label key={key} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.86rem", cursor: "pointer", padding: "4px 0" }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(schemeSwitches[key])}
+                        onChange={(e) =>
+                          setStatConfig({ ...statConfig, scheme_switches: { ...schemeSwitches, [key]: e.target.checked } })
+                        }
+                        style={{ accentColor: "#2563eb" }}
+                      />
+                      <span>Enable {statConfig.scheme_labels?.[key] ?? key}</span>
+                    </label>
+                  ))}
+                  <p style={{ margin: "6px 0 0", fontSize: "0.8rem", color: "#64748b" }}>
+                    Rates come from the platform's rate table. A scheme that covers nationals only needs each employee's nationality on their profile.
+                  </p>
+                </fieldset>
+              )}
+              {offersPresets && (
               <div
                 style={{
                   display: "flex",

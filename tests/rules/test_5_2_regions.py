@@ -395,9 +395,16 @@ def _need_country_columns(db: Session) -> None:
 
 def test_C6_seeded_rows_are_india(db: Session) -> None:
     _need_country_columns(db)
+    # Since work prompt 32 the seed also holds the UAE's GPSSA row: every statutory_rates
+    # row is India's except that one, and professional-tax slabs are India's only.
+    allowed = {"statutory_rates": {"IN", "AE"}, "pt_slabs": {"IN"}}
     for table in ("statutory_rates", "pt_slabs"):
         countries = {r[0] for r in db.execute(text(f"SELECT DISTINCT country FROM {table}"))}  # noqa: S608
-        assert countries == {"IN"}, f"C6: seeded {table} rows must be IN: {countries}"
+        assert "IN" in countries and countries <= allowed[table], f"C6: seeded {table}: {countries}"
+    ae_schemes = {
+        r[0] for r in db.execute(text("SELECT scheme FROM statutory_rates WHERE country = 'AE'"))
+    }
+    assert ae_schemes <= {"gpssa"}, f"C6: only GPSSA is seeded for AE: {ae_schemes}"
 
 
 def test_C6_the_overlap_constraints_include_the_country(db: Session) -> None:

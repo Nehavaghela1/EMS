@@ -110,6 +110,31 @@ export interface EmployeeCreateInput {
   notice_period_days?: number;
   is_attendance_exempt?: boolean;
   company_id?: string | null;
+  /** WP32: ISO 3166-1 alpha-2, chosen from `listNationalityOptions()`; null clears it. */
+  nationality?: string | null;
+}
+
+/** WP32: the country list the server checks a nationality against. */
+export interface NationalityOption {
+  code: string;
+  name: string;
+}
+
+export async function listNationalityOptions(): Promise<NationalityOption[]> {
+  const { data } = await apiClient.get<NationalityOption[]>("/employees/nationality-options");
+  return data;
+}
+
+/** WP32: personal data, on its own route: own, or an employee the caller's reach covers. */
+export interface EmployeeNationality {
+  employee_id: string;
+  nationality: string | null;
+  nationality_name: string | null;
+}
+
+export async function getEmployeeNationality(id: string): Promise<EmployeeNationality> {
+  const { data } = await apiClient.get<EmployeeNationality>(`/employees/${id}/nationality`);
+  return data;
 }
 
 export interface EmployeeUpdateInput {

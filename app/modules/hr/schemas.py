@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.regions import canonical_nationality
 from app.core.validators import clean_phone
 from app.modules.hr.models import (
     EmploymentType,
@@ -24,6 +25,18 @@ from app.modules.hr.models import (
     InvitationStatus,
     ProfileChangeStatus,
 )
+
+#: Never echoes the value typed: a nationality is personal data (work prompt 32).
+NATIONALITY_MESSAGE = "Nationality must be a two-letter country code from the country list."
+
+
+def _nationality(v: str | None) -> str | None:
+    if v is None or not str(v).strip():
+        return None
+    code = canonical_nationality(str(v))
+    if code is None:
+        raise ValueError(NATIONALITY_MESSAGE)
+    return code
 
 
 class DepartmentCreateRequest(BaseModel):
@@ -112,8 +125,12 @@ class EmployeeCreateRequest(BaseModel):
     probation_end_date: date | None = None
     notice_period_days: int | None = Field(default=None, ge=0, le=365)
     is_attendance_exempt: bool = False
+    # Work prompt 32: ISO 3166-1 alpha-2, optional.
+    nationality: str | None = None
     # Work prompt 25: the company's custom fields, by key.
     custom_fields: dict[str, Any] | None = None
+
+    _check_nationality = field_validator("nationality")(_nationality)
 
     @model_validator(mode="after")
     def _probation_not_before_hire(self) -> "EmployeeCreateRequest":
@@ -211,7 +228,11 @@ class EmployeeUpdateRequest(BaseModel):
     attendance_pay_mode: Literal["fixed", "hourly_prorata"] | None = None
     is_attendance_exempt: bool | None = None
     pan: str | None = None
+    # Work prompt 32: HR only (not a contact field); null clears it.
+    nationality: str | None = None
     custom_fields: dict[str, Any] | None = None
+
+    _check_nationality = field_validator("nationality")(_nationality)
 
     @field_validator("pan")
     @classmethod
@@ -427,6 +448,20 @@ class EmployeePanRevealResponse(BaseModel):
     employee_id: uuid.UUID
     pan: str
     pan_last3: str
+
+
+class EmployeeNationalityOut(BaseModel):
+    """Work prompt 32: the one response that carries a nationality. The employee reads
+    their own; anyone else only an employee their reach covers (route 22's rule)."""
+
+    employee_id: uuid.UUID
+    nationality: str | None
+    nationality_name: str | None
+
+
+class NationalityOption(BaseModel):
+    code: str
+    name: str
 
 
 class ManagerSearchResponse(BaseModel):

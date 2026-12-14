@@ -12,6 +12,7 @@ import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import {
   deactivateEmployee,
   getEmployee,
+  getEmployeeNationality,
   reactivateEmployee,
   resendInvite,
   updateEmployee,
@@ -135,6 +136,14 @@ export function EmployeeProfilePage() {
     queryKey: ["employee", id],
     queryFn: () => getEmployee(id as string),
     enabled: Boolean(id),
+  });
+
+  // WP32: nationality is on its own route; out of the viewer's reach it is a 404, shown as "—".
+  const nationalityQuery = useQuery({
+    queryKey: ["employee-nationality", id],
+    queryFn: () => getEmployeeNationality(id as string),
+    enabled: Boolean(id),
+    retry: false,
   });
 
   const assignedShiftQuery = useQuery({
@@ -1378,6 +1387,11 @@ export function EmployeeProfilePage() {
                   value={e.personal_email || "—"}
                 />
                 <Field label="Father's / Guardian's Name" value="—" isLocked={!isHr} />
+                <Field
+                  label="Nationality"
+                  value={nationalityQuery.data?.nationality_name ?? (nationalityQuery.isSuccess ? "Not recorded" : "—")}
+                  isLocked={!isHr}
+                />
                 <Field label="Residential Address" value="Gujarat, India" isLocked={!isHr} />
                 <Field
                   label="Permanent Account Number (PAN)"
