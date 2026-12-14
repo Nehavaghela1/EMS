@@ -47,6 +47,9 @@ class DepartmentCreateRequest(BaseModel):
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
     clearance_function: Literal["it", "finance", "hr"] | None = None
+    deputy_head_employee_id: uuid.UUID | None = None
+    cost_centre: str | None = Field(default=None, max_length=30)
+    headcount_limit: int | None = Field(default=None, ge=1, le=100000)
 
     @field_validator("name")
     @classmethod
@@ -66,6 +69,10 @@ class DepartmentUpdateRequest(BaseModel):
     description: str | None = Field(default=None, max_length=1000)
     head_employee_id: uuid.UUID | None = None
     clearance_function: Literal["it", "finance", "hr"] | None = None
+    deputy_head_employee_id: uuid.UUID | None = None
+    cost_centre: str | None = Field(default=None, max_length=30)
+    headcount_limit: int | None = Field(default=None, ge=1, le=100000)
+    is_active: bool | None = None
 
     @field_validator("name")
     @classmethod
@@ -87,6 +94,11 @@ class DepartmentResponse(BaseModel):
     head_employee_id: uuid.UUID | None
     clearance_function: Literal["it", "finance", "hr"] | None = None
     employee_count: int
+    is_active: bool = True
+    deputy_head_employee_id: uuid.UUID | None = None
+    cost_centre: str | None = None
+    headcount_limit: int | None = None
+    over_limit: bool = False
     created_at: datetime
 
 

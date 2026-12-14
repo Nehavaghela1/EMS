@@ -534,10 +534,17 @@ class AttendanceService:
         caller_employee = self.employee_repo.get_by_user_id(company_id, current_user.id)
         if caller_employee is None:
             return []
+        from app.modules.hr.service import DepartmentService
+
+        # WP39: a department head (or deputy) also sees the department, when the company
+        # allows it; otherwise this set is empty and nothing changes.
+        department = DepartmentService(self.db).visible_employee_ids(company_id, caller_employee.id)
+        allowed = [caller_employee.id]
         if current_user.role == UserRole.manager:
             reports = self.employee_repo.list_direct_report_ids(company_id, caller_employee.id)
-            return [caller_employee.id] + [r for r in reports if r != caller_employee.id]
-        return [caller_employee.id]
+            allowed += [r for r in reports if r != caller_employee.id]
+        allowed += sorted(department - set(allowed))
+        return allowed
 
     @staticmethod
     def recompute_attendance_from_punches(
@@ -922,6 +929,12 @@ class AttendanceService:
         if current_user.role == UserRole.manager and caller_employee is not None:
             report_ids = self.employee_repo.list_direct_report_ids(company_id, caller_employee.id)
             if record.employee_id in report_ids:
+                return
+        if caller_employee is not None:
+            from app.modules.hr.service import DepartmentService
+
+            seen = DepartmentService(self.db).visible_employee_ids(company_id, caller_employee.id)
+            if record.employee_id in seen:
                 return
         raise ForbiddenError("You do not have permission to view this attendance record.")
 
@@ -3516,6 +3529,11 @@ class LeaveService:
                 allowed = self.employee_repo.list_direct_report_ids(company_id, caller_employee.id)
             else:
                 allowed = [caller_employee.id]
+            from app.modules.hr.service import DepartmentService
+
+            # WP39: plus the department a head (or deputy) runs, when the company allows it.
+            seen = DepartmentService(self.db).visible_employee_ids(company_id, caller_employee.id)
+            allowed = allowed + sorted(seen - set(allowed))
         if allowed is not None:
             if not allowed:
                 return [], 0, 0

@@ -86,6 +86,7 @@ export const ROUTE_ACCESS = {
   "/settings/clearance-checklist": { key: "hr.clearance_checklist", level: "view", scope: "company" },
   // The same pages as /departments, /shifts, /holidays and /payroll/setup, opened inside Settings.
   "/settings/departments": { key: "hr.departments", level: "view" },
+  "/settings/department-rules": { key: "hr.departments", level: "configure", scope: "company" },
   "/settings/shifts": { key: "time_leave.shifts", level: "view" },
   "/settings/shift-roster": { key: "time_leave.shifts", level: "view" },
   "/settings/holidays": { key: "time_leave.holidays", level: "view" },

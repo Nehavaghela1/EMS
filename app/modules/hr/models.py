@@ -52,8 +52,29 @@ class Department(TenantBase):
             unique=True,
             postgresql_where=text("code IS NOT NULL AND deleted_at IS NULL"),
         ),
+        CheckConstraint(
+            "headcount_limit IS NULL OR headcount_limit > 0",
+            name="ck_departments_headcount_limit",
+        ),
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+    # WP39: an inactive department keeps its history but takes no new employees or
+    # sub-departments. Deactivating needs it empty first.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    # WP39: acts alongside the head (department-head approvals, department view).
+    deputy_head_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "employees.id",
+            use_alter=True,
+            name="fk_departments_deputy_head_employee_id_employees",
+        ),
+        nullable=True,
+    )
+    cost_centre: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    headcount_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Phase 6 (6.1): a short code (HR, ENG-BLR) and a parent, for the department tree.
     code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     parent_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -1765,12 +1765,17 @@ class ApprovalEngine:
             dept = DepartmentRepository(self.db).get_by_id(
                 requester.department_id, requester.company_id
             )
-            if dept is None or dept.head_employee_id is None:
+            if dept is None:
                 return set()
-            head = self.employees.get_by_id_any_status(dept.head_employee_id, requester.company_id)
-            if head is None or not head.is_active or head.deleted_at is not None:
-                return set()
-            return {head.id} if head.id != requester.id else set()
+            # WP39: the deputy head may act for the head at this level.
+            ids: set[uuid.UUID] = set()
+            for person_id in (dept.head_employee_id, dept.deputy_head_employee_id):
+                if person_id is None or person_id == requester.id:
+                    continue
+                person = self.employees.get_by_id_any_status(person_id, requester.company_id)
+                if person is not None and person.is_active and person.deleted_at is None:
+                    ids.add(person.id)
+            return ids
         if kind == "employee":
             emp_id = uuid.UUID(level["employee_id"])
             person = self.employees.get_by_id_any_status(emp_id, requester.company_id)
