@@ -14,9 +14,9 @@ import uuid
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.core.time import utcnow
 from app.modules.identity.models import UserRole
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 from tests.rules.test_4_1_approval_engine import _emp
 from tests.rules.test_4_3_profile_changes import _headers
 
@@ -75,7 +75,7 @@ def test_H2_each_change_is_one_row(client, db: Session, company_a):
     assert resp.status_code == 200, resp.text
     rows = _history(client, company_a.hr_headers, emp.id)
     assert len(rows) == before + 2
-    today = utcnow().date().isoformat()
+    today = default_company_today().isoformat()
     new = {r["field"]: (r["old_value"], r["new_value"]) for r in rows[:2]}
     assert new == {"position": ("Rep", "Senior Rep"), "department": (sales["name"], ops["name"])}
     assert {r["effective_date"] for r in rows[:2]} == {today}

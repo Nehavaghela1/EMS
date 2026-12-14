@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.time import utcnow
 from app.modules.identity.models import UserRole
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 from tests.rules.test_4_1_approval_engine import _emp
 from tests.rules.test_4_3_profile_changes import _headers
 
@@ -38,7 +39,7 @@ def _leaving(client: TestClient, db: Session, tenant: TenantContext):
     resp = client.post(
         f"{URL}/{emp.id}/terminate",
         headers=tenant.hr_headers,
-        json={"termination_date": str(utcnow().date()), "reason": "Ended"},
+        json={"termination_date": str(default_company_today()), "reason": "Ended"},
     )
     assert resp.status_code == 200, resp.text
     return emp
@@ -122,7 +123,10 @@ def test_K3_who_may_tick(client, db: Session, company_a):
     later = client.post(
         f"{URL}/{it_mgr.id}/terminate",
         headers=company_a.hr_headers,
-        json={"termination_date": str(utcnow().date() + timedelta(days=7)), "reason": "Ended"},
+        json={
+            "termination_date": str(default_company_today() + timedelta(days=7)),
+            "reason": "Ended",
+        },
     )
     assert later.status_code == 200, later.text
     assert _tick(client, _headers(it_user, company_a), it_mgr.id, item["id"]).status_code == 403

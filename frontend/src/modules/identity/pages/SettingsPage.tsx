@@ -71,7 +71,9 @@ export function SettingsPage() {
             }}
           />
         ) : null
-      ) : user?.role === "owner" ? (
+      ) : /* Left on role: who the account is, not what it may do. An owner can exist with
+           no employee record (the company's founding account); no permission says that. */
+      user?.role === "owner" ? (
         <OwnerProfileSection user={user} notify={notify} />
       ) : (
         <div className="card mb-6">
@@ -1685,6 +1687,7 @@ function ProfileSection({
                   </span>
                 )}
 
+                {/* Left on role: a label for who this is (the owner), not a permission. */}
                 {user?.role === "owner" && (
                   <span
                     style={{
