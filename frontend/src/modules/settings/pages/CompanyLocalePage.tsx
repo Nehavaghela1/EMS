@@ -546,7 +546,7 @@ export function CompanyLocalePage({
               const items = section.keys.map((k) => byKey.get(k)).filter((s): s is CompanySetting => !!s);
               if (items.length === 0) return null;
               return (
-                <section key={section.id} aria-labelledby={`section-${section.id}`} className="mb-8">
+                <section key={section.id} aria-labelledby={`section-${section.id}`} className="mb-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
                   <h2 id={`section-${section.id}`} className="text-base font-semibold text-slate-900">
                     {section.title}
                   </h2>
