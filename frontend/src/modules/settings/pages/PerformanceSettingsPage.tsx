@@ -502,7 +502,7 @@ export function PerformanceSettingsPage() {
                       type="button"
                       title="Click to change the wording"
                       onClick={() => setEditing({ id: q.id, text: q.text })}
-                      className={`flex-1 text-left ${q.is_active ? "text-slate-900" : "text-slate-400"}`}
+                      className={`flex-1 text-left bg-transparent border-0 shadow-none px-0 py-0 font-normal ${q.is_active ? "text-slate-900" : "text-slate-400"}`}
                     >
                       {q.text}
                     </button>

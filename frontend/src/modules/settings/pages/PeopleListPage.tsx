@@ -164,7 +164,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
                     type="button"
                     title="Click to rename"
                     onClick={() => setEditing({ id: r.id, name: r.name })}
-                    className={`flex-1 text-left ${r.is_active ? "text-slate-900" : "text-slate-400 line-through"}`}
+                    className={`flex-1 text-left bg-transparent border-0 shadow-none px-0 py-0 font-normal ${r.is_active ? "text-slate-900" : "text-slate-400 line-through"}`}
                   >
                     {r.name}
                   </button>
