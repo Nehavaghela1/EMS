@@ -211,8 +211,10 @@ export function RolesPermissionsPage() {
                   );
                 })}
               </div>
-              {areas.map(([area, rows]) => (
-              <section key={area} aria-labelledby={`area-${area}`} className="mb-8">
+              {areas.map(([area, rows]) => {
+                const isSelectedArea = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
+                return (
+                <section key={area} aria-labelledby={`area-${area}`} className={isSelectedArea ? "mb-8" : "hidden"}>
                 <h2 id={`area-${area}`} className="text-base font-semibold text-slate-900">
                   {AREAS[area]?.title ?? area}
                 </h2>
@@ -313,7 +315,8 @@ export function RolesPermissionsPage() {
                   </tbody>
                 </table>
               </section>
-            ))}
+                );
+              })}
             </>
           )}
       </div>
