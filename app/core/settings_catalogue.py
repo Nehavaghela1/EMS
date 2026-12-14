@@ -176,6 +176,48 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="time_leave.leave_types",
         column="leave_year_start_month",
     ),
+    # -- WP39: department rules ---------------------------------------------------
+    SettingSpec(
+        key="hr.department_code_required",
+        section="departments",
+        label="Every department needs a code",
+        description="A department cannot be saved without a short code (for example ENG-BLR).",
+        type=SettingType.boolean,
+        default=False,
+        permission="hr.departments",
+    ),
+    SettingSpec(
+        key="hr.department_max_depth",
+        section="departments",
+        label="Levels allowed in the department tree",
+        description="1 means no sub-departments. A department cannot be placed deeper than this.",
+        type=SettingType.integer,
+        default=5,
+        minimum=Decimal("1"),
+        maximum=Decimal("10"),
+        permission="hr.departments",
+    ),
+    SettingSpec(
+        key="hr.department_headcount_limit",
+        section="departments",
+        label="When a department is at its headcount limit",
+        description="Warn: people can still be added and the department shows as over its "
+        "limit. Block: adding or moving someone in is refused.",
+        type=SettingType.choice,
+        default="warn",
+        choices=("warn", "block"),
+        permission="hr.departments",
+    ),
+    SettingSpec(
+        key="hr.department_head_sees_department",
+        section="departments",
+        label="Department heads see their whole department",
+        description="The head and deputy head see attendance, leave and the shift roster of "
+        "everyone in their department and its sub-departments, not only their direct reports.",
+        type=SettingType.boolean,
+        default=False,
+        permission="hr.departments",
+    ),
     # -- WP38: optional holidays ------------------------------------------------
     SettingSpec(
         key="leave.optional_holidays_per_year",

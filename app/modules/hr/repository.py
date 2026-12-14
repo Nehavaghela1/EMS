@@ -84,6 +84,55 @@ class DepartmentRepository:
             )
         )
 
+    # -- WP39 ---------------------------------------------------------------------------
+
+    def count_switched_on_children(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
+        """Live sub-departments that are still active (deactivating needs none)."""
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(Department)
+                .where(
+                    Department.company_id == company_id,
+                    Department.parent_id == department_id,
+                    Department.deleted_at.is_(None),
+                    Department.is_active.is_(True),
+                )
+            )
+            or 0
+        )
+
+    def headed_by(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[Department]:
+        """Live departments where the employee is head or deputy head."""
+        return list(
+            self.db.scalars(
+                select(Department).where(
+                    Department.company_id == company_id,
+                    Department.deleted_at.is_(None),
+                    or_(
+                        Department.head_employee_id == employee_id,
+                        Department.deputy_head_employee_id == employee_id,
+                    ),
+                )
+            ).all()
+        )
+
+    def active_employee_ids_in(
+        self, company_id: uuid.UUID, department_ids: list[uuid.UUID]
+    ) -> list[uuid.UUID]:
+        if not department_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(Employee.id).where(
+                    Employee.company_id == company_id,
+                    Employee.department_id.in_(department_ids),
+                    Employee.deleted_at.is_(None),
+                    Employee.is_active.is_(True),
+                )
+            ).all()
+        )
+
     def count_active_children(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
         return int(
             self.db.scalar(
@@ -118,10 +167,13 @@ class DepartmentRepository:
         q: str | None,
         sort: str | None,
         page_params: PageParams,
+        active_only: bool = False,
     ) -> tuple[list[Department], int, int]:
         stmt = select(Department).where(
             Department.company_id == company_id, Department.deleted_at.is_(None)
         )
+        if active_only:
+            stmt = stmt.where(Department.is_active.is_(True))
         if q:
             stmt = stmt.where(func.lower(Department.name).like(f"%{q.lower()}%"))
         order = resolve_sort(sort, self.SORT_COLUMNS, default=Department.name.asc())

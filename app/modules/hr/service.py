@@ -173,11 +173,119 @@ class DepartmentService:
             raise NotFoundError("Department not found.")
         return department
 
+    def _setting(self, company_id: uuid.UUID, key: str) -> Any:
+        from app.modules.identity.service import SettingsService
+
+        return SettingsService(self.db).value(company_id, key)
+
+    def _depth_above(self, company_id: uuid.UUID, parent_id: uuid.UUID | None) -> int:
+        """How many levels sit at and above ``parent_id`` (0 for a top-level place)."""
+        depth, current = 0, parent_id
+        while current is not None and depth <= 100:
+            depth += 1
+            parent = self.repo.get_by_id(current, company_id)
+            current = parent.parent_id if parent is not None else None
+        return depth
+
+    def _height(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
+        """Levels in this department's own subtree, itself included (1 for a leaf)."""
+        children = [
+            d.id
+            for d in self.repo.all_active(company_id)
+            if d.parent_id == department_id and d.id != department_id
+        ]
+        return 1 + max((self._height(company_id, c) for c in children), default=0)
+
+    def _check_depth(
+        self, company_id: uuid.UUID, parent_id: uuid.UUID | None, own_id: uuid.UUID | None
+    ) -> None:
+        limit = int(self._setting(company_id, "hr.department_max_depth"))
+        height = self._height(company_id, own_id) if own_id is not None else 1
+        if self._depth_above(company_id, parent_id) + height > limit:
+            raise ValidationError(
+                f"Your company allows {limit} level(s) of departments; this would go deeper.",
+                details={"field": "parent_id"},
+            )
+
+    def _check_parent_active(self, company_id: uuid.UUID, parent_id: uuid.UUID | None) -> None:
+        if parent_id is None:
+            return
+        parent = self.repo.get_by_id(parent_id, company_id)
+        if parent is not None and not parent.is_active:
+            raise ValidationError(
+                "The parent department is inactive.", details={"field": "parent_id"}
+            )
+
+    def _validate_deputy(
+        self, company_id: uuid.UUID, deputy_id: uuid.UUID | None, head_id: uuid.UUID | None
+    ) -> None:
+        if deputy_id is None:
+            return
+        if deputy_id == head_id:
+            raise ValidationError(
+                "The deputy head must be someone other than the head.",
+                details={"field": "deputy_head_employee_id"},
+            )
+        try:
+            self._validate_head_employee(company_id, deputy_id)
+        except InvalidReferenceError as exc:
+            raise InvalidReferenceError(
+                "The specified deputy head does not exist or is inactive.",
+                details={"field": "deputy_head_employee_id"},
+            ) from exc
+
+    def check_can_take_employee(self, company_id: uuid.UUID, department_id: uuid.UUID) -> None:
+        """WP39: an inactive department takes nobody; a full one takes nobody when the
+        company blocks at the headcount limit. Called whenever someone joins or moves in."""
+        department = self.repo.get_by_id(department_id, company_id)
+        if department is None:
+            return
+        if not department.is_active:
+            raise ValidationError(
+                f"{department.name} is inactive and cannot take employees.",
+                details={"field": "department_id"},
+            )
+        limit = department.headcount_limit
+        if limit is None:
+            return
+        if self._setting(company_id, "hr.department_headcount_limit") != "block":
+            return
+        if self.repo.count_active_employees(company_id, department_id) >= limit:
+            raise ConflictError(
+                f"{department.name} is at its headcount limit of {limit}.",
+                details={"field": "department_id", "headcount_limit": limit},
+            )
+
+    def visible_employee_ids(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> set[uuid.UUID]:
+        """WP39: when the company allows it, everyone in the departments (and their
+        sub-departments) this employee heads or deputises. Empty otherwise."""
+        if not self._setting(company_id, "hr.department_head_sees_department"):
+            return set()
+        roots = {d.id for d in self.repo.headed_by(company_id, employee_id)}
+        if not roots:
+            return set()
+        everything = self.repo.all_active(company_id)
+        covered, frontier = set(roots), set(roots)
+        while frontier:
+            frontier = {d.id for d in everything if d.parent_id in frontier} - covered
+            covered |= frontier
+        return set(self.repo.active_employee_ids_in(company_id, list(covered)))
+
     def list_departments(
-        self, company_id: uuid.UUID, *, q: str | None, sort: str | None, page_params: PageParams
+        self,
+        company_id: uuid.UUID,
+        *,
+        q: str | None,
+        sort: str | None,
+        page_params: PageParams,
+        active_only: bool = False,
     ) -> tuple[list[Department], int, int, dict[uuid.UUID, int]]:
         items, total, pages = self.repo.list_departments(
-            company_id=company_id, q=q, sort=sort, page_params=page_params
+            company_id=company_id,
+            q=q,
+            sort=sort,
+            page_params=page_params,
+            active_only=active_only,
         )
         counts = self.repo.employee_counts(company_id, [d.id for d in items])
         return items, total, pages, counts
@@ -303,8 +411,15 @@ class DepartmentService:
             raise ConflictError("A department with this name already exists.")
 
         self._validate_head_employee(company_id, data.head_employee_id)
+        self._validate_deputy(company_id, data.deputy_head_employee_id, data.head_employee_id)
         code = self._validate_code(company_id, data.code)
+        if code is None and self._setting(company_id, "hr.department_code_required"):
+            raise ValidationError(
+                "Your company requires a code for every department.", details={"field": "code"}
+            )
         self._validate_parent(company_id, data.parent_id)
+        self._check_parent_active(company_id, data.parent_id)
+        self._check_depth(company_id, data.parent_id, None)
 
         try:
             department = self.repo.create(
@@ -312,6 +427,9 @@ class DepartmentService:
                 name=clean_name,
                 description=data.description,
                 head_employee_id=data.head_employee_id,
+                deputy_head_employee_id=data.deputy_head_employee_id,
+                cost_centre=(data.cost_centre or "").strip() or None,
+                headcount_limit=data.headcount_limit,
                 clearance_function=data.clearance_function,
                 code=code,
                 parent_id=data.parent_id,
@@ -361,10 +479,42 @@ class DepartmentService:
 
         if "head_employee_id" in updates:
             self._validate_head_employee(company_id, updates["head_employee_id"])
+        if "cost_centre" in updates:
+            updates["cost_centre"] = (updates["cost_centre"] or "").strip() or None
+        if "head_employee_id" in updates or "deputy_head_employee_id" in updates:
+            self._validate_deputy(
+                company_id,
+                updates.get("deputy_head_employee_id", department.deputy_head_employee_id),
+                updates.get("head_employee_id", department.head_employee_id),
+            )
         if "code" in updates:
             updates["code"] = self._validate_code(company_id, updates["code"], department.id)
-        if "parent_id" in updates:
+            if updates["code"] is None and self._setting(company_id, "hr.department_code_required"):
+                raise ValidationError(
+                    "Your company requires a code for every department.",
+                    details={"field": "code"},
+                )
+        if "parent_id" in updates and updates["parent_id"] != department.parent_id:
             self._validate_parent(company_id, updates["parent_id"], department.id)
+            self._check_parent_active(company_id, updates["parent_id"])
+            self._check_depth(company_id, updates["parent_id"], department.id)
+        if updates.get("is_active") is False and department.is_active:
+            count = self.repo.count_active_employees(company_id, department.id)
+            if count:
+                raise ConflictError(
+                    f"Move its {count} active employee(s) out before deactivating.",
+                    details={"employee_count": count},
+                )
+            children = self.repo.count_switched_on_children(company_id, department.id)
+            if children:
+                raise ConflictError(
+                    f"Deactivate or move its {children} active sub-department(s) first.",
+                    details={"child_count": children},
+                )
+        if updates.get("is_active") is True and not department.is_active:
+            self._check_parent_active(company_id, department.parent_id)
+        if updates.get("is_active") is None:
+            updates.pop("is_active", None)
 
         diff = {}
         for field, new_value in updates.items():
@@ -516,6 +666,7 @@ class EmployeeService:
             raise InvalidReferenceError(
                 "The specified department does not exist.", details={"field": "department_id"}
             )
+        DepartmentService(self.db).check_can_take_employee(company_id, department_id)
 
     def _validate_location(self, company_id: uuid.UUID, location_id: uuid.UUID | None) -> None:
         if location_id is None:
@@ -1348,26 +1499,23 @@ class EmployeeService:
     def clear_department_heads_for_employee(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, actor: User | None = None
     ) -> None:
-        """Clear head_employee_id from any department headed by this employee
-        and write DEPARTMENT_UPDATED audit logs without committing.
+        """Clear head_employee_id (and, since WP39, deputy_head_employee_id) from any
+        department this employee heads, and write DEPARTMENT_UPDATED audit logs without
+        committing.
         """
-        depts = self.db.scalars(
-            select(Department).where(
-                Department.company_id == company_id,
-                Department.head_employee_id == employee_id,
-                Department.deleted_at.is_(None),
-            )
-        ).all()
-        for dept in depts:
-            self.department_repo.update(dept, head_employee_id=None)
-            self.audit.record(
-                company_id=company_id,
-                actor=actor,
-                action="DEPARTMENT_UPDATED",
-                entity_type="department",
-                entity_id=dept.id,
-                details={"head_employee_id": {"from": str(employee_id), "to": None}},
-            )
+        for dept in self.department_repo.headed_by(company_id, employee_id):
+            for field in ("head_employee_id", "deputy_head_employee_id"):
+                if getattr(dept, field) != employee_id:
+                    continue
+                self.department_repo.update(dept, **{field: None})
+                self.audit.record(
+                    company_id=company_id,
+                    actor=actor,
+                    action="DEPARTMENT_UPDATED",
+                    entity_type="department",
+                    entity_id=dept.id,
+                    details={field: {"from": str(employee_id), "to": None}},
+                )
 
     def deactivate_employee(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, actor: User

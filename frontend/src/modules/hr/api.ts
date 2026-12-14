@@ -13,6 +13,13 @@ export interface Department {
   head_employee_id: string | null;
   employee_count: number;
   created_at: string;
+  // WP39
+  is_active?: boolean;
+  deputy_head_employee_id?: string | null;
+  cost_centre?: string | null;
+  headcount_limit?: number | null;
+  over_limit?: boolean;
+  clearance_function?: "it" | "finance" | "hr" | null;
 }
 
 export interface DepartmentCreateInput {
@@ -20,6 +27,11 @@ export interface DepartmentCreateInput {
   description?: string | null;
   code?: string | null;
   parent_id?: string | null;
+  head_employee_id?: string | null;
+  deputy_head_employee_id?: string | null;
+  cost_centre?: string | null;
+  headcount_limit?: number | null;
+  clearance_function?: "it" | "finance" | "hr" | null;
 }
 
 export interface DepartmentUpdateInput {
@@ -28,6 +40,11 @@ export interface DepartmentUpdateInput {
   head_employee_id?: string | null;
   code?: string | null;
   parent_id?: string | null;
+  deputy_head_employee_id?: string | null;
+  cost_centre?: string | null;
+  headcount_limit?: number | null;
+  clearance_function?: "it" | "finance" | "hr" | null;
+  is_active?: boolean;
 }
 
 export interface Employee {

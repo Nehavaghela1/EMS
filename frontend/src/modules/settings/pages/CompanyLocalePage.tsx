@@ -67,6 +67,18 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     keys: ["leave.year_start_month"],
   },
   {
+    id: "departments",
+    title: "Department rules",
+    description:
+      "Rules every department follows. Who may create or change departments is set in Roles and permissions (the Departments row).",
+    keys: [
+      "hr.department_code_required",
+      "hr.department_max_depth",
+      "hr.department_headcount_limit",
+      "hr.department_head_sees_department",
+    ],
+  },
+  {
     id: "holidays",
     title: "Optional holidays",
     description: "How many holidays marked optional each person may take in a year.",

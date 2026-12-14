@@ -1958,6 +1958,27 @@ Every write is audited (`SHIFT_ROTATION_*`, `SHIFT_ROTATION_ASSIGNED`, `SHIFT_RO
 - **Copying a year** (`POST /holidays/copy-year {from_year, to_year}`) copies each holiday to the same day and month. It skips 29 February and any holiday already present for the same department and location, and returns `copied` and `skipped`. Festivals with moving dates must then be corrected by hand.
 - **Audit actions:** `HOLIDAY_UPDATED`, `HOLIDAYS_COPIED`, `OPTIONAL_HOLIDAY_TAKEN`, `OPTIONAL_HOLIDAY_CANCELLED`.
 
+**Department configuration (WP39).**
+
+- **New columns on `departments`:**
+  - `is_active` (default true);
+  - `deputy_head_employee_id` (an FK to `employees`; must be an active employee, and not the head);
+  - `cost_centre` (up to 30 characters);
+  - `headcount_limit` (a positive integer or null; the check is `ck_departments_headcount_limit`).
+- **Company rules** (settings catalogue, section `departments`, permission `hr.departments`):
+  - `hr.department_code_required` (default false): with it on, a department cannot be created or saved without a code (422).
+  - `hr.department_max_depth` (1–10, default 5): placing a department, together with its own sub-departments, deeper than this is refused (422).
+  - `hr.department_headcount_limit` (`warn` or `block`, default `warn`):
+    - `warn` lets people in and marks the department `over_limit`;
+    - `block` refuses anyone joining, moving in or being reactivated into a full department (409).
+  - `hr.department_head_sees_department` (default false): the head and deputy head also see the attendance, leave and shift roster of everyone in their department and its sub-departments. This adds to their own scope, whatever their role.
+- **Deactivating** (`PUT … {is_active: false}`) is refused while the department has active employees (409, `employee_count`) or active sub-departments (409, `child_count`).
+  - An inactive department takes no employees and no sub-departments (422).
+  - It is left out of `GET /departments?active_only=true`.
+  - It can be reactivated only while its parent is active.
+- **The deputy head** acts with the head at a `department_head` approval level, never for their own requests. Leaving clears the deputy the same way it clears the head.
+- **Who may create, edit or deactivate departments** is the `hr.departments` grant in the permission matrix (Roles and permissions); the screen shows it.
+
 **The payroll run gate (phase 8, package 8.1).**
 
 `GET /payroll/runs/readiness?month&year` (`payroll.runs` operate) lists every check with its severity, the count found, and up to 20 people. `POST /payroll/runs` refuses with 409 while any blocking check finds something (`details.checks`).

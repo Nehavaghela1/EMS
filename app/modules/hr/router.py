@@ -153,6 +153,13 @@ def _to_department_response(department: Department, employee_count: int) -> Depa
         clearance_function=department.clearance_function,
         employee_count=employee_count,
         created_at=department.created_at,
+        is_active=department.is_active,
+        deputy_head_employee_id=department.deputy_head_employee_id,
+        cost_centre=department.cost_centre,
+        headcount_limit=department.headcount_limit,
+        over_limit=(
+            department.headcount_limit is not None and employee_count > department.headcount_limit
+        ),
     )
 
 
@@ -171,12 +178,13 @@ def department_tree(
 def list_departments(
     q: str | None = None,
     sort: str | None = None,
+    active_only: bool = False,
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
     user: User = Depends(require_permission("hr.departments", PermissionLevel.view)),
 ):
     items, total, pages, counts = DepartmentService(db).list_departments(
-        user.company_id, q=q, sort=sort, page_params=params
+        user.company_id, q=q, sort=sort, page_params=params, active_only=active_only
     )
     return Page(
         items=[_to_department_response(d, counts.get(d.id, 0)) for d in items],
