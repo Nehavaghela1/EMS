@@ -258,6 +258,8 @@ export interface Holiday {
   date: string;
   is_optional: boolean;
   applies_to_department_id: string | null;
+  applies_to_location_id?: string | null;
+  description?: string | null;
 }
 
 export interface HolidayImportResponse {
@@ -279,6 +281,8 @@ export interface HolidayCreateInput {
   date: string;
   is_optional?: boolean;
   applies_to_department_id?: string | null;
+  applies_to_location_id?: string | null;
+  description?: string | null;
 }
 
 export async function createHoliday(input: HolidayCreateInput): Promise<Holiday> {
@@ -288,6 +292,61 @@ export async function createHoliday(input: HolidayCreateInput): Promise<Holiday>
 
 export async function deleteHoliday(id: string): Promise<void> {
   await apiClient.delete(`/holidays/${id}`);
+}
+
+// --- WP38: edit, copy a year, optional holidays ---------------------------------
+
+export async function updateHoliday(id: string, input: HolidayCreateInput): Promise<Holiday> {
+  const { data } = await apiClient.put<Holiday>(`/holidays/${id}`, input);
+  return data;
+}
+
+export async function copyHolidayYear(
+  fromYear: number,
+  toYear: number,
+): Promise<{ copied: number; skipped: number }> {
+  const { data } = await apiClient.post<{ copied: number; skipped: number }>("/holidays/copy-year", {
+    from_year: fromYear,
+    to_year: toYear,
+  });
+  return data;
+}
+
+export interface MyOptionalHolidays {
+  year: number;
+  allowed: number;
+  used: number;
+  holidays: { holiday: Holiday; taken: boolean; claim_id: string | null }[];
+}
+
+export async function getMyOptionalHolidays(year: number): Promise<MyOptionalHolidays> {
+  const { data } = await apiClient.get<MyOptionalHolidays>("/holidays/optional", { params: { year } });
+  return data;
+}
+
+export async function takeOptionalHoliday(holidayId: string, employeeId?: string): Promise<void> {
+  await apiClient.post(`/holidays/${holidayId}/take`, employeeId ? { employee_id: employeeId } : {});
+}
+
+export async function cancelOptionalHoliday(claimId: string): Promise<void> {
+  await apiClient.delete(`/holidays/optional/claims/${claimId}`);
+}
+
+export interface OptionalHolidayClaim {
+  id: string;
+  holiday_id: string;
+  employee_id: string;
+  holiday_name: string;
+  holiday_date: string;
+  employee_name: string;
+  created_at: string;
+}
+
+export async function listOptionalHolidayClaims(year: number): Promise<OptionalHolidayClaim[]> {
+  const { data } = await apiClient.get<OptionalHolidayClaim[]>("/holidays/optional/claims", {
+    params: { year },
+  });
+  return data;
 }
 
 export interface RegionalHolidayItem {

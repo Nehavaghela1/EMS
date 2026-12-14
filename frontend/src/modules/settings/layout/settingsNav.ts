@@ -67,6 +67,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
       { label: "Leave types", to: "/settings/leave-types", key: "time_leave.leave_types", min: "configure" },
       { label: "Leave year", to: "/settings/leave", key: "time_leave.leave_types", min: "configure" },
       { label: "Holidays", to: "/settings/holidays", key: "time_leave.holidays", min: "configure" },
+      { label: "Optional holidays", to: "/settings/optional-holidays", key: "time_leave.holidays", min: "configure" },
     ],
   },
   {

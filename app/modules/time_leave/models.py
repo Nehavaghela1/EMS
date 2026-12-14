@@ -299,6 +299,7 @@ class Holiday(TenantBase):
             "company_id",
             "date",
             "applies_to_department_id",
+            "applies_to_location_id",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
             postgresql_nulls_not_distinct=True,
@@ -306,10 +307,40 @@ class Holiday(TenantBase):
     )
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     date: Mapped[date] = mapped_column(Date, nullable=False)
     is_optional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     applies_to_department_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("departments.id"), nullable=True
+    )
+    # WP38: a holiday for one branch only. With a department as well, both must match.
+    applies_to_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("company_locations.id"), nullable=True
+    )
+
+
+class OptionalHolidayClaim(TenantBase):
+    """RLS: Yes. WP38: an employee taking an optional holiday. A live claim makes that
+    date a day off for that employee only. Cancelling soft-deletes the row, so the
+    same holiday can be taken again."""
+
+    __tablename__ = "optional_holiday_claims"
+    __table_args__ = (
+        Index(
+            "uq_optional_holiday_claims_holiday_employee",
+            "holiday_id",
+            "employee_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index("ix_optional_holiday_claims_employee_id", "employee_id"),
+    )
+
+    holiday_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("holidays.id"), nullable=False
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=False
     )
 
 

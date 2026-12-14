@@ -319,6 +319,10 @@ class HolidayCreateRequest(BaseModel):
     date: date
     is_optional: bool = False
     applies_to_department_id: uuid.UUID | None = None
+    applies_to_location_id: uuid.UUID | None = None
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = (
+        None
+    )
 
     @field_validator("date")
     @classmethod
@@ -328,14 +332,63 @@ class HolidayCreateRequest(BaseModel):
         return value
 
 
+class HolidayUpdateRequest(HolidayCreateRequest):
+    """WP38: PUT replaces every field, the same rules as create."""
+
+
 class HolidayResponse(BaseModel):
     id: uuid.UUID
     name: str
     date: date
     is_optional: bool
     applies_to_department_id: uuid.UUID | None
+    applies_to_location_id: uuid.UUID | None = None
+    description: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class HolidayCopyYearRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_year: int = Field(ge=2000, le=2100)
+    to_year: int = Field(ge=2000, le=2100)
+
+
+class HolidayCopyYearResponse(BaseModel):
+    copied: int
+    skipped: int
+
+
+class OptionalHolidayItem(BaseModel):
+    holiday: HolidayResponse
+    taken: bool
+    claim_id: uuid.UUID | None
+
+
+class OptionalHolidayTakeRequest(BaseModel):
+    """Empty for yourself; HR may name an employee."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID | None = None
+
+
+class MyOptionalHolidaysResponse(BaseModel):
+    year: int
+    allowed: int
+    used: int
+    holidays: list[OptionalHolidayItem]
+
+
+class OptionalHolidayClaimResponse(BaseModel):
+    id: uuid.UUID
+    holiday_id: uuid.UUID
+    employee_id: uuid.UUID
+    holiday_name: str
+    holiday_date: date
+    employee_name: str
+    created_at: dt.datetime
 
 
 class HolidayImportRegionalRequest(BaseModel):

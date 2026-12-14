@@ -67,6 +67,12 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     keys: ["leave.year_start_month"],
   },
   {
+    id: "holidays",
+    title: "Optional holidays",
+    description: "How many holidays marked optional each person may take in a year.",
+    keys: ["leave.optional_holidays_per_year"],
+  },
+  {
     id: "payroll",
     title: "Payroll",
     description: "How a month's salary is divided when days are unpaid.",

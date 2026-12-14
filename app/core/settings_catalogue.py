@@ -176,6 +176,19 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="time_leave.leave_types",
         column="leave_year_start_month",
     ),
+    # -- WP38: optional holidays ------------------------------------------------
+    SettingSpec(
+        key="leave.optional_holidays_per_year",
+        section="holidays",
+        label="Optional holidays each person may take a year",
+        description="How many holidays marked optional one employee may take in a calendar "
+        "year. 0 means optional holidays are shown but cannot be taken.",
+        type=SettingType.integer,
+        default=2,
+        minimum=Decimal("0"),
+        maximum=Decimal("30"),
+        permission="time_leave.holidays",
+    ),
     SettingSpec(
         key="payroll.working_days_basis",
         section="payroll",

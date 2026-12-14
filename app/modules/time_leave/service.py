@@ -1068,7 +1068,12 @@ class AttendanceService:
                 )
             dept_id = caller.department_id if caller else None
             holidays = self.holiday_repo.list_in_range(
-                company_id, record.date, record.date, dept_id
+                company_id,
+                record.date,
+                record.date,
+                dept_id,
+                location_id=caller.location_id if caller else None,
+                employee_id=caller.id if caller else None,
             )
             if holidays:
                 raise ValidationError(
@@ -1560,15 +1565,27 @@ class AttendanceService:
             .all()
         )
         hol_by_date: dict[date, Holiday] = {}
+        emp_dept = emp.department_id if emp else None
+        emp_loc = emp.location_id if emp else None
+        # WP38: an optional holiday the employee has taken is a day off for them.
+        taken = {
+            h.id
+            for h in self.holiday_repo.list_in_range(
+                company_id, start, end, emp_dept, location_id=emp_loc, employee_id=employee_id
+            )
+            if h.is_optional
+        }
         for h in holiday_rows:
-            if h.applies_to_department_id is None or h.applies_to_department_id == (
-                emp.department_id if emp else None
-            ):
-                # If there's already a mandatory holiday for this date, prefer it
-                if h.date not in hol_by_date or (
-                    not h.is_optional and hol_by_date[h.date].is_optional
-                ):
-                    hol_by_date[h.date] = h
+            if h.applies_to_department_id not in (None, emp_dept):
+                continue
+            if h.applies_to_location_id not in (None, emp_loc):
+                continue
+            # A day-off holiday (mandatory, or optional and taken) wins over a plain optional
+            # one on the same date.
+            off = not h.is_optional or h.id in taken
+            current = hol_by_date.get(h.date)
+            if current is None or (off and current.is_optional and current.id not in taken):
+                hol_by_date[h.date] = h
 
         # Index approved/pending leaves by their date range
         leave_rows = (
@@ -1635,7 +1652,7 @@ class AttendanceService:
                 leave_type_name = lt_map.get(leave.leave_type_id)
 
             # Priority 2: Gazetted Public Holiday (Mandatory only counts as day off)
-            elif hol is not None and not hol.is_optional:
+            elif hol is not None and (not hol.is_optional or hol.id in taken):
                 status = "holiday"
                 work_hours = att.hours_worked if att else None
                 check_in_val = att.check_in if att else None
@@ -2368,12 +2385,271 @@ class HolidayService:
             for h in self.repo.list_by_year(company_id, year)
         ]
 
-    def create_holiday(
-        self, company_id: uuid.UUID, data: HolidayCreateRequest, actor: User
-    ) -> Holiday:
+    def _check_targets(self, company_id: uuid.UUID, data: HolidayCreateRequest) -> None:
         if data.applies_to_department_id is not None:
             if self.department_repo.get_by_id(data.applies_to_department_id, company_id) is None:
                 raise NotFoundError("Department not found.")
+        if data.applies_to_location_id is not None:
+            from app.modules.identity.repository import CompanyLocationRepository
+
+            if (
+                CompanyLocationRepository(self.db).get_by_id(
+                    data.applies_to_location_id, company_id
+                )
+                is None
+            ):
+                raise NotFoundError("Location not found.")
+
+    def update_holiday(
+        self,
+        company_id: uuid.UUID,
+        holiday_id: uuid.UUID,
+        data: HolidayCreateRequest,
+        actor: User,
+    ) -> Holiday:
+        """WP38. An optional holiday someone has taken cannot be made mandatory or moved
+        to another date: they would silently lose or move their day off."""
+        holiday = self.repo.get_by_id(holiday_id, company_id)
+        if holiday is None:
+            raise NotFoundError("Holiday not found.")
+        self._check_targets(company_id, data)
+        if holiday.is_optional and self.repo.has_live_claims(holiday.id):
+            if not data.is_optional or data.date != holiday.date:
+                raise ConflictError(
+                    "Employees have taken this optional holiday. Cancel their choices "
+                    "before changing its date or making it mandatory."
+                )
+        before = {"date": holiday.date, "is_optional": holiday.is_optional}
+        for field, value in data.model_dump().items():
+            setattr(holiday, field, value)
+        try:
+            self.db.flush()
+            self.audit.record(
+                company_id=company_id,
+                actor=actor,
+                action="HOLIDAY_UPDATED",
+                entity_type="holiday",
+                entity_id=holiday.id,
+                details={
+                    "before": before,
+                    "date": holiday.date,
+                    "is_optional": holiday.is_optional,
+                    "department_id": holiday.applies_to_department_id,
+                    "location_id": holiday.applies_to_location_id,
+                },
+            )
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ConflictError("A holiday already exists on this date.") from exc
+        return holiday
+
+    def copy_year(
+        self, company_id: uuid.UUID, from_year: int, to_year: int, actor: User
+    ) -> tuple[int, int]:
+        """WP38: copy a year's holidays to the same day and month of another year, as a
+        starting list. A date that does not exist (29 February) or already has the same
+        holiday for the same department and location is skipped. Festivals that move
+        each year must be corrected by hand; the screen says so."""
+        if from_year == to_year:
+            raise ValidationError("Choose two different years.")
+        copied = skipped = 0
+        for h in self.repo.list_by_year(company_id, from_year):
+            try:
+                new_date = h.date.replace(year=to_year)
+            except ValueError:
+                skipped += 1
+                continue
+            clash = any(
+                o.applies_to_department_id == h.applies_to_department_id
+                and o.applies_to_location_id == h.applies_to_location_id
+                for o in self.repo.list_on_date(company_id, new_date)
+            )
+            if clash:
+                skipped += 1
+                continue
+            self.repo.create(
+                company_id=company_id,
+                name=h.name,
+                date=new_date,
+                is_optional=h.is_optional,
+                description=h.description,
+                applies_to_department_id=h.applies_to_department_id,
+                applies_to_location_id=h.applies_to_location_id,
+            )
+            copied += 1
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="HOLIDAYS_COPIED",
+            entity_type="holiday",
+            entity_id=None,
+            details={"from_year": from_year, "to_year": to_year, "copied": copied},
+        )
+        self.db.commit()
+        return copied, skipped
+
+    # -- WP38: optional holidays --------------------------------------------------------
+
+    def _allowed_optional(self, company_id: uuid.UUID) -> int:
+        from app.modules.identity.service import SettingsService
+
+        return int(SettingsService(self.db).value(company_id, "leave.optional_holidays_per_year"))
+
+    def _employee_for(
+        self, company_id: uuid.UUID, actor: User, employee_id: uuid.UUID | None
+    ) -> Employee:
+        """The caller's own employee record, or (HR only) the one named. Anyone else
+        naming another employee gets the same 404 as a missing one."""
+        employees = EmployeeRepository(self.db)
+        own = employees.get_by_user_id(company_id, actor.id)
+        if employee_id is None or (own is not None and own.id == employee_id):
+            if own is None:
+                raise NotFoundError("Employee not found.")
+            return own
+        from app.core.permissions import has_permission
+        from app.modules.identity.models import PermissionLevel, PermissionScope
+
+        if not has_permission(
+            self.db,
+            company_id=company_id,
+            role=actor.role,
+            key="time_leave.holidays",
+            required=PermissionLevel.configure,
+            scope=PermissionScope.company,
+        ):
+            raise NotFoundError("Employee not found.")
+        target = employees.get_by_id(employee_id, company_id)
+        if target is None:
+            raise NotFoundError("Employee not found.")
+        return target
+
+    def my_optional(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        year: int | None,
+        employee_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        from app.core.timezone import company_today
+
+        employee = self._employee_for(company_id, actor, employee_id)
+        if year is None:
+            year = company_today(self.db, company_id, now=utcnow()).year
+        taken = {
+            c.holiday_id: c.id
+            for c, _ in self.repo.claims_for_employee_year(company_id, employee.id, year)
+        }
+        holidays = self.repo.list_applicable_by_year(
+            company_id, year, employee.department_id, employee.location_id, optional_only=True
+        )
+        return {
+            "year": year,
+            "allowed": self._allowed_optional(company_id),
+            "used": len(taken),
+            "holidays": [
+                {"holiday": h, "taken": h.id in taken, "claim_id": taken.get(h.id)}
+                for h in holidays
+            ],
+        }
+
+    def take_optional(
+        self,
+        company_id: uuid.UUID,
+        holiday_id: uuid.UUID,
+        actor: User,
+        employee_id: uuid.UUID | None = None,
+    ) -> Any:
+        from app.core.timezone import company_today
+
+        employee = self._employee_for(company_id, actor, employee_id)
+        holiday = self.repo.get_by_id(holiday_id, company_id)
+        applies = holiday is not None and (
+            holiday.applies_to_department_id in (None, employee.department_id)
+            and holiday.applies_to_location_id in (None, employee.location_id)
+        )
+        if holiday is None or not applies:
+            raise NotFoundError("Holiday not found.")
+        if not holiday.is_optional:
+            raise ValidationError("This holiday is already a day off for everyone it covers.")
+        if holiday.date < company_today(self.db, company_id, now=utcnow()):
+            raise ValidationError("This holiday has already passed.")
+        year_claims = self.repo.claims_for_employee_year(company_id, employee.id, holiday.date.year)
+        if any(c.holiday_id == holiday.id for c, _ in year_claims):
+            raise ConflictError("This optional holiday is already taken.")
+        allowed = self._allowed_optional(company_id)
+        if len(year_claims) >= allowed:
+            raise ConflictError(
+                f"All {allowed} optional holidays for {holiday.date.year} are already taken."
+            )
+        if LeaveRepository(self.db).get_overlapping(
+            company_id=company_id,
+            employee_id=employee.id,
+            start_date=holiday.date,
+            end_date=holiday.date,
+        ):
+            raise ConflictError(
+                "There is a leave request on this date. Cancel it before taking the holiday."
+            )
+        try:
+            claim = self.repo.add_claim(company_id, holiday.id, employee.id)
+            self.audit.record(
+                company_id=company_id,
+                actor=actor,
+                action="OPTIONAL_HOLIDAY_TAKEN",
+                entity_type="optional_holiday_claim",
+                entity_id=claim.id,
+                details={"holiday_id": holiday.id, "employee_id": employee.id},
+            )
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ConflictError("This optional holiday is already taken.") from exc
+        return claim
+
+    def cancel_optional(self, company_id: uuid.UUID, claim_id: uuid.UUID, actor: User) -> None:
+        """The employee (or HR) cancels before the day. A passed day stays as it was,
+        since attendance and payroll may already have used it."""
+        from app.core.timezone import company_today
+
+        claim = self.repo.get_claim(company_id, claim_id)
+        if claim is None:
+            raise NotFoundError("Optional holiday not found.")
+        self._employee_for(company_id, actor, claim.employee_id)
+        holiday = self.repo.get_by_id(claim.holiday_id, company_id)
+        if holiday is not None and holiday.date < company_today(self.db, company_id, now=utcnow()):
+            raise ValidationError("This holiday has already passed and cannot be cancelled.")
+        claim.deleted_at = utcnow()
+        self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="OPTIONAL_HOLIDAY_CANCELLED",
+            entity_type="optional_holiday_claim",
+            entity_id=claim.id,
+            details={"holiday_id": claim.holiday_id, "employee_id": claim.employee_id},
+        )
+        self.db.commit()
+
+    def list_claims(self, company_id: uuid.UUID, year: int) -> list[dict[str, Any]]:
+        name_of = company_name_formatter(self.db, company_id)
+        return [
+            {
+                "id": c.id,
+                "holiday_id": h.id,
+                "employee_id": e.id,
+                "holiday_name": h.name,
+                "holiday_date": h.date,
+                "employee_name": name_of(e),
+                "created_at": c.created_at,
+            }
+            for c, h, e in self.repo.claims_for_year(company_id, year)
+        ]
+
+    def create_holiday(
+        self, company_id: uuid.UUID, data: HolidayCreateRequest, actor: User
+    ) -> Holiday:
+        self._check_targets(company_id, data)
         try:
             holiday = self.repo.create(company_id=company_id, **data.model_dump())
             self.audit.record(
@@ -2386,6 +2662,7 @@ class HolidayService:
                     "date": holiday.date,
                     "is_optional": holiday.is_optional,
                     "department_id": holiday.applies_to_department_id,
+                    "location_id": holiday.applies_to_location_id,
                 },
             )
             self.db.commit()
@@ -2702,7 +2979,12 @@ class LeaveService:
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
-                company_id, start_date, end_date, department_id
+                company_id,
+                start_date,
+                end_date,
+                department_id,
+                location_id=getattr(employee, "location_id", None),
+                employee_id=getattr(employee, "id", None),
             )
         }
         days: list[date] = []
@@ -3261,7 +3543,12 @@ class LeaveService:
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
-                company_id, leave.start_date, leave.end_date, employee.department_id
+                company_id,
+                leave.start_date,
+                leave.end_date,
+                employee.department_id,
+                location_id=employee.location_id,
+                employee_id=employee.id,
             )
         }
         current = leave.start_date
