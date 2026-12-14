@@ -69,6 +69,8 @@ class SettingSpec:
     #: A typed column on ``company_settings`` that holds this setting instead of a
     #: registry row.
     column: str | None = None
+    #: Whether this setting can have per-person / per-group / per-department overrides (WP41).
+    overridable: bool = False
 
 
 class InvalidSettingValue(ValueError):
@@ -119,6 +121,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=[6, 7],
         permission="company.attendance_settings",
         column="weekend_days",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.full_day_hours",
@@ -131,6 +134,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         maximum=Decimal("24"),
         places=2,
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.half_day_hours_threshold",
@@ -143,6 +147,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         maximum=Decimal("24"),
         places=2,
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.pay_mode",
@@ -153,6 +158,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default="fixed",
         choices=("fixed", "hourly_prorata"),
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="attendance.worked_hours_basis",
@@ -163,6 +169,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default="intervals",
         choices=("intervals", "span"),
         permission="company.attendance_settings",
+        overridable=True,
     ),
     SettingSpec(
         key="leave.year_start_month",

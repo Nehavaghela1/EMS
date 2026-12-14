@@ -691,6 +691,15 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("PUT", "/api/v1/companies/me/settings"): RouteRequirement(
         "company.profile", PermissionLevel.view, PermissionScope.own
     ),
+    ("GET", "/api/v1/companies/me/settings/{key}/overrides"): RouteRequirement(
+        "company.profile", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/companies/me/settings/{key}/overrides"): RouteRequirement(
+        "company.profile", PermissionLevel.view, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/companies/me/settings/{key}"): RouteRequirement(
+        "company.profile", PermissionLevel.view, PermissionScope.own
+    ),
     ("GET", "/api/v1/groups"): RouteRequirement(
         "hr.groups", PermissionLevel.view, PermissionScope.company
     ),
