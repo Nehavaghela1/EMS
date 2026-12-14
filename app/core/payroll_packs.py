@@ -12,7 +12,10 @@ gratuity is worked out from the `gratuity_rules` table.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Literal
+
+from app.core.exceptions import ConflictError
 
 #: The company statutory switch for each scheme it controls (statutory_configs columns).
 SWITCH_SCHEMES: dict[str, str] = {
@@ -51,6 +54,24 @@ class ContributionScheme:
 
 
 @dataclass(frozen=True)
+class RatedScheme:
+    """Work prompt 33: a scheme the engine works out with one of its calculation shapes,
+    from the scheme's own `statutory_rates` row of the company's country (looked up by the
+    pack's key, never by a name written into the service)."""
+
+    #: Short name in messages ("No EPF rate is in force ...").
+    label: str
+    #: Short name on the payslip lines ("Employee PF" / "Employer PF").
+    line_label: str
+    #: The company statutory switch (a `statutory_configs` column) that turns it on.
+    switch: str
+    #: The engine's calculation: a percentage of basic up to a wage ceiling, with an
+    #: optional ceiling restriction ("provident_fund"); or a percentage of earned gross for
+    #: wages up to a ceiling, with an average-daily-wage exemption ("state_insurance").
+    shape: Literal["provident_fund", "state_insurance"]
+
+
+@dataclass(frozen=True)
 class PayrollPack:
     country: str
     currency: str
@@ -59,8 +80,9 @@ class PayrollPack:
     currency_symbol: str
     #: Statutory schemes this country has; a switch for any other is never offered.
     schemes: frozenset[str]
-    #: First month of the payroll (tax) year.
-    fiscal_year_start_month: int
+    #: First month of the income-tax year, or None for a country with no income tax: it then
+    #: has no fiscal year for tax purposes, and nothing works one out (work prompt 33).
+    fiscal_year_start_month: int | None
     #: How an employee's bank account is identified: an Indian IFSC + account number, or IBAN.
     bank_identifier: Literal["ifsc", "iban"]
     #: The length of the country's IBAN, when accounts are identified by IBAN.
@@ -74,6 +96,18 @@ class PayrollPack:
     #: Percentage schemes switched on per company in `statutory_configs.scheme_switches` and
     #: computed generically from their rate rows (each key is also in `schemes`).
     contributions: Mapping[str, ContributionScheme] = field(default_factory=dict)
+    #: Work prompt 33: the schemes worked out by an engine shape, by scheme key.
+    rated_schemes: Mapping[str, RatedScheme] = field(default_factory=dict)
+    #: The statutory switches a NEW company config starts with (a switch not named is off).
+    default_switches: Mapping[str, bool] = field(default_factory=dict)
+    #: The income-tax regime a new config starts with, or None where there is none.
+    default_tax_regime: str | None = None
+    #: Schemes whose EMPLOYER share is paid out of the CTC (so the balancing component is
+    #: the CTC less that share). Empty: the employer pays its contributions on top of CTC.
+    ctc_includes_employer_share: frozenset[str] = frozenset()
+    #: A month's basic, as a percentage of gross, when a salary has no basic component (it
+    #: feeds leave encashment and the settlement). None: no convention, never guessed.
+    basic_fallback_percent: Decimal | None = None
 
     def offers(self, scheme: str) -> bool:
         return scheme in self.schemes
@@ -107,6 +141,27 @@ PACKS: dict[str, PayrollPack] = {
         tax_id_label="PAN",
         amount_words="indian",
         minor_unit="Paise",
+        rated_schemes={
+            "epf": RatedScheme(
+                label="EPF", line_label="PF", switch="pf_enabled", shape="provident_fund"
+            ),
+            "esi": RatedScheme(
+                label="ESI", line_label="ESI", switch="esi_enabled", shape="state_insurance"
+            ),
+        },
+        # What every Indian config has always started with (the column defaults before
+        # work prompt 33): PF, ESI, professional tax and TDS on; the labour welfare fund off.
+        default_switches={
+            "pf_enabled": True,
+            "esi_enabled": True,
+            "pt_enabled": True,
+            "lwf_enabled": False,
+            "tds_enabled": True,
+        },
+        default_tax_regime="new",
+        # The Indian CTC convention: the employer's PF is part of the cost to company.
+        ctc_includes_employer_share=frozenset({"epf"}),
+        basic_fallback_percent=Decimal("40"),
     ),
     "AE": PayrollPack(
         country="AE",
@@ -114,7 +169,8 @@ PACKS: dict[str, PayrollPack] = {
         currency_name="UAE Dirham",
         currency_symbol="AED ",
         schemes=frozenset({"eosb", "gpssa"}),
-        fiscal_year_start_month=1,
+        # No personal income tax: no fiscal year for tax purposes.
+        fiscal_year_start_month=None,
         bank_identifier="iban",
         iban_length=23,
         tax_id_label=None,
@@ -125,6 +181,12 @@ PACKS: dict[str, PayrollPack] = {
         contributions={
             "gpssa": ContributionScheme(label="GPSSA", covers="nationals", wage_base="gross")
         },
+        # No switch starts on (GPSSA is switched on per company once it registers, WP32),
+        # no tax regime. A UAE salary is agreed as the monthly wage (basic + allowances);
+        # the employer's pension share and the gratuity are paid on top of it, so the CTC
+        # includes no employer share. No basic fallback: UAE gratuity and leave pay are
+        # worked out on the contract's basic wage, which is never guessed from gross.
+        # NOT independently verified; on the UAE accountant's list.
     ),
 }
 
@@ -159,6 +221,62 @@ def contribution_on(stored: Mapping[str, object] | None, scheme: str, country: s
 
 
 def switch_defaults(country: str | None) -> dict[str, bool]:
-    """Switches a new company config starts with, beyond the column defaults: off for every
-    scheme the country's pack does not have (the UAE: all of them). India: none changed."""
-    return {switch: False for switch, scheme in SWITCH_SCHEMES.items() if excluded(country, scheme)}
+    """Work prompt 33: every statutory switch a NEW company config starts with, from the
+    country's pack (a switch the pack does not name starts off; so does every switch of a
+    country without a pack). `excluded()` still masks the stored values afterwards: a wrong
+    default is never relied on to be masked."""
+    pack = pack_for(country)
+    named = pack.default_switches if pack is not None else {}
+    return {switch: bool(named.get(switch, False)) for switch in SWITCH_SCHEMES}
+
+
+def rated_schemes(country: str | None) -> Mapping[str, RatedScheme]:
+    """The country's engine-shaped schemes, by scheme key (none without a pack)."""
+    pack = pack_for(country)
+    return pack.rated_schemes if pack is not None else {}
+
+
+def fiscal_year_start_month(country: str | None) -> int | None:
+    pack = pack_for(country)
+    return pack.fiscal_year_start_month if pack is not None else None
+
+
+def fiscal_year_start_year(start_month: int, year: int, month: int) -> int:
+    """The calendar year in which the fiscal year holding (year, month) began."""
+    return year if month >= start_month else year - 1
+
+
+def fiscal_year_label(start_month: int | None, year: int, month: int) -> str | None:
+    """The key the income-tax slabs are filed under: "2026-2027" for a year that runs
+    across two calendar years, "2026" for one that is the calendar year; None for a country
+    with no income tax (no fiscal year for tax purposes)."""
+    if start_month is None:
+        return None
+    start = fiscal_year_start_year(start_month, year, month)
+    return str(start) if start_month == 1 else f"{start}-{start + 1}"
+
+
+def months_left_in_fiscal_year(start_month: int, month: int) -> int:
+    """Months from `month` to the fiscal year's last month, both included (1 to 12)."""
+    return (start_month - 1 - month) % 12 + 1
+
+
+class NoBasicComponentError(ConflictError):
+    """A figure worked out on basic pay is needed, the salary has no basic component, and
+    the country has no convention for one: nothing is guessed."""
+
+
+def basic_or_fallback(country: str | None, basic: Decimal | None, gross: Decimal) -> Decimal:
+    """A month's basic: the salary's own basic component when it has one; otherwise the
+    country's fallback share of gross (India: 40%, as before work prompt 33); otherwise
+    refused, naming what is missing."""
+    if basic is not None:
+        return basic
+    pack = pack_for(country)
+    percent = pack.basic_fallback_percent if pack is not None else None
+    if percent is None:
+        raise NoBasicComponentError(
+            "The salary structure has no basic pay component (code BASIC), and basic pay is "
+            "needed for this figure. Add a BASIC component to the salary structure."
+        )
+    return gross * (percent / Decimal("100"))

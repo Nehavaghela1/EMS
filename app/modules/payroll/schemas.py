@@ -360,6 +360,7 @@ class PtSlabResponse(BaseModel):
     monthly_amount: Decimal
     special_month: int | None
     special_month_amount: Decimal | None
+    leaver_rule: str | None = None
     effective_from: date
     effective_to: date | None
     source_url: str
@@ -458,6 +459,9 @@ class PtSlabPutRequest(_SourcedWrite):
     country: _COUNTRY_CODE = "IN"
     state: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
     effective_from: date
+    # Work prompt 33: how this state charges a leaver in their last month ("days_worked":
+    # the month's amount for the days worked; none: the full month's amount).
+    leaver_rule: Literal["days_worked"] | None = None
     slabs: Annotated[list[PtSlabRowInput], Field(min_length=1)]
 
     _effective_from_in_range = field_validator("effective_from")(_check_effective_from)

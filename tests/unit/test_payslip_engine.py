@@ -2,6 +2,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.core.payroll_packs import PACKS
 from app.modules.payroll.payslip_engine import (
     ComponentSpec,
     EsiRateSpec,
@@ -19,12 +20,20 @@ _PF_RATE = PfRateSpec(
     employee_rate=Decimal("12.000"),
     employer_rate=Decimal("12.000"),
     wage_ceiling=Decimal("15000.00"),
+    # WP33: India's scheme key, line label and CTC convention, as India's pack gives them.
+    code="EPF",
+    line_label="PF",
+    employer_share_in_ctc=True,
 )
 _ESI_RATE = EsiRateSpec(
     employee_rate=Decimal("0.750"),
     employer_rate=Decimal("3.250"),
     wage_ceiling=Decimal("21000.00"),
+    code="ESI",
+    line_label="ESI",
 )
+# WP33: India's tax year starts in the month India's pack names; the engine assumes none.
+_INDIA_FY_START = PACKS["IN"].fiscal_year_start_month
 # What the income-tax slab rows carry for the new regime (standard deduction, 87A rebate).
 _NEW_REGIME_RULES = {
     "standard_deduction": "75000.00",
@@ -161,6 +170,7 @@ def test_payslip_below_esi_ceiling(
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -223,6 +233,7 @@ def test_payslip_above_esi_ceiling(
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -265,6 +276,7 @@ def test_payslip_pt_slab_boundary(
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -296,6 +308,7 @@ def test_payslip_lop_and_full_lop(
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("15"),
         paid_leave_days=Decimal("0"),
@@ -321,6 +334,7 @@ def test_payslip_lop_and_full_lop(
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("0"),
         paid_leave_days=Decimal("0"),
@@ -354,6 +368,7 @@ def test_reimbursement_does_not_affect_statutory_deductions_only_net_salary(
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -477,6 +492,7 @@ def test_section_87a_new_regime_threshold_1200000():
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -532,6 +548,7 @@ def test_section_87a_new_regime_marginal_relief_1210000():
         month=3,
         year=2027,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -586,6 +603,7 @@ def test_section_87a_new_regime_no_relief_1300000():
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -657,6 +675,7 @@ def test_tds_projection_april_first_month_zero_ytd():
         month=4,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -718,6 +737,7 @@ def test_tds_projection_october_mid_year_raise():
         month=10,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -775,6 +795,7 @@ def test_tds_projection_mid_year_joiner():
         month=10,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),
@@ -852,6 +873,7 @@ def test_tds_projection_october_with_tds_paid_ytd():
         month=10,
         year=2026,
         financial_year="2026-2027",
+        fiscal_year_start_month=_INDIA_FY_START,
         working_days=Decimal("30"),
         present_days=Decimal("30"),
         paid_leave_days=Decimal("0"),

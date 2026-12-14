@@ -30,10 +30,15 @@ from app.core.pagination import PageParams
 from app.core.payroll_packs import (
     SCHEME_NAMES,
     SWITCH_SCHEMES,
+    basic_or_fallback,
     contribution_on,
     contributions,
     excluded,
+    fiscal_year_label,
+    fiscal_year_start_month,
+    fiscal_year_start_year,
     pack_for,
+    rated_schemes,
     switch_defaults,
 )
 from app.core.regions import (
@@ -890,15 +895,20 @@ class StatutoryConfigService:
         return company.country if company is not None else DEFAULT_COUNTRY
 
     def get_or_create(self, company_id: uuid.UUID) -> StatutoryConfig:
-        """Lazily created on first access with the column defaults (every switch on, the new
-        regime). Rates and ceilings are not stored here: they are the platform's
-        effective-dated rows in `statutory_rates` (5.2)."""
+        """Lazily created on first access with the defaults of the company's country, from
+        its pack (WP33): every switch, and the tax regime where the country has one. Rates
+        and ceilings are not stored here: they are the platform's effective-dated rows in
+        `statutory_rates` (5.2)."""
         config = self.repo.get_by_company(company_id)
         if config is not None:
             return config
         country = self.company_country(company_id)
+        pack = pack_for(country)
+        regime = {}
+        if pack is not None and pack.default_tax_regime is not None:
+            regime = {"default_tax_regime": TaxRegime(pack.default_tax_regime)}
         config = self.repo.create(
-            company_id=company_id, country=country, **switch_defaults(country)
+            company_id=company_id, country=country, **switch_defaults(country), **regime
         )
         self.db.commit()
         return config
@@ -1357,6 +1367,7 @@ class PtSlabService:
                 monthly_amount=row.monthly_amount,
                 special_month=row.special_month,
                 special_month_amount=row.special_month_amount,
+                leaver_rule=data.leaver_rule,
                 effective_from=start,
                 effective_to=None,
                 source_url=data.source_url,
@@ -1561,10 +1572,13 @@ class MonthRates:
     esi: EsiRateSpec | None
     pt_slabs: list[PtSlab]
     tax_slabs: list[TaxSlab]
-    financial_year: str
+    #: The income-tax year's key, None where the country has no income tax (WP33).
+    financial_year: str | None
     #: WP32: the country's percentage schemes switched on, by scheme key, priced from the
     #: rows in force on the first day of the month.
     contributions: dict[str, ContributionSpec] = dataclasses.field(default_factory=dict)
+    #: WP33: the first month of the country's income-tax year (None: no income tax).
+    fiscal_year_start_month: int | None = None
 
 
 class PayrollReadinessService:
@@ -1836,29 +1850,39 @@ class PayrollRunService:
         nothing is guessed, and there is no default state."""
         first_day = date(data.year, data.month, 1)
         when = f"{first_day}; ask the platform administrator to add it"
-        pf_on = scheme_on(statutory_config, "pf_enabled", country)
-        esi_on = scheme_on(statutory_config, "esi_enabled", country)
         pt_on = scheme_on(statutory_config, "pt_enabled", country)
         tds_on = scheme_on(statutory_config, "tds_enabled", country)
+        pack = pack_for(country)
 
+        # WP33: every engine-shaped scheme of the country that the company switched on, looked
+        # up by the pack's own key in the company's own country; no scheme is named here.
         pf_spec: PfRateSpec | None = None
-        if pf_on:
-            pf_row = self.rate_repo.get_in_force(country, "epf", first_day)
-            if pf_row is None:
-                raise MissingRateError(f"No EPF rate is in force on {when}.")
-            pf_spec = PfRateSpec(pf_row.employee_rate, pf_row.employer_rate, pf_row.wage_ceiling)
-
         esi_spec: EsiRateSpec | None = None
-        if esi_on:
-            esi_row = self.rate_repo.get_in_force(country, "esi", first_day)
-            if esi_row is None:
-                raise MissingRateError(f"No ESI rate is in force on {when}.")
-            esi_spec = EsiRateSpec(
-                esi_row.employee_rate,
-                esi_row.employer_rate,
-                esi_row.wage_ceiling,
-                esi_row.employee_exempt_daily_wage,
-            )
+        for scheme, rated in rated_schemes(country).items():
+            if not bool(getattr(statutory_config, rated.switch)):
+                continue
+            row = self.rate_repo.get_in_force(country, scheme, first_day)
+            if row is None:
+                raise MissingRateError(f"No {rated.label} rate is in force on {when}.")
+            in_ctc = pack is not None and scheme in pack.ctc_includes_employer_share
+            if rated.shape == "provident_fund":
+                pf_spec = PfRateSpec(
+                    row.employee_rate,
+                    row.employer_rate,
+                    row.wage_ceiling,
+                    code=scheme.upper(),
+                    line_label=rated.line_label,
+                    employer_share_in_ctc=in_ctc,
+                )
+            else:
+                esi_spec = EsiRateSpec(
+                    row.employee_rate,
+                    row.employer_rate,
+                    row.wage_ceiling,
+                    row.employee_exempt_daily_wage,
+                    code=scheme.upper(),
+                    line_label=rated.line_label,
+                )
 
         pt_state = statutory_config.pt_state
         if pt_on and not pt_state:
@@ -1876,15 +1900,19 @@ class PayrollRunService:
                 f"No professional-tax slabs for {pt_state} are in force on {when}."
             )
 
-        # Financial year key (April to March)
-        fy_str = (
-            f"{data.year}-{data.year + 1}" if data.month >= 4 else f"{data.year - 1}-{data.year}"
-        )
+        # WP33: the income-tax year comes from the country's pack. A country with no
+        # income tax has none, and income tax is never on there.
+        start_month = fiscal_year_start_month(country)
+        fy_str = fiscal_year_label(start_month, data.year, data.month)
+        if tds_on and fy_str is None:
+            raise MissingRateError(
+                f"Income tax is switched on, but {country_name(country)} has no income-tax year."
+            )
         tax_rows = (
             self.tax_repo.list_in_force(
                 country, fy_str, statutory_config.default_tax_regime, first_day
             )
-            if tds_on
+            if tds_on and fy_str is not None
             else []
         )
         if tds_on and not tax_rows:
@@ -1908,8 +1936,12 @@ class PayrollRunService:
                 employer_rate=row.employer_rate,
                 wage_ceiling=row.wage_ceiling,
                 wage_base=rule.wage_base,
+                employer_share_in_ctc=pack is not None
+                and scheme in pack.ctc_includes_employer_share,
             )
-        return MonthRates(pf_spec, esi_spec, pt_rows, tax_rows, fy_str, contribution_rates)
+        return MonthRates(
+            pf_spec, esi_spec, pt_rows, tax_rows, fy_str, contribution_rates, start_month
+        )
 
     @staticmethod
     def _covered_contributions(
@@ -1945,9 +1977,11 @@ class PayrollRunService:
         # Statutory config (made before the run row), PT slabs, Tax slabs
         country = self.statutory_service.company_country(company_id)
         statutory_spec = StatutoryConfigSpec(
-            pf_enabled=scheme_on(statutory_config, "pf_enabled", country),
+            # WP33: the engine's provident-fund and state-insurance shapes are on exactly
+            # when the month's rates found the country's scheme switched on.
+            pf_enabled=month_rates.pf is not None,
             pf_restrict_to_ceiling=statutory_config.pf_restrict_to_ceiling,
-            esi_enabled=scheme_on(statutory_config, "esi_enabled", country),
+            esi_enabled=month_rates.esi is not None,
             pt_enabled=scheme_on(statutory_config, "pt_enabled", country),
             pt_state=statutory_config.pt_state,
             lwf_enabled=scheme_on(statutory_config, "lwf_enabled", country),
@@ -1967,6 +2001,7 @@ class PayrollRunService:
                 monthly_amount=s.monthly_amount,
                 special_month=s.special_month,
                 special_month_amount=s.special_month_amount,
+                leaver_rule=s.leaver_rule,
             )
             for s in month_rates.pt_slabs
         ]
@@ -2158,19 +2193,27 @@ class PayrollRunService:
             # ── Year-to-date gross & TDS in the financial year so far ─────────
             # Computed from approved/paid runs in the same FY, excluding the current run
             # to prevent double-counting on draft rebuilds.
-            fy_start_year = data.year if data.month >= 4 else data.year - 1
-            gross_earned_ytd = self.item_repo.get_ytd_gross_for_employee(
-                company_id=company_id,
-                employee_id=emp.id,
-                start_year=fy_start_year,
-                exclude_run_id=run.id,
-            )
-            tds_paid_ytd = self.item_repo.get_ytd_tds_for_employee(
-                company_id=company_id,
-                employee_id=emp.id,
-                start_year=fy_start_year,
-                exclude_run_id=run.id,
-            )
+            # WP33: the year is the country's income-tax year; a country with none has no
+            # year-to-date figures (they only feed the income-tax projection).
+            gross_earned_ytd = Decimal("0.00")
+            tds_paid_ytd = Decimal("0.00")
+            fy_start_month = month_rates.fiscal_year_start_month
+            if fy_start_month is not None:
+                fy_start_year = fiscal_year_start_year(fy_start_month, data.year, data.month)
+                gross_earned_ytd = self.item_repo.get_ytd_gross_for_employee(
+                    company_id=company_id,
+                    employee_id=emp.id,
+                    start_year=fy_start_year,
+                    start_month=fy_start_month,
+                    exclude_run_id=run.id,
+                )
+                tds_paid_ytd = self.item_repo.get_ytd_tds_for_employee(
+                    company_id=company_id,
+                    employee_id=emp.id,
+                    start_year=fy_start_year,
+                    start_month=fy_start_month,
+                    exclude_run_id=run.id,
+                )
 
             # ── Engine: compute earned_gross and statutory deductions ──────────
             # The engine applies the LOP ratio (paid_days/working_days) to scale
@@ -2226,6 +2269,7 @@ class PayrollRunService:
                 contributions=self._covered_contributions(
                     month_rates, country, emp, missing_nationality
                 ),
+                fiscal_year_start_month=month_rates.fiscal_year_start_month,
             )
 
             payslip_out = calculate_payslip(payslip_in)
@@ -2376,7 +2420,7 @@ class PayrollRunService:
         employee_id: uuid.UUID,
         company_spec: StatutoryConfigSpec,
         company_slabs: list[TaxSlabSpec],
-        fy_str: str,
+        fy_str: str | None,
         month_start: date,
     ) -> tuple[StatutoryConfigSpec, list[TaxSlabSpec]]:
         """8.5: the company's statutory switches with this employee's overrides applied, and
@@ -2395,19 +2439,24 @@ class PayrollRunService:
             pf_enabled=(
                 company_spec.pf_enabled if override.pf_enabled is None else override.pf_enabled
             )
-            and not excluded(country, "epf"),
+            and not excluded(country, SWITCH_SCHEMES["pf_enabled"]),
             esi_enabled=(
                 company_spec.esi_enabled if override.esi_enabled is None else override.esi_enabled
             )
-            and not excluded(country, "esi"),
+            and not excluded(country, SWITCH_SCHEMES["esi_enabled"]),
             pt_enabled=(
                 company_spec.pt_enabled if override.pt_enabled is None else override.pt_enabled
             )
-            and not excluded(country, "professional_tax"),
+            and not excluded(country, SWITCH_SCHEMES["pt_enabled"]),
             default_tax_regime=override.tax_regime or company_spec.default_tax_regime,
         )
         slabs = company_slabs
-        if spec.tds_enabled and spec.default_tax_regime != company_spec.default_tax_regime:
+        if (
+            spec.tds_enabled
+            and fy_str is not None
+            and spec.default_tax_regime is not None
+            and spec.default_tax_regime != company_spec.default_tax_regime
+        ):
             rows = self.tax_repo.list_in_force(
                 country, fy_str, TaxRegime(spec.default_tax_regime), month_start
             )
@@ -2534,9 +2583,9 @@ class PayrollRunService:
                 ctc_annual=salary.ctc,
                 components=self._component_specs(structure),
                 statutory=StatutoryConfigSpec(
-                    pf_enabled=scheme_on(config, "pf_enabled", country),
+                    pf_enabled=rates.pf is not None,
                     pf_restrict_to_ceiling=config.pf_restrict_to_ceiling,
-                    esi_enabled=scheme_on(config, "esi_enabled", country),
+                    esi_enabled=rates.esi is not None,
                     pt_enabled=False,
                     tds_enabled=False,
                 ),
@@ -2739,10 +2788,15 @@ class PayrollRunService:
         return out
 
     def _full_month_basic(
-        self, salary_record: EmployeeSalary, components: list[ComponentSpec], data: Any
+        self,
+        salary_record: EmployeeSalary,
+        components: list[ComponentSpec],
+        data: Any,
+        country: str,
     ) -> Decimal:
         """A full month's basic at this salary, as the full and final works it out: the
-        engine on a whole month with no statutory deductions; 40% of gross without BASIC."""
+        engine on a whole month with no statutory deductions; without a BASIC component the
+        country's fallback share of gross (its pack, WP33), or refused where it has none."""
         out = calculate_payslip(
             PayslipInput(
                 ctc_annual=salary_record.ctc,
@@ -2754,7 +2808,8 @@ class PayrollRunService:
                 tax_slabs=[],
                 month=data.month,
                 year=data.year,
-                financial_year=f"{data.year}-{data.year + 1}",
+                # No income tax here: the tax year is not needed.
+                financial_year=None,
                 working_days=Decimal("30"),
                 present_days=Decimal("30"),
                 paid_leave_days=Decimal("0"),
@@ -2762,7 +2817,7 @@ class PayrollRunService:
             )
         )
         basic = next((e.amount for e in out.earnings if e.code == "BASIC"), None)
-        return basic if basic is not None else out.gross_salary * Decimal("0.40")
+        return basic_or_fallback(country, basic, out.gross_salary)
 
     def _one_off_lines(
         self,
@@ -2781,7 +2836,12 @@ class PayrollRunService:
 
         rows = self.adjustment_repo.pending_for(company_id, emp.id, month_start)
         for balance, days in self.adjustment_repo.unpaid_encashments(company_id, emp.id):
-            per_day = self._full_month_basic(salary_record, components, data) / Decimal("30")
+            per_day = self._full_month_basic(
+                salary_record,
+                components,
+                data,
+                self.statutory_service.company_country(company_id),
+            ) / Decimal("30")
             amount = (days * per_day).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if amount <= 0:
                 continue

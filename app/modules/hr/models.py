@@ -242,6 +242,10 @@ class Employee(TenantBase):
         Index("ix_employees_company_id_is_active", "company_id", "is_active"),
         Index("ix_employees_reporting_manager_id", "reporting_manager_id"),
         CheckConstraint("reporting_manager_id <> id", name="ck_employees_manager_not_self"),
+        CheckConstraint(
+            "nationality IS NULL OR nationality ~ '^[A-Z]{2}$'",
+            name="ck_employees_nationality_code",
+        ),
     )
 
     user_id: Mapped[uuid.UUID | None] = mapped_column(

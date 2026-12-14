@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.core.payroll_packs import PACKS
 from app.db.rls import bind_tenant_to_session
 from app.db.seed.pt_slabs import seed_pt_slabs
 from app.db.seed.statutory_rates import seed_statutory_rates
@@ -498,6 +499,7 @@ def test_repository_get_ytd_gross_for_employee(db: Session, company_a: TenantCon
         company_id=company_a.company_id,
         employee_id=emp.id,
         start_year=2026,
+        start_month=PACKS["IN"].fiscal_year_start_month,  # WP33: India's year, from its pack
         exclude_run_id=run_current.id,
     )
     assert ytd_gross == Decimal("105000.00")
@@ -668,6 +670,7 @@ def test_repository_get_ytd_tds_for_employee(db: Session, company_a: TenantConte
         company_id=company_a.company_id,
         employee_id=emp.id,
         start_year=2026,
+        start_month=PACKS["IN"].fiscal_year_start_month,  # WP33: India's year, from its pack
         exclude_run_id=run_current.id,
     )
     assert ytd_tds == Decimal("5500.00")
