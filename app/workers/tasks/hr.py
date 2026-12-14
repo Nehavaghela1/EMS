@@ -107,7 +107,8 @@ def export_employees_csv_task(
         from app.modules.hr.models import Department
 
         depts = db.query(Department).filter(Department.id.in_(dept_ids)).all() if dept_ids else []
-        dept_map = {d.id: d.name for d in depts}
+        # WP35: the importer reads a department by code (or by name when it has none).
+        dept_map = {d.id: d.code or d.name for d in depts}
 
         locs = (
             db.query(CompanyLocation).filter(CompanyLocation.id.in_(loc_ids)).all()
@@ -117,9 +118,8 @@ def export_employees_csv_task(
         loc_map = {loc.id: loc.name for loc in locs}
 
         mgrs = db.query(Employee).filter(Employee.id.in_(mgr_ids)).all() if mgr_ids else []
-        name_of = company_name_formatter(db, cid)
         fmt_date = company_date_formatter(db, cid)
-        mgr_map = {m.id: name_of(m) for m in mgrs}
+        mgr_map = {m.id: m.employee_code for m in mgrs}
 
         # Work prompt 25: a field the company hides is left out of the file, and HR's
         # file carries the active custom fields after the standard columns.
@@ -127,22 +127,28 @@ def export_employees_csv_task(
 
         field_service = EmployeeFieldService(db)
         hidden = field_service.hidden_response_keys(cid)
+        # WP35: the headers are the employee import form's own column names, so an exported
+        # file can be edited and imported back (the employee code makes each row an update).
         columns: list[tuple[str, str | None]] = [
-            ("Employee Code", None),
-            ("First Name", None),
-            ("Last Name", "last_name"),
-            ("Work Email", None),
-            ("Department", "department_id"),
-            ("Position", "position"),
-            ("Level", "level"),
-            ("Employment Type", None),
-            ("Reporting Manager", "reporting_manager_id"),
-            ("Location", "location_id"),
-            ("Hire Date", None),
-            ("Status", None),
+            ("employee_code", None),
+            ("first_name", None),
+            ("last_name", "last_name"),
+            ("email", None),
+            ("department_code", "department_id"),
+            ("position", "position"),
+            ("level", "level"),
+            ("employment_type", None),
+            ("reporting_manager_code", "reporting_manager_id"),
+            ("location", "location_id"),
+            ("hire_date", None),
+            ("status", None),
         ]
         if is_hr_or_owner:
-            columns += [("Phone", "phone"), ("Personal Email", "personal_email")]
+            columns += [
+                ("phone", "phone"),
+                ("personal_email", "personal_email"),
+                ("nationality", "nationality"),
+            ]
         keep = [i for i, (_, key) in enumerate(columns) if key not in hidden]
         custom_headers, custom_rows = (
             field_service.export_columns(cid, [e.id for e in employees])
@@ -155,7 +161,7 @@ def export_employees_csv_task(
             writer = csv.writer(f)
             writer.writerow(headers)
             for emp in employees:
-                status_str = "Active" if emp.is_active else "Inactive"
+                status_str = "active" if emp.is_active else "inactive"
                 dept_name = dept_map.get(emp.department_id, "") if emp.department_id else ""
                 loc_name = loc_map.get(emp.location_id, "") if emp.location_id else ""
                 mgr_name = (
@@ -176,6 +182,7 @@ def export_employees_csv_task(
                     status_str,
                     emp.phone or "",
                     emp.personal_email or "",
+                    emp.nationality or "",
                 ]
                 row = [csv_safe_cell(values[i]) for i in keep] + [
                     csv_safe_cell(str(v)) for v in custom_rows.get(emp.id, [])

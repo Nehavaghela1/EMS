@@ -11,6 +11,19 @@ from decimal import ROUND_HALF_UP, Decimal
 from app.core.payroll_packs import PayrollPack, pack_for
 from app.core.regions import country_currency
 
+
+def money_with_code(amount: Decimal, currency: str | None) -> str:
+    """An amount after its ISO currency code ("INR 45000.00"), as the payslip email writes
+    it. The template preview uses the same function, so the example matches the email."""
+    value = Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{currency or ''} {value}".strip()
+
+
+def pay_period_text(start: str, end: str) -> str:
+    """A pay period from two already formatted dates, as the payslip email writes it."""
+    return f"{start} - {end}"
+
+
 _ONES = (
     "",
     "One",

@@ -807,7 +807,10 @@ class EmployeeService:
         row goes through ``create_employee``, the same rules and invitation as by hand."""
         refs: dict[str, Any] = {}
         if row.get("department_code"):
-            dept = self.department_repo.get_by_code(company_id, row["department_code"] or "")
+            # WP35: the export writes a department's code, or its name when it has none.
+            dept = self.department_repo.get_by_code(
+                company_id, row["department_code"] or ""
+            ) or self.department_repo.get_by_name(company_id, row["department_code"] or "")
             if dept is None:
                 raise ValidationError(f"No department has the code {row['department_code']}.")
             refs["department_id"] = dept.id
@@ -838,14 +841,49 @@ class EmployeeService:
                 "level",
                 "employment_type",
                 "nationality",
+                "personal_email",
             )
             if row.get(k)
         }
         custom = {k[len("custom_") :]: v for k, v in row.items() if k.startswith("custom_") and v}
+        if row.get("employee_code"):
+            return self._import_update(company_id, row["employee_code"] or "", fields, refs, actor)
         if custom:
             refs["custom_fields"] = custom
         data = EmployeeCreateRequest.model_validate({**fields, **refs})
         employee, _ = self.create_employee(company_id, data, actor)
+        return employee.id
+
+    def _import_update(
+        self,
+        company_id: uuid.UUID,
+        code: str,
+        fields: dict[str, Any],
+        refs: dict[str, Any],
+        actor: User,
+    ) -> uuid.UUID:
+        """WP35: a row with an employee code updates that employee, so an exported file can
+        be edited and imported back. Only the cells that differ from the employee's current
+        values are sent, through ``update_employee`` (its rules, audit and history); an empty
+        cell changes nothing. Custom-field cells are not changed this way."""
+        employee = self.repo.get_by_code(company_id, code)
+        if employee is None:
+            raise ValidationError(f"No active employee has the code {code}.")
+        parsed = EmployeeUpdateRequest.model_validate({**fields, **refs})
+        changes: dict[str, Any] = {}
+        for key in parsed.model_fields_set:
+            new = getattr(parsed, key)
+            old = getattr(employee, key, None)
+            if isinstance(new, str) and isinstance(old, str) and key in ("email", "personal_email"):
+                same = new.strip().lower() == old.strip().lower()
+            else:
+                same = new == old
+            if not same:
+                changes[key] = new
+        if changes:
+            self.update_employee(
+                company_id, employee.id, EmployeeUpdateRequest.model_validate(changes), actor
+            )
         return employee.id
 
     def exit_reasons(self, company_id: uuid.UUID) -> list[ExitReasonOut]:
@@ -5104,8 +5142,8 @@ class EmployeeFieldService:
     def export_columns(
         self, company_id: uuid.UUID, employee_ids: list[uuid.UUID]
     ) -> tuple[list[str], dict[uuid.UUID, list[Any]]]:
-        """Active custom fields as extra export columns: their labels, and per employee
-        the values in that order."""
+        """Active custom fields as extra export columns: their import names (`custom_<key>`,
+        WP35, so the file imports back), and per employee the values in that order."""
         from app.modules.hr.schemas import _custom_value
 
         fields = [f for f in self.repo.custom_fields(company_id) if f.is_active]
@@ -5117,4 +5155,4 @@ class EmployeeFieldService:
                 rows[v.employee_id][index[v.field_id]] = (
                     ("yes" if value else "no") if isinstance(value, bool) else (value or "")
                 )
-        return [f.label for f in fields], rows
+        return [f"custom_{f.key}" for f in fields], rows
