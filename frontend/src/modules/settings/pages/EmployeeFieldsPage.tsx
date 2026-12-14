@@ -135,20 +135,20 @@ export function EmployeeFieldsPage() {
                 <section
                   key={s.key}
                   aria-labelledby={`sec-${s.key}`}
-                  className="mb-8"
+                  className="mb-6 rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => onDrop(e, s.key, null)}
                 >
-                  <h2 id={`sec-${s.key}`} className="text-base font-semibold text-slate-900 mb-2">
+                  <h2 id={`sec-${s.key}`} className="text-sm font-semibold text-slate-900 px-5 py-3 bg-slate-50 border-b border-slate-200">
                     {s.name}
                   </h2>
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-left text-slate-500">
-                        <th className="py-1 font-normal">Field</th>
-                        <th className="py-1 font-normal w-24">Shown</th>
-                        <th className="py-1 font-normal w-24">Mandatory</th>
-                        <th className="py-1 w-20" />
+                      <tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500 border-b border-slate-100">
+                        <th className="py-2.5 px-5 font-medium">Field</th>
+                        <th className="py-2.5 px-3 font-medium w-24">Shown</th>
+                        <th className="py-2.5 px-3 font-medium w-24">Mandatory</th>
+                        <th className="py-2.5 px-4 w-20" />
                       </tr>
                     </thead>
                     <tbody>
