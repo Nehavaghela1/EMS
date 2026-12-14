@@ -4094,7 +4094,6 @@ class AttendancePolicyService:
         start, end = _month_bounds(year, month)
         AttendanceService(self.db)._check_attendance_not_payroll_locked(company_id, start)
         settings_values = SettingsService(self.db)
-        full_day = Decimal(str(settings_values.value(company_id, "attendance.full_day_hours")))
         tz = ZoneInfo(settings_values.value(company_id, "locale.timezone"))
         leave = LeaveService(self.db)
         settings_row = leave.settings_repo.get_by_company(company_id)
@@ -4119,8 +4118,11 @@ class AttendancePolicyService:
             policy = self.policy_for(company_id, employee.id, policies, members)
             if policy is None:
                 continue
+            emp_full_day = Decimal(
+                str(settings_values.value_for(company_id, "attendance.full_day_hours", employee))
+            )
             for kind, dates, days in self.evaluate(
-                company_id, employee, policy, start, end, full_day, tz
+                company_id, employee, policy, start, end, emp_full_day, tz
             ):
                 leave_days = Decimal("0")
                 leave_type_id = policy.deduct_leave_type_id

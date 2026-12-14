@@ -5,7 +5,6 @@ import {
   getCompanySettings,
   getMyCompany,
   getSettingOverrides,
-  resetCompanySetting,
   setSettingOverrides,
   updateCompanySettings,
   updateMyCompany,
@@ -276,20 +275,6 @@ export function CompanyLocalePage({
       setOverridesError(parseApiError(e).message);
     } finally {
       setOverridesSaving(false);
-    }
-  }
-
-  async function handleResetSetting(setting: CompanySetting) {
-    try {
-      const updated = await resetCompanySetting(setting.key);
-      setSettings(updated);
-      setDraft((d) => {
-        const copy = { ...d };
-        delete copy[setting.key];
-        return copy;
-      });
-    } catch (e) {
-      setError(parseApiError(e).message);
     }
   }
 
