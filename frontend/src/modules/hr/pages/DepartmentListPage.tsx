@@ -228,7 +228,7 @@ export function DepartmentListPage() {
               <Link to="/settings/department-rules" className="text-indigo-600 hover:underline">
                 Change department rules
               </Link>
-              <Link to="/settings/permissions" className="text-indigo-600 hover:underline">
+              <Link to="/settings/permissions?area=people" className="text-indigo-600 hover:underline">
                 Who can manage departments
               </Link>
             </div>

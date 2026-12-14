@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { featureText } from "./featureNames";
@@ -68,8 +69,9 @@ function grantLabel(level: PermissionLevel, scope: PermissionScope): string {
 export function RolesPermissionsPage() {
   const [matrix, setMatrix] = useState<PermissionMatrix | null>(null);
   const [draft, setDraft] = useState<Draft>({});
+  const [searchParams] = useSearchParams();
   const [role, setRole] = useState<CompanyRole>("hr_admin");
-  const [activeArea, setActiveArea] = useState<string>("company");
+  const [activeArea, setActiveArea] = useState<string>(() => searchParams.get("area") || "company");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -211,8 +213,10 @@ export function RolesPermissionsPage() {
                   );
                 })}
               </div>
-              {areas.map(([area, rows]) => (
-              <section key={area} aria-labelledby={`area-${area}`} className="mb-8">
+              {areas.map(([area, rows]) => {
+                const isSelectedArea = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
+                return (
+                <section key={area} aria-labelledby={`area-${area}`} className={isSelectedArea ? "mb-8" : "hidden"}>
                 <h2 id={`area-${area}`} className="text-base font-semibold text-slate-900">
                   {AREAS[area]?.title ?? area}
                 </h2>
@@ -313,7 +317,8 @@ export function RolesPermissionsPage() {
                   </tbody>
                 </table>
               </section>
-            ))}
+                );
+              })}
             </>
           )}
       </div>

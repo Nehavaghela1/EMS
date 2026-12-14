@@ -358,12 +358,40 @@ export function CompanyLocalePage({
         </span>
       );
     }
+    if (setting.type === "boolean") {
+      const checked = Boolean(value);
+      return (
+        <button
+          id={id}
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-label={setting.label}
+          onClick={() => setValue(setting, !checked)}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
+            checked ? "bg-indigo-600" : "bg-slate-200"
+          }`}
+        >
+          <span
+            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+              checked ? "translate-x-5" : "translate-x-0"
+            }`}
+          />
+        </button>
+      );
+    }
     if (setting.type === "choices" && Array.isArray(value)) {
       const picked = value as string[];
       return (
-        <fieldset className="flex flex-wrap gap-3" aria-label={setting.label}>
+        <fieldset
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3"
+          aria-label={setting.label}
+        >
           {setting.choices.map((c) => (
-            <label key={c} className={`text-sm flex items-center gap-1 ${tone}`}>
+            <label
+              key={c}
+              className={`text-sm flex items-center gap-2 cursor-pointer select-none ${tone}`}
+            >
               <input
                 type="checkbox"
                 checked={picked.includes(c)}

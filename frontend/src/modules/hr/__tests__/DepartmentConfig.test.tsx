@@ -154,7 +154,7 @@ describe("WP39: department configuration", () => {
     expect(within(box).getByText("block")).toBeInTheDocument();
     expect(within(box).queryByText(/Time zone/)).toBeNull();
     expect(within(box).getByRole("link", { name: "Change department rules" })).toHaveAttribute("href", "/settings/department-rules");
-    expect(within(box).getByRole("link", { name: "Who can manage departments" })).toHaveAttribute("href", "/settings/permissions");
+    expect(within(box).getByRole("link", { name: "Who can manage departments" })).toHaveAttribute("href", "/settings/permissions?area=people");
   });
 
   it("an employee sees no rules box, no head column and no actions", async () => {
