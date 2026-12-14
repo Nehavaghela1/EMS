@@ -1,4 +1,3 @@
-import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
@@ -227,23 +226,25 @@ class EmployeeUpdateRequest(BaseModel):
     notice_period_days: int | None = Field(default=None, ge=0, le=365)
     attendance_pay_mode: Literal["fixed", "hourly_prorata"] | None = None
     is_attendance_exempt: bool | None = None
-    pan: str | None = None
+    #: WP34: the tax identifier (India: PAN). Its format is the company country's, checked by
+    #: the service from the pack; "pan" is still accepted from older clients.
+    tax_id: str | None = Field(default=None, validation_alias=AliasChoices("tax_id", "pan"))
     # Work prompt 32: HR only (not a contact field); null clears it.
     nationality: str | None = None
     custom_fields: dict[str, Any] | None = None
 
     _check_nationality = field_validator("nationality")(_nationality)
 
-    @field_validator("pan")
+    @field_validator("tax_id")
     @classmethod
-    def validate_pan(cls, v: str | None) -> str | None:
+    def validate_tax_id(cls, v: str | None) -> str | None:
         if v is None:
             return None
         s = v.strip().upper()
         if not s:
             return None
-        if not re.match(r"^[A-Z]{5}[0-9]{4}[A-Z]$", s):
-            raise ValueError("Invalid PAN format. Must be 10 characters in the format AAAAA9999A.")
+        if len(s) > 30:
+            raise ValueError("The tax identifier must be at most 30 characters.")
         return s
 
     @model_validator(mode="before")
@@ -423,7 +424,8 @@ class EmployeeResponse(BaseModel):
     manager_email: str | None = None
     manager_position: str | None = None
     second_manager_name: str | None = None
-    pan_last3: str | None = None
+    #: WP34: the last three characters of the tax identifier (India: PAN), from the column.
+    tax_id_last3: str | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -446,8 +448,8 @@ class EmployeeCreateResponse(EmployeeResponse):
 
 class EmployeePanRevealResponse(BaseModel):
     employee_id: uuid.UUID
-    pan: str
-    pan_last3: str
+    tax_id: str
+    tax_id_last3: str
 
 
 class EmployeeNationalityOut(BaseModel):

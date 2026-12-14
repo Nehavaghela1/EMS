@@ -57,7 +57,7 @@ PAYMENT_COLUMNS = [
     "account_holder",
     "bank_name",
     "account_number",
-    "ifsc",
+    "bank_code",  # WP34: country-neutral (was "ifsc")
     "amount",
     "currency",
     "payment_date",
@@ -582,7 +582,8 @@ def test_R5_the_csv_has_the_columns_in_order_and_the_amounts_add_up_to_the_net_t
     assert mine["currency"] == "INR", f"R5: the company currency: {mine}"
     approved_on = run["approved_at"][:10]
     assert mine["payment_date"] == approved_on, f"R5: the date the run was approved: {mine}"
-    assert mine["account_holder"] == BANK["account_holder"] and mine["ifsc"] == BANK["ifsc_code"]
+    assert mine["account_holder"] == BANK["account_holder"]
+    assert mine["bank_code"] == BANK["ifsc_code"]
     assert mine["narration"], "R5: a narration is expected"
     for r in rows:
         assert len(r["account_number"]) == 12 and r["account_number"].isdigit(), (
@@ -791,7 +792,7 @@ def _neutral_row(module: Any, **over: Any) -> Any:
         "account_holder": "A",
         "bank_name": "B",
         "account_number": "123456789",
-        "ifsc": "HDFC0001234",
+        "bank_code": "HDFC0001234",
         "amount": "10.00",
         "currency": "INR",
         "payment_date": "2026-01-31",

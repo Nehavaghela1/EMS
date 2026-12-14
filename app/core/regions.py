@@ -11,6 +11,10 @@ from typing import Any
 COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     "IN": {
         "name": "India",
+        "currency": "INR",
+        "timezone": "Asia/Kolkata",
+        "number_locale": "en-IN",
+        "date_format": "DD/MM/YYYY",
         "states": [
             # 28 States
             "Andhra Pradesh",
@@ -54,6 +58,10 @@ COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     },
     "US": {
         "name": "United States",
+        "currency": "USD",
+        "timezone": "America/New_York",
+        "number_locale": "en-US",
+        "date_format": "MM/DD/YYYY",
         "states": [
             "Alabama",
             "Alaska",
@@ -110,6 +118,10 @@ COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     },
     "GB": {
         "name": "United Kingdom",
+        "currency": "GBP",
+        "timezone": "Europe/London",
+        "number_locale": "en-GB",
+        "date_format": "DD/MM/YYYY",
         "states": [
             "England",
             "Scotland",
@@ -119,6 +131,10 @@ COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     },
     "AE": {
         "name": "United Arab Emirates",
+        "currency": "AED",
+        "timezone": "Asia/Dubai",
+        "number_locale": "en-AE",
+        "date_format": "DD/MM/YYYY",
         "states": [
             "Abu Dhabi",
             "Dubai",
@@ -131,6 +147,10 @@ COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     },
     "SG": {
         "name": "Singapore",
+        "currency": "SGD",
+        "timezone": "Asia/Singapore",
+        "number_locale": "en-SG",
+        "date_format": "DD/MM/YYYY",
         "states": [
             "Central Region",
             "East Region",
@@ -142,6 +162,10 @@ COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     },
     "CA": {
         "name": "Canada",
+        "currency": "CAD",
+        "timezone": "America/Toronto",
+        "number_locale": "en-CA",
+        "date_format": "YYYY-MM-DD",
         "states": [
             # 10 Provinces
             "Alberta",
@@ -162,6 +186,10 @@ COUNTRY_REGIONS_MAP: dict[str, dict[str, Any]] = {
     },
     "AU": {
         "name": "Australia",
+        "currency": "AUD",
+        "timezone": "Australia/Sydney",
+        "number_locale": "en-AU",
+        "date_format": "DD/MM/YYYY",
         "states": [
             # 6 States
             "New South Wales",
@@ -483,6 +511,37 @@ def canonical_country(value: str | None) -> str | None:
 def country_name(code: str) -> str:
     entry = COUNTRY_REGIONS_MAP.get(code)
     return entry["name"] if entry else code
+
+
+#: The locale settings a NEW company starts with (work prompt 34). They come from its
+#: country; a company created before keeps whatever it had (moving a company's time zone
+#: would move its attendance days).
+LOCALE_DEFAULT_KEYS: dict[str, str] = {
+    "locale.timezone": "timezone",
+    "locale.date_format": "date_format",
+}
+
+
+def country_currency(code: str | None) -> str | None:
+    """The ISO 4217 currency a company in this country is paid in (None off the list)."""
+    entry = COUNTRY_REGIONS_MAP.get((code or "").strip().upper())
+    return entry.get("currency") if entry else None
+
+
+def number_locale(code: str | None) -> str | None:
+    """WP34: the BCP 47 locale a screen groups this country's numbers with (e.g. Indian
+    grouping for India). The browser's formatter applies it; the screens hold no list."""
+    entry = COUNTRY_REGIONS_MAP.get((code or "").strip().upper())
+    return entry.get("number_locale") if entry else None
+
+
+def locale_defaults(code: str | None) -> dict[str, str]:
+    """The country's starting value for each locale setting, by setting key ({} for a
+    country not on the list)."""
+    entry = COUNTRY_REGIONS_MAP.get((code or "").strip().upper())
+    if entry is None:
+        return {}
+    return {key: entry[field] for key, field in LOCALE_DEFAULT_KEYS.items() if field in entry}
 
 
 def is_payroll_ready(code: str) -> bool:

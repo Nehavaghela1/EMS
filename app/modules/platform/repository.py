@@ -8,6 +8,7 @@ from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.pagination import PageParams, paginate
+from app.core.regions import number_locale
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.time import utcnow
 from app.modules.hr.models import Department, Employee
@@ -1390,20 +1391,26 @@ class PlatformStatsRepository:
         all_cids = {k[0] for k in grouped.keys()}
         if company_id:
             all_cids.add(company_id)
-        companies_map: dict[uuid.UUID, tuple[str, str]] = {}
+        companies_map: dict[uuid.UUID, tuple[str, str, str, str]] = {}
         if all_cids:
             c_rows = self.db.execute(
-                select(Company.id, Company.name, Company.code).where(Company.id.in_(all_cids))
+                select(
+                    Company.id, Company.name, Company.code, Company.currency, Company.country
+                ).where(Company.id.in_(all_cids))
             ).all()
-            companies_map = {c.id: (c.name, c.code) for c in c_rows}
+            companies_map = {c.id: (c.name, c.code, c.currency, c.country) for c in c_rows}
 
         flat_list = []
         for (cid, _y, _m), data in sorted(
             grouped.items(), key=lambda x: (x[0][1], x[0][2], str(x[0][0])), reverse=True
         ):
-            name, code = companies_map.get(cid, ("Unknown", "UNK"))
+            name, code, currency, country = companies_map.get(cid, ("Unknown", "UNK", "", ""))
             data["company_name"] = name
             data["company_code"] = code
+            # Each company is paid in its own currency (work prompt 34); the screen must not
+            # add two currencies together.
+            data["currency"] = currency
+            data["number_locale"] = number_locale(country) if country else None
             flat_list.append(data)
 
         total = len(flat_list)

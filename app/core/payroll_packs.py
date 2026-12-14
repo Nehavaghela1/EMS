@@ -10,6 +10,7 @@ move. The UAE pack has no income tax and none of India's schemes; its end-of-ser
 gratuity is worked out from the `gratuity_rules` table.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -108,6 +109,23 @@ class PayrollPack:
     #: A month's basic, as a percentage of gross, when a salary has no basic component (it
     #: feeds leave encashment and the settlement). None: no convention, never guessed.
     basic_fallback_percent: Decimal | None = None
+    #: WP34: what the bank-branch code is called where accounts carry one ("IFSC code"); None
+    #: where an IBAN alone identifies the account.
+    branch_code_label: str | None = None
+    #: WP34: how an amount is worded, largest unit first: (size, word) pairs above the
+    #: hundreds. A payslip's "in words" line, on the PDF and on screen, uses these.
+    word_scales: tuple[tuple[int, str], ...] = (
+        (10**9, "Billion"),
+        (10**6, "Million"),
+        (10**3, "Thousand"),
+    )
+    #: WP34: the employee tax identifier's format (a regular expression on the upper-cased
+    #: value) and the hint shown when it does not match. None where there is no identifier.
+    tax_id_pattern: str | None = None
+    tax_id_hint: str | None = None
+    #: WP34: the company's business identifiers, by company field: (label, pattern, hint).
+    #: A field the pack does not name is refused for a company of that country.
+    business_ids: Mapping[str, tuple[str, str, str]] = field(default_factory=dict)
 
     def offers(self, scheme: str) -> bool:
         return scheme in self.schemes
@@ -162,6 +180,22 @@ PACKS: dict[str, PayrollPack] = {
         # The Indian CTC convention: the employer's PF is part of the cost to company.
         ctc_includes_employer_share=frozenset({"epf"}),
         basic_fallback_percent=Decimal("40"),
+        branch_code_label="IFSC code",
+        word_scales=((10**7, "Crore"), (10**5, "Lakh"), (10**3, "Thousand")),
+        tax_id_pattern=r"^[A-Z]{5}[0-9]{4}[A-Z]$",
+        tax_id_hint="Invalid PAN format. Must be 10 characters in the format AAAAA9999A.",
+        business_ids={
+            "pan_number": (
+                "PAN",
+                r"^[A-Z]{5}[0-9]{4}[A-Z]{1}$",
+                "Invalid PAN format. Expected format: ABCDE1234F.",
+            ),
+            "gst_number": (
+                "GSTIN",
+                r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$",
+                "Invalid GSTIN format. Expected 15-character GSTIN format.",
+            ),
+        },
     ),
     "AE": PayrollPack(
         country="AE",
@@ -187,6 +221,11 @@ PACKS: dict[str, PayrollPack] = {
         # includes no employer share. No basic fallback: UAE gratuity and leave pay are
         # worked out on the contract's basic wage, which is never guessed from gross.
         # NOT independently verified; on the UAE accountant's list.
+        # WP34: no personal tax identifier. The company's indirect-tax registration is the
+        # VAT TRN (15 digits), kept in the company's tax-registration field; no PAN.
+        business_ids={
+            "gst_number": ("TRN", r"^[0-9]{15}$", "A UAE tax registration number is 15 digits.")
+        },
     ),
 }
 
@@ -280,3 +319,36 @@ def basic_or_fallback(country: str | None, basic: Decimal | None, gross: Decimal
             "needed for this figure. Add a BASIC component to the salary structure."
         )
     return gross * (percent / Decimal("100"))
+
+
+def business_id_problem(country: str | None, field_name: str, value: str | None) -> str | None:
+    """WP34: what is wrong with a company identifier for its country, or None. The pack
+    names each identifier its country has, with its format; a field it does not name is
+    refused. A country without a pack keeps whatever is typed (no format to check)."""
+    if value is None:
+        return None
+    pack = pack_for(country)
+    if pack is None:
+        return None
+    spec = pack.business_ids.get(field_name)
+    if spec is None:
+        from app.core.regions import country_name
+
+        return f"A company in {country_name(pack.country)} has no such identifier ({field_name})."
+    _label, pattern, hint = spec
+    return None if re.fullmatch(pattern, value) else hint
+
+
+def tax_id_problem(country: str | None, value: str | None) -> str | None:
+    """WP34: what is wrong with an employee tax identifier for the company's country, or
+    None. A country whose pack has no identifier refuses one; no pack, no check."""
+    if value is None:
+        return None
+    pack = pack_for(country)
+    if pack is None:
+        return None
+    if pack.tax_id_pattern is None:
+        from app.core.regions import country_name
+
+        return f"Employees in {country_name(pack.country)} have no tax identifier to record."
+    return None if re.fullmatch(pack.tax_id_pattern, value) else pack.tax_id_hint

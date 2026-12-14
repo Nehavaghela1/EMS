@@ -465,7 +465,7 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
     if t is SettingType.timezone:
         if raw not in available_timezones():
             raise InvalidSettingValue(
-                f"{spec.label} must be a known time zone, such as Asia/Kolkata."
+                f"{spec.label} must be a known time zone, such as Europe/London."
             )
         return raw
     # weekdays: ISO weekday numbers, Monday = 1. At least one working day must remain.

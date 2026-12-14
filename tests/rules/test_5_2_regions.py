@@ -112,7 +112,17 @@ def test_C1_get_regions_lists_each_country_for_any_logged_in_user(
     countries = {c["code"]: c for c in resp.json()}
     assert sorted(countries) == ["AE", "AU", "CA", "GB", "IN", "SG", "US"], sorted(countries)
     for entry in countries.values():
-        assert set(entry) == {"code", "name", "payroll_ready", "states"}, set(entry)
+        # WP34: each country also carries the defaults a new company there starts with.
+        assert set(entry) == {
+            "code",
+            "name",
+            "payroll_ready",
+            "states",
+            "currency",
+            "timezone",
+            "date_format",
+        }, set(entry)
+    assert (countries["AE"]["currency"], countries["AE"]["timezone"]) == ("AED", "Asia/Dubai")
     assert countries["IN"]["name"] == "India" and "Gujarat" in countries["IN"]["states"]
     assert len(countries["IN"]["states"]) == 36, "C1: 28 states and 8 union territories"
 

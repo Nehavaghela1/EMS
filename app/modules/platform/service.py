@@ -928,6 +928,9 @@ class RegionService:
                 name=entry["name"],
                 payroll_ready=is_payroll_ready(code),
                 states=list(entry["states"]),
+                currency=entry.get("currency", ""),
+                timezone=entry.get("timezone", ""),
+                date_format=entry.get("date_format", ""),
             )
             for code, entry in COUNTRY_REGIONS_MAP.items()
         ]
