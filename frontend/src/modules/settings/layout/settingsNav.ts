@@ -43,7 +43,6 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Employee codes", to: "/settings/employee-codes", key: "hr.employees", min: "operate" },
       { label: "Departments", to: "/settings/departments", key: "hr.departments", min: "configure" },
-      { label: "Department rules", to: "/settings/department-rules", key: "hr.departments", min: "configure" },
       { label: "Employee fields", to: "/settings/employee-fields", key: "hr.employee_fields", min: "configure" },
       { label: "Designations", to: "/settings/designations", key: "hr.people_lists", min: "configure" },
       { label: "Grades", to: "/settings/grades", key: "hr.people_lists", min: "configure" },
@@ -140,7 +139,8 @@ export const isOutbound = (item: SettingsItem): boolean =>
  * An unknown /settings address falls back to My account.
  */
 export function groupForPath(pathname: string, groups: SettingsGroup[] = SETTINGS_NAV): SettingsGroup | undefined {
-  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const path = normalized === "/settings/department-rules" ? "/settings/departments" : normalized;
   let best: { group: SettingsGroup; length: number } | undefined;
   for (const group of groups) {
     for (const item of group.items) {
@@ -154,7 +154,8 @@ export function groupForPath(pathname: string, groups: SettingsGroup[] = SETTING
 
 /** The item a route opens (exact address, else its nearest parent item). */
 export function itemForPath(pathname: string, group: SettingsGroup): SettingsItem | undefined {
-  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const path = normalized === "/settings/department-rules" ? "/settings/departments" : normalized;
   return [...group.items]
     .sort((a, b) => b.to.length - a.to.length)
     .find((i) => path === i.to || path.startsWith(`${i.to}/`));

@@ -473,9 +473,9 @@ export function PerformanceSettingsPage() {
           {bank === null ? (
             !error && <p className="text-slate-400">Loading…</p>
           ) : (
-            <ul aria-label="Question bank" className="divide-y divide-slate-100 border-y border-slate-200">
+            <ul aria-label="Question bank" className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
               {bank.map((q, i) => (
-                <li key={q.id} className="py-2 flex items-center gap-3 text-sm">
+                <li key={q.id} className="px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-slate-50/70 transition-colors">
                   <input
                     type="checkbox"
                     aria-label={`Use ${q.text}`}
