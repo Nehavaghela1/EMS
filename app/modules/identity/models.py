@@ -424,3 +424,27 @@ class CompanySettingValue(TenantBase):
 
     key: Mapped[str] = mapped_column(String(100), nullable=False)
     value: Mapped[object] = mapped_column(JSONB, nullable=False)
+
+
+class CompanySettingOverride(TenantBase):
+    """RLS: Yes. Per-person / per-group / per-department / per-location / per-employment-type
+    override for an overridable registry setting (WP41)."""
+
+    __tablename__ = "company_setting_overrides"
+    __table_args__ = (
+        Index(
+            "uq_company_setting_overrides_scope",
+            "company_id",
+            "key",
+            "scope_type",
+            "scope_value",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    key: Mapped[str] = mapped_column(String(120), nullable=False)
+    scope_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    scope_value: Mapped[str] = mapped_column(String(120), nullable=False)
+    value: Mapped[object] = mapped_column(JSONB, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)

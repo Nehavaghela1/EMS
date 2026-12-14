@@ -207,6 +207,9 @@ POLICY: dict[tuple[str, str], Any] = {
     # asks the matrix itself (view to see it, its change level to change it).
     ("GET", "/api/v1/companies/me/settings"): AUTHENTICATED,
     ("PUT", "/api/v1/companies/me/settings"): AUTHENTICATED,
+    ("GET", "/api/v1/companies/me/settings/{key}/overrides"): AUTHENTICATED,
+    ("PUT", "/api/v1/companies/me/settings/{key}/overrides"): AUTHENTICATED,
+    ("DELETE", "/api/v1/companies/me/settings/{key}"): AUTHENTICATED,
     # Phase 3: groups. HR level manages them; a manager may read them.
     ("GET", "/api/v1/groups"): ROLES(UserRole.hr_admin, UserRole.manager),
     ("POST", "/api/v1/groups"): ROLES(UserRole.hr_admin),

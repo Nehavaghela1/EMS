@@ -1071,7 +1071,39 @@ class SettingResponse(BaseModel):
     value: Any
     default: Any
     is_overridden: bool
+    is_default: bool = True
+    overridable: bool = False
+    override_count: int = 0
     editable: bool
+
+
+class SettingOverrideItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope_type: Literal["employee", "employment_type", "department", "location", "group"]
+    scope_value: str = Field(min_length=1, max_length=120)
+    value: Any
+    note: str | None = Field(default=None, max_length=255)
+
+
+class SettingOverrideResponse(BaseModel):
+    id: uuid.UUID
+    key: str
+    scope_type: str
+    scope_value: str
+    value: Any
+    note: str | None = None
+
+
+class SettingOverridesResponse(BaseModel):
+    key: str
+    overrides: list[SettingOverrideResponse]
+
+
+class SettingOverridesUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    overrides: list[SettingOverrideItem] = Field(max_length=200)
 
 
 class SettingsResponse(BaseModel):

@@ -414,7 +414,19 @@ export interface CompanySetting {
   value: SettingValue;
   default: SettingValue;
   is_overridden: boolean;
+  is_default?: boolean;
+  overridable?: boolean;
+  override_count?: number;
   editable: boolean;
+}
+
+export interface SettingOverride {
+  id?: string;
+  key?: string;
+  scope_type: "employee" | "employment_type" | "department" | "location" | "group";
+  scope_value: string;
+  value: SettingValue;
+  note?: string | null;
 }
 
 export async function getCompanySettings(): Promise<CompanySetting[]> {
@@ -428,4 +440,29 @@ export async function updateCompanySettings(
 ): Promise<CompanySetting[]> {
   const { data } = await apiClient.put<{ settings: CompanySetting[] }>("/companies/me/settings", { values });
   return data.settings;
+}
+
+export async function resetCompanySetting(key: string): Promise<CompanySetting[]> {
+  const { data } = await apiClient.delete<{ settings: CompanySetting[] }>(
+    `/companies/me/settings/${encodeURIComponent(key)}`,
+  );
+  return data.settings;
+}
+
+export async function getSettingOverrides(key: string): Promise<SettingOverride[]> {
+  const { data } = await apiClient.get<{ key: string; overrides: SettingOverride[] }>(
+    `/companies/me/settings/${encodeURIComponent(key)}/overrides`,
+  );
+  return data.overrides;
+}
+
+export async function setSettingOverrides(
+  key: string,
+  overrides: SettingOverride[],
+): Promise<SettingOverride[]> {
+  const { data } = await apiClient.put<{ key: string; overrides: SettingOverride[] }>(
+    `/companies/me/settings/${encodeURIComponent(key)}/overrides`,
+    { overrides },
+  );
+  return data.overrides;
 }

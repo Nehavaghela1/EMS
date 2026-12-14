@@ -3649,3 +3649,22 @@ pytest -v --cov=app
 ---
 
 *End of specification. Amend this document before changing the architecture, not after.*
+
+---
+
+## Specific policies (WP41)
+
+Any setting in `app/core/settings_catalogue.py` marked `overridable=True` can have per-person, per-employment-type, per-department, per-location, or per-group overrides stored in `company_setting_overrides` (RLS-enabled).
+
+- **Resolution order** (`SettingsService.value_for(company_id, key, employee)`):
+  1. `employee` (`scope_value = employee.id`)
+  2. `employment_type` (`scope_value = employee.employment_type`)
+  3. `department` (`scope_value = employee.department_id`)
+  4. `location` (`scope_value = employee.location_id`)
+  5. `group` (oldest `employee_groups` row first)
+  6. company value (`company_setting_values`)
+  7. catalogue default (`SettingSpec.default`)
+- **Routes**:
+  - `GET /api/v1/companies/me/settings/{key}/overrides`
+  - `PUT /api/v1/companies/me/settings/{key}/overrides`
+  - `DELETE /api/v1/companies/me/settings/{key}` (resets to default, audited as `SETTING_RESET`)
