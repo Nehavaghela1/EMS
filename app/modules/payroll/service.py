@@ -2654,9 +2654,100 @@ class PayrollRunService:
         """8.7 and 8.8: the lines the system works out for a month's run, shown in the run
         gate (write=False) and made as pending one-off lines before a run (write=True), where
         HR may overwrite the amount or dismiss the line."""
-        return self._lop_corrections(company_id, year, month, write=write) + self._overtime_lines(
-            company_id, year, month, write=write
+        return (
+            self._lop_corrections(company_id, year, month, write=write)
+            + self._overtime_lines(company_id, year, month, write=write)
+            + self._shift_pay_lines(company_id, year, month, write=write)
         )
+
+    def _shift_pay_lines(
+        self, company_id: uuid.UUID, year: int, month: int, *, write: bool
+    ) -> list[dict[str, Any]]:
+        """WP37: each shift's shift and night allowance x the days worked on it (present 1,
+        half day 0.5), as one automatic one-off earning per employee. HR may overwrite or
+        dismiss it like overtime. Nobody on an allowance-bearing shift gets no line."""
+        from app.modules.payroll.models import PayrollAdjustment
+        from app.modules.time_leave.models import AttendanceStatus
+        from app.modules.time_leave.service import ShiftResolver
+
+        resolver = ShiftResolver(self.db, company_id)
+        if not any(
+            (s.shift_allowance or 0) > 0 or (s.night_allowance or 0) > 0
+            for s in resolver._shift_map().values()
+        ):
+            return []
+        name_of = company_name_formatter(self.db, company_id)
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        weights = {
+            AttendanceStatus.present: Decimal("1"),
+            AttendanceStatus.half_day: Decimal("0.5"),
+        }
+        out: list[dict[str, Any]] = []
+        for employee_id in self.attendance_repo.employee_ids_worked_between(company_id, start, end):
+            emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
+            if emp is None:
+                continue
+            if self.adjustment_repo.dismissed_auto(company_id, "shift_pay", emp.id, start):
+                continue
+            statuses = self.attendance_repo.status_by_date(company_id, emp.id, start, end)
+            days_by_shift: dict[uuid.UUID, Decimal] = {}
+            shift_by_id: dict[uuid.UUID, Any] = {}
+            for day, status in statuses.items():
+                weight = weights.get(status)
+                if weight is None:
+                    continue
+                shift = resolver.shift_on(emp, day)
+                if shift is None:
+                    continue
+                days_by_shift[shift.id] = days_by_shift.get(shift.id, Decimal("0")) + weight
+                shift_by_id[shift.id] = shift
+            amount = Decimal("0")
+            parts: list[str] = []
+            for shift_id, days in days_by_shift.items():
+                shift = shift_by_id[shift_id]
+                per_day = (shift.shift_allowance or Decimal("0")) + (
+                    shift.night_allowance or Decimal("0")
+                )
+                if per_day <= 0:
+                    continue
+                amount += per_day * days
+                parts.append(f"{shift.name} {days.normalize()} d")
+            amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if amount <= 0:
+                continue
+            label = f"Shift pay: {', '.join(parts)}"[:100]
+            if write:
+                row = self.adjustment_repo.pending_auto(
+                    company_id, "shift_pay", employee_id=emp.id, month=start
+                )
+                if row is None:
+                    row = PayrollAdjustment(
+                        company_id=company_id,
+                        employee_id=emp.id,
+                        month=start,
+                        kind="earning",
+                        category="shift_pay",
+                        auto_source="shift_pay",
+                        status="pending",
+                        taxable=True,
+                        label=label,
+                        amount=amount,
+                    )
+                    self.adjustment_repo.add(row)
+                row.label = label
+                if not row.amount_overridden:
+                    row.amount = amount
+            out.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": name_of(emp),
+                    "detail": f"{label}: {amount}",
+                }
+            )
+        if write:
+            self.db.flush()
+        return out
 
     def _wage_bases(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int, on: date

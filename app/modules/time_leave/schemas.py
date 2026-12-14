@@ -171,6 +171,7 @@ class ShiftCreateRequest(BaseModel):
     end_time: time
     break_minutes: int = Field(default=60, ge=0, le=240)
     night_allowance: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("99999.99"))
+    shift_allowance: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("99999.99"))
     # 7.2: the shift's own weekly offs; None follows the location calendar or company.
     weekend_days: list[int] | None = None
     margin_before_minutes: int | None = Field(default=None, ge=0, le=720)
@@ -210,6 +211,7 @@ class ShiftUpdateRequest(BaseModel):
     end_time: time | None = None
     break_minutes: int | None = Field(default=None, ge=0, le=240)
     night_allowance: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("99999.99"))
+    shift_allowance: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("99999.99"))
     is_active: bool | None = None
     weekend_days: list[int] | None = None
     margin_before_minutes: int | None = Field(default=None, ge=0, le=720)
@@ -258,6 +260,7 @@ class ShiftResponse(BaseModel):
     break_minutes: int
     # Pay data: None for plain employees (BUG-036).
     night_allowance: Decimal | None
+    shift_allowance: Decimal | None = None
     is_active: bool
     weekend_days: list[int] | None = None
     margin_before_minutes: int | None = None
@@ -729,3 +732,105 @@ class ShiftDepartmentAssignRequest(BaseModel):
 class ShiftDepartmentAssignResult(BaseModel):
     assigned: list[uuid.UUID]
     skipped: list[dict[str, str]]
+
+
+# ── WP37: shift rotation, roster and day overrides ──────────────────────────────────
+
+
+class ShiftRotationWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    # 1-62 days, each a shift id or null for a day off.
+    pattern: list[uuid.UUID | None] = Field(min_length=1, max_length=62)
+    is_active: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Name is required")
+        return v
+
+
+class ShiftRotationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    pattern: list[uuid.UUID | None]
+    is_active: bool
+    created_at: datetime
+
+
+class RotationAssignmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rotation_id: uuid.UUID
+    employee_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
+    anchor_date: date
+    effective_to: date | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "RotationAssignmentCreate":
+        targets = [self.employee_id, self.department_id, self.group_id]
+        if sum(t is not None for t in targets) != 1:
+            raise ValueError("Choose exactly one of employee, department or group")
+        if self.effective_to is not None and self.effective_to < self.anchor_date:
+            raise ValueError("The end date cannot be before the start date")
+        return self
+
+
+class RotationAssignmentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    rotation_id: uuid.UUID
+    employee_id: uuid.UUID | None
+    department_id: uuid.UUID | None
+    group_id: uuid.UUID | None
+    anchor_date: date
+    effective_to: date | None
+
+
+class ShiftOverrideWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: uuid.UUID
+    date: dt.date
+    shift_id: uuid.UUID | None = None  # null: a day off
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ShiftOverrideResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    date: dt.date
+    shift_id: uuid.UUID | None
+    note: str | None
+
+
+class RosterDay(BaseModel):
+    date: dt.date
+    shift_id: uuid.UUID | None
+    shift_name: str | None
+    source: Literal["override", "direct", "rotation"] | None
+    day_off: bool
+
+
+class RosterRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    employee_code: str | None
+    days: list[RosterDay]
+
+
+class RosterResponse(BaseModel):
+    start: dt.date
+    end: dt.date
+    rows: list[RosterRow]

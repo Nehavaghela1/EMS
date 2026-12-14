@@ -1913,6 +1913,33 @@ Audited as `LEAVE_YEAR_CHANGED`, with the effect and counts.
 
 `POST /shifts/{id}/assign-department {department_id, effective_from, effective_to}` (`time_leave.shift_assignments` operate) assigns the shift to every active employee of the department. Anyone who already has a shift on those dates is skipped and listed. Audited as `SHIFT_ASSIGNED_TO_DEPARTMENT`.
 
+**Shift rotation, roster and shift pay (WP37).**
+
+Tables (all tenant tables, `TenantBase`, RLS, isolation-tested):
+- `shift_rotations`: `name TEXT` (unique per company, case-insensitive, among live rows), `pattern JSONB NOT NULL`, a list of 1–62 days, each a shift id (string) or `null` for a day off; `is_active BOOL`. Every shift id must be a live shift of the same company.
+- `shift_rotation_assignments`: `rotation_id`, exactly one of `employee_id` / `department_id` / `group_id` (check constraint), `anchor_date DATE NOT NULL` (day 1 of the pattern), `effective_to DATE NULL` (≥ anchor). Two live assignments for the same target may not overlap.
+- `shift_day_overrides`: `employee_id`, `date`, `shift_id NULL` (`null` = a day off), `note TEXT NULL`. One live row per employee and date.
+- `shifts.shift_allowance NUMERIC(14,2) NOT NULL DEFAULT 0`: paid per day worked on the shift. `night_allowance` keeps its meaning (also per day worked) and is now paid.
+
+**The shift an employee works on a date** is resolved in this order, the first match wins:
+1. a day override for that date (a shift, or a day off);
+2. a direct assignment (`employee_shifts`), as before;
+3. a rotation assigned to the employee;
+4. a rotation assigned to a group the employee belongs to (the oldest assignment wins when several match);
+5. a rotation assigned to the employee's department.
+
+A rotation's day is `pattern[(date − anchor_date) mod len(pattern)]`. Late marks, payable-hour margins, auto check-out and weekly offs all use this resolver. A rotation day off counts as a weekly off. A rotation working day is a working day whatever the weekday.
+
+Routes (`time_leave.shifts`: `view` to read, `configure` to write; the roster at `view` with the caller's scope):
+- `GET/POST /shifts/rotations`, `PUT/DELETE /shifts/rotations/{id}`. A rotation still assigned cannot be deleted (409).
+- `GET/POST /shifts/rotation-assignments`, `DELETE /shifts/rotation-assignments/{id}`.
+- `PUT /shifts/overrides {employee_id, date, shift_id|null, note}` (upsert), `DELETE /shifts/overrides/{id}`.
+- `GET /shifts/roster?from&to[&department_id]`: at most 62 days. Each employee's resolved shift per date, with the source (`override`, `direct`, `rotation`). HR sees the company, a manager their team, anyone else themselves.
+
+Every write is audited (`SHIFT_ROTATION_*`, `SHIFT_ROTATION_ASSIGNED`, `SHIFT_ROTATION_UNASSIGNED`, `SHIFT_OVERRIDE_SET`, `SHIFT_OVERRIDE_REMOVED`).
+
+**Shift pay.** For a payroll month, each employee's days are counted per resolved shift: attendance `present` counts 1, `half_day` counts 0.5. Each shift's `shift_allowance + night_allowance` is multiplied by those days and rounded half-up to 0.01. The total becomes one automatic one-off earning (`auto_source = shift_pay`, category `shift_pay`, taxable), shown in the run gate and made pending before a run. HR may overwrite the amount or dismiss it, exactly like overtime (8.8). As a one-off line it is in gross and taxable, and it is not part of the statutory (PF/ESI) wage base. Employees with no allowance-bearing shift get no line, so their payslips are unchanged.
+
 **The payroll run gate (phase 8, package 8.1).**
 
 `GET /payroll/runs/readiness?month&year` (`payroll.runs` operate) lists every check with its severity, the count found, and up to 20 people. `POST /payroll/runs` refuses with 409 while any blocking check finds something (`details.checks`).

@@ -250,6 +250,18 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/adjustments"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/payroll/adjustments/{adjustment_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/readiness"): ROLES(UserRole.hr_admin),
+    # WP37: rotations, assignments and day overrides are HR level; reads follow GET /shifts
+    # (the roster narrows to own / team rows in the service).
+    ("GET", "/api/v1/shifts/rotations"): AUTHENTICATED,
+    ("POST", "/api/v1/shifts/rotations"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/shifts/rotations/{rotation_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/shifts/rotations/{rotation_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/shifts/rotation-assignments"): AUTHENTICATED,
+    ("POST", "/api/v1/shifts/rotation-assignments"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/shifts/rotation-assignments/{assignment_id}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/shifts/overrides"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/shifts/overrides/{override_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/shifts/roster"): AUTHENTICATED,
     # Phase 7: attendance policies. HR level.
     ("POST", "/api/v1/shifts/{shift_id}/assign-department"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/leave-year/change-preview"): ROLES(UserRole.hr_admin),

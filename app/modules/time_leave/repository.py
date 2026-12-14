@@ -28,6 +28,9 @@ from app.modules.time_leave.models import (
     PunchSource,
     RegularizationStatus,
     Shift,
+    ShiftDayOverride,
+    ShiftRotation,
+    ShiftRotationAssignment,
     WorkCalendar,
 )
 
@@ -70,6 +73,24 @@ class AttendanceRepository:
             )
         ).all()
         return {row_date: row_status for row_date, row_status in rows}
+
+    def employee_ids_worked_between(
+        self, company_id: uuid.UUID, start_date: date, end_date: date
+    ) -> list[uuid.UUID]:
+        """WP37: everyone with a present or half-day attendance row in the range."""
+        return list(
+            self.db.scalars(
+                select(Attendance.employee_id)
+                .where(
+                    Attendance.company_id == company_id,
+                    Attendance.date >= start_date,
+                    Attendance.date <= end_date,
+                    Attendance.deleted_at.is_(None),
+                    Attendance.status.in_([AttendanceStatus.present, AttendanceStatus.half_day]),
+                )
+                .distinct()
+            )
+        )
 
     def hours_by_date(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, start_date: date, end_date: date
@@ -493,6 +514,203 @@ class ShiftRepository:
                 )
             )
             or 0
+        )
+
+
+class ShiftRotationRepository:
+    """WP37: rotations, their assignments and one-day overrides. Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: object) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def get(self, company_id: uuid.UUID, rotation_id: uuid.UUID) -> ShiftRotation | None:
+        return self.db.scalar(
+            select(ShiftRotation).where(
+                ShiftRotation.id == rotation_id,
+                ShiftRotation.company_id == company_id,
+                ShiftRotation.deleted_at.is_(None),
+            )
+        )
+
+    def list_rotations(self, company_id: uuid.UUID) -> list[ShiftRotation]:
+        return list(
+            self.db.scalars(
+                select(ShiftRotation)
+                .where(ShiftRotation.company_id == company_id, ShiftRotation.deleted_at.is_(None))
+                .order_by(func.lower(ShiftRotation.name))
+            )
+        )
+
+    def name_taken(
+        self, company_id: uuid.UUID, name: str, exclude_id: uuid.UUID | None = None
+    ) -> bool:
+        stmt = select(ShiftRotation.id).where(
+            ShiftRotation.company_id == company_id,
+            func.lower(ShiftRotation.name) == name.lower(),
+            ShiftRotation.deleted_at.is_(None),
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(ShiftRotation.id != exclude_id)
+        return self.db.scalar(stmt) is not None
+
+    def live_shift_ids(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        if not ids:
+            return set()
+        return set(
+            self.db.scalars(
+                select(Shift.id).where(
+                    Shift.company_id == company_id,
+                    Shift.id.in_(ids),
+                    Shift.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def shifts_by_id(self, company_id: uuid.UUID) -> dict[uuid.UUID, Shift]:
+        return {
+            s.id: s
+            for s in self.db.scalars(
+                select(Shift).where(Shift.company_id == company_id, Shift.deleted_at.is_(None))
+            )
+        }
+
+    def get_assignment(
+        self, company_id: uuid.UUID, assignment_id: uuid.UUID
+    ) -> ShiftRotationAssignment | None:
+        return self.db.scalar(
+            select(ShiftRotationAssignment).where(
+                ShiftRotationAssignment.id == assignment_id,
+                ShiftRotationAssignment.company_id == company_id,
+                ShiftRotationAssignment.deleted_at.is_(None),
+            )
+        )
+
+    def list_assignments(
+        self, company_id: uuid.UUID, rotation_id: uuid.UUID | None = None
+    ) -> list[ShiftRotationAssignment]:
+        stmt = select(ShiftRotationAssignment).where(
+            ShiftRotationAssignment.company_id == company_id,
+            ShiftRotationAssignment.deleted_at.is_(None),
+        )
+        if rotation_id is not None:
+            stmt = stmt.where(ShiftRotationAssignment.rotation_id == rotation_id)
+        return list(
+            self.db.scalars(
+                stmt.order_by(
+                    ShiftRotationAssignment.anchor_date, ShiftRotationAssignment.created_at
+                )
+            )
+        )
+
+    def overlapping_assignment(
+        self,
+        company_id: uuid.UUID,
+        *,
+        employee_id: uuid.UUID | None,
+        department_id: uuid.UUID | None,
+        group_id: uuid.UUID | None,
+        start: date,
+        end: date | None,
+    ) -> ShiftRotationAssignment | None:
+        stmt = select(ShiftRotationAssignment).where(
+            ShiftRotationAssignment.company_id == company_id,
+            ShiftRotationAssignment.deleted_at.is_(None),
+            ShiftRotationAssignment.employee_id.is_(None)
+            if employee_id is None
+            else ShiftRotationAssignment.employee_id == employee_id,
+            ShiftRotationAssignment.department_id.is_(None)
+            if department_id is None
+            else ShiftRotationAssignment.department_id == department_id,
+            ShiftRotationAssignment.group_id.is_(None)
+            if group_id is None
+            else ShiftRotationAssignment.group_id == group_id,
+            or_(
+                ShiftRotationAssignment.effective_to.is_(None),
+                ShiftRotationAssignment.effective_to >= start,
+            ),
+        )
+        if end is not None:
+            stmt = stmt.where(ShiftRotationAssignment.anchor_date <= end)
+        return self.db.scalar(stmt.limit(1))
+
+    def overrides_between(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], start: date, end: date
+    ) -> list[ShiftDayOverride]:
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(ShiftDayOverride).where(
+                    ShiftDayOverride.company_id == company_id,
+                    ShiftDayOverride.employee_id.in_(employee_ids),
+                    ShiftDayOverride.date >= start,
+                    ShiftDayOverride.date <= end,
+                    ShiftDayOverride.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def get_override(
+        self, company_id: uuid.UUID, override_id: uuid.UUID
+    ) -> ShiftDayOverride | None:
+        return self.db.scalar(
+            select(ShiftDayOverride).where(
+                ShiftDayOverride.id == override_id,
+                ShiftDayOverride.company_id == company_id,
+                ShiftDayOverride.deleted_at.is_(None),
+            )
+        )
+
+    def override_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, on: date
+    ) -> ShiftDayOverride | None:
+        return self.db.scalar(
+            select(ShiftDayOverride).where(
+                ShiftDayOverride.company_id == company_id,
+                ShiftDayOverride.employee_id == employee_id,
+                ShiftDayOverride.date == on,
+                ShiftDayOverride.deleted_at.is_(None),
+            )
+        )
+
+    def roster_employees(
+        self,
+        company_id: uuid.UUID,
+        department_id: uuid.UUID | None,
+        allowed_ids: list[uuid.UUID] | None,
+    ) -> list[Employee]:
+        stmt = select(Employee).where(
+            Employee.company_id == company_id,
+            Employee.deleted_at.is_(None),
+            Employee.is_active.is_(True),
+        )
+        if department_id is not None:
+            stmt = stmt.where(Employee.department_id == department_id)
+        if allowed_ids is not None:
+            stmt = stmt.where(Employee.id.in_(allowed_ids))
+        return list(
+            self.db.scalars(stmt.order_by(Employee.first_name, Employee.last_name).limit(500))
+        )
+
+    def direct_assignments(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], start: date, end: date
+    ) -> list[EmployeeShift]:
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(EmployeeShift).where(
+                    EmployeeShift.company_id == company_id,
+                    EmployeeShift.employee_id.in_(employee_ids),
+                    EmployeeShift.deleted_at.is_(None),
+                    EmployeeShift.effective_from <= end,
+                    or_(EmployeeShift.effective_to.is_(None), EmployeeShift.effective_to >= start),
+                )
+            )
         )
 
 

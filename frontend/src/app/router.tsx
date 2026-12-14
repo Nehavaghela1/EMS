@@ -19,6 +19,7 @@ import { PlatformStatutoryPage } from "../modules/platform/pages/PlatformStatuto
 import { AttendancePage } from "../modules/time_leave/pages/AttendancePage";
 import { LeavePage } from "../modules/time_leave/pages/LeavePage";
 import { ShiftsPage } from "../modules/time_leave/pages/ShiftsPage";
+import { ShiftRosterPage } from "../modules/time_leave/pages/ShiftRosterPage";
 import { HolidaysPage } from "../modules/time_leave/pages/HolidaysPage";
 import { PayrollSetupPage } from "../modules/payroll/pages/PayrollSetupPage";
 import { PayrollRunPage } from "../modules/payroll/pages/PayrollRunPage";
@@ -542,6 +543,48 @@ export function AppRouter() {
         element={
           <Protected path="/settings/employment-types">
             <SettingsLayout><PeopleListPage kind="employment-types" /></SettingsLayout>
+          </Protected>
+        }
+      />
+      {/* Pages that also live elsewhere open inside the Settings shell from the Settings
+          menu, so the tabs stay on screen (the standalone paths still work). */}
+      <Route
+        path="/settings/departments"
+        element={
+          <Protected path="/settings/departments">
+            <SettingsLayout><DepartmentListPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/shifts"
+        element={
+          <Protected path="/settings/shifts">
+            <SettingsLayout><ShiftsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/shift-roster"
+        element={
+          <Protected path="/settings/shift-roster">
+            <SettingsLayout><ShiftRosterPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/holidays"
+        element={
+          <Protected path="/settings/holidays">
+            <SettingsLayout><HolidaysPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/payroll-setup"
+        element={
+          <Protected path="/settings/payroll-setup">
+            <SettingsLayout><PayrollSetupPage /></SettingsLayout>
           </Protected>
         }
       />
