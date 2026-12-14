@@ -69,6 +69,7 @@ export function RolesPermissionsPage() {
   const [matrix, setMatrix] = useState<PermissionMatrix | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const [role, setRole] = useState<CompanyRole>("hr_admin");
+  const [activeArea, setActiveArea] = useState<string>("company");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -186,7 +187,31 @@ export function RolesPermissionsPage() {
 
         {!matrix
           ? !error && <p className="text-slate-400">Loading permissions…</p>
-          : areas.map(([area, rows]) => (
+          : (
+            <>
+              <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3 mb-5" aria-label="Permission categories">
+                {areas.map(([area]) => {
+                  const selected = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
+                  return (
+                    <button
+                      key={area}
+                      type="button"
+                      onClick={() => {
+                        setActiveArea(area);
+                        document.getElementById(`area-${area}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      }}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        selected
+                          ? "bg-indigo-600 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      {AREAS[area]?.title ?? area}
+                    </button>
+                  );
+                })}
+              </div>
+              {areas.map(([area, rows]) => (
               <section key={area} aria-labelledby={`area-${area}`} className="mb-8">
                 <h2 id={`area-${area}`} className="text-base font-semibold text-slate-900">
                   {AREAS[area]?.title ?? area}
@@ -289,6 +314,8 @@ export function RolesPermissionsPage() {
                 </table>
               </section>
             ))}
+            </>
+          )}
       </div>
     </div>
   );
