@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -59,6 +60,10 @@ class PerformanceCycleResponse(BaseModel):
     self_review_deadline: date | None
     manager_review_deadline: date | None
     group_id: uuid.UUID | None = None
+    rating_scale: str = "one_to_five"
+    self_review_enabled: bool = True
+    reviewers: str = "both"
+    min_service_months: int = 0
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -295,3 +300,103 @@ class PIPSeparationDecisionResponse(BaseModel):
     notes: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+# -- WP26: the question bank and how a cycle reviews people ----------------------
+
+AnswerType = Literal["rating", "yes_no", "text"]
+AppliesTo = Literal["self", "manager", "both"]
+RatingScale = Literal["one_to_five", "one_to_ten", "labels"]
+Reviewers = Literal["self", "manager", "both"]
+
+
+class QuestionOut(BaseModel):
+    id: uuid.UUID
+    root_id: uuid.UUID
+    version: int
+    text: str
+    competency: str
+    answer_type: str
+    applies_to: str
+    display_order: int
+    is_active: bool
+
+    model_config = {"from_attributes": True}
+
+
+class QuestionCreate(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    competency: str = Field(min_length=1, max_length=100)
+    answer_type: AnswerType = "rating"
+    applies_to: AppliesTo = "both"
+    is_active: bool = True
+
+
+class QuestionUpdate(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=500)
+    competency: str | None = Field(default=None, min_length=1, max_length=100)
+    answer_type: AnswerType | None = None
+    applies_to: AppliesTo | None = None
+    is_active: bool | None = None
+
+
+class QuestionOrder(BaseModel):
+    #: Every current question's id, in the new order.
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+class CycleConfigOut(BaseModel):
+    cycle_id: uuid.UUID
+    status: CycleStatus
+    cycle_type: CycleType
+    rating_scale: str
+    rating_labels: list[str]
+    self_review_enabled: bool
+    reviewers: str
+    min_service_months: int
+    section_weightages: dict[str, int]
+    weightage_total: int
+    questions: list[QuestionOut]
+
+
+class CycleConfigWrite(BaseModel):
+    cycle_type: CycleType | None = None
+    rating_scale: RatingScale | None = None
+    rating_labels: list[str] | None = Field(default=None, min_length=2, max_length=10)
+    self_review_enabled: bool | None = None
+    reviewers: Reviewers | None = None
+    min_service_months: int | None = Field(default=None, ge=0, le=120)
+    section_weightages: dict[str, int] | None = Field(default=None, min_length=1, max_length=10)
+    #: The bank questions this cycle asks, in order (current versions' ids).
+    question_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
+
+
+class AnswerItem(BaseModel):
+    question_id: uuid.UUID
+    rating: int | None = None
+    yes_no: bool | None = None
+    text: str | None = Field(default=None, max_length=5000)
+
+
+class AnswersSubmit(BaseModel):
+    employee_id: uuid.UUID
+    reviewer_role: Literal["self", "manager"]
+    answers: list[AnswerItem] = Field(min_length=1, max_length=200)
+
+
+class AnswerOut(BaseModel):
+    question_id: uuid.UUID
+    question_version: int
+    question_text: str
+    competency: str
+    answer_type: str
+    reviewer_role: str
+    rating: int | None
+    yes_no: bool | None
+    text: str | None
+    submitted_at: datetime
+
+
+class CycleParticipantOut(BaseModel):
+    employee_id: uuid.UUID
+    hire_date: date

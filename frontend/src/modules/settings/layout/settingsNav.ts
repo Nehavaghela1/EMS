@@ -78,6 +78,12 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     ],
   },
   {
+    title: "Performance",
+    items: [
+      { label: "Cycles and question bank", to: "/settings/performance", key: "performance.cycles", min: "configure" },
+    ],
+  },
+  {
     title: "Workplace",
     items: [
       { label: "Groups", to: "/settings/groups", key: "hr.groups", min: "view" },

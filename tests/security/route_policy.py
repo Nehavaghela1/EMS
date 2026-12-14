@@ -345,6 +345,22 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/employees/{employee_id}/clearance-checklist/{item_id}"): ROLES(
         UserRole.hr_admin, UserRole.manager
     ),
+    ("GET", "/api/v1/performance/questions"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/questions"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/performance/questions/order"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PATCH", "/api/v1/performance/questions/{question_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("DELETE", "/api/v1/performance/questions/{question_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/cycles/{id}/config"): AUTHENTICATED,
+    ("PUT", "/api/v1/performance/cycles/{id}/config"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/cycles/{id}/participants"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/cycles/{id}/answers"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/cycles/{id}/answers/{employee_id}"): AUTHENTICATED,
     ("GET", "/api/v1/employee-fields"): AUTHENTICATED,
     ("PATCH", "/api/v1/employee-fields/standard/{field_key}"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/employee-fields/custom"): ROLES(UserRole.hr_admin),

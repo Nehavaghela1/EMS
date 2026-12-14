@@ -66,7 +66,7 @@ describe("10.1 Settings area", () => {
   it("the owner sees every group as a tab, in order, with the short names", () => {
     as("owner");
     const { tabs } = open("/settings");
-    expect(tabs).toEqual(["My account", "Company", "People", "Attendance", "Leave", "Payroll", "Workplace", "Security"]);
+    expect(tabs).toEqual(["My account", "Company", "People", "Attendance", "Leave", "Payroll", "Performance", "Workplace", "Security"]);
   });
 
   it("a deep link to a non-first item opens its tab with that item active", () => {
@@ -99,7 +99,7 @@ describe("10.1 Settings area", () => {
     const payroll = screen.getByRole("tab", { name: "Payroll" });
     payroll.focus();
     await userEvent.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Workplace" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Performance" })).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
     expect(screen.getByRole("tab", { name: "Leave" })).toHaveFocus();
   });

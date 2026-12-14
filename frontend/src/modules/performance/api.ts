@@ -358,3 +358,75 @@ export async function decidePIPSeparation(
   return res.data;
 }
 
+
+// -- WP26: the question bank and each cycle's review settings -------------------
+
+export type AnswerType = "rating" | "yes_no" | "text";
+export type AppliesTo = "self" | "manager" | "both";
+export type RatingScale = "one_to_five" | "one_to_ten" | "labels";
+export type Reviewers = "self" | "manager" | "both";
+
+export interface PerformanceQuestion {
+  id: string;
+  root_id: string;
+  version: number;
+  text: string;
+  competency: string;
+  answer_type: AnswerType;
+  applies_to: AppliesTo;
+  display_order: number;
+  is_active: boolean;
+}
+
+export interface CycleConfig {
+  cycle_id: string;
+  status: CycleStatus;
+  cycle_type: CycleType;
+  rating_scale: RatingScale;
+  rating_labels: string[];
+  self_review_enabled: boolean;
+  reviewers: Reviewers;
+  min_service_months: number;
+  section_weightages: Record<string, number>;
+  weightage_total: number;
+  questions: PerformanceQuestion[];
+}
+
+export type CycleConfigInput = Partial<
+  Pick<
+    CycleConfig,
+    "cycle_type" | "rating_scale" | "rating_labels" | "self_review_enabled" | "reviewers" | "min_service_months" | "section_weightages"
+  >
+> & { question_ids?: string[] };
+
+export async function listPerformanceQuestions(): Promise<PerformanceQuestion[]> {
+  return (await apiClient.get<PerformanceQuestion[]>("/performance/questions")).data;
+}
+
+export async function createPerformanceQuestion(data: {
+  text: string;
+  competency: string;
+  answer_type?: AnswerType;
+  applies_to?: AppliesTo;
+}): Promise<PerformanceQuestion> {
+  return (await apiClient.post<PerformanceQuestion>("/performance/questions", data)).data;
+}
+
+export async function updatePerformanceQuestion(
+  id: string,
+  data: Partial<Pick<PerformanceQuestion, "text" | "competency" | "answer_type" | "applies_to" | "is_active">>,
+): Promise<PerformanceQuestion> {
+  return (await apiClient.patch<PerformanceQuestion>(`/performance/questions/${id}`, data)).data;
+}
+
+export async function reorderPerformanceQuestions(ids: string[]): Promise<PerformanceQuestion[]> {
+  return (await apiClient.put<PerformanceQuestion[]>("/performance/questions/order", { ids })).data;
+}
+
+export async function getCycleConfig(cycleId: string): Promise<CycleConfig> {
+  return (await apiClient.get<CycleConfig>(`/performance/cycles/${cycleId}/config`)).data;
+}
+
+export async function updateCycleConfig(cycleId: string, data: CycleConfigInput): Promise<CycleConfig> {
+  return (await apiClient.put<CycleConfig>(`/performance/cycles/${cycleId}/config`, data)).data;
+}
