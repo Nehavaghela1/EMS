@@ -1715,7 +1715,9 @@ function ProfileSection({
           </div>
 
           {/* Zoho-style Edit / Pencil Button */}
-          {!isEditing ? (
+          {!isEditing &&
+            (canGrant(user, "hr.employees", "operate", "own") ||
+              canGrant(user, "hr.profile_changes", "operate", "own")) ? (
             <button
               type="button"
               onClick={() => setIsEditing(true)}
