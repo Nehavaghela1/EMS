@@ -1,3 +1,4 @@
+import dataclasses
 import functools
 import logging
 import uuid
@@ -29,6 +30,8 @@ from app.core.pagination import PageParams
 from app.core.payroll_packs import (
     SCHEME_NAMES,
     SWITCH_SCHEMES,
+    contribution_on,
+    contributions,
     excluded,
     pack_for,
     switch_defaults,
@@ -89,6 +92,7 @@ from app.modules.payroll.payment_files import PAYMENT_FILE_FORMATS, PaymentLine
 from app.modules.payroll.payslip_engine import (
     TWO_PLACES,
     ComponentSpec,
+    ContributionSpec,
     EsiRateSpec,
     MissingRateError,
     OneOffLine,
@@ -944,6 +948,21 @@ class StatutoryConfigService:
             raise ValidationError(
                 f"{country_name(country)} has no professional tax.", details={"field": "pt_state"}
             )
+        if "scheme_switches" in changes:
+            wanted = changes.pop("scheme_switches") or {}
+            offered = contributions(country)
+            for scheme in wanted:
+                if scheme not in offered:
+                    raise ValidationError(
+                        f"{SCHEME_NAMES.get(scheme, 'That scheme')} is not a scheme a company "
+                        f"in {country_name(country)} switches on here.",
+                        details={"field": "scheme_switches"},
+                    )
+            if wanted:
+                changes["scheme_switches"] = {
+                    **(config.scheme_switches or {}),
+                    **{scheme: bool(on) for scheme, on in wanted.items()},
+                }
         self._check_professional_tax(config, changes, country)
 
         number_columns: dict[str, object] = {}
@@ -1004,6 +1023,15 @@ class StatutoryConfigService:
                 "country": country,
                 "offered_schemes": sorted(pack.schemes) if pack is not None else [],
                 "currency": pack.currency if pack is not None else None,
+                "country_name": country_name(country),
+                "scheme_switches": {
+                    scheme: contribution_on(config.scheme_switches, scheme, country)
+                    for scheme in contributions(country)
+                },
+                "scheme_labels": {
+                    scheme: SCHEME_NAMES.get(scheme, rule.label)
+                    for scheme, rule in contributions(country).items()
+                },
                 **{switch: scheme_on(config, switch, country) for switch in SWITCH_SCHEMES},
                 "effective_rates": [
                     StatutoryRateResponse.model_validate(rate)
@@ -1534,6 +1562,9 @@ class MonthRates:
     pt_slabs: list[PtSlab]
     tax_slabs: list[TaxSlab]
     financial_year: str
+    #: WP32: the country's percentage schemes switched on, by scheme key, priced from the
+    #: rows in force on the first day of the month.
+    contributions: dict[str, ContributionSpec] = dataclasses.field(default_factory=dict)
 
 
 class PayrollReadinessService:
@@ -1861,7 +1892,44 @@ class PayrollRunService:
                 f"No income-tax slabs for the {statutory_config.default_tax_regime.value} "
                 f"regime, financial year {fy_str}, are in force on {when}."
             )
-        return MonthRates(pf_spec, esi_spec, pt_rows, tax_rows, fy_str)
+        # WP32: every percentage scheme of the country the company switched on, looked up by
+        # its own key in its own country; none is named here.
+        contribution_rates: dict[str, ContributionSpec] = {}
+        for scheme, rule in contributions(country).items():
+            if not contribution_on(statutory_config.scheme_switches, scheme, country):
+                continue
+            row = self.rate_repo.get_in_force(country, scheme, first_day)
+            if row is None:
+                raise MissingRateError(f"No {rule.label} rate is in force on {when}.")
+            contribution_rates[scheme] = ContributionSpec(
+                code=scheme.upper(),
+                label=rule.label,
+                employee_rate=row.employee_rate,
+                employer_rate=row.employer_rate,
+                wage_ceiling=row.wage_ceiling,
+                wage_base=rule.wage_base,
+            )
+        return MonthRates(pf_spec, esi_spec, pt_rows, tax_rows, fy_str, contribution_rates)
+
+    @staticmethod
+    def _covered_contributions(
+        month_rates: "MonthRates", country: str, emp: Employee, missing: list[str]
+    ) -> list[ContributionSpec]:
+        """WP32: the switched-on percentage schemes that cover this employee. The pack
+        answers who is covered; an answer that needs a nationality not recorded adds the
+        employee's code to `missing` instead of guessing."""
+        pack = pack_for(country)
+        if pack is None or not month_rates.contributions:
+            return []
+        covered: list[ContributionSpec] = []
+        for scheme, spec in month_rates.contributions.items():
+            answer = pack.covers(scheme, emp.nationality)
+            if answer is None:
+                if emp.employee_code not in missing:
+                    missing.append(emp.employee_code)
+            elif answer:
+                covered.append(spec)
+        return covered
 
     def _generate_run(
         self,
@@ -1929,6 +1997,7 @@ class PayrollRunService:
         total_net = Decimal("0.00")
         total_employer_cost = Decimal("0.00")
         processed_count = 0
+        missing_nationality: list[str] = []
 
         for emp in employees:
             # Not employed at all in this month: nothing to pay.
@@ -2154,6 +2223,9 @@ class PayrollRunService:
                 # 8.3: the month's one-off lines, and year-end encashed leave to pay.
                 one_off_earnings=one_off_earnings,
                 one_off_deductions=one_off_deductions,
+                contributions=self._covered_contributions(
+                    month_rates, country, emp, missing_nationality
+                ),
             )
 
             payslip_out = calculate_payslip(payslip_in)
@@ -2252,6 +2324,20 @@ class PayrollRunService:
             total_net += final_net
             total_employer_cost += final_employer_cost
             processed_count += 1
+
+        if missing_nationality:
+            # WP32, Part B.5: a scheme that covers nationals only is never guessed for an
+            # employee whose nationality is not recorded. The whole run stops (the caller
+            # rolls everything back) and names every such employee, so HR fixes them at once.
+            labels = " and ".join(
+                sorted({spec.label for spec in month_rates.contributions.values()})
+            )
+            raise ValidationError(
+                f"{labels} applies by nationality, and these employees have no nationality "
+                f"recorded: {', '.join(sorted(missing_nationality))}. Record it on each "
+                "employee's profile, then run payroll again.",
+                details={"field": "nationality", "employee_codes": sorted(missing_nationality)},
+            )
 
         self.repo.update(
             run,

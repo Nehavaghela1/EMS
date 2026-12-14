@@ -107,6 +107,11 @@ export interface StatutoryConfig {
   country?: string;
   currency?: string | null;
   offered_schemes?: string[];
+  /** WP32: the country's own schemes a company switches on here (the UAE's GPSSA), with
+   * their display names, and the country's name. All sent by the server. */
+  scheme_switches?: Record<string, boolean>;
+  scheme_labels?: Record<string, string>;
+  country_name?: string | null;
 }
 
 export interface PtSlab {

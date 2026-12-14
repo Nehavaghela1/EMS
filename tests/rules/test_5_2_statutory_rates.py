@@ -93,6 +93,9 @@ OFFICIAL_HOSTS = {
     "ato.gov.au",
     "ssa.gov",
     "dubai.ae",
+    # Added by work prompt 32 (it names both): the UAE's pension authority and labour ministry.
+    "gpssa.gov.ae",
+    "mohre.gov.ae",
 }
 
 
@@ -1827,7 +1830,8 @@ def test_R7_running_the_seeds_twice_gives_the_same_rows(db: Session) -> None:
     _seed_all(db)
     second = _snapshot(db)
     assert first == second, "R7: a second seed run changed the data"
-    assert len(first["statutory_rates"]) == 3 and len(first["pt_slabs"]) == 2, {
+    # 3 Indian rows, plus the UAE's GPSSA row since work prompt 32.
+    assert len(first["statutory_rates"]) == 4 and len(first["pt_slabs"]) == 2, {
         k: len(v) for k, v in first.items()
     }
     assert len(first["tax_slabs"]) == 22, (

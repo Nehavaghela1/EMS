@@ -123,7 +123,8 @@ def test_C2_an_AE_company_is_offered_no_indian_scheme(client, db, ae):
     body = resp.json()
     assert body["country"] == "AE"
     assert body["currency"] == "AED"
-    assert body["offered_schemes"] == ["eosb"]
+    # Work prompt 32 added the UAE's GPSSA; still no Indian scheme.
+    assert body["offered_schemes"] == ["eosb", "gpssa"]
     for switch in ("pf_enabled", "esi_enabled", "pt_enabled", "lwf_enabled", "tds_enabled"):
         assert body[switch] is False, switch
         refused = client.put(STATUTORY, headers=ae["hr1"], json={switch: True})
@@ -225,7 +226,8 @@ def test_C5_statutory_lookups_never_cross_a_country(client, db, ae):
     # The AE company's settings list no rate of another country.
     rates = client.get(STATUTORY, headers=ae["hr1"]).json()["effective_rates"]
     assert all(r.get("country", "AE") == "AE" for r in rates), rates
-    assert rates == []
+    # Since work prompt 32 the UAE has a rate row of its own (GPSSA): only that one.
+    assert {(r["country"], r["scheme"]) for r in rates} == {("AE", "gpssa")}, rates
 
 
 def test_C6_bank_details_follow_the_country(client, db, ae):

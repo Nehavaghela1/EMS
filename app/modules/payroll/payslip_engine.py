@@ -86,6 +86,21 @@ class EsiRateSpec:
     employee_exempt_daily_wage: Decimal | None = None
 
 
+@dataclass(frozen=True)
+class ContributionSpec:
+    """Work prompt 32: one percentage scheme that applies to this employee this month (the
+    service has already decided the country offers it, the company switched it on and it
+    covers the employee). Rates and ceiling are the scheme's row in force on the first day
+    of the month. Lines are `{code}_EE` (a deduction) and `{code}_ER` (employer)."""
+
+    code: str
+    label: str
+    employee_rate: Decimal
+    employer_rate: Decimal
+    wage_ceiling: Decimal
+    wage_base: str  # "basic" or "gross"
+
+
 def esi_average_daily_wage(earned_gross: Decimal, days_in_month: Decimal) -> Decimal:
     """The average daily wage used for the ESI employee-share exemption.
 
@@ -165,6 +180,8 @@ class PayslipInput:
     # of those wages) and enter the tax projection once; deductions come off last.
     one_off_earnings: Sequence["OneOffLine"] = ()
     one_off_deductions: Sequence["OneOffLine"] = ()
+    # Work prompt 32: the country's percentage schemes that apply to this employee.
+    contributions: Sequence[ContributionSpec] = ()
 
 
 @dataclass(frozen=True)
@@ -454,6 +471,28 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
                 code="LWF",
                 name="Labour Welfare Fund",
                 amount=_round(data.statutory.lwf_employee_amount),
+            )
+        )
+
+    # Work prompt 32: the country's percentage schemes, on the month's earned basic or gross
+    # (before one-off lines), capped at the row's wage ceiling.
+    for scheme in data.contributions:
+        base = earned_basic if scheme.wage_base == "basic" else earned_gross
+        wage = min(base, scheme.wage_ceiling)
+        if wage <= 0:
+            continue
+        deduction_lines.append(
+            LineItem(
+                code=f"{scheme.code}_EE",
+                name=f"Employee {scheme.label}",
+                amount=_round(wage * scheme.employee_rate / Decimal("100")),
+            )
+        )
+        employer_lines.append(
+            LineItem(
+                code=f"{scheme.code}_ER",
+                name=f"Employer {scheme.label}",
+                amount=_round(wage * scheme.employer_rate / Decimal("100")),
             )
         )
 
