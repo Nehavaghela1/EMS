@@ -118,6 +118,13 @@ _FORMS = (
                 "An existing employee",
                 "",
             ),
+            _C(
+                "nationality",
+                "Nationality",
+                False,
+                "A two-letter ISO country code (AE, IN, PK, PH, GB ...); leave empty if unknown",
+                "AE",
+            ),
         ),
         unique_column="email",
         note="Each imported employee is sent an invitation email, as when added by hand. "

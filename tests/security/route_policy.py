@@ -378,6 +378,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/employees/exit-reasons"): AUTHENTICATED,
     ("GET", "/api/v1/employees/reports/attrition"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/employees/{employee_id}/career-history"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/nationality-options"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/{employee_id}/nationality"): AUTHENTICATED,
     ("GET", "/api/v1/employees/org-chart"): AUTHENTICATED,
     ("GET", "/api/v1/employees/{employee_id}/probation-decisions"): ROLES(
         UserRole.hr_admin, UserRole.manager

@@ -8,6 +8,8 @@ import { useAuth } from "../../../app/auth-context";
 import {
   createEmployee,
   getEmployee,
+  getEmployeeNationality,
+  listNationalityOptions,
   listDepartments,
   updateEmployee,
   type EmployeeCreateInput,
@@ -115,6 +117,25 @@ export function EmployeeFormPage() {
     queryFn: () => getEmployee(id as string),
     enabled: isEdit,
   });
+
+  // WP32: nationality is personal data on its own route, set by HR only. The choices are
+  // the server's own country list.
+  const [nationality, setNationality] = useState<string>("");
+  const nationalityOptionsQuery = useQuery({
+    queryKey: ["nationality-options"],
+    queryFn: listNationalityOptions,
+    enabled: showHrFields,
+    staleTime: Infinity,
+  });
+  const existingNationalityQuery = useQuery({
+    queryKey: ["employee-nationality", id],
+    queryFn: () => getEmployeeNationality(id as string),
+    enabled: isEdit && isHRAdminOrOwner,
+  });
+  const storedNationality = existingNationalityQuery.data?.nationality ?? "";
+  useEffect(() => {
+    if (existingNationalityQuery.data) setNationality(existingNationalityQuery.data.nationality ?? "");
+  }, [existingNationalityQuery.data]);
 
   const isOwnRecord = Boolean(user?.id) && existingQuery.data?.user_id === user?.id;
 
@@ -256,6 +277,7 @@ export function EmployeeFormPage() {
       hire_date: form.hire_date,
       probation_end_date: form.probation_end_date || undefined,
       notice_period_days: form.notice_period_days ? Number(form.notice_period_days) : undefined,
+      nationality: nationality || undefined,
     };
 
     submittingRef.current = true;
@@ -285,6 +307,7 @@ export function EmployeeFormPage() {
           if (payload.hire_date !== existing?.hire_date) diffPayload.hire_date = payload.hire_date;
           if ((payload.probation_end_date ?? "") !== (existing?.probation_end_date ?? "")) diffPayload.probation_end_date = payload.probation_end_date ?? null;
           if (payload.notice_period_days !== existing?.notice_period_days) diffPayload.notice_period_days = payload.notice_period_days;
+          if (nationality !== storedNationality) diffPayload.nationality = nationality || null;
         } else {
           // Non-HR caller: can only edit last_name, personal_email, phone
           if ((payload.last_name ?? "") !== (existing?.last_name ?? "")) diffPayload.last_name = payload.last_name ?? "";
@@ -776,6 +799,26 @@ export function EmployeeFormPage() {
                 <span className="field-error">{fieldErrors.notice_period_days}</span>
               )}
               <span className="field-hint">Defaulted from band/probation policy; adjustable as needed.</span>
+            </div>
+            )}
+            {showHrFields && (
+            <div className={"field" + (fieldErrors.nationality ? " has-error" : "")}>
+              <label htmlFor="field-nationality">Nationality</label>
+              <select
+                id="field-nationality"
+                value={nationality}
+                onChange={(e) => setNationality(e.target.value)}
+                disabled={nationalityOptionsQuery.isLoading}
+              >
+                <option value="">Not recorded</option>
+                {(nationalityOptionsQuery.data ?? []).map((o) => (
+                  <option key={o.code} value={o.code}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+              {fieldErrors.nationality && <span className="field-error">{fieldErrors.nationality}</span>}
+              <span className="field-hint">Optional. Some statutory schemes cover nationals only, so payroll may need it.</span>
             </div>
             )}
           </div>

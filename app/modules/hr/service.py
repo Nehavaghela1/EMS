@@ -80,6 +80,7 @@ from app.modules.hr.schemas import (
     EmployeeCreateRequest,
     EmployeeFieldLayout,
     EmployeeFieldOut,
+    EmployeeNationalityOut,
     EmployeeUpdateRequest,
     ExitReasonOut,
     FieldOrderWrite,
@@ -432,6 +433,9 @@ CONTACT_FIELDS = {
     "avatar_visibility",
 }
 
+#: Employee columns whose value never goes into an audit row (work prompt 32).
+UNAUDITED_VALUE_FIELDS = frozenset({"nationality"})
+
 
 def get_policy_notice_days(
     level: str | None,
@@ -768,6 +772,7 @@ class EmployeeService:
                 company_defaults=company_notice_defaults,
             ),
             is_attendance_exempt=data.is_attendance_exempt,
+            nationality=data.nationality,
             invitation_status=InvitationStatus.sent,
             activation_token_hash=hash_token(raw_token),
             activation_expires_at=utcnow() + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
@@ -825,6 +830,7 @@ class EmployeeService:
                 "position",
                 "level",
                 "employment_type",
+                "nationality",
             )
             if row.get(k)
         }
@@ -954,6 +960,24 @@ class EmployeeService:
             )
             for row in CareerRepository(self.db).for_employee(company_id, employee.id)
         ]
+
+    def nationality(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User
+    ) -> EmployeeNationalityOut:
+        """Work prompt 32. Own always; anyone else only an employee their reach covers
+        (route 22's rule). Out of reach is 404, the same as a missing employee."""
+        from app.core.regions import ISO_COUNTRIES
+
+        try:
+            employee = self.get_employee(company_id, employee_id, current_user)
+        except ForbiddenError as exc:
+            raise NotFoundError("Employee not found.") from exc
+        code = employee.nationality
+        return EmployeeNationalityOut(
+            employee_id=employee.id,
+            nationality=code,
+            nationality_name=ISO_COUNTRIES.get(code) if code else None,
+        )
 
     def get_my_employee_record(self, company_id: uuid.UUID, current_user: User) -> Employee:
         """Route 21."""
@@ -1143,6 +1167,11 @@ class EmployeeService:
                 if field in ("designation_id", "grade_id", "employment_type_id"):
                     # The link follows position, level or employment_type, whose
                     # readable change is what the audit row shows.
+                    continue
+                if field in UNAUDITED_VALUE_FIELDS:
+                    # Personal data whose value never enters an audit row: only that it
+                    # changed (work prompt 32).
+                    diff[field] = {"changed": True}
                     continue
                 # Personal data: audit details mask personal_email and phone with mask_tail
                 from_audit = (

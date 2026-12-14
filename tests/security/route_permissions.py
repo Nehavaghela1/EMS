@@ -799,6 +799,13 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/employees/{employee_id}/career-history"): RouteRequirement(
         "hr.employee_edit", PermissionLevel.view, PermissionScope.own
     ),
+    # Work prompt 32: nationality, read under route 22's own / team / company reach.
+    ("GET", "/api/v1/employees/nationality-options"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/employees/{employee_id}/nationality"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
     ("GET", "/api/v1/imports/forms"): RouteRequirement(
         "platform.import_export", PermissionLevel.view, PermissionScope.company
     ),
