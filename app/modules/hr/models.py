@@ -140,6 +140,9 @@ class Employee(TenantBase):
     last_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     personal_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    share_birthday: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    share_anniversary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    share_mobile: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
     gender: Mapped[str | None] = mapped_column(String(50), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -652,3 +655,23 @@ class EmployeeClearanceTick(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     ticked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EmployeeContact(TenantBase):
+    """RLS: Yes. Personal email addresses and mobile numbers for an employee (WP42)."""
+
+    __tablename__ = "employee_contacts"
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # "email" | "phone"
+    value: Mapped[str] = mapped_column(String(255), nullable=False)
+    label: Mapped[str] = mapped_column(String(50), nullable=False, default="personal")
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    otp_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    otp_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

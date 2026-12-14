@@ -3557,3 +3557,11 @@ pytest -v --cov=app
 ---
 
 *End of specification. Amend this document before changing the architecture, not after.*
+
+---
+
+## My account, contact details, verification, privacy (WP42)
+
+- **Contacts** (`employee_contacts`, RLS-enabled): stores personal email addresses and mobile numbers per employee. Owners/admins without an employee row get a minimal employee profile automatically so they can manage their own contacts.
+- **Email verification**: `POST /api/v1/me/contacts/emails` stores an unverified email and generates a 6-digit OTP (SHA-256 hashed, 10-minute expiry, max 5 attempts before 429, rate-limited 5/hour). `POST /api/v1/me/contacts/emails/{id}/verify` verifies it. Phones are stored without SMS verification (out of scope).
+- **Privacy & celebrations**: `PUT /api/v1/me/privacy` updates `share_birthday`, `share_anniversary`, `share_mobile` on `employees`. `GET /api/v1/people/celebrations?days=7` filters birthdays and work anniversaries by `privacy.birthday` and `privacy.work_anniversary` in the query.
