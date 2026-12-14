@@ -1453,8 +1453,10 @@ def test_R10_the_seed_creates_exactly_the_listed_sources_and_is_idempotent(db: S
 
 
 def test_R10_the_seed_does_not_make_another_country_payroll_ready() -> None:
+    # Ready means "has a payroll pack" (work prompt 27: India and the UAE), never "has a
+    # rate source": the seed lists sources for other countries and makes none ready.
     regions = _need("app.core.regions")
-    assert regions.PAYROLL_READY_COUNTRIES == {"IN"}
+    assert regions.PAYROLL_READY_COUNTRIES == {"IN", "AE"}
 
 
 def test_R10_setup_sh_runs_the_seed_and_claude_md_asks_for_the_beat_process() -> None:

@@ -246,7 +246,8 @@ def test_P8_audited_with_field_names_only(client, db, company_a):
         )
         .order_by(AuditLog.created_at)
     ).all()
-    assert [r.action for r in rows] == ["PROFILE_CHANGE_REQUESTED", "PROFILE_CHANGE_APPROVED"]
+    # One test transaction gives both rows the same created_at: compare without order.
+    assert sorted(r.action for r in rows) == ["PROFILE_CHANGE_APPROVED", "PROFILE_CHANGE_REQUESTED"]
     for r in rows:
         assert r.details["fields"] == ["phone"]
         assert "9876500009" not in str(r.details)

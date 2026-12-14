@@ -87,7 +87,9 @@ export function TodayAttendanceCard({
     enabled: Boolean(user?.employee),
   });
 
-  // Attendance-exempt users (owners) never see missing-punch warnings
+  // Attendance-exempt users (owners) never see missing-punch warnings.
+  // Left on role: the server treats the owner's own attendance by role too
+  // (time_leave/service.py, current_user.role == UserRole.owner); no key expresses it.
   const isAttendanceExempt = user?.role === 'owner';
 
   const unclosedPastRecord = isAttendanceExempt

@@ -31,6 +31,9 @@ OFFICIAL_HOSTS: tuple[str, ...] = (
     "ato.gov.au",
     "ssa.gov",
     "dubai.ae",
+    # Work prompt 32: the UAE's pension authority and labour ministry.
+    "gpssa.gov.ae",
+    "mohre.gov.ae",
 )
 
 SOURCE_URL_MESSAGE = "source_url must be an https link to a government site on the official list."

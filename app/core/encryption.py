@@ -25,6 +25,11 @@ KEY_BYTES = 32
 TAG_BYTES = 16
 _HEADER_BYTES = 1 + NONCE_BYTES
 
+#: WP34: the associated-data label of an employee tax identifier. The column was renamed
+#: (pan_enc -> tax_id_enc) without re-encrypting, so the label stays what it was written
+#: with; changing it would make every stored value unreadable.
+TAX_ID_AAD_COLUMN = "pan_enc"
+
 
 class EncryptionUnavailableError(AppError):
     """No usable key is configured: a server setting problem, not a client mistake."""

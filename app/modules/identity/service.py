@@ -55,6 +55,7 @@ from app.core.settings_catalogue import (
     to_json,
 )
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.core.token_denylist import revoke_access_token
 from app.db.rls import bind_tenant_to_session, set_tenant_context
 from app.modules.hr.models import Employee, InvitationStatus
@@ -88,6 +89,7 @@ from app.modules.identity.schemas import (
     AdminCompanyUpdateRequest,
     ChangePasswordRequest,
     CompanyAttendanceSettingsUpdateRequest,
+    CompanyLocaleOut,
     CompanyLocationCreate,
     CompanyLocationUpdate,
     CompanyProfileUpdateRequest,
@@ -143,6 +145,27 @@ _ROLE_PERMISSIONS: dict[UserRole, list[str]] = {
     ],
     UserRole.super_admin: ["manage_platform", "approve_companies"],
 }
+
+
+def _pack_currency(country: str | None) -> dict[str, str]:
+    """A new company's currency: its payroll pack's (WP27), else its country's (WP34)."""
+    from app.core.payroll_packs import pack_for
+    from app.core.regions import country_currency
+
+    pack = pack_for(country)
+    currency = pack.currency if pack is not None else country_currency(country)
+    return {"currency": currency} if currency else {}
+
+
+def _check_business_ids(country: str | None, values: dict[str, str | None]) -> None:
+    """WP34: a company's identifiers follow its country's pack (India: PAN and GSTIN; the
+    UAE: a TRN, and no PAN). The first problem is refused with 422, naming the field."""
+    from app.core.payroll_packs import business_id_problem
+
+    for field_name, value in values.items():
+        problem = business_id_problem(country, field_name, value)
+        if problem:
+            raise ValidationError(problem, details={"field": field_name})
 
 
 class InvalidCredentialsError(UnauthorizedError):
@@ -710,6 +733,29 @@ class AuthService:
             employee=EmployeeSummary.model_validate(employee) if employee else None,
             permissions=_ROLE_PERMISSIONS.get(user.role, []),
             grants=self._grants(user),
+            locale=self._locale(user),
+        )
+
+    def _locale(self, user: User) -> CompanyLocaleOut | None:
+        """WP34: the company's money, date and identifier conventions for its screens."""
+        from app.core.payroll_packs import pack_for
+        from app.core.regions import number_locale
+
+        company = user.company
+        if user.role == UserRole.super_admin or company is None:
+            return None
+        bind_tenant_to_session(self.db, company_id=user.company_id, is_platform_admin=False)
+        values = SettingsService(self.db).values(user.company_id)
+        pack = pack_for(company.country)
+        return CompanyLocaleOut(
+            country=company.country,
+            currency=company.currency,
+            date_format=str(values["locale.date_format"]),
+            timezone=str(values["locale.timezone"]),
+            number_locale=number_locale(company.country),
+            tax_id_label=pack.tax_id_label if pack is not None else None,
+            bank_identifier=pack.bank_identifier if pack is not None else None,
+            branch_code_label=pack.branch_code_label if pack is not None else None,
         )
 
     def _grants(self, user: User) -> dict[str, dict[str, str]]:
@@ -979,6 +1025,9 @@ class CompanyService:
             raise ConflictError("A company with this email already exists.")
         if data.subdomain and self.company_repo.get_by_subdomain(data.subdomain):
             raise ConflictError("That subdomain is already taken.")
+        _check_business_ids(
+            data.country, {"pan_number": data.pan_number, "gst_number": data.gst_number}
+        )
 
         password_hash = hash_password(data.password) if data.password else None
 
@@ -993,6 +1042,9 @@ class CompanyService:
                 pan_number=data.pan_number,
                 gst_number=data.gst_number,
                 country=data.country,
+                # WP27: a company's currency follows its country's payroll pack (INR, AED);
+                # a country without one keeps the column default.
+                **_pack_currency(data.country),
                 subdomain=data.subdomain.strip().lower() if data.subdomain else None,
                 company_size=data.company_size.strip() if data.company_size else None,
                 admin_password_hash=password_hash,
@@ -1068,6 +1120,8 @@ class CompanyService:
         )
 
         self.db.add(CompanySettings(company_id=company.id))
+        # WP34: a new company's time zone and date format start from its country.
+        SettingsService(self.db).seed_locale(company.id, company.country)
 
         if company.industry:
             preset = self.industry_preset_repo.get_by_name(company.industry)
@@ -1085,6 +1139,11 @@ class CompanyService:
                         is_paid=leave_type["is_paid"],
                         is_encashable=leave_type["is_encashable"],
                     )
+
+        # Work prompt 24: designations, grades and employment types ship ticked.
+        from app.db.seed.people_lists import seed_people_lists
+
+        seed_people_lists(self.db, company.id)
 
         if company.admin_password_hash:
             user_hashed_pw = company.admin_password_hash
@@ -1132,7 +1191,7 @@ class CompanyService:
             email=company.email,
             employee_code="ADMIN-001",
             position="Owner / Org Head",
-            hire_date=utcnow().date(),
+            hire_date=company_today(self.db, company.id, now=utcnow()),
             is_active=True,
             invitation_status=InvitationStatus.activated,
             user_id=owner_user.id,
@@ -1413,6 +1472,10 @@ class CompanyService:
         if company is None:
             raise NotFoundError("Company not found.")
         updates = data.model_dump(exclude_unset=True)
+        _check_business_ids(
+            updates.get("country") or company.country,
+            {k: updates[k] for k in ("pan_number", "gst_number") if k in updates},
+        )
         self.company_repo.update(company, **updates)
         self.db.commit()
         return company
@@ -1451,7 +1514,7 @@ class CompanyService:
                 phone=None,
                 industry=None,
                 country=data.country,
-                currency=data.currency,
+                **({"currency": data.currency} if data.currency else _pack_currency(data.country)),
                 subdomain=data.subdomain.strip().lower() if data.subdomain else None,
                 company_size=None,
                 admin_password_hash=current_user.hashed_password,
@@ -1462,6 +1525,12 @@ class CompanyService:
             bind_tenant_to_session(self.db, company_id=company.id, is_platform_admin=True)
 
             self.db.add(CompanySettings(company_id=company.id))
+            # WP34: the time zone and date format follow the country unless chosen here.
+            SettingsService(self.db).seed_locale(
+                company.id,
+                company.country,
+                {"locale.timezone": data.timezone, "locale.date_format": data.date_format},
+            )
 
             if data.seed_departments:
                 for dept_name in ["Engineering", "Sales", "Human Resources", "Finance"]:
@@ -1479,6 +1548,10 @@ class CompanyService:
                     start_time=time(9, 0),
                     end_time=time(18, 0),
                 )
+
+            from app.db.seed.people_lists import seed_people_lists
+
+            seed_people_lists(self.db, company.id)
 
             new_admin = self.user_repo.create(
                 company_id=company.id,
@@ -1513,7 +1586,7 @@ class CompanyService:
                 email=current_user.email,
                 employee_code="ADMIN-001",
                 position="HR Admin / Org Head",
-                hire_date=utcnow().date(),
+                hire_date=company_today(self.db, company.id, now=utcnow()),
                 is_active=True,
                 invitation_status=InvitationStatus.activated,
                 user_id=new_admin.id,
@@ -2578,6 +2651,27 @@ class SettingsService:
                 {"key": key, "from": to_json(spec, current[key]), "to": to_json(spec, new)}
             )
         return changes
+
+    def seed_locale(
+        self, company_id: uuid.UUID, country: str | None, chosen: dict[str, Any] | None = None
+    ) -> None:
+        """Work prompt 34: a NEW company's time zone and date format start from its
+        country (`regions.locale_defaults`), unless the person creating it chose one.
+        Called only when a company is created; an existing company's values never move.
+        No commit (the caller's transaction)."""
+        from app.core.regions import locale_defaults
+
+        wanted: dict[str, Any] = dict(locale_defaults(country))
+        for key, raw in (chosen or {}).items():
+            if raw is not None:
+                wanted[key] = raw
+        parsed: dict[str, Any] = {}
+        for key, raw in wanted.items():
+            try:
+                parsed[key] = parse_value(SETTINGS[key], raw)
+            except InvalidSettingValue as exc:
+                raise ValidationError(str(exc), details={"field": key}) from exc
+        self.store(company_id, parsed)
 
     def snapshot(self, company_id: uuid.UUID) -> "CompanySettingsView":
         """Every setting the attendance, leave, payroll and projects code reads, in one

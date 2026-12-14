@@ -7,6 +7,9 @@ import { RaisesPage } from "../pages/RaisesPage";
 import * as payroll from "../api";
 import * as hr from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
+// Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
+import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 /** Package 9.2: the Raises screen. */
 
@@ -31,7 +34,7 @@ const RAISE: payroll.RaiseProposal = {
 function as(role: AuthContextModule.UserRole, id = "u-hr") {
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
     status: "authenticated",
-    user: { id, email: "x@x.test", role, company_id: "c", is_active: true, must_change_password: false, employee: null, permissions: [] },
+    user: { id, email: "x@x.test", role, grants: defaultGrants(role), company_id: "c", is_active: true, must_change_password: false, employee: null, permissions: [], locale: INDIA_LOCALE },
     login: vi.fn(),
     establishSession: vi.fn(),
     logout: vi.fn(),

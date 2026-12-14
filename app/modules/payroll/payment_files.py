@@ -23,7 +23,9 @@ class PaymentLine:
     account_holder: str
     bank_name: str
     account_number: str
-    ifsc: str
+    #: WP34: the branch or bank code the country uses (an IFSC in India; empty where the
+    #: IBAN alone identifies the account). The column is country-neutral.
+    bank_code: str
     amount: str
     currency: str
     payment_date: str

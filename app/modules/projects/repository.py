@@ -108,15 +108,17 @@ class ProjectRepository:
 
     # --- Members ---
     def add_member(
-        self, company_id: UUID, project_id: UUID, data: ProjectMemberCreate
+        self, company_id: UUID, project_id: UUID, data: ProjectMemberCreate, joined_at: date
     ) -> ProjectMember:
+        """``joined_at`` is the day the service decided: the request's, else the company's
+        today."""
         member = ProjectMember(
             company_id=company_id,
             project_id=project_id,
             employee_id=data.employee_id,
             role=data.role,
             hourly_rate=data.hourly_rate,
-            joined_at=data.joined_at or utcnow().date(),
+            joined_at=data.joined_at or joined_at,
         )
         self.db.add(member)
         self.db.flush()

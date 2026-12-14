@@ -15,6 +15,25 @@ export interface SalaryComponentInput {
   is_taxable?: boolean;
   is_statutory?: boolean;
   display_order?: number;
+  /** WP40: the component's own payroll settings. */
+  in_pf_wage?: boolean;
+  in_esi_wage?: boolean;
+  is_prorated?: boolean;
+  rounding?: ComponentRounding;
+  hide_when_zero?: boolean;
+  payslip_name?: string | null;
+}
+
+/** WP40: to the cent, to the nearest whole unit, or up to the next whole unit. */
+export type ComponentRounding = "cent" | "unit_nearest" | "unit_up";
+
+/** WP40: who a structure is meant for; empty lists mean anyone. */
+export interface StructureScope {
+  location_ids?: string[];
+  department_ids?: string[];
+  group_ids?: string[];
+  /** Only people in the scope may be given this structure. */
+  restrict_to_scope?: boolean;
 }
 
 export interface SalaryComponent extends SalaryComponentInput {
@@ -37,6 +56,10 @@ export interface SalaryStructureListItem {
    * newer edit; see SalaryStructureUpdateInput.version. */
   version: number;
   component_count: number;
+  location_ids?: string[];
+  department_ids?: string[];
+  group_ids?: string[];
+  restrict_to_scope?: boolean;
   created_at: string;
   updated_at: string;
   created_by_email: string | null;
@@ -51,17 +74,31 @@ export interface SalaryStructure {
   is_active: boolean;
   version: number;
   components: SalaryComponent[];
+  location_ids?: string[];
+  department_ids?: string[];
+  group_ids?: string[];
+  restrict_to_scope?: boolean;
   created_at: string;
   updated_at: string;
   created_by_email: string | null;
   updated_by_email: string | null;
 }
 
-export interface SalaryStructureCreateInput {
+export interface SalaryStructureCreateInput extends StructureScope {
   name: string;
   country?: string;
   level?: string | null;
   components: SalaryComponentInput[];
+}
+
+/** WP40: a structure on an employee's salary screen; the fitting ones come first. */
+export interface StructureSuggestion {
+  id: string;
+  name: string;
+  level: string | null;
+  restrict_to_scope: boolean;
+  fits: boolean;
+  matched_on: string[];
 }
 
 export interface SalaryAssignInput {
@@ -94,6 +131,10 @@ export interface StatutoryConfig {
   esi_wage_ceiling: string;
   pt_enabled: boolean;
   pt_state: string;
+  /** WP40: one company state, or each employee's work-location state. */
+  pt_state_source?: "company" | "work_location";
+  /** WP40: states the company confirms charge no professional tax. */
+  pt_exempt_states?: string[];
   lwf_enabled: boolean;
   lwf_employee_amount: string;
   lwf_months: number[];
@@ -103,6 +144,15 @@ export interface StatutoryConfig {
   payout_account_number?: string | null;
   payout_ifsc_code?: string | null;
   payout_enabled?: boolean;
+  /** WP27: the company's country and the statutory schemes it has; nothing else is offered. */
+  country?: string;
+  currency?: string | null;
+  offered_schemes?: string[];
+  /** WP32: the country's own schemes a company switches on here (the UAE's GPSSA), with
+   * their display names, and the country's name. All sent by the server. */
+  scheme_switches?: Record<string, boolean>;
+  scheme_labels?: Record<string, string>;
+  country_name?: string | null;
 }
 
 export interface PtSlab {
@@ -144,6 +194,8 @@ export interface PayrollRun {
   total_employer_cost: string | null;
   approved_by: string | null;
   approved_at: string | null;
+  /** WP40: the day the run pays, from the pay-day settings. */
+  pay_date?: string | null;
   error_message?: string | null;
   is_attendance_unlocked?: boolean;
   attendance_unlocked_at?: string | null;
@@ -185,6 +237,9 @@ export interface PayrollItem {
   lop_days: string;
   reimbursement_amount: string;
   payout_account_number?: string | null;
+  /** WP34: the currency the amounts are in, and the net pay in words, both from the server. */
+  currency?: string | null;
+  net_pay_in_words?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -240,7 +295,7 @@ export async function createStructure(data: SalaryStructureCreateInput): Promise
   return res.data;
 }
 
-export interface SalaryStructureUpdateInput {
+export interface SalaryStructureUpdateInput extends StructureScope {
   name?: string;
   level?: string | null;
   is_active?: boolean;
@@ -266,6 +321,14 @@ export async function deleteStructure(id: string): Promise<void> {
 
 export async function getStructure(id: string): Promise<SalaryStructure> {
   const res = await apiClient.get<SalaryStructure>(`/payroll/structures/${id}`);
+  return res.data;
+}
+
+/** GET /payroll/structures/for-employee/{id}: the structures to offer for this employee. */
+export async function suggestStructures(employeeId: string): Promise<StructureSuggestion[]> {
+  const res = await apiClient.get<StructureSuggestion[]>(
+    `/payroll/structures/for-employee/${employeeId}`
+  );
   return res.data;
 }
 
@@ -381,6 +444,9 @@ export interface RegionStateItem {
   code: string;
   name: string;
   states: string[];
+  currency?: string;
+  timezone?: string;
+  date_format?: string;
 }
 
 export async function listSupportedRegions(): Promise<RegionStateItem[]> {
@@ -611,7 +677,8 @@ export interface BankAccountRequest {
   account_holder: string;
   bank_name: string;
   account_number: string;
-  ifsc_code: string;
+  /** The branch code where the country uses one (India: IFSC); null where an IBAN serves. */
+  ifsc_code: string | null;
 }
 
 export interface BankAccountResponse {
@@ -619,7 +686,7 @@ export interface BankAccountResponse {
   account_holder: string;
   bank_name: string;
   account_number: string;
-  ifsc_code: string;
+  ifsc_code: string | null;
   updated_at: string;
 }
 

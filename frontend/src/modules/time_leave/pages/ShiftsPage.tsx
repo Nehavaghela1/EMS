@@ -10,6 +10,7 @@ import { useAuth } from "../../../app/auth-context";
 import { listDepartments, listEmployees, type Department } from "../../hr/api";
 import { assignShift, createShift, deleteShift, getAssignedShift, listShifts, updateShift, type Shift } from "../api";
 import { AttendanceCalendar } from "../components/AttendanceCalendar";
+import { canGrant } from "../../../app/useCan";
 
 function formatTimeString(timeStr: string): string {
   const parts = timeStr.split(":");
@@ -34,7 +35,7 @@ const DAYS_OF_WEEK = [
 
 export function ShiftsPage() {
   const { user } = useAuth();
-  const isHr = user?.role === "hr_admin" || user?.role === "super_admin" || user?.role === "owner";
+  const isHr = canGrant(user, "time_leave.shifts", "configure", "company");
   const hasEmployeeProfile = Boolean(user?.employee?.id);
   const [activeTab, setActiveTab] = useState<"company" | "my_schedule">(
     isHr && !hasEmployeeProfile ? "company" : "company"
@@ -105,6 +106,7 @@ export function ShiftsPage() {
     { key: "end_time", label: "End", render: (s) => formatTimeString(s.end_time) },
     { key: "break_minutes", label: "Break (min)", render: (s) => `${s.break_minutes} min` },
     { key: "night_allowance", label: "Night allowance", render: (s) => s.night_allowance ?? "—" },
+    { key: "shift_allowance", label: "Shift allowance / day", render: (s) => s.shift_allowance ?? "—" },
     {
       key: "is_active",
       label: "Status",
@@ -446,6 +448,7 @@ function ShiftForm({
   const [endTime, setEndTime] = useState(initial?.end_time.slice(0, 5) ?? "18:00");
   const [breakMinutes, setBreakMinutes] = useState(String(initial?.break_minutes ?? 60));
   const [nightAllowance, setNightAllowance] = useState(initial?.night_allowance ?? "0");
+  const [shiftAllowance, setShiftAllowance] = useState(initial?.shift_allowance ?? "0");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -464,6 +467,7 @@ function ShiftForm({
         end_time: `${endTime}:00`,
         break_minutes: Number(breakMinutes) || 0,
         night_allowance: nightAllowance || "0",
+        shift_allowance: shiftAllowance || "0",
       };
       if (initial) {
         await updateShift(initial.id, payload);
@@ -501,8 +505,13 @@ function ShiftForm({
           <input type="number" min={0} value={breakMinutes} onChange={(e) => setBreakMinutes(e.target.value)} />
         </div>
         <div className="field">
-          <label>Night allowance</label>
-          <input value={nightAllowance} onChange={(e) => setNightAllowance(e.target.value)} />
+          <label htmlFor="shift-night-allowance">Night allowance / day</label>
+          <input id="shift-night-allowance" inputMode="decimal" value={nightAllowance} onChange={(e) => setNightAllowance(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="shift-allowance">Shift allowance / day</label>
+          <input id="shift-allowance" inputMode="decimal" value={shiftAllowance} onChange={(e) => setShiftAllowance(e.target.value)} />
+          <p className="text-xs text-slate-500 mt-1">Paid for each day worked on this shift, on the payslip as shift pay.</p>
         </div>
       </div>
       <div className="row">

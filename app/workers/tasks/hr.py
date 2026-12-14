@@ -4,13 +4,16 @@ import csv
 import logging
 import os
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.csv_safety import csv_safe_cell
 from app.core.exceptions import ExportTooLargeError
+from app.core.locale import company_date_formatter, company_name_formatter
+from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.db.rls import bind_tenant_to_session
 from app.db.session import SessionLocal
 from app.modules.hr.models import Employee, EmploymentType
@@ -104,7 +107,8 @@ def export_employees_csv_task(
         from app.modules.hr.models import Department
 
         depts = db.query(Department).filter(Department.id.in_(dept_ids)).all() if dept_ids else []
-        dept_map = {d.id: d.name for d in depts}
+        # WP35: the importer reads a department by code (or by name when it has none).
+        dept_map = {d.id: d.code or d.name for d in depts}
 
         locs = (
             db.query(CompanyLocation).filter(CompanyLocation.id.in_(loc_ids)).all()
@@ -114,85 +118,75 @@ def export_employees_csv_task(
         loc_map = {loc.id: loc.name for loc in locs}
 
         mgrs = db.query(Employee).filter(Employee.id.in_(mgr_ids)).all() if mgr_ids else []
-        mgr_map = {m.id: f"{m.first_name} {m.last_name or ''}".strip() for m in mgrs}
+        fmt_date = company_date_formatter(db, cid)
+        mgr_map = {m.id: m.employee_code for m in mgrs}
 
+        # Work prompt 25: a field the company hides is left out of the file, and HR's
+        # file carries the active custom fields after the standard columns.
+        from app.modules.hr.service import EmployeeFieldService
+
+        field_service = EmployeeFieldService(db)
+        hidden = field_service.hidden_response_keys(cid)
+        # WP35: the headers are the employee import form's own column names, so an exported
+        # file can be edited and imported back (the employee code makes each row an update).
+        columns: list[tuple[str, str | None]] = [
+            ("employee_code", None),
+            ("first_name", None),
+            ("last_name", "last_name"),
+            ("email", None),
+            ("department_code", "department_id"),
+            ("position", "position"),
+            ("level", "level"),
+            ("employment_type", None),
+            ("reporting_manager_code", "reporting_manager_id"),
+            ("location", "location_id"),
+            ("hire_date", None),
+            ("status", None),
+        ]
         if is_hr_or_owner:
-            headers = [
-                "Employee Code",
-                "First Name",
-                "Last Name",
-                "Work Email",
-                "Department",
-                "Position",
-                "Level",
-                "Employment Type",
-                "Reporting Manager",
-                "Location",
-                "Hire Date",
-                "Status",
-                "Phone",
-                "Personal Email",
+            columns += [
+                ("phone", "phone"),
+                ("personal_email", "personal_email"),
+                ("nationality", "nationality"),
             ]
-        else:
-            headers = [
-                "Employee Code",
-                "First Name",
-                "Last Name",
-                "Work Email",
-                "Department",
-                "Position",
-                "Level",
-                "Employment Type",
-                "Reporting Manager",
-                "Location",
-                "Hire Date",
-                "Status",
-            ]
+        keep = [i for i, (_, key) in enumerate(columns) if key not in hidden]
+        custom_headers, custom_rows = (
+            field_service.export_columns(cid, [e.id for e in employees])
+            if is_hr_or_owner
+            else ([], {})
+        )
+        headers = [columns[i][0] for i in keep] + custom_headers
 
         with open(file_path, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(headers)
             for emp in employees:
-                status_str = "Active" if emp.is_active else "Inactive"
+                status_str = "active" if emp.is_active else "inactive"
                 dept_name = dept_map.get(emp.department_id, "") if emp.department_id else ""
                 loc_name = loc_map.get(emp.location_id, "") if emp.location_id else ""
                 mgr_name = (
                     mgr_map.get(emp.reporting_manager_id, "") if emp.reporting_manager_id else ""
                 )
-                hire_str = emp.hire_date.isoformat() if emp.hire_date else ""
-
-                if is_hr_or_owner:
-                    row = [
-                        csv_safe_cell(emp.employee_code),
-                        csv_safe_cell(emp.first_name),
-                        csv_safe_cell(emp.last_name or ""),
-                        csv_safe_cell(emp.email),
-                        csv_safe_cell(dept_name),
-                        csv_safe_cell(emp.position or ""),
-                        csv_safe_cell(emp.level or ""),
-                        csv_safe_cell(emp.employment_type.value if emp.employment_type else ""),
-                        csv_safe_cell(mgr_name),
-                        csv_safe_cell(loc_name),
-                        csv_safe_cell(hire_str),
-                        csv_safe_cell(status_str),
-                        csv_safe_cell(emp.phone or ""),
-                        csv_safe_cell(emp.personal_email or ""),
-                    ]
-                else:
-                    row = [
-                        csv_safe_cell(emp.employee_code),
-                        csv_safe_cell(emp.first_name),
-                        csv_safe_cell(emp.last_name or ""),
-                        csv_safe_cell(emp.email),
-                        csv_safe_cell(dept_name),
-                        csv_safe_cell(emp.position or ""),
-                        csv_safe_cell(emp.level or ""),
-                        csv_safe_cell(emp.employment_type.value if emp.employment_type else ""),
-                        csv_safe_cell(mgr_name),
-                        csv_safe_cell(loc_name),
-                        csv_safe_cell(hire_str),
-                        csv_safe_cell(status_str),
-                    ]
+                values = [
+                    emp.employee_code,
+                    emp.first_name,
+                    emp.last_name or "",
+                    emp.email,
+                    dept_name,
+                    emp.position or "",
+                    emp.level or "",
+                    emp.employment_type.value if emp.employment_type else "",
+                    mgr_name,
+                    loc_name,
+                    fmt_date(emp.hire_date),
+                    status_str,
+                    emp.phone or "",
+                    emp.personal_email or "",
+                    emp.nationality or "",
+                ]
+                row = [csv_safe_cell(values[i]) for i in keep] + [
+                    csv_safe_cell(str(v)) for v in custom_rows.get(emp.id, [])
+                ]
                 writer.writerow(row)
 
         now = datetime.now(UTC)
@@ -254,7 +248,7 @@ def delete_expired_exports_task() -> int:
 @celery_app.task(name="app.workers.tasks.hr.apply_due_exits_task")
 def apply_due_exits_task() -> dict[str, int]:
     """D4: Hourly scheduled job to apply exits for approved exits whose last working date
-    is before today (UTC) and whose employee is still active.
+    is before the company's today (its locale.timezone) and whose employee is still active.
     Processes one employee at a time with row lock and independent commit.
     """
     from app.modules.hr.models import Employee, ResignationStatus
@@ -265,19 +259,24 @@ def apply_due_exits_task() -> dict[str, int]:
     error_count = 0
     try:
         bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
-        today_utc = datetime.now(UTC).date()
-
-        # Query candidates: active employees with approved exit and last_working_date < today
+        now = utcnow()
+        # No time zone is more than one day ahead of UTC, so this window holds every
+        # company's candidates; each is then held to its own company's today.
         candidates = db.execute(
-            select(Employee.id, Employee.company_id).where(
+            select(Employee.id, Employee.company_id, Employee.last_working_date).where(
                 Employee.is_active.is_(True),
                 Employee.resignation_status == ResignationStatus.approved,
-                Employee.last_working_date < today_utc,
+                Employee.last_working_date <= now.date() + timedelta(days=1),
                 Employee.deleted_at.is_(None),
             )
         ).all()
 
-        for emp_id, co_id in candidates:
+        today_by_company: dict[uuid.UUID, date] = {}
+        for emp_id, co_id, last_working_date in candidates:
+            if co_id not in today_by_company:
+                today_by_company[co_id] = company_today(db, co_id, now=now)
+            if last_working_date >= today_by_company[co_id]:
+                continue
             try:
                 emp_service = EmployeeService(db)
                 applied_emp = emp_service.apply_exit(co_id, emp_id, actor=None)
@@ -311,17 +310,17 @@ def notify_probations_due_soon_task() -> dict[str, int]:
     notified_count = 0
     try:
         bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
-        today_utc = datetime.now(UTC).date()
-        cutoff = today_utc + timedelta(days=14)
+        now = utcnow()
 
-        # Find candidates
+        # A window wide enough for every time zone; each company's own today and
+        # today + 14 days are applied below.
         candidates = (
             db.execute(
                 select(Employee).where(
                     Employee.is_active.is_(True),
                     Employee.probation_end_date.isnot(None),
-                    Employee.probation_end_date >= today_utc,
-                    Employee.probation_end_date <= cutoff,
+                    Employee.probation_end_date >= now.date() - timedelta(days=1),
+                    Employee.probation_end_date <= now.date() + timedelta(days=15),
                     Employee.probation_status.in_(["pending", "extended"]),
                     Employee.deleted_at.is_(None),
                 )
@@ -333,13 +332,20 @@ def notify_probations_due_soon_task() -> dict[str, int]:
         if not candidates:
             return {"notified_count": 0}
 
-        # Group by company
+        # Group by company, keeping only those inside the company's own window
         by_company: dict[uuid.UUID, list[Employee]] = {}
+        today_by_company: dict[uuid.UUID, date] = {}
         for emp in candidates:
-            by_company.setdefault(emp.company_id, []).append(emp)
+            if emp.company_id not in today_by_company:
+                today_by_company[emp.company_id] = company_today(db, emp.company_id, now=now)
+            today = today_by_company[emp.company_id]
+            assert emp.probation_end_date is not None
+            if today <= emp.probation_end_date <= today + timedelta(days=14):
+                by_company.setdefault(emp.company_id, []).append(emp)
 
         notifier = NotificationService(db)
         for cid, emps in by_company.items():
+            name_of = company_name_formatter(db, cid)
             hr_users = (
                 db.execute(
                     select(User).where(
@@ -361,9 +367,9 @@ def notify_probations_due_soon_task() -> dict[str, int]:
                         type="probation_due_soon",
                         title="Probation Ending Soon",
                         message=(
-                            f"Probation for {emp.first_name} {emp.last_name or ''} "
+                            f"Probation for {name_of(emp)} "
                             f"({emp.employee_code}) ends on {emp.probation_end_date}."
-                        ).strip(),
+                        ),
                         entity_type="employee",
                         entity_id=emp.id,
                         action_url=f"/employees/{emp.id}",

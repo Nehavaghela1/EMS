@@ -6,7 +6,6 @@ import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { parseApiError } from "../../../shared/api/errors";
 import {
-  fetchDashboard,
   fetchPlatformOverviewStats,
   listPlatformCompanyStats,
   type CompanyStatsItem,
@@ -33,7 +32,6 @@ export function AdminDashboardPage() {
   const { page, limit, setPage } = usePagination();
   const queryClient = useQueryClient();
 
-  const statsQuery = useQuery({ queryKey: ["dashboard"], queryFn: fetchDashboard, retry: false });
   const overviewStatsQuery = useQuery({ queryKey: ["platform", "stats", "overview"], queryFn: fetchPlatformOverviewStats, retry: false });
   const companyStatsQuery = useQuery({
     queryKey: ["platform", "stats", "companies", { page, limit, status: statusFilter, search: searchQuery }],
@@ -297,16 +295,15 @@ export function AdminDashboardPage() {
     },
   ];
 
-  const stats = statsQuery.data?.role === "super_admin" ? statsQuery.data.data : null;
   const overview = overviewStatsQuery.data;
-  const totalEmployeesCount = overview?.total_employees ?? stats?.platform_user_count ?? 0;
-  const pendingApprovalsCount = stats?.pending_approvals ?? (overview?.companies_by_status?.pending ?? 0);
+  const totalEmployeesCount = overview?.total_employees ?? 0;
+  const pendingApprovalsCount = overview?.companies_by_status?.pending ?? 0;
 
   return (
     <div>
       <PageHeader title="Platform Admin & Company Management" breadcrumb="Super Admin" />
 
-      {(stats || overview) && (
+      {overview && (
         <div className="stat-grid mb-6">
           <div
             className="card"
@@ -332,7 +329,7 @@ export function AdminDashboardPage() {
               <div className="text-xs text-muted mt-1">Total user credentials created</div>
             </div>
           )}
-          {Object.entries(overview?.companies_by_status || stats?.company_counts_by_status || {}).map(([status, count]) => (
+          {Object.entries(overview?.companies_by_status || {}).map(([status, count]) => (
             <div
               className="card"
               key={status}
@@ -387,7 +384,7 @@ export function AdminDashboardPage() {
             setPage(1);
           }}
         >
-          ⏳ Pending Approvals {stats && stats.pending_approvals > 0 ? `(${stats.pending_approvals})` : ""}
+          ⏳ Pending Approvals {pendingApprovalsCount > 0 ? `(${pendingApprovalsCount})` : ""}
         </button>
       </div>
 

@@ -272,15 +272,19 @@ def test_G9_changes_are_audited_with_counts_only(client, db, company_a, org):
         )
         .order_by(AuditLog.created_at)
     ).all()
-    assert [r.action for r in rows] == ["GROUP_CREATED", "GROUP_UPDATED", "GROUP_DELETED"]
-    assert rows[0].details == {
+    # One test transaction gives every row the same created_at, so look rows up
+    # by action instead of trusting the order.
+    by_action = {r.action: r for r in rows}
+    assert sorted(by_action) == ["GROUP_CREATED", "GROUP_DELETED", "GROUP_UPDATED"]
+    assert len(rows) == 3
+    assert by_action["GROUP_CREATED"].details == {
         "name": "Audited",
         "match": "all",
         "conditions": 1,
         "named_people": 0,
         "member_count": 2,
     }
-    assert rows[1].details["member_count"] == 0
+    assert by_action["GROUP_UPDATED"].details["member_count"] == 0
 
 
 def test_G10_a_system_group_cannot_be_changed(client, db, company_a):

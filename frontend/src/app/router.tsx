@@ -19,6 +19,7 @@ import { PlatformStatutoryPage } from "../modules/platform/pages/PlatformStatuto
 import { AttendancePage } from "../modules/time_leave/pages/AttendancePage";
 import { LeavePage } from "../modules/time_leave/pages/LeavePage";
 import { ShiftsPage } from "../modules/time_leave/pages/ShiftsPage";
+import { ShiftRosterPage } from "../modules/time_leave/pages/ShiftRosterPage";
 import { HolidaysPage } from "../modules/time_leave/pages/HolidaysPage";
 import { PayrollSetupPage } from "../modules/payroll/pages/PayrollSetupPage";
 import { PayrollRunPage } from "../modules/payroll/pages/PayrollRunPage";
@@ -43,6 +44,7 @@ import { NotificationsPage } from "../modules/settings/pages/NotificationsPage";
 import { TemplatesPage } from "../modules/settings/pages/TemplatesPage";
 import { ImportExportPage } from "../modules/settings/pages/ImportExportPage";
 import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
+import { LeaveTypesPage } from "../modules/settings/pages/LeaveTypesPage";
 import { PayrollInputsPage } from "../modules/payroll/pages/PayrollInputsPage";
 import { OvertimePage } from "../modules/settings/pages/OvertimePage";
 import { SecurityPage } from "../modules/identity/pages/SecurityPage";
@@ -53,6 +55,8 @@ import {
   EmployeeCodeSettings,
   ExitReasonSettings,
   LeaveSettings,
+  OptionalHolidaySettings,
+  DepartmentRuleSettings,
   NoticePeriodSettings,
   PayrollCheckSettings,
   PayrollSettings,
@@ -65,27 +69,36 @@ import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
 import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
+import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
+import { EmployeeFieldsPage } from "../modules/settings/pages/EmployeeFieldsPage";
+import { PerformanceSettingsPage } from "../modules/settings/pages/PerformanceSettingsPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
 import { LetterRequestsPage } from "../modules/hr/pages/LetterRequestsPage";
 import { PostAnnouncementPage } from "../modules/platform/pages/PostAnnouncementPage";
 import { RequireAuth } from "../shared/components/RequireAuth";
-import { RoleGuard } from "../shared/components/RoleGuard";
+import { AccessGuard } from "../shared/components/AccessGuard";
 import { PublicOnly } from "../shared/components/PublicOnly";
 import { NotFoundPage } from "../shared/components/NotFoundPage";
-import type { UserRole } from "./auth-context";
+import { ROUTE_ACCESS, type RoutePath } from "./routeAccess";
 import { AppLayout } from "./AppLayout";
 
 import { useAuth } from "./auth-context";
 import { landingPathForRole } from "./role-landing";
 
-/** Composes the three layers every protected page needs, in order:
- * signed-in at all (`RequireAuth`) → permitted for this role (`RoleGuard`,
- * optional) → the shell (`AppLayout`). */
-function Protected({ roles, children }: { roles?: UserRole[]; children: ReactNode }) {
-  const withLayout = <AppLayout>{children}</AppLayout>;
-  return <RequireAuth>{roles ? <RoleGuard roles={roles}>{withLayout}</RoleGuard> : withLayout}</RequireAuth>;
+/** Composes the three layers every protected page needs, in order: signed in at
+ * all (`RequireAuth`) → the shell (`AppLayout`) → may open this screen
+ * (`AccessGuard`, from the one table in `routeAccess.ts`). Someone who may not open
+ * it sees "You do not have access to this" inside the shell, not a redirect. */
+function Protected({ path, children }: { path: RoutePath; children: ReactNode }) {
+  return (
+    <RequireAuth>
+      <AppLayout>
+        <AccessGuard rule={ROUTE_ACCESS[path]}>{children}</AccessGuard>
+      </AppLayout>
+    </RequireAuth>
+  );
 }
 
 /** Every public route (Spec 14.3 pages 1-4) is wrapped the same way: a
@@ -99,8 +112,6 @@ function RoleDefaultRedirect() {
   const { user } = useAuth();
   return <Navigate to={user ? landingPathForRole(user.role) : "/login"} replace />;
 }
-
-const ALL_COMPANY_ROLES: UserRole[] = ["owner", "employee", "manager", "hr_admin"];
 
 export function AppRouter() {
   return (
@@ -137,7 +148,7 @@ export function AppRouter() {
       <Route
         path="/dashboard"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/dashboard">
             <DashboardPage />
           </Protected>
         }
@@ -145,7 +156,7 @@ export function AppRouter() {
       <Route
         path="/admin"
         element={
-          <Protected roles={["super_admin"]}>
+          <Protected path="/admin">
             <AdminDashboardPage />
           </Protected>
         }
@@ -155,7 +166,7 @@ export function AppRouter() {
       <Route
         path="/admin/statutory"
         element={
-          <Protected roles={["super_admin"]}>
+          <Protected path="/admin/statutory">
             <PlatformStatutoryPage />
           </Protected>
         }
@@ -163,7 +174,7 @@ export function AppRouter() {
       <Route
         path="/admin/payroll"
         element={
-          <Protected roles={["super_admin"]}>
+          <Protected path="/admin/payroll">
             <PlatformPayrollPage />
           </Protected>
         }
@@ -171,7 +182,7 @@ export function AppRouter() {
       <Route
         path="/admin/activity"
         element={
-          <Protected roles={["super_admin"]}>
+          <Protected path="/admin/activity">
             <PlatformActivityPage />
           </Protected>
         }
@@ -179,7 +190,7 @@ export function AppRouter() {
       <Route
         path="/admin/health"
         element={
-          <Protected roles={["super_admin"]}>
+          <Protected path="/admin/health">
             <PlatformHealthPage />
           </Protected>
         }
@@ -188,7 +199,7 @@ export function AppRouter() {
       <Route
         path="/attendance"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/attendance">
             <AttendancePage />
           </Protected>
         }
@@ -196,7 +207,7 @@ export function AppRouter() {
       <Route
         path="/leaves"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/leaves">
             <LeavePage />
           </Protected>
         }
@@ -204,7 +215,7 @@ export function AppRouter() {
       <Route
         path="/shifts"
         element={
-          <Protected roles={["employee", "manager", "hr_admin", "owner"]}>
+          <Protected path="/shifts">
             <ShiftsPage />
           </Protected>
         }
@@ -212,7 +223,7 @@ export function AppRouter() {
       <Route
         path="/holidays"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/holidays">
             <HolidaysPage />
           </Protected>
         }
@@ -221,7 +232,7 @@ export function AppRouter() {
       <Route
         path="/employees"
         element={
-          <Protected roles={["hr_admin", "manager", "owner"]}>
+          <Protected path="/employees">
             <EmployeeListPage />
           </Protected>
         }
@@ -229,7 +240,7 @@ export function AppRouter() {
       <Route
         path="/employees/new"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/employees/new">
             <EmployeeFormPage />
           </Protected>
         }
@@ -237,7 +248,7 @@ export function AppRouter() {
       <Route
         path="/employees/:id/edit"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/employees/:id/edit">
             <EmployeeFormPage />
           </Protected>
         }
@@ -245,7 +256,7 @@ export function AppRouter() {
       <Route
         path="/employees/:id"
         element={
-          <Protected roles={["hr_admin", "manager", "owner"]}>
+          <Protected path="/employees/:id">
             <EmployeeProfilePage />
           </Protected>
         }
@@ -254,7 +265,7 @@ export function AppRouter() {
       <Route
         path="/departments"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/departments">
             <DepartmentListPage />
           </Protected>
         }
@@ -263,7 +274,7 @@ export function AppRouter() {
       <Route
         path="/payroll/setup"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/payroll/setup">
             <PayrollSetupPage />
           </Protected>
         }
@@ -271,7 +282,7 @@ export function AppRouter() {
       <Route
         path="/payroll/run"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/payroll/run">
             <PayrollRunPage />
           </Protected>
         }
@@ -283,7 +294,7 @@ export function AppRouter() {
       <Route
         path="/payroll/payslip"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/payroll/payslip">
             <MyPayslipPage />
           </Protected>
         }
@@ -295,7 +306,7 @@ export function AppRouter() {
       <Route
         path="/payroll/documents"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/payroll/documents">
             <PayrollDocumentsPage />
           </Protected>
         }
@@ -303,7 +314,7 @@ export function AppRouter() {
       <Route
         path="/payroll/reimbursements"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/payroll/reimbursements">
             <ReimbursementsPage />
           </Protected>
         }
@@ -314,7 +325,7 @@ export function AppRouter() {
         element={
           /* Managers run their own team's PIPs here, which the API already
              allows; the page hides the HR-only cycles tab from them. */
-          <Protected roles={["hr_admin", "owner", "manager"]}>
+          <Protected path="/performance">
             <PerformanceCyclesPage />
           </Protected>
         }
@@ -322,7 +333,7 @@ export function AppRouter() {
       <Route
         path="/performance/goals"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/performance/goals">
             <MyGoalsPage />
           </Protected>
         }
@@ -330,7 +341,7 @@ export function AppRouter() {
       <Route
         path="/performance/team-goals"
         element={
-          <Protected roles={["hr_admin", "manager", "owner"]}>
+          <Protected path="/performance/team-goals">
             <TeamGoalsPage />
           </Protected>
         }
@@ -338,7 +349,7 @@ export function AppRouter() {
       <Route
         path="/performance/summaries"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/performance/summaries">
             <PerformanceSummariesPage />
           </Protected>
         }
@@ -346,7 +357,7 @@ export function AppRouter() {
       <Route
         path="/performance/review/:employeeId"
         element={
-          <Protected roles={["hr_admin", "manager", "owner"]}>
+          <Protected path="/performance/review/:employeeId">
             <PerformanceReviewPage />
           </Protected>
         }
@@ -354,7 +365,7 @@ export function AppRouter() {
       <Route
         path="/performance/reviews"
         element={
-          <Protected roles={["hr_admin", "manager", "owner"]}>
+          <Protected path="/performance/reviews">
             <PerformanceReviewPage />
           </Protected>
         }
@@ -362,7 +373,7 @@ export function AppRouter() {
       <Route
         path="/performance/review"
         element={
-          <Protected roles={["hr_admin", "manager", "owner"]}>
+          <Protected path="/performance/review">
             <PerformanceReviewPage />
           </Protected>
         }
@@ -371,7 +382,7 @@ export function AppRouter() {
       <Route
         path="/projects"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/projects">
             <ProjectsListPage />
           </Protected>
         }
@@ -379,7 +390,7 @@ export function AppRouter() {
       <Route
         path="/projects/:id"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/projects/:id">
             <ProjectDetailPage />
           </Protected>
         }
@@ -387,7 +398,7 @@ export function AppRouter() {
       <Route
         path="/timesheets"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/timesheets">
             <TimesheetsPage />
           </Protected>
         }
@@ -396,7 +407,7 @@ export function AppRouter() {
       <Route
         path="/settings"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/settings">
             <SettingsLayout><SettingsPage /></SettingsLayout>
           </Protected>
         }
@@ -404,7 +415,7 @@ export function AppRouter() {
       <Route
         path="/settings/audit-log"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/audit-log">
             <SettingsLayout><AuditLogPage /></SettingsLayout>
           </Protected>
         }
@@ -412,7 +423,7 @@ export function AppRouter() {
       <Route
         path="/exits/clearance"
         element={
-          <Protected roles={["hr_admin", "owner", "manager"]}>
+          <Protected path="/exits/clearance">
             <ClearanceQueuePage />
           </Protected>
         }
@@ -420,7 +431,7 @@ export function AppRouter() {
       <Route
         path="/org-chart"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/org-chart">
             <OrgChartPage />
           </Protected>
         }
@@ -428,7 +439,7 @@ export function AppRouter() {
       <Route
         path="/settings/security"
         element={
-          <Protected roles={[...ALL_COMPANY_ROLES, "super_admin"]}>
+          <Protected path="/settings/security">
             <SettingsLayout><SecurityPage /></SettingsLayout>
           </Protected>
         }
@@ -436,7 +447,7 @@ export function AppRouter() {
       <Route
         path="/settings/locations"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/locations">
             <SettingsLayout><LocationListPage /></SettingsLayout>
           </Protected>
         }
@@ -444,7 +455,7 @@ export function AppRouter() {
       <Route
         path="/announcements"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/announcements">
             <AnnouncementsPage />
           </Protected>
         }
@@ -452,7 +463,7 @@ export function AppRouter() {
       <Route
         path="/announcements/new"
         element={
-          <Protected roles={["hr_admin", "owner", "manager"]}>
+          <Protected path="/announcements/new">
             <PostAnnouncementPage />
           </Protected>
         }
@@ -460,7 +471,7 @@ export function AppRouter() {
       <Route
         path="/approvals"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/approvals">
             <ApprovalInboxPage />
           </Protected>
         }
@@ -468,7 +479,7 @@ export function AppRouter() {
       <Route
         path="/letters"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/letters">
             <MyLettersPage />
           </Protected>
         }
@@ -476,7 +487,7 @@ export function AppRouter() {
       <Route
         path="/letters/requests"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/letters/requests">
             <LetterRequestsPage />
           </Protected>
         }
@@ -484,7 +495,7 @@ export function AppRouter() {
       <Route
         path="/profile/changes"
         element={
-          <Protected roles={ALL_COMPANY_ROLES}>
+          <Protected path="/profile/changes">
             <MyProfileChangesPage />
           </Protected>
         }
@@ -492,15 +503,105 @@ export function AppRouter() {
       <Route
         path="/settings/notifications"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/notifications">
             <SettingsLayout><NotificationsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/performance"
+        element={
+          <Protected path="/settings/performance">
+            <SettingsLayout><PerformanceSettingsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/employee-fields"
+        element={
+          <Protected path="/settings/employee-fields">
+            <SettingsLayout><EmployeeFieldsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/designations"
+        element={
+          <Protected path="/settings/designations">
+            <SettingsLayout><PeopleListPage kind="designations" /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/grades"
+        element={
+          <Protected path="/settings/grades">
+            <SettingsLayout><PeopleListPage kind="grades" /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/employment-types"
+        element={
+          <Protected path="/settings/employment-types">
+            <SettingsLayout><PeopleListPage kind="employment-types" /></SettingsLayout>
+          </Protected>
+        }
+      />
+      {/* Pages that also live elsewhere open inside the Settings shell from the Settings
+          menu, so the tabs stay on screen (the standalone paths still work). */}
+      <Route
+        path="/settings/departments"
+        element={
+          <Protected path="/settings/departments">
+            <SettingsLayout><DepartmentListPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/department-rules"
+        element={
+          <Protected path="/settings/department-rules">
+            <SettingsLayout><DepartmentRuleSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/shifts"
+        element={
+          <Protected path="/settings/shifts">
+            <SettingsLayout><ShiftsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/shift-roster"
+        element={
+          <Protected path="/settings/shift-roster">
+            <SettingsLayout><ShiftRosterPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/holidays"
+        element={
+          <Protected path="/settings/holidays">
+            <SettingsLayout><HolidaysPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/payroll-setup"
+        element={
+          <Protected path="/settings/payroll-setup">
+            <SettingsLayout><PayrollSetupPage /></SettingsLayout>
           </Protected>
         }
       />
       <Route
         path="/settings/clearance-checklist"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/clearance-checklist">
             <SettingsLayout><ClearanceChecklistPage /></SettingsLayout>
           </Protected>
         }
@@ -508,7 +609,7 @@ export function AppRouter() {
       <Route
         path="/settings/overtime"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/overtime">
             <SettingsLayout><OvertimePage /></SettingsLayout>
           </Protected>
         }
@@ -516,7 +617,7 @@ export function AppRouter() {
       <Route
         path="/payroll/raises"
         element={
-          <Protected roles={["hr_admin", "owner", "manager"]}>
+          <Protected path="/payroll/raises">
             <RaisesPage />
           </Protected>
         }
@@ -524,7 +625,7 @@ export function AppRouter() {
       <Route
         path="/payroll/inputs"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/payroll/inputs">
             <PayrollInputsPage />
           </Protected>
         }
@@ -532,7 +633,7 @@ export function AppRouter() {
       <Route
         path="/settings/policies"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/policies">
             <SettingsLayout><PoliciesPage /></SettingsLayout>
           </Protected>
         }
@@ -540,7 +641,7 @@ export function AppRouter() {
       <Route
         path="/settings/import-export"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/import-export">
             <SettingsLayout><ImportExportPage /></SettingsLayout>
           </Protected>
         }
@@ -548,7 +649,7 @@ export function AppRouter() {
       <Route
         path="/settings/templates"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/templates">
             <SettingsLayout><TemplatesPage /></SettingsLayout>
           </Protected>
         }
@@ -556,7 +657,7 @@ export function AppRouter() {
       <Route
         path="/settings/approvals"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/approvals">
             <SettingsLayout><ApprovalsPage /></SettingsLayout>
           </Protected>
         }
@@ -564,7 +665,7 @@ export function AppRouter() {
       <Route
         path="/settings/groups"
         element={
-          <Protected roles={["hr_admin", "owner", "manager"]}>
+          <Protected path="/settings/groups">
             <SettingsLayout><GroupsPage /></SettingsLayout>
           </Protected>
         }
@@ -572,7 +673,7 @@ export function AppRouter() {
       <Route
         path="/settings/notice-periods"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/notice-periods">
             <SettingsLayout><NoticePeriodSettings /></SettingsLayout>
           </Protected>
         }
@@ -580,7 +681,7 @@ export function AppRouter() {
       <Route
         path="/settings/employee-codes"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/employee-codes">
             <SettingsLayout><EmployeeCodeSettings /></SettingsLayout>
           </Protected>
         }
@@ -588,7 +689,7 @@ export function AppRouter() {
       <Route
         path="/settings/profile-changes"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/profile-changes">
             <SettingsLayout><ProfileChangeSettings /></SettingsLayout>
           </Protected>
         }
@@ -596,7 +697,7 @@ export function AppRouter() {
       <Route
         path="/settings/exit-reasons"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/exit-reasons">
             <SettingsLayout><ExitReasonSettings /></SettingsLayout>
           </Protected>
         }
@@ -604,23 +705,39 @@ export function AppRouter() {
       <Route
         path="/settings/attendance"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/attendance">
             <SettingsLayout><AttendanceSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/leave-types"
+        element={
+          <Protected path="/settings/leave-types">
+            <SettingsLayout><LeaveTypesPage /></SettingsLayout>
           </Protected>
         }
       />
       <Route
         path="/settings/leave"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/leave">
             <SettingsLayout><LeaveSettings /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/optional-holidays"
+        element={
+          <Protected path="/settings/optional-holidays">
+            <SettingsLayout><OptionalHolidaySettings /></SettingsLayout>
           </Protected>
         }
       />
       <Route
         path="/settings/payroll"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/payroll">
             <SettingsLayout><PayrollSettings /></SettingsLayout>
           </Protected>
         }
@@ -628,7 +745,7 @@ export function AppRouter() {
       <Route
         path="/settings/payroll-checks"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/payroll-checks">
             <SettingsLayout><PayrollCheckSettings /></SettingsLayout>
           </Protected>
         }
@@ -636,7 +753,7 @@ export function AppRouter() {
       <Route
         path="/settings/sign-in-policy"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/sign-in-policy">
             <SettingsLayout><SignInPolicySettings /></SettingsLayout>
           </Protected>
         }
@@ -644,7 +761,7 @@ export function AppRouter() {
       <Route
         path="/settings/company"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/company">
             <SettingsLayout><CompanyProfileSettings /></SettingsLayout>
           </Protected>
         }
@@ -652,7 +769,7 @@ export function AppRouter() {
       <Route
         path="/settings/permissions"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/permissions">
             <SettingsLayout><RolesPermissionsPage /></SettingsLayout>
           </Protected>
         }
@@ -660,7 +777,7 @@ export function AppRouter() {
       <Route
         path="/settings/locations/new"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/locations/new">
             <SettingsLayout><LocationFormPage /></SettingsLayout>
           </Protected>
         }
@@ -668,7 +785,7 @@ export function AppRouter() {
       <Route
         path="/settings/locations/:id/edit"
         element={
-          <Protected roles={["hr_admin", "owner"]}>
+          <Protected path="/settings/locations/:id/edit">
             <SettingsLayout><LocationFormPage /></SettingsLayout>
           </Protected>
         }

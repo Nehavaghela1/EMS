@@ -6,6 +6,7 @@ import * as api from "../api";
 import type { Project } from "../types";
 import { ToastProvider } from "../../../app/toast-context";
 import * as AuthContextModule from "../../../app/auth-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../../app/api-client", () => ({
@@ -55,6 +56,7 @@ function setupAuth(userRole = "hr_admin") {
       id: "u-1",
       email: "admin@company.com",
       role: userRole as any,
+      grants: defaultGrants(userRole),
       company_id: "comp-1",
       is_active: true,
       must_change_password: false,
@@ -116,7 +118,7 @@ describe("ProjectsListPage (Module 7.1 Projects Lifecycle & Scoping)", () => {
     fireEvent.click(activeTabButton);
 
     await waitFor(() => {
-      expect(api.fetchProjects).toHaveBeenCalledWith("active", undefined);
+      expect(api.fetchProjects).toHaveBeenCalledWith("active");
     });
   });
 

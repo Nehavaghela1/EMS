@@ -13,6 +13,13 @@ export interface Department {
   head_employee_id: string | null;
   employee_count: number;
   created_at: string;
+  // WP39
+  is_active?: boolean;
+  deputy_head_employee_id?: string | null;
+  cost_centre?: string | null;
+  headcount_limit?: number | null;
+  over_limit?: boolean;
+  clearance_function?: "it" | "finance" | "hr" | null;
 }
 
 export interface DepartmentCreateInput {
@@ -20,6 +27,11 @@ export interface DepartmentCreateInput {
   description?: string | null;
   code?: string | null;
   parent_id?: string | null;
+  head_employee_id?: string | null;
+  deputy_head_employee_id?: string | null;
+  cost_centre?: string | null;
+  headcount_limit?: number | null;
+  clearance_function?: "it" | "finance" | "hr" | null;
 }
 
 export interface DepartmentUpdateInput {
@@ -28,6 +40,11 @@ export interface DepartmentUpdateInput {
   head_employee_id?: string | null;
   code?: string | null;
   parent_id?: string | null;
+  deputy_head_employee_id?: string | null;
+  cost_centre?: string | null;
+  headcount_limit?: number | null;
+  clearance_function?: "it" | "finance" | "hr" | null;
+  is_active?: boolean;
 }
 
 export interface Employee {
@@ -83,7 +100,8 @@ export interface Employee {
   manager_email?: string | null;
   manager_position?: string | null;
   second_manager_name?: string | null;
-  pan_last3?: string | null;
+  /** WP34: last three characters of the tax identifier (India: PAN). */
+  tax_id_last3?: string | null;
   created_at: string;
 }
 
@@ -110,6 +128,31 @@ export interface EmployeeCreateInput {
   notice_period_days?: number;
   is_attendance_exempt?: boolean;
   company_id?: string | null;
+  /** WP32: ISO 3166-1 alpha-2, chosen from `listNationalityOptions()`; null clears it. */
+  nationality?: string | null;
+}
+
+/** WP32: the country list the server checks a nationality against. */
+export interface NationalityOption {
+  code: string;
+  name: string;
+}
+
+export async function listNationalityOptions(): Promise<NationalityOption[]> {
+  const { data } = await apiClient.get<NationalityOption[]>("/employees/nationality-options");
+  return data;
+}
+
+/** WP32: personal data, on its own route: own, or an employee the caller's reach covers. */
+export interface EmployeeNationality {
+  employee_id: string;
+  nationality: string | null;
+  nationality_name: string | null;
+}
+
+export async function getEmployeeNationality(id: string): Promise<EmployeeNationality> {
+  const { data } = await apiClient.get<EmployeeNationality>(`/employees/${id}/nationality`);
+  return data;
 }
 
 export interface EmployeeUpdateInput {
@@ -134,7 +177,7 @@ export interface EmployeeUpdateInput {
   notice_period_days?: number;
   attendance_pay_mode?: string | null;
   is_attendance_exempt?: boolean;
-  pan?: string | null;
+  tax_id?: string | null;
 }
 
 export interface EmployeeCreateResponse extends Employee {
@@ -168,8 +211,8 @@ export async function getEmployee(id: string): Promise<Employee> {
 
 export interface EmployeePanRevealResult {
   employee_id: string;
-  pan: string;
-  pan_last3: string;
+  tax_id: string;
+  tax_id_last3: string;
 }
 
 export async function revealEmployeePan(employeeId?: string): Promise<EmployeePanRevealResult> {
@@ -786,5 +829,126 @@ export interface ClearanceQueueItem {
 
 export async function listClearanceQueue(page = 1): Promise<Page<ClearanceQueueItem>> {
   const { data } = await apiClient.get<Page<ClearanceQueueItem>>("/employees/clearance-queue", { params: { page, limit: 50 } });
+  return data;
+}
+
+// --- People lists: designations, grades, employment types (work prompt 24) ---
+
+export type PeopleListKind = "designations" | "grades" | "employment-types";
+
+export interface PeopleListItem {
+  id: string;
+  name: string;
+  code: string | null;
+  is_active: boolean;
+  display_order: number;
+  department_id: string | null;
+  category: EmploymentType | null;
+  in_use: number;
+}
+
+export interface PeopleListItemWrite {
+  name?: string;
+  code?: string | null;
+  is_active?: boolean;
+  department_id?: string | null;
+  category?: EmploymentType;
+}
+
+export async function listPeopleList(kind: PeopleListKind): Promise<PeopleListItem[]> {
+  const { data } = await apiClient.get<PeopleListItem[]>(`/people-lists/${kind}`);
+  return data;
+}
+
+export async function createPeopleListItem(kind: PeopleListKind, body: PeopleListItemWrite): Promise<PeopleListItem> {
+  const { data } = await apiClient.post<PeopleListItem>(`/people-lists/${kind}`, body);
+  return data;
+}
+
+export async function updatePeopleListItem(
+  kind: PeopleListKind,
+  id: string,
+  body: PeopleListItemWrite,
+): Promise<PeopleListItem> {
+  const { data } = await apiClient.patch<PeopleListItem>(`/people-lists/${kind}/${id}`, body);
+  return data;
+}
+
+export async function reorderPeopleList(kind: PeopleListKind, ids: string[]): Promise<PeopleListItem[]> {
+  const { data } = await apiClient.put<PeopleListItem[]>(`/people-lists/${kind}/order`, { ids });
+  return data;
+}
+
+export async function deletePeopleListItem(kind: PeopleListKind, id: string): Promise<void> {
+  await apiClient.delete(`/people-lists/${kind}/${id}`);
+}
+
+// --- Employee fields an owner controls (work prompt 25) ---
+
+export type CustomFieldType = "text" | "number" | "date" | "dropdown" | "checkbox" | "file";
+
+export interface FieldSection {
+  key: string;
+  name: string;
+  display_order: number;
+}
+
+export interface EmployeeField {
+  kind: "standard" | "custom";
+  key: string;
+  id: string | null;
+  label: string;
+  section: string;
+  display_order: number;
+  visible: boolean;
+  mandatory: boolean;
+  protected: boolean;
+  field_type: CustomFieldType | null;
+  options: string[] | null;
+  is_active: boolean;
+}
+
+export interface EmployeeFieldLayout {
+  sections: FieldSection[];
+  fields: EmployeeField[];
+  custom_field_limit: number;
+}
+
+export async function getEmployeeFields(): Promise<EmployeeFieldLayout> {
+  const { data } = await apiClient.get<EmployeeFieldLayout>("/employee-fields");
+  return data;
+}
+
+export async function updateStandardField(
+  key: string,
+  body: { visible?: boolean; mandatory?: boolean; section?: string },
+): Promise<EmployeeField> {
+  const { data } = await apiClient.patch<EmployeeField>(`/employee-fields/standard/${key}`, body);
+  return data;
+}
+
+export async function createCustomField(body: {
+  label: string;
+  field_type: CustomFieldType;
+  options?: string[];
+  section: string;
+  mandatory?: boolean;
+}): Promise<EmployeeField> {
+  const { data } = await apiClient.post<EmployeeField>("/employee-fields/custom", body);
+  return data;
+}
+
+export async function updateCustomField(
+  id: string,
+  body: { label?: string; mandatory?: boolean; is_active?: boolean; section?: string; options?: string[] },
+): Promise<EmployeeField> {
+  const { data } = await apiClient.patch<EmployeeField>(`/employee-fields/custom/${id}`, body);
+  return data;
+}
+
+export async function writeFieldOrder(
+  items: { kind: "standard" | "custom"; key: string; section: string }[],
+): Promise<EmployeeFieldLayout> {
+  const { data } = await apiClient.put<EmployeeFieldLayout>("/employee-fields/order", { items });
   return data;
 }

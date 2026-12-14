@@ -5,6 +5,9 @@ import * as payrollApi from "../api";
 import * as platformApi from "../../platform/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
+// Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
+import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api");
 vi.mock("../../platform/api");
@@ -43,9 +46,11 @@ const mockClaims: payrollApi.Reimbursement[] = [
 ];
 
 const mockHrUser: AuthContextModule.CurrentUser = {
+  locale: INDIA_LOCALE,
   id: "usr-hr-1",
   email: "hr@acme.com",
   role: "hr_admin",
+  grants: defaultGrants("hr_admin"),
   company_id: "cmp-acme",
   is_active: true,
   must_change_password: false,

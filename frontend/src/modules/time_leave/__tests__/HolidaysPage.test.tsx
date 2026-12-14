@@ -1,87 +1,45 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HolidaysPage } from "../pages/HolidaysPage";
 import * as timeLeaveApi from "../api";
 import * as identityApi from "../../identity/api";
+import * as hrApi from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../identity/api");
+vi.mock("../../hr/api");
 
-const mockHolidays: timeLeaveApi.Holiday[] = [
-  {
-    id: "hol-1",
-    name: "Republic Day",
-    date: "2026-01-26",
-    is_optional: false,
-    applies_to_department_id: null,
-  },
+// The page compares dates with today, so the holidays are put in next year.
+const NEXT = new Date().getFullYear() + 1;
+
+const holidays: timeLeaveApi.Holiday[] = [
+  { id: "hol-1", name: "Republic Day", date: `${NEXT}-01-26`, is_optional: false, applies_to_department_id: null },
   {
     id: "hol-2",
-    name: "Independence Day",
-    date: "2026-08-15",
-    is_optional: false,
+    name: "Diwali",
+    date: `${NEXT}-11-08`,
+    is_optional: true,
     applies_to_department_id: null,
+    description: "Festival of lights",
   },
   {
     id: "hol-3",
-    name: "Diwali",
-    date: "2026-11-08",
-    is_optional: true,
-    applies_to_department_id: null,
-  },
-  {
-    id: "hol-4",
-    name: "Christmas",
-    date: "2026-12-25",
+    name: "Founders Day",
+    date: `${NEXT}-03-04`,
     is_optional: false,
     applies_to_department_id: null,
+    applies_to_location_id: "loc-1",
   },
 ];
 
-const mockRegions: Record<string, timeLeaveApi.CountryRegionInfo> = {
-  IN: {
-    name: "India",
-    states: ["Gujarat", "Maharashtra", "Karnataka", "Delhi"],
-  },
-};
-
-const mockRegionalPreview: timeLeaveApi.RegionalHolidayItem[] = [
-  {
-    name: "New Year's Day",
-    date: "2026-01-01",
-    is_optional: false,
-  },
-  {
-    name: "Makar Sankranti",
-    date: "2026-01-14",
-    is_optional: false,
-  },
-];
-
-function renderHolidaysPage(userRole: any = "hr_admin") {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, gcTime: 0 },
-    },
-  });
-
-  const user = {
-    id: "usr-1",
-    company_id: "cmp-1",
-    email: "hr@example.com",
-    role: userRole,
-    employee: {
-      id: "emp-1",
-      employee_code: "EMP-001",
-      first_name: "Jane",
-      last_name: "Doe",
-      company_id: "cmp-1",
-    },
-  } as any;
-
+function renderPage(role: "hr_admin" | "employee" = "hr_admin") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const user = { id: "usr-1", company_id: "cmp-1", email: "x@example.com", role, grants: defaultGrants(role) };
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
     status: "authenticated",
     user,
@@ -89,148 +47,123 @@ function renderHolidaysPage(userRole: any = "hr_admin") {
     logout: vi.fn(),
     establishSession: vi.fn(),
     sessionExpired: false,
-  });
-
+  } as never);
   return render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={client}>
       <ToastProvider>
         <HolidaysPage />
       </ToastProvider>
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
 }
 
-describe("Sub-feature 4.7: Holidays Frontend (HolidaysPage)", () => {
+describe("HolidaysPage (4.7, WP38)", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(timeLeaveApi.listHolidays).mockResolvedValue(mockHolidays);
-    vi.mocked(timeLeaveApi.getHolidayRegions).mockResolvedValue(mockRegions);
-    vi.mocked(timeLeaveApi.previewRegionalHolidays).mockResolvedValue(mockRegionalPreview);
-    vi.mocked(identityApi.listLocations).mockResolvedValue([]);
-    vi.mocked(identityApi.getMyCompany).mockResolvedValue({
-      id: "cmp-1",
-      name: "Acme Corp",
-      country: "IN",
-      state: "Gujarat",
-    } as any);
-  });
-
-  it("renders holidays list with names and status badges", async () => {
-    renderHolidaysPage("hr_admin");
-
-    await waitFor(() => {
-      expect(screen.getByText("Republic Day")).toBeInTheDocument();
-      expect(screen.getByText("Independence Day")).toBeInTheDocument();
-      expect(screen.getByText("Diwali")).toBeInTheDocument();
-      expect(screen.getByText("Christmas")).toBeInTheDocument();
-      expect(screen.getByText(/Mandatory Gazetted/)).toBeInTheDocument();
-    });
-  });
-
-  it("hides 'Add Custom Holiday' and 'Import' buttons for regular employee", async () => {
-    renderHolidaysPage("employee");
-
-    await waitFor(() => {
-      expect(screen.getByText("Republic Day")).toBeInTheDocument();
-    });
-
-    expect(screen.queryByText(/Add Custom Holiday/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Import Statutory \(Gallery\)/)).not.toBeInTheDocument();
-  });
-
-  it("creates custom holiday when HR submits add modal", async () => {
-    vi.mocked(timeLeaveApi.createHoliday).mockResolvedValue({
-      id: "hol-5",
-      name: "Founder's Day",
-      date: "2026-12-30",
-      is_optional: false,
-      applies_to_department_id: null,
-    });
-
-    renderHolidaysPage("hr_admin");
-
-    await waitFor(() => {
-      expect(screen.getByText(/Add Custom Holiday/)).toBeInTheDocument();
-    });
-
-    const triggerBtn = screen.getByText(/Add Custom Holiday/);
-    fireEvent.click(triggerBtn);
-
-    await waitFor(() => {
-      expect(screen.getByPlaceholderText(/e\.g\. Annual Company Foundation Day/)).toBeInTheDocument();
-    });
-
-    const nameInput = screen.getByPlaceholderText(/e\.g\. Annual Company Foundation Day/);
-    fireEvent.change(nameInput, { target: { value: "Founder's Day" } });
-
-    const form = nameInput.closest("form")!;
-    const dateInput = form.querySelector('input[type="date"]')!;
-    fireEvent.change(dateInput, { target: { value: "2026-12-30" } });
-
-    const saveBtn = screen.getByRole("button", { name: "Add Holiday" });
-    fireEvent.click(saveBtn);
-
-    await waitFor(() => {
-      expect(timeLeaveApi.createHoliday).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: "Founder's Day",
-          date: "2026-12-30",
-          is_optional: false,
-        })
-      );
-    });
-  });
-
-  it("opens import regional gallery modal and executes statutory holiday import", async () => {
-    vi.mocked(timeLeaveApi.importRegionalHolidays).mockResolvedValue({
-      message: "Successfully imported 2 holidays.",
-      imported_count: 2,
-      total_holidays: 5,
-      holidays: mockHolidays,
-    });
-
-    renderHolidaysPage("hr_admin");
-
-    await waitFor(() => {
-      expect(screen.getByText(/Import Statutory \(Gallery\)/)).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByText(/Import Statutory \(Gallery\)/));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Holidays Gallery \(Regional Import\)/)).toBeInTheDocument();
-      expect(screen.getByText("New Year's Day")).toBeInTheDocument();
-    });
-
-    const confirmImportBtn = screen.getByRole("button", { name: /Import Gujarat \(2026\) Holidays/ });
-    fireEvent.click(confirmImportBtn);
-
-    await waitFor(() => {
-      expect(timeLeaveApi.importRegionalHolidays).toHaveBeenCalledWith(
-        expect.objectContaining({
-          country: "IN",
-          state: "Gujarat",
-        })
-      );
-    });
-  });
-
-  it("handles holiday deletion by HR on upcoming holidays", async () => {
-    vi.mocked(timeLeaveApi.deleteHoliday).mockResolvedValue();
+    vi.resetAllMocks();
     vi.spyOn(window, "confirm").mockReturnValue(true);
-
-    renderHolidaysPage("hr_admin");
-
-    await waitFor(() => {
-      expect(screen.getByText("Christmas")).toBeInTheDocument();
+    vi.mocked(timeLeaveApi.listHolidays).mockResolvedValue(holidays);
+    vi.mocked(timeLeaveApi.getMyOptionalHolidays).mockResolvedValue({
+      year: NEXT,
+      allowed: 2,
+      used: 0,
+      holidays: [{ holiday: holidays[1], taken: false, claim_id: null }],
     });
-
-    const deleteButtons = screen.getAllByTitle("Delete holiday");
-    expect(deleteButtons.length).toBeGreaterThan(0);
-    fireEvent.click(deleteButtons[0]);
-
-    await waitFor(() => {
-      expect(timeLeaveApi.deleteHoliday).toHaveBeenCalledWith("hol-4");
+    vi.mocked(timeLeaveApi.getHolidayRegions).mockResolvedValue({ IN: { name: "India", states: ["Gujarat", "Kerala"] } });
+    vi.mocked(timeLeaveApi.previewRegionalHolidays).mockResolvedValue([
+      { name: "New Year's Day", date: `${NEXT}-01-01`, is_optional: false },
+    ]);
+    vi.mocked(timeLeaveApi.createHoliday).mockResolvedValue(holidays[0]);
+    vi.mocked(timeLeaveApi.updateHoliday).mockResolvedValue(holidays[0]);
+    vi.mocked(timeLeaveApi.deleteHoliday).mockResolvedValue();
+    vi.mocked(timeLeaveApi.takeOptionalHoliday).mockResolvedValue();
+    vi.mocked(timeLeaveApi.copyHolidayYear).mockResolvedValue({ copied: 3, skipped: 0 });
+    vi.mocked(timeLeaveApi.importRegionalHolidays).mockResolvedValue({
+      message: "ok",
+      imported_count: 1,
+      total_holidays: 1,
+      holidays: [],
     });
+    vi.mocked(identityApi.listLocations).mockResolvedValue([{ id: "loc-1", name: "Pune office" }] as never);
+    vi.mocked(identityApi.getMyCompany).mockResolvedValue({ id: "cmp-1", country: "IN", state: "Kerala" } as never);
+    vi.mocked(hrApi.listDepartments).mockResolvedValue({ items: [], total: 0, page: 1, limit: 100, pages: 1 } as never);
+  });
+
+  it("lists holidays with type, description and who each applies to", async () => {
+    renderPage();
+    const row = (await screen.findByText("Founders Day")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("Pune office")).toBeInTheDocument();
+    expect(screen.getByText("Festival of lights")).toBeInTheDocument();
+    expect(within(screen.getByText("Diwali").closest("tr") as HTMLElement).getByText("Optional")).toBeInTheDocument();
+  });
+
+  it("an employee sees no HR actions but can take an optional holiday", async () => {
+    const user = userEvent.setup();
+    renderPage("employee");
+    expect(await screen.findByText(/0 of 2 taken/)).toBeInTheDocument();
+    expect(screen.queryByText(/Add holiday/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Import public holidays/)).not.toBeInTheDocument();
+    const row = screen.getByText("Diwali").closest("tr") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Take" }));
+    await waitFor(() => expect(timeLeaveApi.takeOptionalHoliday).toHaveBeenCalledWith("hol-2"));
+    // A mandatory holiday has nothing to take.
+    expect(within(screen.getByText("Republic Day").closest("tr") as HTMLElement).queryByRole("button")).toBeNull();
+  });
+
+  it("HR adds a holiday for one location with a description", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Republic Day");
+    await user.click(screen.getByRole("button", { name: "+ Add holiday" }));
+    await user.type(screen.getByLabelText("Name"), "  Onam  ");
+    await user.type(screen.getByLabelText("Date"), `${NEXT}-08-26`);
+    await user.type(screen.getByLabelText("Description (optional)"), "Kerala office only");
+    await user.selectOptions(screen.getByLabelText("Location"), "loc-1");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add holiday" }));
+    await waitFor(() =>
+      expect(timeLeaveApi.createHoliday).toHaveBeenCalledWith({
+        name: "Onam",
+        date: `${NEXT}-08-26`,
+        is_optional: false,
+        description: "Kerala office only",
+        applies_to_location_id: "loc-1",
+        applies_to_department_id: null,
+      }),
+    );
+  });
+
+  it("HR edits, removes and copies to next year", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = (await screen.findByText("Republic Day")).closest("tr") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    const name = screen.getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Constitution Day");
+    await user.click(screen.getByRole("button", { name: "Save holiday" }));
+    await waitFor(() =>
+      expect(timeLeaveApi.updateHoliday).toHaveBeenCalledWith("hol-1", expect.objectContaining({ name: "Constitution Day" })),
+    );
+    await user.click(within(row).getByRole("button", { name: "Remove Republic Day" }));
+    await waitFor(() => expect(timeLeaveApi.deleteHoliday).toHaveBeenCalledWith("hol-1"));
+    const year = new Date().getFullYear();
+    await user.click(screen.getByRole("button", { name: `Copy to ${year + 1}` }));
+    await waitFor(() => expect(timeLeaveApi.copyHolidayYear).toHaveBeenCalledWith(year, year + 1));
+  });
+
+  it("import starts from the company's own country and region", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Republic Day");
+    await user.click(screen.getByRole("button", { name: "Import public holidays" }));
+    expect(await screen.findByText("New Year's Day")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Region")).toHaveValue("Kerala"));
+    await user.click(screen.getByRole("button", { name: "Import 1 holidays" }));
+    await waitFor(() =>
+      expect(timeLeaveApi.importRegionalHolidays).toHaveBeenCalledWith({
+        country: "IN",
+        state: "Kerala",
+        year: new Date().getFullYear(),
+      }),
+    );
   });
 });

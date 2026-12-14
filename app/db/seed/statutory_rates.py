@@ -9,6 +9,8 @@ seeded.
 ESI (scheme `esi`): employee 0.750, employer 3.250, wage ceiling 21000.00 from 2019-07-01;
 employees with an average daily wage up to 176.00 pay no employee share (formula is an
 assumption, written in the row note).
+GPSSA (country AE, scheme `gpssa`, work prompt 32): employee 11.000, employer 12.500, wage
+ceiling 50000.00 from 2023-10-31. NOT independently verified (see the row note).
 
 Run directly: `python -m app.db.seed.statutory_rates`
 Or import `seed_statutory_rates(db)` - idempotent (upsert by scheme + effective_from), safe to
@@ -55,6 +57,17 @@ _ESI_NOTE = (
     "daily wage is computed. This system uses the ESI-liable earned gross of the payroll month "
     "divided by the calendar days of that month. That formula is an assumption, to be "
     "confirmed against the ESI (Central) Rules, 1950."
+)
+
+_GPSSA_NOTE = (
+    "Not independently verified: on the UAE accountant's list with the gratuity figures "
+    "(app/db/seed/gratuity_rules.py); confirm before it computes anyone's real pay. Assumed "
+    "from Federal Decree-Law 57 of 2023 for nationals insured from 31 October 2023: 11% "
+    "employee and 12.5% employer of the contribution salary, capped at AED 50,000 a month. "
+    "Not modelled: the lower rates of people insured before that date, the AED 1,000 "
+    "minimum contribution salary, the 2.5% government share, and the GCC reciprocal "
+    "extension for nationals of other GCC states. The exact gpssa.gov.ae page is not "
+    "confirmed; the link is the authority's home page."
 )
 
 _EPF_SPLIT = {
@@ -107,6 +120,25 @@ RATE_ROWS: list[dict] = [
         "source_note": _ESI_NOTE,
         "verified_on": _VERIFIED_ON,
     },
+    {
+        # Work prompt 32. The UAE's GPSSA, for UAE nationals only (the pack decides who).
+        "country": "AE",
+        "scheme": "gpssa",
+        "employee_rate": Decimal("11.000"),
+        "employer_rate": Decimal("12.500"),
+        "employer_epf_rate": None,
+        "employer_eps_rate": None,
+        "edli_rate": None,
+        "admin_charge_rate": None,
+        "employee_exempt_daily_wage": None,
+        "wage_ceiling": Decimal("50000.00"),
+        "effective_from": date(2023, 10, 31),
+        "effective_to": None,
+        "source_url": "https://gpssa.gov.ae/",
+        "source_title": "GPSSA - pension contributions, Federal Decree-Law 57 of 2023",
+        "source_note": _GPSSA_NOTE,
+        "verified_on": date(2026, 12, 14),
+    },
 ]
 
 _UPDATED = (
@@ -127,18 +159,20 @@ _UPDATED = (
 
 
 def seed_statutory_rates(db: Session) -> None:
-    """Idempotent upsert by (country, scheme, effective_from). Every seeded row is India's.
-    Raises before writing anything if a row has no source or a non-official link."""
+    """Idempotent upsert by (country, scheme, effective_from). A row without a `country` is
+    India's. Raises before writing anything if a row has no source or a non-official link."""
     for row in RATE_ROWS:
         validate_seed_row(row)
-    for row in RATE_ROWS:
+    for given in RATE_ROWS:
+        row = {k: v for k, v in given.items() if k != "country"}
+        country = given.get("country", "IN")
         existing = (
             db.query(StatutoryRate)
-            .filter_by(country="IN", scheme=row["scheme"], effective_from=row["effective_from"])
+            .filter_by(country=country, scheme=row["scheme"], effective_from=row["effective_from"])
             .first()
         )
         if existing is None:
-            db.add(StatutoryRate(country="IN", **row))
+            db.add(StatutoryRate(country=country, **row))
         else:
             for column in _UPDATED:
                 setattr(existing, column, row[column])

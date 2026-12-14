@@ -16,6 +16,12 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.core.payroll_packs import PACKS
+
+#: WP34: every currency symbol a pack prints, so the chosen font must draw them all.
+_SYMBOL_CHARS = frozenset("".join(p.currency_symbol for p in PACKS.values()).strip())
+
+
 _FONT_INITIALIZED = False
 _SANS_REGULAR = "Helvetica"
 _SANS_BOLD = "Helvetica-Bold"
@@ -58,7 +64,7 @@ def _ensure_unicode_fonts() -> tuple[str, str, str]:
         if os.path.exists(norm):
             try:
                 tf = TTFont("AppUnicodeSans", norm)
-                if ord("₹") in tf.face.charToGlyph:
+                if all(ord(ch) in tf.face.charToGlyph for ch in _SYMBOL_CHARS):
                     pdfmetrics.registerFont(tf)
                     pdfmetrics.registerFont(
                         TTFont("AppUnicodeSans-Bold", bold if os.path.exists(bold) else norm)
@@ -82,14 +88,15 @@ def _ensure_unicode_fonts() -> tuple[str, str, str]:
     return _SANS_REGULAR, _SANS_BOLD, _SANS_OBLIQUE
 
 
-def _fmt_inr(val: Any) -> str:
+def _fmt_money(val: Any, symbol: str) -> str:
+    """An amount with its currency symbol (WP34: always the company's, never a default)."""
     if val is None or val == "":
-        return "₹0.00"
+        return f"{symbol}0.00"
     try:
         d = Decimal(str(val))
-        return f"₹{d:,.2f}"
+        return f"{symbol}{d:,.2f}"
     except Exception:
-        return f"₹{val}"
+        return f"{symbol}{val}"
 
 
 def generate_payslip_pdf(
@@ -105,8 +112,10 @@ def generate_payslip_pdf(
     deductions: list[tuple[str, str]],
     reimbursements: str,
     net_pay_words: str,
+    currency_symbol: str,
 ) -> bytes:
-    """Renders a single-page official Payslip PDF."""
+    """Renders a single-page official Payslip PDF. Amounts arrive formatted with
+    `currency_symbol` (WP27: the company's country's currency)."""
     font_reg, font_bold, font_oblique = _ensure_unicode_fonts()
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -337,11 +346,11 @@ def generate_payslip_pdf(
     # 3. Earnings & Deductions Tables (Side by Side)
     # Total Gross Earnings & Total Deductions
     total_earnings_val = sum(
-        (Decimal(str(amt).replace("₹", "").replace(",", "")) for _, amt in earnings),
+        (Decimal(str(amt).replace(currency_symbol, "").replace(",", "")) for _, amt in earnings),
         Decimal("0.00"),
     )
     total_deductions_val = sum(
-        (Decimal(str(amt).replace("₹", "").replace(",", "")) for _, amt in deductions),
+        (Decimal(str(amt).replace(currency_symbol, "").replace(",", "")) for _, amt in deductions),
         Decimal("0.00"),
     )
 
@@ -356,7 +365,7 @@ def generate_payslip_pdf(
     earn_rows.append(
         [
             Paragraph("<b>Gross Earnings</b>", table_cell_bold),
-            Paragraph(f"<b>{_fmt_inr(total_earnings_val)}</b>", table_num_bold),
+            Paragraph(f"<b>{_fmt_money(total_earnings_val, currency_symbol)}</b>", table_num_bold),
         ]
     )
 
@@ -371,7 +380,9 @@ def generate_payslip_pdf(
     ded_rows.append(
         [
             Paragraph("<b>Total Deductions</b>", table_cell_bold),
-            Paragraph(f"<b>{_fmt_inr(total_deductions_val)}</b>", table_num_bold),
+            Paragraph(
+                f"<b>{_fmt_money(total_deductions_val, currency_symbol)}</b>", table_num_bold
+            ),
         ]
     )
 
@@ -431,12 +442,12 @@ def generate_payslip_pdf(
 
     # Reimbursement note if present
     try:
-        reimb_dec = Decimal(str(reimbursements).replace("₹", "").replace(",", ""))
+        reimb_dec = Decimal(str(reimbursements).replace(currency_symbol, "").replace(",", ""))
     except Exception:
         reimb_dec = Decimal("0.00")
     if reimb_dec > 0:
         reimb_p = Paragraph(
-            f"<font color='#16a34a'>+ Reimbursed Expenses (Tax-exempt): <b>{_fmt_inr(reimb_dec)}</b></font>",
+            f"<font color='#16a34a'>+ Reimbursed Expenses (Tax-exempt): <b>{_fmt_money(reimb_dec, currency_symbol)}</b></font>",
             table_cell_bold,
         )
         story.append(reimb_p)
@@ -514,6 +525,7 @@ def generate_tax_worksheet_pdf(
     tax_liability_rows: list[tuple[str, str]],
     total_tax_payable: str,
     monthly_tds: str,
+    tax_id_label: str = "Tax ID",
 ) -> bytes:
     """Renders a single-page official Tax Computation Worksheet PDF."""
     font_reg, font_bold, font_oblique = _ensure_unicode_fonts()
@@ -651,7 +663,7 @@ def generate_tax_worksheet_pdf(
         [
             Paragraph("<b>Employee Name</b>", cell_label),
             Paragraph(f": {employee_name}", cell_label_bold),
-            Paragraph("<b>PAN</b>", cell_label),
+            Paragraph(f"<b>{tax_id_label}</b>", cell_label),
             Paragraph(f": {pan}", cell_label_bold),
         ],
         [
@@ -765,8 +777,10 @@ def generate_salary_certificate_pdf(
     components: list[tuple[str, str, str]],
     signatory_name: str,
     signatory_title: str,
+    currency_symbol: str,
 ) -> bytes:
-    """Renders a single-page official Salary Certificate PDF."""
+    """Renders a single-page official Salary Certificate PDF (WP34: in the company's
+    currency)."""
     font_reg, font_bold, font_oblique = _ensure_unicode_fonts()
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -877,8 +891,8 @@ def generate_salary_certificate_pdf(
     prose = (
         f"This is to certify that <b>{employee_name}</b> (Employee ID: <b>{employee_code}</b>) is currently "
         f"employed with <b>{company_name}</b> as <b>{designation}</b> since <b>{date_of_joining}</b>. "
-        f"The employee's current annual Cost to Company (CTC) is <b>{_fmt_inr(annual_ctc)}</b>, with a monthly gross "
-        f"salary of <b>{_fmt_inr(monthly_gross)}</b>. The detailed salary component breakdown is outlined below:"
+        f"The employee's current annual Cost to Company (CTC) is <b>{_fmt_money(annual_ctc, currency_symbol)}</b>, with a monthly gross "
+        f"salary of <b>{_fmt_money(monthly_gross, currency_symbol)}</b>. The detailed salary component breakdown is outlined below:"
     )
     story.append(Paragraph(prose, body_style))
     story.append(Spacer(1, 12))
@@ -895,8 +909,8 @@ def generate_salary_certificate_pdf(
         comp_rows.append(
             [
                 Paragraph(c_name, table_cell),
-                Paragraph(_fmt_inr(m_amt), table_num),
-                Paragraph(_fmt_inr(a_amt), table_num),
+                Paragraph(_fmt_money(m_amt, currency_symbol), table_num),
+                Paragraph(_fmt_money(a_amt, currency_symbol), table_num),
             ]
         )
     comp_rows.append(
@@ -906,11 +920,11 @@ def generate_salary_certificate_pdf(
                 ParagraphStyle("TCB", parent=table_cell, fontName=font_bold),
             ),
             Paragraph(
-                f"<b>{_fmt_inr(monthly_gross)}</b>",
+                f"<b>{_fmt_money(monthly_gross, currency_symbol)}</b>",
                 ParagraphStyle("TNB1", parent=table_num, fontName=font_bold),
             ),
             Paragraph(
-                f"<b>{_fmt_inr(annual_ctc)}</b>",
+                f"<b>{_fmt_money(annual_ctc, currency_symbol)}</b>",
                 ParagraphStyle("TNB2", parent=table_num, fontName=font_bold),
             ),
         ]

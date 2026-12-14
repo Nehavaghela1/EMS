@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,10 +24,14 @@ from app.modules.time_leave.models import (
     LeaveBalance,
     LeaveStatus,
     LeaveType,
+    OptionalHolidayClaim,
     PunchDirection,
     PunchSource,
     RegularizationStatus,
     Shift,
+    ShiftDayOverride,
+    ShiftRotation,
+    ShiftRotationAssignment,
     WorkCalendar,
 )
 
@@ -70,6 +74,24 @@ class AttendanceRepository:
             )
         ).all()
         return {row_date: row_status for row_date, row_status in rows}
+
+    def employee_ids_worked_between(
+        self, company_id: uuid.UUID, start_date: date, end_date: date
+    ) -> list[uuid.UUID]:
+        """WP37: everyone with a present or half-day attendance row in the range."""
+        return list(
+            self.db.scalars(
+                select(Attendance.employee_id)
+                .where(
+                    Attendance.company_id == company_id,
+                    Attendance.date >= start_date,
+                    Attendance.date <= end_date,
+                    Attendance.deleted_at.is_(None),
+                    Attendance.status.in_([AttendanceStatus.present, AttendanceStatus.half_day]),
+                )
+                .distinct()
+            )
+        )
 
     def hours_by_date(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, start_date: date, end_date: date
@@ -157,7 +179,7 @@ class AttendanceRepository:
         """Check-out (route 44) must not re-derive "today" independently of
         check-in: for a shift crossing midnight (11.5), check-in creates a
         row dated the day they checked IN, but by check-out time
-        `utcnow().date()` may already be the next calendar day. The record
+        "today" may already be the next calendar day. The record
         to close is whichever one is still open, not whichever is dated
         "today" from check-out's own perspective."""
         return self.db.scalar(
@@ -496,6 +518,203 @@ class ShiftRepository:
         )
 
 
+class ShiftRotationRepository:
+    """WP37: rotations, their assignments and one-day overrides. Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: object) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def get(self, company_id: uuid.UUID, rotation_id: uuid.UUID) -> ShiftRotation | None:
+        return self.db.scalar(
+            select(ShiftRotation).where(
+                ShiftRotation.id == rotation_id,
+                ShiftRotation.company_id == company_id,
+                ShiftRotation.deleted_at.is_(None),
+            )
+        )
+
+    def list_rotations(self, company_id: uuid.UUID) -> list[ShiftRotation]:
+        return list(
+            self.db.scalars(
+                select(ShiftRotation)
+                .where(ShiftRotation.company_id == company_id, ShiftRotation.deleted_at.is_(None))
+                .order_by(func.lower(ShiftRotation.name))
+            )
+        )
+
+    def name_taken(
+        self, company_id: uuid.UUID, name: str, exclude_id: uuid.UUID | None = None
+    ) -> bool:
+        stmt = select(ShiftRotation.id).where(
+            ShiftRotation.company_id == company_id,
+            func.lower(ShiftRotation.name) == name.lower(),
+            ShiftRotation.deleted_at.is_(None),
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(ShiftRotation.id != exclude_id)
+        return self.db.scalar(stmt) is not None
+
+    def live_shift_ids(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        if not ids:
+            return set()
+        return set(
+            self.db.scalars(
+                select(Shift.id).where(
+                    Shift.company_id == company_id,
+                    Shift.id.in_(ids),
+                    Shift.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def shifts_by_id(self, company_id: uuid.UUID) -> dict[uuid.UUID, Shift]:
+        return {
+            s.id: s
+            for s in self.db.scalars(
+                select(Shift).where(Shift.company_id == company_id, Shift.deleted_at.is_(None))
+            )
+        }
+
+    def get_assignment(
+        self, company_id: uuid.UUID, assignment_id: uuid.UUID
+    ) -> ShiftRotationAssignment | None:
+        return self.db.scalar(
+            select(ShiftRotationAssignment).where(
+                ShiftRotationAssignment.id == assignment_id,
+                ShiftRotationAssignment.company_id == company_id,
+                ShiftRotationAssignment.deleted_at.is_(None),
+            )
+        )
+
+    def list_assignments(
+        self, company_id: uuid.UUID, rotation_id: uuid.UUID | None = None
+    ) -> list[ShiftRotationAssignment]:
+        stmt = select(ShiftRotationAssignment).where(
+            ShiftRotationAssignment.company_id == company_id,
+            ShiftRotationAssignment.deleted_at.is_(None),
+        )
+        if rotation_id is not None:
+            stmt = stmt.where(ShiftRotationAssignment.rotation_id == rotation_id)
+        return list(
+            self.db.scalars(
+                stmt.order_by(
+                    ShiftRotationAssignment.anchor_date, ShiftRotationAssignment.created_at
+                )
+            )
+        )
+
+    def overlapping_assignment(
+        self,
+        company_id: uuid.UUID,
+        *,
+        employee_id: uuid.UUID | None,
+        department_id: uuid.UUID | None,
+        group_id: uuid.UUID | None,
+        start: date,
+        end: date | None,
+    ) -> ShiftRotationAssignment | None:
+        stmt = select(ShiftRotationAssignment).where(
+            ShiftRotationAssignment.company_id == company_id,
+            ShiftRotationAssignment.deleted_at.is_(None),
+            ShiftRotationAssignment.employee_id.is_(None)
+            if employee_id is None
+            else ShiftRotationAssignment.employee_id == employee_id,
+            ShiftRotationAssignment.department_id.is_(None)
+            if department_id is None
+            else ShiftRotationAssignment.department_id == department_id,
+            ShiftRotationAssignment.group_id.is_(None)
+            if group_id is None
+            else ShiftRotationAssignment.group_id == group_id,
+            or_(
+                ShiftRotationAssignment.effective_to.is_(None),
+                ShiftRotationAssignment.effective_to >= start,
+            ),
+        )
+        if end is not None:
+            stmt = stmt.where(ShiftRotationAssignment.anchor_date <= end)
+        return self.db.scalar(stmt.limit(1))
+
+    def overrides_between(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], start: date, end: date
+    ) -> list[ShiftDayOverride]:
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(ShiftDayOverride).where(
+                    ShiftDayOverride.company_id == company_id,
+                    ShiftDayOverride.employee_id.in_(employee_ids),
+                    ShiftDayOverride.date >= start,
+                    ShiftDayOverride.date <= end,
+                    ShiftDayOverride.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def get_override(
+        self, company_id: uuid.UUID, override_id: uuid.UUID
+    ) -> ShiftDayOverride | None:
+        return self.db.scalar(
+            select(ShiftDayOverride).where(
+                ShiftDayOverride.id == override_id,
+                ShiftDayOverride.company_id == company_id,
+                ShiftDayOverride.deleted_at.is_(None),
+            )
+        )
+
+    def override_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, on: date
+    ) -> ShiftDayOverride | None:
+        return self.db.scalar(
+            select(ShiftDayOverride).where(
+                ShiftDayOverride.company_id == company_id,
+                ShiftDayOverride.employee_id == employee_id,
+                ShiftDayOverride.date == on,
+                ShiftDayOverride.deleted_at.is_(None),
+            )
+        )
+
+    def roster_employees(
+        self,
+        company_id: uuid.UUID,
+        department_id: uuid.UUID | None,
+        allowed_ids: list[uuid.UUID] | None,
+    ) -> list[Employee]:
+        stmt = select(Employee).where(
+            Employee.company_id == company_id,
+            Employee.deleted_at.is_(None),
+            Employee.is_active.is_(True),
+        )
+        if department_id is not None:
+            stmt = stmt.where(Employee.department_id == department_id)
+        if allowed_ids is not None:
+            stmt = stmt.where(Employee.id.in_(allowed_ids))
+        return list(
+            self.db.scalars(stmt.order_by(Employee.first_name, Employee.last_name).limit(500))
+        )
+
+    def direct_assignments(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], start: date, end: date
+    ) -> list[EmployeeShift]:
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(EmployeeShift).where(
+                    EmployeeShift.company_id == company_id,
+                    EmployeeShift.employee_id.in_(employee_ids),
+                    EmployeeShift.deleted_at.is_(None),
+                    EmployeeShift.effective_from <= end,
+                    or_(EmployeeShift.effective_to.is_(None), EmployeeShift.effective_to >= start),
+                )
+            )
+        )
+
+
 class EmployeeShiftRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -636,26 +855,139 @@ class HolidayRepository:
         start_date: date,
         end_date: date,
         department_id: uuid.UUID | None,
+        *,
+        location_id: uuid.UUID | None = None,
+        employee_id: uuid.UUID | None = None,
     ) -> list[Holiday]:
-        """Mandatory holidays (the days off) that count against a leave spanning
-        [start_date, end_date] — company-wide (`applies_to_department_id IS NULL`)
-        plus the employee's own department's, if any (Spec 11.3). Optional
-        holidays are not days off and are left out."""
-        department_clause: ColumnElement[bool] = Holiday.applies_to_department_id.is_(None)
-        if department_id is not None:
-            department_clause = or_(
-                Holiday.applies_to_department_id.is_(None),
-                Holiday.applies_to_department_id == department_id,
-            )
+        """The holidays that are days off in [start_date, end_date] for one employee:
+        mandatory ones for the whole company, the employee's department and the
+        employee's location (Spec 11.3; WP38 adds the location), plus the optional ones
+        that employee has taken. Without ``employee_id`` no optional holiday counts."""
         stmt = select(Holiday).where(
             Holiday.company_id == company_id,
             Holiday.deleted_at.is_(None),
-            Holiday.is_optional.is_(False),
             Holiday.date >= start_date,
             Holiday.date <= end_date,
-            department_clause,
+            self.applies_clause(department_id, location_id),
+            self.day_off_clause(employee_id),
         )
         return list(self.db.scalars(stmt).all())
+
+    @staticmethod
+    def applies_clause(
+        department_id: uuid.UUID | None, location_id: uuid.UUID | None
+    ) -> ColumnElement[bool]:
+        """A holiday applies when its department (if any) and its location (if any) are
+        the employee's."""
+        dept: ColumnElement[bool] = Holiday.applies_to_department_id.is_(None)
+        if department_id is not None:
+            dept = or_(dept, Holiday.applies_to_department_id == department_id)
+        loc: ColumnElement[bool] = Holiday.applies_to_location_id.is_(None)
+        if location_id is not None:
+            loc = or_(loc, Holiday.applies_to_location_id == location_id)
+        return and_(dept, loc)
+
+    @staticmethod
+    def day_off_clause(employee_id: uuid.UUID | None) -> ColumnElement[bool]:
+        mandatory = Holiday.is_optional.is_(False)
+        if employee_id is None:
+            return mandatory
+        taken = (
+            select(OptionalHolidayClaim.id)
+            .where(
+                OptionalHolidayClaim.holiday_id == Holiday.id,
+                OptionalHolidayClaim.employee_id == employee_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+            )
+            .exists()
+        )
+        return or_(mandatory, taken)
+
+    def list_applicable_by_year(
+        self,
+        company_id: uuid.UUID,
+        year: int,
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None,
+        *,
+        optional_only: bool = False,
+    ) -> list[Holiday]:
+        stmt = select(Holiday).where(
+            Holiday.company_id == company_id,
+            Holiday.deleted_at.is_(None),
+            func.extract("year", Holiday.date) == year,
+            self.applies_clause(department_id, location_id),
+        )
+        if optional_only:
+            stmt = stmt.where(Holiday.is_optional.is_(True))
+        return list(self.db.scalars(stmt.order_by(Holiday.date.asc())).all())
+
+    def list_on_date(self, company_id: uuid.UUID, day: date) -> list[Holiday]:
+        stmt = select(Holiday).where(
+            Holiday.company_id == company_id,
+            Holiday.deleted_at.is_(None),
+            Holiday.date == day,
+        )
+        return list(self.db.scalars(stmt).all())
+
+    def has_live_claims(self, holiday_id: uuid.UUID) -> bool:
+        stmt = select(OptionalHolidayClaim.id).where(
+            OptionalHolidayClaim.holiday_id == holiday_id,
+            OptionalHolidayClaim.deleted_at.is_(None),
+        )
+        return self.db.scalar(stmt.limit(1)) is not None
+
+    # -- WP38: optional holiday claims -------------------------------------------------
+
+    def add_claim(self, company_id: uuid.UUID, holiday_id: uuid.UUID, employee_id: uuid.UUID):
+        claim = OptionalHolidayClaim(
+            company_id=company_id, holiday_id=holiday_id, employee_id=employee_id
+        )
+        self.db.add(claim)
+        self.db.flush()
+        return claim
+
+    def get_claim(self, company_id: uuid.UUID, claim_id: uuid.UUID) -> OptionalHolidayClaim | None:
+        return self.db.scalar(
+            select(OptionalHolidayClaim).where(
+                OptionalHolidayClaim.id == claim_id,
+                OptionalHolidayClaim.company_id == company_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+            )
+        )
+
+    def claims_for_employee_year(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int
+    ) -> list[tuple[OptionalHolidayClaim, Holiday]]:
+        stmt = (
+            select(OptionalHolidayClaim, Holiday)
+            .join(Holiday, Holiday.id == OptionalHolidayClaim.holiday_id)
+            .where(
+                OptionalHolidayClaim.company_id == company_id,
+                OptionalHolidayClaim.employee_id == employee_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+                Holiday.deleted_at.is_(None),
+                func.extract("year", Holiday.date) == year,
+            )
+        )
+        return [(c, h) for c, h in self.db.execute(stmt).all()]
+
+    def claims_for_year(
+        self, company_id: uuid.UUID, year: int
+    ) -> list[tuple[OptionalHolidayClaim, Holiday, Employee]]:
+        stmt = (
+            select(OptionalHolidayClaim, Holiday, Employee)
+            .join(Holiday, Holiday.id == OptionalHolidayClaim.holiday_id)
+            .join(Employee, Employee.id == OptionalHolidayClaim.employee_id)
+            .where(
+                OptionalHolidayClaim.company_id == company_id,
+                OptionalHolidayClaim.deleted_at.is_(None),
+                Holiday.deleted_at.is_(None),
+                func.extract("year", Holiday.date) == year,
+            )
+            .order_by(Holiday.date.asc(), Employee.first_name.asc())
+        )
+        return [(c, h, e) for c, h, e in self.db.execute(stmt).all()]
 
     def create(self, **kwargs) -> Holiday:
         holiday = Holiday(**kwargs)

@@ -253,6 +253,18 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/adjustments"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/payroll/adjustments/{adjustment_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/readiness"): ROLES(UserRole.hr_admin),
+    # WP37: rotations, assignments and day overrides are HR level; reads follow GET /shifts
+    # (the roster narrows to own / team rows in the service).
+    ("GET", "/api/v1/shifts/rotations"): AUTHENTICATED,
+    ("POST", "/api/v1/shifts/rotations"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/shifts/rotations/{rotation_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/shifts/rotations/{rotation_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/shifts/rotation-assignments"): AUTHENTICATED,
+    ("POST", "/api/v1/shifts/rotation-assignments"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/shifts/rotation-assignments/{assignment_id}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/shifts/overrides"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/shifts/overrides/{override_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/shifts/roster"): AUTHENTICATED,
     # Phase 7: attendance policies. HR level.
     ("POST", "/api/v1/shifts/{shift_id}/assign-department"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/leave-year/change-preview"): ROLES(UserRole.hr_admin),
@@ -348,12 +360,41 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/employees/{employee_id}/clearance-checklist/{item_id}"): ROLES(
         UserRole.hr_admin, UserRole.manager
     ),
+    ("GET", "/api/v1/performance/questions"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/questions"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/performance/questions/order"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PATCH", "/api/v1/performance/questions/{question_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("DELETE", "/api/v1/performance/questions/{question_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/cycles/{id}/config"): AUTHENTICATED,
+    ("PUT", "/api/v1/performance/cycles/{id}/config"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/cycles/{id}/participants"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/cycles/{id}/answers"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/cycles/{id}/answers/{employee_id}"): AUTHENTICATED,
+    ("GET", "/api/v1/employee-fields"): AUTHENTICATED,
+    ("PATCH", "/api/v1/employee-fields/standard/{field_key}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/employee-fields/custom"): ROLES(UserRole.hr_admin),
+    ("PATCH", "/api/v1/employee-fields/custom/{field_id}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/employee-fields/sections"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/employee-fields/order"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/people-lists/{kind}"): AUTHENTICATED,
+    ("POST", "/api/v1/people-lists/{kind}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/people-lists/{kind}/order"): ROLES(UserRole.hr_admin),
+    ("PATCH", "/api/v1/people-lists/{kind}/{item_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/people-lists/{kind}/{item_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/clearance-checklist"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/clearance-checklist"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/clearance-checklist/{item_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/employees/exit-reasons"): AUTHENTICATED,
     ("GET", "/api/v1/employees/reports/attrition"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/employees/{employee_id}/career-history"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/nationality-options"): AUTHENTICATED,
+    ("GET", "/api/v1/employees/{employee_id}/nationality"): AUTHENTICATED,
     ("GET", "/api/v1/employees/org-chart"): AUTHENTICATED,
     ("GET", "/api/v1/employees/{employee_id}/probation-decisions"): ROLES(
         UserRole.hr_admin, UserRole.manager
@@ -404,6 +445,13 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/holidays/regional-preview"): AUTHENTICATED,
     ("GET", "/api/v1/holidays/regions"): AUTHENTICATED,
     ("DELETE", "/api/v1/holidays/{holiday_id}"): ROLES(UserRole.hr_admin),
+    # WP38: edit, copy a year, optional holidays (take / cancel own; HR lists all).
+    ("PUT", "/api/v1/holidays/{holiday_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/holidays/copy-year"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/holidays/optional"): AUTHENTICATED,
+    ("POST", "/api/v1/holidays/{holiday_id}/take"): AUTHENTICATED,
+    ("GET", "/api/v1/holidays/optional/claims"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/holidays/optional/claims/{claim_id}"): AUTHENTICATED,
     ("GET", "/api/v1/industry-presets"): PUBLIC,
     ("GET", "/api/v1/jobs/{job_id}"): AUTHENTICATED,
     ("GET", "/api/v1/leave-types"): AUTHENTICATED,
@@ -516,6 +564,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/payroll/statutory-config"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/structures"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/structures"): ROLES(UserRole.hr_admin),
+    # WP40: the structures to offer for one employee (who assigns salaries).
+    ("GET", "/api/v1/payroll/structures/for-employee/{employee_id}"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/payroll/structures/{structure_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/structures/{structure_id}"): ROLES(UserRole.hr_admin),
     ("PUT", "/api/v1/payroll/structures/{structure_id}"): ROLES(UserRole.hr_admin),

@@ -37,6 +37,9 @@ _NOTE = (
 )
 _START = date(2022, 4, 1)
 _VERIFIED_ON = date(2026, 11, 4)
+# Work prompt 33: a leaver pays for the days worked in their last month (the schedule's
+# Entry 1, Explanation II), as the engine applied it before the rule moved into the data.
+_LEAVER_RULE = "days_worked"
 
 GUJARAT_SLABS: list[dict] = [
     {
@@ -45,6 +48,7 @@ GUJARAT_SLABS: list[dict] = [
         "monthly_amount": Decimal("0.00"),
         "effective_from": _START,
         "effective_to": None,
+        "leaver_rule": _LEAVER_RULE,
         "source_url": _SOURCE_URL,
         "source_title": _SOURCE_TITLE,
         "source_note": _NOTE,
@@ -56,6 +60,7 @@ GUJARAT_SLABS: list[dict] = [
         "monthly_amount": Decimal("200.00"),
         "effective_from": _START,
         "effective_to": None,
+        "leaver_rule": _LEAVER_RULE,
         "source_url": _SOURCE_URL,
         "source_title": _SOURCE_TITLE,
         "source_note": _NOTE,
@@ -86,6 +91,7 @@ def seed_pt_slabs(db: Session) -> None:
             existing.income_max = row["income_max"]
             existing.monthly_amount = row["monthly_amount"]
             existing.effective_to = row["effective_to"]
+            existing.leaver_rule = row["leaver_rule"]
             existing.source_url = row["source_url"]
             existing.source_title = row["source_title"]
             existing.source_note = row["source_note"]

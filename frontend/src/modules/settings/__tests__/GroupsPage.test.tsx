@@ -9,6 +9,7 @@ import * as identityApi from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import type { Department, Employee, Group } from "../../hr/api";
 import type { CompanyLocation } from "../../identity/api";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 function signIn(role: AuthContextModule.UserRole) {
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
@@ -17,6 +18,7 @@ function signIn(role: AuthContextModule.UserRole) {
       id: "u1",
       email: "me@acme.test",
       role,
+      grants: defaultGrants(role),
       company_id: "c1",
       is_active: true,
       must_change_password: false,

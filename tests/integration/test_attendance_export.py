@@ -84,7 +84,8 @@ def test_export_attendance_csv_task_writes_a_real_csv_file(tmp_path, monkeypatch
         assert len(rows) == 1
         assert rows[0]["employee_code"] == "EXPCO-0001"
         assert rows[0]["first_name"] == "Exp"
-        assert rows[0]["date"] == "2024-03-01"
+        # Exported files use the company's locale.date_format (default DD/MM/YYYY).
+        assert rows[0]["date"] == "01/03/2024"
         assert rows[0]["hours_worked"] == "8.00"
     finally:
         if company_id is not None:

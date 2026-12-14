@@ -9,18 +9,25 @@ from app.core.time import utcnow
 from app.modules.hr.models import (
     ClearanceChecklistItem,
     Department,
+    Designation,
     Employee,
     EmployeeAddress,
     EmployeeCareerEvent,
     EmployeeClearanceTick,
+    EmployeeCustomField,
+    EmployeeCustomFieldValue,
     EmployeeEducation,
     EmployeeEmergencyContact,
     EmployeeExperience,
+    EmployeeFieldSection,
+    EmployeeFieldSetting,
     EmployeeGroup,
     EmployeeGroupCondition,
     EmployeeGroupMember,
     EmployeeSkill,
     EmploymentType,
+    EmploymentTypeOption,
+    Grade,
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
@@ -77,6 +84,55 @@ class DepartmentRepository:
             )
         )
 
+    # -- WP39 ---------------------------------------------------------------------------
+
+    def count_switched_on_children(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
+        """Live sub-departments that are still active (deactivating needs none)."""
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(Department)
+                .where(
+                    Department.company_id == company_id,
+                    Department.parent_id == department_id,
+                    Department.deleted_at.is_(None),
+                    Department.is_active.is_(True),
+                )
+            )
+            or 0
+        )
+
+    def headed_by(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[Department]:
+        """Live departments where the employee is head or deputy head."""
+        return list(
+            self.db.scalars(
+                select(Department).where(
+                    Department.company_id == company_id,
+                    Department.deleted_at.is_(None),
+                    or_(
+                        Department.head_employee_id == employee_id,
+                        Department.deputy_head_employee_id == employee_id,
+                    ),
+                )
+            ).all()
+        )
+
+    def active_employee_ids_in(
+        self, company_id: uuid.UUID, department_ids: list[uuid.UUID]
+    ) -> list[uuid.UUID]:
+        if not department_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(Employee.id).where(
+                    Employee.company_id == company_id,
+                    Employee.department_id.in_(department_ids),
+                    Employee.deleted_at.is_(None),
+                    Employee.is_active.is_(True),
+                )
+            ).all()
+        )
+
     def count_active_children(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
         return int(
             self.db.scalar(
@@ -111,10 +167,13 @@ class DepartmentRepository:
         q: str | None,
         sort: str | None,
         page_params: PageParams,
+        active_only: bool = False,
     ) -> tuple[list[Department], int, int]:
         stmt = select(Department).where(
             Department.company_id == company_id, Department.deleted_at.is_(None)
         )
+        if active_only:
+            stmt = stmt.where(Department.is_active.is_(True))
         if q:
             stmt = stmt.where(func.lower(Department.name).like(f"%{q.lower()}%"))
         order = resolve_sort(sort, self.SORT_COLUMNS, default=Department.name.asc())
@@ -1115,3 +1174,170 @@ class OrgChartRepository:
                 .order_by(ProbationDecision.decided_at.desc())
             ).all()
         )
+
+
+PeopleListModel = type[Designation] | type[Grade] | type[EmploymentTypeOption]
+PeopleListRow = Designation | Grade | EmploymentTypeOption
+
+#: The employee column that points at each list.
+_PEOPLE_LIST_FK: dict[type, Any] = {
+    Designation: Employee.designation_id,
+    Grade: Employee.grade_id,
+    EmploymentTypeOption: Employee.employment_type_id,
+}
+
+
+class PeopleListRepository:
+    """Designations, grades and employment types (work prompt 24). One repository for
+    the three lists: they share every query and differ only in the model."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def rows(
+        self, model: PeopleListModel, company_id: uuid.UUID, include_inactive: bool = True
+    ) -> list[Any]:
+        stmt = select(model).where(model.company_id == company_id)
+        if not include_inactive:
+            stmt = stmt.where(model.is_active.is_(True))
+        return list(self.db.scalars(stmt.order_by(model.display_order, model.name)))
+
+    def get(self, model: PeopleListModel, company_id: uuid.UUID, row_id: uuid.UUID) -> Any:
+        return self.db.scalar(
+            select(model).where(model.company_id == company_id, model.id == row_id)
+        )
+
+    def get_by_lower_name(self, model: PeopleListModel, company_id: uuid.UUID, name: str) -> Any:
+        return self.db.scalar(
+            select(model).where(
+                model.company_id == company_id, func.lower(model.name) == name.lower()
+            )
+        )
+
+    def get_by_lower_code(self, model: PeopleListModel, company_id: uuid.UUID, code: str) -> Any:
+        return self.db.scalar(
+            select(model).where(
+                model.company_id == company_id, func.lower(model.code) == code.lower()
+            )
+        )
+
+    def first_active_by_category(self, company_id: uuid.UUID, category: str) -> Any:
+        return self.db.scalar(
+            select(EmploymentTypeOption)
+            .where(
+                EmploymentTypeOption.company_id == company_id,
+                EmploymentTypeOption.category == category,
+                EmploymentTypeOption.is_active.is_(True),
+            )
+            .order_by(EmploymentTypeOption.display_order)
+            .limit(1)
+        )
+
+    def next_order(self, model: PeopleListModel, company_id: uuid.UUID) -> int:
+        top = self.db.scalar(
+            select(func.max(model.display_order)).where(model.company_id == company_id)
+        )
+        return 0 if top is None else int(top) + 1
+
+    def usage(self, model: PeopleListModel, company_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        """Employees, current or past, pointing at each row."""
+        fk = _PEOPLE_LIST_FK[model]
+        rows = self.db.execute(
+            select(fk, func.count())
+            .where(Employee.company_id == company_id, fk.is_not(None))
+            .group_by(fk)
+        ).all()
+        return {r[0]: int(r[1]) for r in rows}
+
+    def add(self, row: PeopleListRow) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def delete(self, row: PeopleListRow) -> None:
+        self.db.delete(row)
+        self.db.flush()
+
+    def set_employee_text(
+        self, model: PeopleListModel, company_id: uuid.UUID, row_id: uuid.UUID, **values: Any
+    ) -> None:
+        """Keep the employees' denormalised text (position, level) in step with a
+        renamed row."""
+        fk = _PEOPLE_LIST_FK[model]
+        employees = self.db.scalars(
+            select(Employee).where(Employee.company_id == company_id, fk == row_id)
+        )
+        for employee in employees:
+            for key, value in values.items():
+                setattr(employee, key, value)
+        self.db.flush()
+
+
+class EmployeeFieldRepository:
+    """Work prompt 25: the company's field overrides, sections, custom fields and values."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def settings(self, company_id: uuid.UUID) -> dict[str, EmployeeFieldSetting]:
+        rows = self.db.scalars(
+            select(EmployeeFieldSetting).where(EmployeeFieldSetting.company_id == company_id)
+        )
+        return {r.field_key: r for r in rows}
+
+    def sections(self, company_id: uuid.UUID) -> list[EmployeeFieldSection]:
+        return list(
+            self.db.scalars(
+                select(EmployeeFieldSection)
+                .where(EmployeeFieldSection.company_id == company_id)
+                .order_by(EmployeeFieldSection.display_order)
+            )
+        )
+
+    def custom_fields(self, company_id: uuid.UUID) -> list[EmployeeCustomField]:
+        return list(
+            self.db.scalars(
+                select(EmployeeCustomField)
+                .where(EmployeeCustomField.company_id == company_id)
+                .order_by(EmployeeCustomField.display_order, EmployeeCustomField.label)
+            )
+        )
+
+    def custom_field(
+        self, company_id: uuid.UUID, field_id: uuid.UUID
+    ) -> EmployeeCustomField | None:
+        return self.db.scalar(
+            select(EmployeeCustomField).where(
+                EmployeeCustomField.company_id == company_id, EmployeeCustomField.id == field_id
+            )
+        )
+
+    def values(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> dict[uuid.UUID, Any]:
+        rows = self.db.scalars(
+            select(EmployeeCustomFieldValue).where(
+                EmployeeCustomFieldValue.company_id == company_id,
+                EmployeeCustomFieldValue.employee_id == employee_id,
+            )
+        )
+        return {r.field_id: r for r in rows}
+
+    def values_for(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID]
+    ) -> list[EmployeeCustomFieldValue]:
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(EmployeeCustomFieldValue).where(
+                    EmployeeCustomFieldValue.company_id == company_id,
+                    EmployeeCustomFieldValue.employee_id.in_(employee_ids),
+                )
+            )
+        )
+
+    def add(self, row: Any) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def delete(self, row: Any) -> None:
+        self.db.delete(row)
+        self.db.flush()

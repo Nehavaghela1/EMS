@@ -11,6 +11,7 @@ import * as HrApi from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
 
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 vi.mock("../../time_leave/api");
@@ -22,6 +23,7 @@ const mockManagerUser: AuthContextModule.CurrentUser = {
   id: "usr-mgr-1",
   email: "manager@acme.com",
   role: "manager",
+  grants: defaultGrants("manager"),
   company_id: "cmp-acme",
   is_active: true,
   must_change_password: false,

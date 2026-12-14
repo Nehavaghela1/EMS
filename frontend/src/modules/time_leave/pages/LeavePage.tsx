@@ -6,6 +6,7 @@ import { DataTable, type DataTableColumn } from "../../../shared/components/Data
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
+import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { listEmployees, getMyEmployee } from "../../hr/api";
 import {
@@ -44,8 +45,10 @@ export function LeavePage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const queryClient = useQueryClient();
-  const canDecide = user?.role === "hr_admin" || user?.role === "manager" || user?.role === "super_admin" || user?.role === "owner";
-  const canPickEmployee = user?.role === "hr_admin" || user?.role === "manager" || user?.role === "super_admin" || user?.role === "owner";
+  // C3: team scope decides and picks for the team; company scope also covers HR-only actions.
+  const canDecide = canGrant(user, "time_leave.leaves", "operate", "team");
+  const canPickEmployee = canDecide;
+  const canDecideAll = canGrant(user, "time_leave.leaves", "operate", "company");
 
   const leaveTypesQuery = useQuery({ queryKey: ["leave-types"], queryFn: listLeaveTypes });
   const employeesQuery = useQuery({
@@ -184,8 +187,8 @@ export function LeavePage() {
 
   function canCancel(leave: Leave): boolean {
     const isOwn = user?.employee?.id === leave.employee_id;
-    if (leave.status === "pending") return isOwn || user?.role === "hr_admin" || user?.role === "owner";
-    if (leave.status === "approved") return user?.role === "hr_admin" || user?.role === "owner";
+    if (leave.status === "pending") return isOwn || canDecideAll;
+    if (leave.status === "approved") return canDecideAll;
     return false;
   }
 
@@ -265,7 +268,7 @@ export function LeavePage() {
       label: "",
       render: (l) => (
         <div className="row">
-          {canDecide && l.status === "pending" && (user?.role === "owner" || user?.role === "super_admin" || user?.role === "hr_admin" || l.employee_id !== user?.employee?.id) && (
+          {canDecide && l.status === "pending" && (canDecideAll || l.employee_id !== user?.employee?.id) && (
             <>
               <button
                 className="btn btn-sm btn-primary"

@@ -1,6 +1,8 @@
 import uuid
+from datetime import date
 
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.db.rls import bind_tenant_to_session
 from app.db.session import SessionLocal
 from app.modules.hr.models import Department, Employee, InvitationStatus
@@ -30,6 +32,9 @@ def sync_employees():
 
     print(f"Found {len(unlinked_admins)} unlinked admin accounts.")
 
+    # Each company's today (its locale.timezone), read once per company for the run.
+    today_by_company: dict[uuid.UUID, date] = {}
+
     for user in unlinked_admins:
         dept = db.query(Department).filter(Department.company_id == user.company_id).first()
 
@@ -37,6 +42,9 @@ def sync_employees():
         names = name_part.split()
         first_name = names[0] if names else "Admin"
         last_name = names[1] if len(names) > 1 else None
+
+        if user.company_id not in today_by_company:
+            today_by_company[user.company_id] = company_today(db, user.company_id, now=utcnow())
 
         emp_count = db.query(Employee).filter(Employee.company_id == user.company_id).count() + 1
 
@@ -51,7 +59,7 @@ def sync_employees():
             position="HR Admin / Org Head",
             department_id=dept.id if dept else None,
             employment_type="full_time",
-            hire_date=utcnow().date(),
+            hire_date=today_by_company[user.company_id],
             is_active=True,
             invitation_status=InvitationStatus.activated,
         )

@@ -226,6 +226,10 @@ class RegionResponse(BaseModel):
     # Whether the country's statutory tables hold official rows, so payroll can run there.
     payroll_ready: bool
     states: list[str]
+    # The defaults a new company in this country starts with (work prompt 34).
+    currency: str = ""
+    timezone: str = ""
+    date_format: str = ""
 
 
 # ── Platform rate updates (super admin, 5.9) ────────────────────────────
@@ -428,6 +432,8 @@ class CompanyMonthlyPayrollStats(BaseModel):
     total_net_paid: Decimal
     total_employer_cost: Decimal
     total_statutory_contributions: Decimal
+    currency: str = ""
+    number_locale: str | None = None
 
 
 class CompanyActivityStats(BaseModel):

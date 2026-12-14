@@ -1,13 +1,14 @@
+import dataclasses
 import functools
 import logging
 import uuid
 from calendar import monthrange
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, timedelta
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -16,7 +17,12 @@ from sqlalchemy.orm import Session
 from app.core.approval_authority import DEFAULT_FORBIDDEN_MESSAGE, can_approve_for
 from app.core.config import settings
 from app.core.email_templates import payslip_email
-from app.core.encryption import DecryptionFailedError, decrypt_field, encrypt_field
+from app.core.encryption import (
+    TAX_ID_AAD_COLUMN,
+    DecryptionFailedError,
+    decrypt_field,
+    encrypt_field,
+)
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -24,8 +30,32 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_date_formatter, company_name_formatter
+from app.core.money_format import (
+    amount_in_words,
+    currency_symbol,
+    format_money,
+    money_with_code,
+    pay_period_text,
+)
 from app.core.pagination import PageParams
+from app.core.payroll_packs import (
+    SCHEME_NAMES,
+    SWITCH_SCHEMES,
+    basic_or_fallback,
+    contribution_on,
+    contributions,
+    excluded,
+    fiscal_year_label,
+    fiscal_year_start_month,
+    fiscal_year_start_year,
+    pack_for,
+    rate_row_schemes,
+    rated_schemes,
+    switch_defaults,
+)
 from app.core.regions import (
+    COUNTRY_REGIONS_MAP,
     DEFAULT_COUNTRY,
     allowed_country_codes,
     canonical_country,
@@ -35,6 +65,7 @@ from app.core.regions import (
 )
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.time import utcnow
+from app.core.timezone import company_timezone, company_today, local_date
 from app.modules.hr.models import Employee, EmploymentType, ResignationStatus
 from app.modules.hr.repository import (
     DepartmentRepository,
@@ -78,8 +109,11 @@ from app.modules.payroll.models import (
 )
 from app.modules.payroll.payment_files import PAYMENT_FILE_FORMATS, PaymentLine
 from app.modules.payroll.payslip_engine import (
+    ROUNDING_CENT,
+    TAX_LINE_CODE,
     TWO_PLACES,
     ComponentSpec,
+    ContributionSpec,
     EsiRateSpec,
     MissingRateError,
     OneOffLine,
@@ -90,6 +124,7 @@ from app.modules.payroll.payslip_engine import (
     StatutoryConfigSpec,
     TaxSlabSpec,
     calculate_payslip,
+    statutory_deduction_codes,
 )
 from app.modules.payroll.repository import (
     EmployeeBankAccountRepository,
@@ -106,6 +141,7 @@ from app.modules.payroll.repository import (
     TaxSlabRepository,
 )
 from app.modules.payroll.schemas import (
+    IBAN,
     AnnualEarningsMonthInfo,
     AnnualEarningsResponse,
     AnnualEarningsRowItem,
@@ -155,6 +191,27 @@ from app.modules.time_leave.service import (
 from app.workers.tasks.email import send_email_task
 
 logger = logging.getLogger(__name__)
+
+#: WP40: statutory_configs.pt_state_source values.
+PT_SOURCE_COMPANY = "company"
+PT_SOURCE_WORK_LOCATION = "work_location"
+
+
+def pay_date_for(
+    year: int, month: int, rule: str, day_of_next_month: int, working_dates: Sequence[date]
+) -> date:
+    """WP40: the day a month's salary is paid, from the company's pay-day settings.
+    "last_working_day": the last of the month's working dates (the last day of the month
+    when it has none); "last_day": the month's last day; "day_of_next_month": that day of
+    the following month."""
+    last = date(year, month, monthrange(year, month)[1])
+    if rule == "day_of_next_month":
+        nxt_year, nxt_month = (year + 1, 1) if month == 12 else (year, month + 1)
+        return date(nxt_year, nxt_month, day_of_next_month)
+    if rule == "last_working_day":
+        in_month = [d for d in working_dates if d.year == year and d.month == month]
+        return max(in_month) if in_month else last
+    return last
 
 
 class InvalidStructureError(AppError):
@@ -242,7 +299,40 @@ class SalaryStructureService:
                 is_taxable=c.is_taxable,
                 is_statutory=c.is_statutory,
                 display_order=c.display_order,
+                in_pf_wage=c.in_pf_wage,
+                in_esi_wage=c.in_esi_wage,
+                is_prorated=c.is_prorated,
+                rounding=c.rounding,
+                hide_when_zero=c.hide_when_zero,
+                payslip_name=c.payslip_name,
             )
+
+    def _scope_fields(
+        self,
+        company_id: uuid.UUID,
+        data: SalaryStructureCreateRequest | SalaryStructureUpdateRequest,
+    ) -> dict[str, Any]:
+        """WP40: the scope lists sent, de-duplicated, each id checked to be this company's.
+        An unknown id is refused (422) without saying whether it exists elsewhere."""
+        sent = data.model_fields_set
+        fields: dict[str, list[uuid.UUID]] = {}
+        for name in ("location_ids", "department_ids", "group_ids"):
+            if name in sent:
+                fields[name] = list(dict.fromkeys(getattr(data, name) or []))
+        if not fields:
+            return {}
+        known = self.repo.known_scope_ids(
+            company_id,
+            fields.get("location_ids", []),
+            fields.get("department_ids", []),
+            fields.get("group_ids", []),
+        )
+        labels = {"location_ids": "location", "department_ids": "department", "group_ids": "group"}
+        for (name, label), found in zip(labels.items(), known, strict=True):
+            unknown = [i for i in fields.get(name, []) if i not in found]
+            if unknown:
+                raise ValidationError(f"Unknown {label}: {unknown[0]}.", details={"field": name})
+        return dict(fields)
 
     def _assert_assigned_salaries_stay_valid(
         self,
@@ -253,7 +343,7 @@ class SalaryStructureService:
         """An edit may not make a salary that is in force today, or starts later, refuse its
         own CTC check (Spec 19 WP-16 gate)."""
         salaries = self.repo.list_current_and_future_salaries(
-            structure_id, company_id, utcnow().date()
+            structure_id, company_id, company_today(self.db, company_id, now=utcnow())
         )
         earnings = [
             SalaryComponent(
@@ -293,6 +383,23 @@ class SalaryStructureService:
         balance_count = sum(1 for c in components if c.calculation_type == CalculationType.balance)
         if balance_count > 1:
             raise InvalidStructureError("A structure may have at most one `balance` component.")
+        for c in components:
+            # WP40: the balance absorbs the rounding of every other line and is cut for unpaid
+            # days with them, so it is always prorated and rounded to the cent.
+            if c.calculation_type == CalculationType.balance and (
+                not c.is_prorated or c.rounding != ROUNDING_CENT
+            ):
+                raise InvalidStructureError(
+                    f"Component '{c.code}' is the balance: it is always cut for unpaid days "
+                    "and rounded to the cent."
+                )
+            if c.type != SalaryComponentType.earning and (
+                c.in_pf_wage or not c.is_prorated or c.rounding != ROUNDING_CENT
+            ):
+                raise InvalidStructureError(
+                    f"Component '{c.code}' is not an earning: wage, proration and rounding "
+                    "settings apply to earnings only."
+                )
 
         percentage_of_ctc_total = Decimal("0")
         for c in components:
@@ -340,14 +447,17 @@ class SalaryStructureService:
     ) -> SalaryStructure:
         self._validate_components(data.components)
         self._assert_name_free(company_id, data.name)
+        scope = self._scope_fields(company_id, data)
         try:
             structure = self.repo.create(
                 company_id=company_id,
                 name=data.name,
                 country=data.country,
                 level=data.level,
+                restrict_to_scope=data.restrict_to_scope,
                 created_by=actor.id,
                 updated_by=actor.id,
+                **scope,
             )
         except IntegrityError as exc:
             # Two requests passed the look-up above at the same moment; the unique index decided.
@@ -393,6 +503,7 @@ class SalaryStructureService:
                 "editing it. Reload the structure and apply your change again."
             )
         # Every check runs before the first write, so a refused edit changes nothing.
+        updates.update(self._scope_fields(company_id, data))
         if "name" in updates:
             self._assert_name_free(company_id, updates["name"], exclude_id=structure.id)
         if data.components is not None:
@@ -442,7 +553,9 @@ class SalaryStructureService:
     def delete_structure(self, company_id: uuid.UUID, structure_id: uuid.UUID, actor: User) -> None:
         structure = self._get_or_404(company_id, structure_id)
         in_use = len(
-            self.repo.list_current_and_future_salaries(structure.id, company_id, utcnow().date())
+            self.repo.list_current_and_future_salaries(
+                structure.id, company_id, company_today(self.db, company_id, now=utcnow())
+            )
         )
         if in_use:
             raise ConflictError(
@@ -602,6 +715,32 @@ def check_ctc_covers_earnings(earning_components: list[SalaryComponent], ctc: De
         )
 
 
+def structure_match(
+    structure: SalaryStructure, employee: Employee, group_ids: set[uuid.UUID]
+) -> list[str] | None:
+    """WP40: what a structure matched an employee on, or None when it does not fit. Every
+    scope list that is set must hold the employee (any one group of the list is enough), and
+    a level, when set, must be the employee's (ignoring case)."""
+    matched: list[str] = []
+    if structure.location_ids:
+        if employee.location_id not in structure.location_ids:
+            return None
+        matched.append("location")
+    if structure.department_ids:
+        if employee.department_id not in structure.department_ids:
+            return None
+        matched.append("department")
+    if structure.group_ids:
+        if not group_ids.intersection(structure.group_ids):
+            return None
+        matched.append("group")
+    if structure.level:
+        if (employee.level or "").lower() != structure.level.lower():
+            return None
+        matched.append("level")
+    return matched
+
+
 class EmployeeSalaryService:
     """Route 83-84 (Spec 10.6)."""
 
@@ -628,6 +767,18 @@ class EmployeeSalaryService:
             raise NotFoundError("Salary structure not found.")
         if not structure.is_active:
             raise ConflictError("This salary structure is inactive and cannot be assigned.")
+        if (
+            structure.restrict_to_scope
+            and structure_match(
+                structure, employee, self._employee_groups(company_id, employee.id, [structure])
+            )
+            is None
+        ):
+            raise ValidationError(
+                f"The salary structure '{structure.name}' is only for the locations, "
+                "departments, groups or level it is set to, and this employee is not in them.",
+                details={"field": "structure_id"},
+            )
 
         if self.repo.count_for_employee(employee_id, target_company_id) and not (
             data.revision_reason
@@ -714,6 +865,52 @@ class EmployeeSalaryService:
         earnings, deductions, gross = resolve_earning_breakdown(structure.components, salary.ctc)
         return salary, structure, earnings, deductions, gross
 
+    def _employee_groups(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        structures: list[SalaryStructure],
+    ) -> set[uuid.UUID]:
+        """The groups named on these structures that hold the employee right now."""
+        from app.modules.hr.service import GroupService
+
+        wanted = {g for s in structures for g in (s.group_ids or [])}
+        if not wanted:
+            return set()
+        groups = GroupService(self.db)
+        found: set[uuid.UUID] = set()
+        for group_id in wanted:
+            try:
+                if groups.is_member(company_id, group_id, employee_id):
+                    found.add(group_id)
+            except NotFoundError:
+                continue  # a group deleted since the structure named it holds nobody
+        return found
+
+    def suggest_structures(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[tuple[SalaryStructure, list[str] | None]]:
+        """WP40: the active structures for the employee's salary screen. Those that fit come
+        first, most specific first (the most things matched), then by name; a structure meant
+        for anyone fits everyone. A structure that does not fit is listed after them (matched
+        None), unless it is limited to its scope, when it is left out."""
+        employee = self.employee_repo.get_by_id(employee_id, company_id)
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        structures = self.structure_repo.list_active(company_id)
+        groups = self._employee_groups(company_id, employee.id, structures)
+        fits: list[tuple[SalaryStructure, list[str]]] = []
+        others: list[tuple[SalaryStructure, list[str] | None]] = []
+        for structure in structures:
+            matched = structure_match(structure, employee, groups)
+            if matched is not None:
+                fits.append((structure, matched))
+            elif not structure.restrict_to_scope:
+                others.append((structure, None))
+        fits.sort(key=lambda f: (-len(f[1]), f[0].name.lower()))
+        others.sort(key=lambda f: f[0].name.lower())
+        return [*fits, *others]
+
     def get_current_salary(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User
     ) -> tuple[EmployeeSalary, SalaryStructure, list, list, Decimal]:
@@ -721,7 +918,11 @@ class EmployeeSalaryService:
         employee, lookup_company_id = self._employee_visible_to(
             company_id, employee_id, current_user
         )
-        salary = self.repo.get_in_force(employee_id, lookup_company_id, utcnow().date())
+        from app.core.timezone import company_today
+
+        salary = self.repo.get_in_force(
+            employee_id, lookup_company_id, company_today(self.db, lookup_company_id)
+        )
         if salary is None:
             raise NotFoundError(NO_SALARY_MESSAGE)
         # A structure deleted after the salary was assigned still describes that salary.
@@ -795,6 +996,10 @@ PAYOUT_FIELDS = frozenset(
     {"payout_bank_name", "payout_account_number", "payout_ifsc_code", "payout_enabled"}
 )
 PAYOUT_ACCOUNT_COLUMN = "payout_account_number"
+#: WP34: the company payout account's branch-code field, and an employee account's (the
+#: columns keep their names; what the code is called comes from the pack).
+PAYOUT_BRANCH_CODE = "payout_ifsc_code"
+BRANCH_CODE_FIELD = "ifsc_code"
 PAYOUT_FORBIDDEN_MESSAGE = "You do not have permission to view or change the payout settings."
 
 # 5.6 reimbursement claims. The age window and the receipt types are the claim rules the
@@ -808,6 +1013,49 @@ RECEIPT_NOT_FOUND_MESSAGE = "Receipt file not found."
 RECEIPT_FORBIDDEN_MESSAGE = "You do not have permission to view this receipt."
 RECEIPT_IN_USE_MESSAGE = "This receipt is already attached to another claim."
 DUPLICATE_CLAIM_MESSAGE = "A claim for the same date, type and amount already exists."
+
+
+def scheme_on(config: Any, switch: str, country: str) -> bool:
+    """WP27: a statutory switch counts only when the company's country has that scheme, so an
+    Indian scheme never reaches a UAE company even if a stored switch says on."""
+    return bool(getattr(config, switch)) and not excluded(country, SWITCH_SCHEMES[switch])
+
+
+class GratuityService:
+    """WP27: a country's statutory end-of-service gratuity, from its `gratuity_rules` row.
+    Every figure is read from the row; nothing here is a statutory number."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import GratuityRuleRepository
+
+        self.db = db
+        self.repo = GratuityRuleRepository(db)
+
+    def end_of_service(
+        self, country: str, monthly_basic: Decimal, hire_date: date, last_day: date
+    ) -> Decimal:
+        rule = self.repo.get_in_force(country, last_day)
+        if rule is None:
+            raise MissingRateError(
+                f"No end-of-service gratuity rule for {country_name(country)} is in force on "
+                f"{last_day}; ask the platform administrator to add it."
+            )
+        return eosb_amount(rule, monthly_basic, hire_date, last_day)
+
+
+def eosb_amount(rule: Any, monthly_basic: Decimal, hire_date: date, last_day: date) -> Decimal:
+    """Days of basic wage per year of service, tiered, pro rata for a part year, capped.
+    Service counts from the joining date to the last working day, both included."""
+    days = Decimal((last_day - hire_date).days + 1)
+    years = days / rule.days_per_service_year
+    if monthly_basic <= 0 or years < rule.min_service_years:
+        return Decimal("0.00")
+    first = min(years, rule.tier1_years)
+    after = max(years - rule.tier1_years, Decimal("0"))
+    wage_days = first * rule.tier1_days_per_year + after * rule.tier2_days_per_year
+    amount = monthly_basic / rule.days_per_month * wage_days
+    amount = min(amount, monthly_basic * rule.cap_months)
+    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 class StatutoryConfigService:
@@ -827,13 +1075,21 @@ class StatutoryConfigService:
         return company.country if company is not None else DEFAULT_COUNTRY
 
     def get_or_create(self, company_id: uuid.UUID) -> StatutoryConfig:
-        """Lazily created on first access with the column defaults (every switch on, the new
-        regime). Rates and ceilings are not stored here: they are the platform's
-        effective-dated rows in `statutory_rates` (5.2)."""
+        """Lazily created on first access with the defaults of the company's country, from
+        its pack (WP33): every switch, and the tax regime where the country has one. Rates
+        and ceilings are not stored here: they are the platform's effective-dated rows in
+        `statutory_rates` (5.2)."""
         config = self.repo.get_by_company(company_id)
         if config is not None:
             return config
-        config = self.repo.create(company_id=company_id, country=self.company_country(company_id))
+        country = self.company_country(company_id)
+        pack = pack_for(country)
+        regime = {}
+        if pack is not None and pack.default_tax_regime is not None:
+            regime = {"default_tax_regime": TaxRegime(pack.default_tax_regime)}
+        config = self.repo.create(
+            company_id=company_id, country=country, **switch_defaults(country), **regime
+        )
         self.db.commit()
         return config
 
@@ -871,14 +1127,51 @@ class StatutoryConfigService:
         if payout_touched and actor.role not in PAYOUT_ROLES:
             raise ForbiddenError(PAYOUT_FORBIDDEN_MESSAGE)
         config = self.get_or_create(company_id)
-        self._check_professional_tax(config, changes, self.company_country(company_id))
+        country = self.company_country(company_id)
+        for switch, scheme in SWITCH_SCHEMES.items():
+            if changes.get(switch) and excluded(country, scheme):
+                raise ValidationError(
+                    f"{SCHEME_NAMES[scheme]} is not a statutory scheme in {country_name(country)}.",
+                    details={"field": switch},
+                )
+        for field in ("pt_state", "pt_exempt_states"):
+            if changes.get(field) and excluded(country, "professional_tax"):
+                raise ValidationError(
+                    f"{country_name(country)} has no professional tax.", details={"field": field}
+                )
+        if "scheme_switches" in changes:
+            wanted = changes.pop("scheme_switches") or {}
+            offered = contributions(country)
+            for scheme in wanted:
+                if scheme not in offered:
+                    raise ValidationError(
+                        f"{SCHEME_NAMES.get(scheme, 'That scheme')} is not a scheme a company "
+                        f"in {country_name(country)} switches on here.",
+                        details={"field": "scheme_switches"},
+                    )
+            if wanted:
+                changes["scheme_switches"] = {
+                    **(config.scheme_switches or {}),
+                    **{scheme: bool(on) for scheme, on in wanted.items()},
+                }
+        self._check_professional_tax(config, changes, country)
 
+        if payout_touched:
+            # WP34: the payout account follows the country's rule, as employee accounts do.
+            check_bank_identifier(
+                country,
+                changes.get("payout_account_number"),
+                changes.get(PAYOUT_BRANCH_CODE),
+                number_field="payout_account_number",
+                code_field=PAYOUT_BRANCH_CODE,
+                code_required=False,
+            )
         number_columns: dict[str, object] = {}
         if "payout_account_number" in changes:
             number_columns = self._number_columns(config, changes.pop("payout_account_number"))
 
         if payout_touched:
-            self._assert_payout_can_be_enabled(config, changes, number_columns)
+            self._assert_payout_can_be_enabled(config, changes, number_columns, country)
 
         # Field names only: the audit row never holds a value (not even a masked one).
         fields = sorted([*changes, *([PAYOUT_ACCOUNT_COLUMN] if number_columns else [])])
@@ -911,10 +1204,32 @@ class StatutoryConfigService:
                     details={"field": "pt_state"},
                 )
             changes["pt_state"] = canonical
-        if "pt_enabled" in changes or "pt_state" in changes:
+        if "pt_exempt_states" in changes:
+            # WP40: states the company confirms charge no professional tax, chosen from the
+            # same shared list and stored in its spelling.
+            exempt: list[str] = []
+            for raw in cast("list[str]", changes["pt_exempt_states"] or []):
+                found = canonical_state(country, str(raw))
+                if found is None:
+                    raise ValidationError(
+                        f"'{raw}' is not one of the states of {country_name(country)} in the "
+                        "shared list.",
+                        details={"field": "pt_exempt_states"},
+                    )
+                if found not in exempt:
+                    exempt.append(found)
+            changes["pt_exempt_states"] = exempt
+        if {"pt_enabled", "pt_state", "pt_state_source"} & changes.keys():
             enabled = changes.get("pt_enabled", config.pt_enabled)
-            state = changes["pt_state"] if "pt_state" in changes else config.pt_state
-            if enabled and not state:
+            state = (
+                (str(changes["pt_state"]) if changes["pt_state"] else None)
+                if "pt_state" in changes
+                else config.pt_state
+            )
+            source = str(changes.get("pt_state_source", config.pt_state_source))
+            # By work location the state comes from each employee's location; the company
+            # state is then only the fallback for someone with no location state.
+            if enabled and not state and source == PT_SOURCE_COMPANY:
                 raise ValidationError(
                     "Professional tax is switched on, so a state must be chosen.",
                     details={"field": "pt_state"},
@@ -925,12 +1240,27 @@ class StatutoryConfigService:
     ) -> StatutoryConfigResponse:
         country = self.company_country(config.company_id)
         response = StatutoryConfigResponse.model_validate(config)
+        pack = pack_for(country)
         response = response.model_copy(
             update={
                 "country": country,
+                "offered_schemes": sorted(pack.schemes) if pack is not None else [],
+                "currency": pack.currency if pack is not None else None,
+                "country_name": country_name(country),
+                "scheme_switches": {
+                    scheme: contribution_on(config.scheme_switches, scheme, country)
+                    for scheme in contributions(country)
+                },
+                "scheme_labels": {
+                    scheme: SCHEME_NAMES.get(scheme, rule.label)
+                    for scheme, rule in contributions(country).items()
+                },
+                **{switch: scheme_on(config, switch, country) for switch in SWITCH_SCHEMES},
                 "effective_rates": [
                     StatutoryRateResponse.model_validate(rate)
-                    for rate in self.rate_repo.list_in_force(country, utcnow().date())
+                    for rate in self.rate_repo.list_in_force(
+                        country, company_today(self.db, config.company_id, now=utcnow())
+                    )
                 ],
             }
         )
@@ -983,19 +1313,82 @@ class StatutoryConfigService:
 
     @staticmethod
     def _assert_payout_can_be_enabled(
-        config: StatutoryConfig, changes: dict[str, object], number_columns: dict[str, object]
+        config: StatutoryConfig,
+        changes: dict[str, object],
+        number_columns: dict[str, object],
+        country: str | None,
     ) -> None:
         enabled = changes.get("payout_enabled", config.payout_enabled)
         if not enabled:
             return
         bank = changes.get("payout_bank_name", config.payout_bank_name)
-        ifsc = changes.get("payout_ifsc_code", config.payout_ifsc_code)
+        code = changes.get(PAYOUT_BRANCH_CODE, getattr(config, PAYOUT_BRANCH_CODE))
         number = number_columns.get("payout_account_number_enc", config.payout_account_number_enc)
-        if not (bank and ifsc and number):
+        # WP34: the branch code is needed only where the country identifies accounts by it.
+        pack = pack_for(country)
+        label = pack.branch_code_label if pack is not None else None
+        if not (bank and number and (code or label is None)):
             raise ValidationError(
-                "Payout can be enabled only when the bank name, account number and IFSC code "
+                f"Payout can be enabled only when the bank name, account number and {label} "
                 "are all set."
+                if label
+                else "Payout can be enabled only when the bank name and account number are set."
             )
+
+
+def attach_money(country: str | None, currency: str | None, items: list[PayrollItem]) -> None:
+    """WP34: each payslip carries the unit it was computed in and its net pay in words, the
+    country's way, so a screen never guesses either (Spec rule 13 extends to the unit)."""
+    for item in items:
+        object.__setattr__(item, "currency", currency)
+        object.__setattr__(item, "net_pay_in_words", amount_in_words(item.net_salary, country))
+
+
+def check_bank_identifier(
+    country: str | None,
+    account_number: str | None,
+    branch_code: str | None,
+    *,
+    number_field: str = "account_number",
+    code_field: str = BRANCH_CODE_FIELD,
+    code_required: bool = True,
+) -> None:
+    """WP27/WP34: an account is identified the way its company's country does it: a branch
+    code (the pack names it, e.g. India's) and a 9-18 digit number, or an IBAN of that
+    country and no branch code where the pack says "iban". Employee accounts and the
+    company's payout account both ask here.
+    A country with no pack is not checked (it is not payroll ready)."""
+    pack = pack_for(country)
+    if pack is None:
+        return
+    is_iban = account_number is not None and IBAN.fullmatch(account_number) is not None
+    if pack.bank_identifier != "iban":
+        if code_required and branch_code is None:
+            raise ValidationError(
+                f"{pack.branch_code_label} is required.", details={"field": code_field}
+            )
+        if is_iban:
+            raise ValidationError(
+                "Account number must be 9 to 18 digits.", details={"field": number_field}
+            )
+        return
+    if branch_code is not None:
+        raise ValidationError(
+            f"Accounts in {country_name(pack.country)} have no branch code; give the IBAN.",
+            details={"field": code_field},
+        )
+    if account_number is None or is_masked_account_number(account_number):
+        return
+    if not (
+        is_iban
+        and account_number.startswith(pack.country)
+        and len(account_number) == pack.iban_length
+    ):
+        raise ValidationError(
+            f"The account number must be a {country_name(pack.country)} IBAN "
+            f"({pack.iban_length} characters starting {pack.country}).",
+            details={"field": number_field},
+        )
 
 
 _ONE_PAISA = Decimal("0.01")
@@ -1091,14 +1484,17 @@ class StatutoryRateService:
             country = _listed_country(country)
         if scheme is not None:
             scheme = scheme.strip().lower()
-            target_country = country or "IN"
-            from app.core.regions import COUNTRY_STATUTORY_SCHEMES_MAP
-
-            valid_schemes = set(COUNTRY_STATUTORY_SCHEMES_MAP.get(target_country, ["epf", "esi"]))
-            if target_country == "IN" and scheme not in valid_schemes:
+            # WP35: checked for every country (it used to be India only). With no country
+            # given, a scheme any listed country uses is accepted.
+            valid_schemes = (
+                set(rate_row_schemes(country))
+                if country is not None
+                else set().union(*(rate_row_schemes(c) for c in COUNTRY_REGIONS_MAP))
+            )
+            if scheme not in valid_schemes:
                 allowed_str = ", ".join(sorted(valid_schemes))
                 raise ValidationError(
-                    f"Scheme for {target_country} must be one of: {allowed_str}.",
+                    f"Scheme for {country or 'any country'} must be one of: {allowed_str}.",
                     details={"field": "scheme", "allowed": sorted(valid_schemes)},
                 )
         return self.repo.list_rates(page_params, scheme, on_date, country)
@@ -1110,10 +1506,9 @@ class StatutoryRateService:
         a scheme in one country never overlap: checked here (naming the dates) and by the
         database."""
         country = _listed_country(data.country)
-        from app.core.regions import COUNTRY_STATUTORY_SCHEMES_MAP
-
-        valid_schemes = set(COUNTRY_STATUTORY_SCHEMES_MAP.get(country, []))
-        if country == "IN" and data.scheme not in valid_schemes:
+        # WP35: every country's rows are checked against its own schemes.
+        valid_schemes = set(rate_row_schemes(country))
+        if data.scheme not in valid_schemes:
             raise ValidationError(
                 f"Scheme for {country} must be one of: {', '.join(sorted(valid_schemes))}.",
                 details={"field": "scheme", "allowed": sorted(valid_schemes)},
@@ -1250,6 +1645,7 @@ class PtSlabService:
                 monthly_amount=row.monthly_amount,
                 special_month=row.special_month,
                 special_month_amount=row.special_month_amount,
+                leaver_rule=data.leaver_rule,
                 effective_from=start,
                 effective_to=None,
                 source_url=data.source_url,
@@ -1387,13 +1783,18 @@ def summarise_attendance(
     worked_hours_basis: WorkedHoursBasis = WorkedHoursBasis.intervals,
     full_day_hours: Decimal = Decimal("8"),
     attendance_hours: dict[date, tuple[Decimal | None, Decimal | None]] | None = None,
+    lop_cutoff: date | None = None,
 ) -> AttendanceSummary:
     """Loss of pay for one employee and month, one date at a time so that no date is counted
     twice. A calendar day before joining or after the approved last working date is loss of
     pay. On a working date, an approved leave decides (unpaid = loss of pay, paid = none) and
     attendance is not looked at; otherwise a missing or `absent` row is a full day and a
     `half_day` row half a day. Weekends and holidays are never loss of pay. Mispunch and
-    pending_regularization rows are not deducted."""
+    pending_regularization rows are not deducted.
+
+    WP40: with `lop_cutoff`, a date after it while employed is not loss of pay this month
+    (absence and unpaid leave there are recovered by the next run's correction); days
+    before joining or after leaving still are."""
     working = set(working_dates)
     leave_on: dict[date, tuple[bool, Decimal]] = {}
     for leave, is_paid in leaves:
@@ -1411,6 +1812,8 @@ def summarise_attendance(
         lop_before = lop
         if day < joined_on or (last_working_date is not None and day > last_working_date):
             lop += _ONE
+        elif lop_cutoff is not None and day > lop_cutoff:
+            pass  # after the attendance cut-off: settled by next month's correction
         elif day in working:
             covered = leave_on.get(day)
             if covered is not None:
@@ -1454,7 +1857,13 @@ class MonthRates:
     esi: EsiRateSpec | None
     pt_slabs: list[PtSlab]
     tax_slabs: list[TaxSlab]
-    financial_year: str
+    #: The income-tax year's key, None where the country has no income tax (WP33).
+    financial_year: str | None
+    #: WP32: the country's percentage schemes switched on, by scheme key, priced from the
+    #: rows in force on the first day of the month.
+    contributions: dict[str, ContributionSpec] = dataclasses.field(default_factory=dict)
+    #: WP33: the first month of the country's income-tax year (None: no income tax).
+    fiscal_year_start_month: int | None = None
 
 
 class PayrollReadinessService:
@@ -1487,6 +1896,7 @@ class PayrollReadinessService:
         start = date(year, month, 1)
         end = date(year, month, monthrange(year, month)[1])
         settings_service = SettingsService(self.db)
+        name_of = company_name_formatter(self.db, company_id)
         checks: list[ReadinessCheck] = []
         for key in self.CHECKS:
             setting = f"payroll.gate_{key}"
@@ -1522,7 +1932,11 @@ class PayrollReadinessService:
                     severity=severity,
                     count=len(rows),
                     items=[
-                        ReadinessItem(employee_id=i, employee_name=n, detail=d)
+                        ReadinessItem(
+                            employee_id=i,
+                            employee_name=n if n is None or isinstance(n, str) else name_of(n),
+                            detail=d,
+                        )
                         for i, n, d in rows[: self.SHOWN]
                     ],
                 )
@@ -1589,7 +2003,9 @@ class PayrollRunService:
             return existing
 
         # 2. Only a completed month can be paid
-        today = utcnow().date()
+        from app.core.timezone import company_today
+
+        today = company_today(self.db, company_id)
         if (data.year, data.month) >= (today.year, today.month):
             raise ValidationError(
                 "Payroll can only be run for a completed month.",
@@ -1636,6 +2052,7 @@ class PayrollRunService:
                 run_type=run_type_enum,
                 idempotency_key=idempotency_key,
                 run_by=actor.id,
+                pay_date=self._pay_date(company_id, data.year, data.month),
             )
         except IntegrityError:
             self.db.rollback()
@@ -1653,6 +2070,29 @@ class PayrollRunService:
             self.db.rollback()
             raise
 
+    def _lop_cutoff(self, company_id: uuid.UUID, year: int, month: int) -> date | None:
+        """WP40: the attendance cut-off date of the month (setting
+        `payroll.attendance_cutoff_day`), None when it is 0 (the month end)."""
+        from app.modules.identity.service import SettingsService
+
+        day = int(SettingsService(self.db).value(company_id, "payroll.attendance_cutoff_day"))
+        return date(year, month, day) if day else None
+
+    def _pay_date(self, company_id: uuid.UUID, year: int, month: int) -> date:
+        """WP40: the run's pay date from the settings `payroll.pay_day_rule` and
+        `payroll.pay_day_of_month`; working days are the company's (weekend and holidays)."""
+        from app.modules.identity.service import SettingsService
+
+        settings_service = SettingsService(self.db)
+        rule = str(settings_service.value(company_id, "payroll.pay_day_rule"))
+        day = int(settings_service.value(company_id, "payroll.pay_day_of_month"))
+        working: list[date] = []
+        if rule == "last_working_day":
+            start = date(year, month, 1)
+            end = date(year, month, monthrange(year, month)[1])
+            working = self.leave_service.working_dates(company_id, None, start, end)
+        return pay_date_for(year, month, rule, day, working)
+
     @staticmethod
     def _component_specs(structure: SalaryStructure) -> list[ComponentSpec]:
         return [
@@ -1666,6 +2106,12 @@ class PayrollRunService:
                 is_taxable=c.is_taxable,
                 is_statutory=c.is_statutory,
                 display_order=c.display_order,
+                in_pf_wage=c.in_pf_wage,
+                in_esi_wage=c.in_esi_wage,
+                is_prorated=c.is_prorated,
+                rounding=c.rounding,
+                hide_when_zero=c.hide_when_zero,
+                payslip_name=c.payslip_name,
             )
             for c in structure.components
         ]
@@ -1719,59 +2165,121 @@ class PayrollRunService:
         nothing is guessed, and there is no default state."""
         first_day = date(data.year, data.month, 1)
         when = f"{first_day}; ask the platform administrator to add it"
+        pt_on = scheme_on(statutory_config, "pt_enabled", country)
+        tds_on = scheme_on(statutory_config, "tds_enabled", country)
+        pack = pack_for(country)
 
+        # WP33: every engine-shaped scheme of the country that the company switched on, looked
+        # up by the pack's own key in the company's own country; no scheme is named here.
         pf_spec: PfRateSpec | None = None
-        if statutory_config.pf_enabled:
-            pf_row = self.rate_repo.get_in_force(country, "epf", first_day)
-            if pf_row is None:
-                raise MissingRateError(f"No EPF rate is in force on {when}.")
-            pf_spec = PfRateSpec(pf_row.employee_rate, pf_row.employer_rate, pf_row.wage_ceiling)
-
         esi_spec: EsiRateSpec | None = None
-        if statutory_config.esi_enabled:
-            esi_row = self.rate_repo.get_in_force(country, "esi", first_day)
-            if esi_row is None:
-                raise MissingRateError(f"No ESI rate is in force on {when}.")
-            esi_spec = EsiRateSpec(
-                esi_row.employee_rate,
-                esi_row.employer_rate,
-                esi_row.wage_ceiling,
-                esi_row.employee_exempt_daily_wage,
-            )
+        for scheme, rated in rated_schemes(country).items():
+            if not bool(getattr(statutory_config, rated.switch)):
+                continue
+            row = self.rate_repo.get_in_force(country, scheme, first_day)
+            if row is None:
+                raise MissingRateError(f"No {rated.label} rate is in force on {when}.")
+            in_ctc = pack is not None and scheme in pack.ctc_includes_employer_share
+            if rated.shape == "provident_fund":
+                pf_spec = PfRateSpec(
+                    row.employee_rate,
+                    row.employer_rate,
+                    row.wage_ceiling,
+                    code=scheme.upper(),
+                    line_label=rated.line_label,
+                    employer_share_in_ctc=in_ctc,
+                )
+            else:
+                esi_spec = EsiRateSpec(
+                    row.employee_rate,
+                    row.employer_rate,
+                    row.wage_ceiling,
+                    row.employee_exempt_daily_wage,
+                    code=scheme.upper(),
+                    line_label=rated.line_label,
+                )
 
         pt_state = statutory_config.pt_state
-        if statutory_config.pt_enabled and not pt_state:
+        # WP40: by work location each employee's state is resolved in the run; the company
+        # state is then only a fallback and its slabs are loaded only when someone needs them.
+        by_location = statutory_config.pt_state_source == PT_SOURCE_WORK_LOCATION
+        if pt_on and not pt_state and not by_location:
             raise MissingRateError(
                 "Professional tax is switched on but no professional-tax state is set; choose "
                 "the state in the company's statutory settings or switch professional tax off."
             )
         pt_rows = (
             self.pt_repo.list_for_state(country, pt_state, on_date=first_day)
-            if statutory_config.pt_enabled and pt_state
+            if pt_on and pt_state and not by_location
             else []
         )
-        if statutory_config.pt_enabled and not pt_rows:
+        if pt_on and not pt_rows and not by_location:
             raise MissingRateError(
                 f"No professional-tax slabs for {pt_state} are in force on {when}."
             )
 
-        # Financial year key (April to March)
-        fy_str = (
-            f"{data.year}-{data.year + 1}" if data.month >= 4 else f"{data.year - 1}-{data.year}"
-        )
+        # WP33: the income-tax year comes from the country's pack. A country with no
+        # income tax has none, and income tax is never on there.
+        start_month = fiscal_year_start_month(country)
+        fy_str = fiscal_year_label(start_month, data.year, data.month)
+        if tds_on and fy_str is None:
+            raise MissingRateError(
+                f"Income tax is switched on, but {country_name(country)} has no income-tax year."
+            )
         tax_rows = (
             self.tax_repo.list_in_force(
                 country, fy_str, statutory_config.default_tax_regime, first_day
             )
-            if statutory_config.tds_enabled
+            if tds_on and fy_str is not None
             else []
         )
-        if statutory_config.tds_enabled and not tax_rows:
+        if tds_on and not tax_rows:
             raise MissingRateError(
                 f"No income-tax slabs for the {statutory_config.default_tax_regime.value} "
                 f"regime, financial year {fy_str}, are in force on {when}."
             )
-        return MonthRates(pf_spec, esi_spec, pt_rows, tax_rows, fy_str)
+        # WP32: every percentage scheme of the country the company switched on, looked up by
+        # its own key in its own country; none is named here.
+        contribution_rates: dict[str, ContributionSpec] = {}
+        for scheme, rule in contributions(country).items():
+            if not contribution_on(statutory_config.scheme_switches, scheme, country):
+                continue
+            row = self.rate_repo.get_in_force(country, scheme, first_day)
+            if row is None:
+                raise MissingRateError(f"No {rule.label} rate is in force on {when}.")
+            contribution_rates[scheme] = ContributionSpec(
+                code=scheme.upper(),
+                label=rule.label,
+                employee_rate=row.employee_rate,
+                employer_rate=row.employer_rate,
+                wage_ceiling=row.wage_ceiling,
+                wage_base=rule.wage_base,
+                employer_share_in_ctc=pack is not None
+                and scheme in pack.ctc_includes_employer_share,
+            )
+        return MonthRates(
+            pf_spec, esi_spec, pt_rows, tax_rows, fy_str, contribution_rates, start_month
+        )
+
+    @staticmethod
+    def _covered_contributions(
+        month_rates: "MonthRates", country: str, emp: Employee, missing: list[str]
+    ) -> list[ContributionSpec]:
+        """WP32: the switched-on percentage schemes that cover this employee. The pack
+        answers who is covered; an answer that needs a nationality not recorded adds the
+        employee's code to `missing` instead of guessing."""
+        pack = pack_for(country)
+        if pack is None or not month_rates.contributions:
+            return []
+        covered: list[ContributionSpec] = []
+        for scheme, spec in month_rates.contributions.items():
+            answer = pack.covers(scheme, emp.nationality)
+            if answer is None:
+                if emp.employee_code not in missing:
+                    missing.append(emp.employee_code)
+            elif answer:
+                covered.append(spec)
+        return covered
 
     def _generate_run(
         self,
@@ -1782,18 +2290,22 @@ class PayrollRunService:
         statutory_config: StatutoryConfig,
         month_rates: "MonthRates",
     ) -> PayrollRun:
+        name_of = company_name_formatter(self.db, company_id)
         # 5. Generate Payroll Items
         # Statutory config (made before the run row), PT slabs, Tax slabs
+        country = self.statutory_service.company_country(company_id)
         statutory_spec = StatutoryConfigSpec(
-            pf_enabled=statutory_config.pf_enabled,
+            # WP33: the engine's provident-fund and state-insurance shapes are on exactly
+            # when the month's rates found the country's scheme switched on.
+            pf_enabled=month_rates.pf is not None,
             pf_restrict_to_ceiling=statutory_config.pf_restrict_to_ceiling,
-            esi_enabled=statutory_config.esi_enabled,
-            pt_enabled=statutory_config.pt_enabled,
+            esi_enabled=month_rates.esi is not None,
+            pt_enabled=scheme_on(statutory_config, "pt_enabled", country),
             pt_state=statutory_config.pt_state,
-            lwf_enabled=statutory_config.lwf_enabled,
+            lwf_enabled=scheme_on(statutory_config, "lwf_enabled", country),
             lwf_employee_amount=statutory_config.lwf_employee_amount,
             lwf_months=tuple(statutory_config.lwf_months or []),
-            tds_enabled=statutory_config.tds_enabled,
+            tds_enabled=scheme_on(statutory_config, "tds_enabled", country),
             default_tax_regime=statutory_config.default_tax_regime.value,
         )
 
@@ -1807,9 +2319,11 @@ class PayrollRunService:
                 monthly_amount=s.monthly_amount,
                 special_month=s.special_month,
                 special_month_amount=s.special_month_amount,
+                leaver_rule=s.leaver_rule,
             )
             for s in month_rates.pt_slabs
         ]
+        pt_by_state: dict[str, list[PTSlabSpec]] = {}
 
         tax_spec_list = [
             TaxSlabSpec(
@@ -1828,6 +2342,7 @@ class PayrollRunService:
         _, last_day = monthrange(data.year, data.month)
         month_start = date(data.year, data.month, 1)
         month_end = date(data.year, data.month, last_day)
+        lop_cutoff = self._lop_cutoff(company_id, data.year, data.month)
 
         skipped: list[dict[str, str]] = []
         employees = self._select_employees(company_id, data, skipped)
@@ -1837,6 +2352,7 @@ class PayrollRunService:
         total_net = Decimal("0.00")
         total_employer_cost = Decimal("0.00")
         processed_count = 0
+        missing_nationality: list[str] = []
 
         for emp in employees:
             # Not employed at all in this month: nothing to pay.
@@ -1886,7 +2402,7 @@ class PayrollRunService:
             # ── Attendance and loss of pay (one helper: the run and the 8.7 corrections) ──
             settings = self.settings_repo.get_by_company(company_id)
             month_att = self._month_attendance(
-                company_id, emp, settings, month_start, month_end, last_working_date
+                company_id, emp, settings, month_start, month_end, last_working_date, lop_cutoff
             )
             working_days = month_att.working_days
             summary = month_att.summary
@@ -1955,7 +2471,7 @@ class PayrollRunService:
 
                     # 4. For freelancer with no rate at either level: refuse the run
                     if resolved_rate is None:
-                        emp_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                        emp_name = name_of(emp)
                         raise ConflictError(
                             f"Payroll run cannot be processed: Freelancer '{emp_name}' "
                             f"({emp.employee_code}) has no hourly rate configured at project "
@@ -1979,7 +2495,8 @@ class PayrollRunService:
 
                     fallback_note = " [Fallback Rate Used]" if is_fb else ""
                     line_name = (
-                        f"Hourly Pay — {p_name}: {p_hours} hrs @ ₹{r_rate}/hr{fallback_note}"
+                        f"Hourly Pay — {p_name}: {p_hours} hrs @ "
+                        f"{currency_symbol(country)}{r_rate}/hr{fallback_note}"
                     )
                     hourly_lines.append(
                         {
@@ -1997,19 +2514,27 @@ class PayrollRunService:
             # ── Year-to-date gross & TDS in the financial year so far ─────────
             # Computed from approved/paid runs in the same FY, excluding the current run
             # to prevent double-counting on draft rebuilds.
-            fy_start_year = data.year if data.month >= 4 else data.year - 1
-            gross_earned_ytd = self.item_repo.get_ytd_gross_for_employee(
-                company_id=company_id,
-                employee_id=emp.id,
-                start_year=fy_start_year,
-                exclude_run_id=run.id,
-            )
-            tds_paid_ytd = self.item_repo.get_ytd_tds_for_employee(
-                company_id=company_id,
-                employee_id=emp.id,
-                start_year=fy_start_year,
-                exclude_run_id=run.id,
-            )
+            # WP33: the year is the country's income-tax year; a country with none has no
+            # year-to-date figures (they only feed the income-tax projection).
+            gross_earned_ytd = Decimal("0.00")
+            tds_paid_ytd = Decimal("0.00")
+            fy_start_month = month_rates.fiscal_year_start_month
+            if fy_start_month is not None:
+                fy_start_year = fiscal_year_start_year(fy_start_month, data.year, data.month)
+                gross_earned_ytd = self.item_repo.get_ytd_gross_for_employee(
+                    company_id=company_id,
+                    employee_id=emp.id,
+                    start_year=fy_start_year,
+                    start_month=fy_start_month,
+                    exclude_run_id=run.id,
+                )
+                tds_paid_ytd = self.item_repo.get_ytd_tds_for_employee(
+                    company_id=company_id,
+                    employee_id=emp.id,
+                    start_year=fy_start_year,
+                    start_month=fy_start_month,
+                    exclude_run_id=run.id,
+                )
 
             # ── Engine: compute earned_gross and statutory deductions ──────────
             # The engine applies the LOP ratio (paid_days/working_days) to scale
@@ -2034,6 +2559,21 @@ class PayrollRunService:
             emp_statutory, emp_tax_slabs = self._employee_statutory(
                 company_id, emp.id, statutory_spec, tax_spec_list, fy_str, month_start
             )
+            emp_pt_slabs = pt_spec_list
+            if (
+                emp_statutory.pt_enabled
+                and statutory_config.pt_state_source == PT_SOURCE_WORK_LOCATION
+            ):
+                emp_statutory, emp_pt_slabs = self._work_location_pt(
+                    company_id,
+                    emp,
+                    country,
+                    statutory_config,
+                    emp_statutory,
+                    pt_by_state,
+                    month_start,
+                    name_of(emp),
+                )
             one_off_earnings, one_off_deductions = self._one_off_lines(
                 company_id, emp, run, month_start, salary_record, component_specs, data
             )
@@ -2043,7 +2583,7 @@ class PayrollRunService:
                 segments=segments or None,
                 last_working_date=self._approved_last_working_date(emp),
                 statutory=emp_statutory,
-                pt_slabs=pt_spec_list,
+                pt_slabs=emp_pt_slabs,
                 tax_slabs=emp_tax_slabs,
                 month=data.month,
                 year=data.year,
@@ -2062,11 +2602,15 @@ class PayrollRunService:
                 # 8.3: the month's one-off lines, and year-end encashed leave to pay.
                 one_off_earnings=one_off_earnings,
                 one_off_deductions=one_off_deductions,
+                contributions=self._covered_contributions(
+                    month_rates, country, emp, missing_nationality
+                ),
+                fiscal_year_start_month=month_rates.fiscal_year_start_month,
             )
 
             payslip_out = calculate_payslip(payslip_in)
             if payslip_out.net_salary < 0:
-                name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                name = name_of(emp)
                 raise ConflictError(
                     f"The one-off deductions for {name} are more than the month's pay. "
                     "Reduce them and run again.",
@@ -2110,6 +2654,7 @@ class PayrollRunService:
                 employee_id=emp.id,
                 ctc_snapshot=salary_record.ctc,
                 gross_salary=final_gross,
+                taxable_gross=payslip_out.taxable_gross + project_hours_pay,
                 total_deductions=payslip_out.total_deductions,
                 net_salary=final_net,
                 employer_cost=final_employer_cost,
@@ -2161,6 +2706,20 @@ class PayrollRunService:
             total_employer_cost += final_employer_cost
             processed_count += 1
 
+        if missing_nationality:
+            # WP32, Part B.5: a scheme that covers nationals only is never guessed for an
+            # employee whose nationality is not recorded. The whole run stops (the caller
+            # rolls everything back) and names every such employee, so HR fixes them at once.
+            labels = " and ".join(
+                sorted({spec.label for spec in month_rates.contributions.values()})
+            )
+            raise ValidationError(
+                f"{labels} applies by nationality, and these employees have no nationality "
+                f"recorded: {', '.join(sorted(missing_nationality))}. Record it on each "
+                "employee's profile, then run payroll again.",
+                details={"field": "nationality", "employee_codes": sorted(missing_nationality)},
+            )
+
         self.repo.update(
             run,
             status=PayrollRunStatus.pending_approval
@@ -2192,13 +2751,70 @@ class PayrollRunService:
         self.db.commit()
         return run
 
+    def _work_location_pt(
+        self,
+        company_id: uuid.UUID,
+        emp: Employee,
+        country: str,
+        config: StatutoryConfig,
+        spec: StatutoryConfigSpec,
+        cache: dict[str, list[PTSlabSpec]],
+        month_start: date,
+        name: str,
+    ) -> tuple[StatutoryConfigSpec, list[PTSlabSpec]]:
+        """WP40: professional tax by the state of the employee's work location (the company
+        state when the location has none). A state the company marked as having no
+        professional tax charges none; any other state without slabs in force stops the run,
+        naming the state and the employee, so nobody is quietly left out."""
+        from app.modules.identity.repository import CompanyLocationRepository
+
+        state: str | None = None
+        if emp.location_id is not None:
+            location = CompanyLocationRepository(self.db).get_by_id(emp.location_id, company_id)
+            if location is not None and location.state:
+                state = canonical_state(country, location.state)
+                if state is None:
+                    raise MissingRateError(
+                        f"The work location of {name} has the state '{location.state}', which "
+                        f"is not one of the states of {country_name(country)}. Correct the "
+                        "location's state."
+                    )
+        state = state or config.pt_state
+        if state is None:
+            raise MissingRateError(
+                f"Professional tax is charged by work location, but {name} has no work "
+                "location with a state and the company has no fallback state. Set one of them."
+            )
+        if state in (config.pt_exempt_states or []):
+            return dataclasses.replace(spec, pt_enabled=False, pt_state=state), []
+        if state not in cache:
+            cache[state] = [
+                PTSlabSpec(
+                    state=s.state,
+                    income_min=s.income_min,
+                    income_max=s.income_max,
+                    monthly_amount=s.monthly_amount,
+                    special_month=s.special_month,
+                    special_month_amount=s.special_month_amount,
+                    leaver_rule=s.leaver_rule,
+                )
+                for s in self.pt_repo.list_for_state(country, state, on_date=month_start)
+            ]
+        if not cache[state]:
+            raise MissingRateError(
+                f"No professional-tax slabs for {state} are in force on {month_start} "
+                f"({name} works there). Ask the platform administrator to add them, or mark "
+                f"{state} as a state with no professional tax in the statutory settings."
+            )
+        return dataclasses.replace(spec, pt_state=state), cache[state]
+
     def _employee_statutory(
         self,
         company_id: uuid.UUID,
         employee_id: uuid.UUID,
         company_spec: StatutoryConfigSpec,
         company_slabs: list[TaxSlabSpec],
-        fy_str: str,
+        fy_str: str | None,
         month_start: date,
     ) -> tuple[StatutoryConfigSpec, list[TaxSlabSpec]]:
         """8.5: the company's statutory switches with this employee's overrides applied, and
@@ -2210,22 +2826,31 @@ class PayrollRunService:
         override = StatutoryOverrideRepository(self.db).for_employee(company_id, employee_id)
         if override is None:
             return company_spec, company_slabs
+        country = self.statutory_service.company_country(company_id)
         spec = replace(
             company_spec,
-            pf_enabled=company_spec.pf_enabled
-            if override.pf_enabled is None
-            else override.pf_enabled,
-            esi_enabled=company_spec.esi_enabled
-            if override.esi_enabled is None
-            else override.esi_enabled,
-            pt_enabled=company_spec.pt_enabled
-            if override.pt_enabled is None
-            else override.pt_enabled,
+            # An override never switches on a scheme the company's country does not have.
+            pf_enabled=(
+                company_spec.pf_enabled if override.pf_enabled is None else override.pf_enabled
+            )
+            and not excluded(country, SWITCH_SCHEMES["pf_enabled"]),
+            esi_enabled=(
+                company_spec.esi_enabled if override.esi_enabled is None else override.esi_enabled
+            )
+            and not excluded(country, SWITCH_SCHEMES["esi_enabled"]),
+            pt_enabled=(
+                company_spec.pt_enabled if override.pt_enabled is None else override.pt_enabled
+            )
+            and not excluded(country, SWITCH_SCHEMES["pt_enabled"]),
             default_tax_regime=override.tax_regime or company_spec.default_tax_regime,
         )
         slabs = company_slabs
-        if spec.tds_enabled and spec.default_tax_regime != company_spec.default_tax_regime:
-            country = self.statutory_service.company_country(company_id)
+        if (
+            spec.tds_enabled
+            and fy_str is not None
+            and spec.default_tax_regime is not None
+            and spec.default_tax_regime != company_spec.default_tax_regime
+        ):
             rows = self.tax_repo.list_in_force(
                 country, fy_str, TaxRegime(spec.default_tax_regime), month_start
             )
@@ -2257,9 +2882,11 @@ class PayrollRunService:
         month_start: date,
         month_end: date,
         last_working_date: date | None,
+        lop_cutoff: date | None = None,
     ) -> "MonthAttendance":
         """One employee's working days and loss of pay for a month, as a run computes them:
-        attendance, approved leave, joining and leaving, and settled penalties (8.2)."""
+        attendance, approved leave, joining and leaving, and settled penalties (8.2).
+        WP40: `lop_cutoff` (the run only) leaves out unpaid days after the cut-off day."""
         last_day = month_end.day
         emp_working_dates = self.leave_service.working_dates(
             company_id, emp.department_id, month_start, month_end, emp
@@ -2299,6 +2926,7 @@ class PayrollRunService:
             attendance_hours=self.attendance_repo.hours_by_date(
                 company_id, emp.id, month_start, month_end
             ),
+            lop_cutoff=lop_cutoff,
         )
         lop_days = summary.lop_days
         lop_by_date = summary.lop_by_date
@@ -2327,9 +2955,100 @@ class PayrollRunService:
         """8.7 and 8.8: the lines the system works out for a month's run, shown in the run
         gate (write=False) and made as pending one-off lines before a run (write=True), where
         HR may overwrite the amount or dismiss the line."""
-        return self._lop_corrections(company_id, year, month, write=write) + self._overtime_lines(
-            company_id, year, month, write=write
+        return (
+            self._lop_corrections(company_id, year, month, write=write)
+            + self._overtime_lines(company_id, year, month, write=write)
+            + self._shift_pay_lines(company_id, year, month, write=write)
         )
+
+    def _shift_pay_lines(
+        self, company_id: uuid.UUID, year: int, month: int, *, write: bool
+    ) -> list[dict[str, Any]]:
+        """WP37: each shift's shift and night allowance x the days worked on it (present 1,
+        half day 0.5), as one automatic one-off earning per employee. HR may overwrite or
+        dismiss it like overtime. Nobody on an allowance-bearing shift gets no line."""
+        from app.modules.payroll.models import PayrollAdjustment
+        from app.modules.time_leave.models import AttendanceStatus
+        from app.modules.time_leave.service import ShiftResolver
+
+        resolver = ShiftResolver(self.db, company_id)
+        if not any(
+            (s.shift_allowance or 0) > 0 or (s.night_allowance or 0) > 0
+            for s in resolver._shift_map().values()
+        ):
+            return []
+        name_of = company_name_formatter(self.db, company_id)
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        weights = {
+            AttendanceStatus.present: Decimal("1"),
+            AttendanceStatus.half_day: Decimal("0.5"),
+        }
+        out: list[dict[str, Any]] = []
+        for employee_id in self.attendance_repo.employee_ids_worked_between(company_id, start, end):
+            emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
+            if emp is None:
+                continue
+            if self.adjustment_repo.dismissed_auto(company_id, "shift_pay", emp.id, start):
+                continue
+            statuses = self.attendance_repo.status_by_date(company_id, emp.id, start, end)
+            days_by_shift: dict[uuid.UUID, Decimal] = {}
+            shift_by_id: dict[uuid.UUID, Any] = {}
+            for day, status in statuses.items():
+                weight = weights.get(status)
+                if weight is None:
+                    continue
+                shift = resolver.shift_on(emp, day)
+                if shift is None:
+                    continue
+                days_by_shift[shift.id] = days_by_shift.get(shift.id, Decimal("0")) + weight
+                shift_by_id[shift.id] = shift
+            amount = Decimal("0")
+            parts: list[str] = []
+            for shift_id, days in days_by_shift.items():
+                shift = shift_by_id[shift_id]
+                per_day = (shift.shift_allowance or Decimal("0")) + (
+                    shift.night_allowance or Decimal("0")
+                )
+                if per_day <= 0:
+                    continue
+                amount += per_day * days
+                parts.append(f"{shift.name} {days.normalize()} d")
+            amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if amount <= 0:
+                continue
+            label = f"Shift pay: {', '.join(parts)}"[:100]
+            if write:
+                row = self.adjustment_repo.pending_auto(
+                    company_id, "shift_pay", employee_id=emp.id, month=start
+                )
+                if row is None:
+                    row = PayrollAdjustment(
+                        company_id=company_id,
+                        employee_id=emp.id,
+                        month=start,
+                        kind="earning",
+                        category="shift_pay",
+                        auto_source="shift_pay",
+                        status="pending",
+                        taxable=True,
+                        label=label,
+                        amount=amount,
+                    )
+                    self.adjustment_repo.add(row)
+                row.label = label
+                if not row.amount_overridden:
+                    row.amount = amount
+            out.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": name_of(emp),
+                    "detail": f"{label}: {amount}",
+                }
+            )
+        if write:
+            self.db.flush()
+        return out
 
     def _wage_bases(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int, on: date
@@ -2352,9 +3071,9 @@ class PayrollRunService:
                 ctc_annual=salary.ctc,
                 components=self._component_specs(structure),
                 statutory=StatutoryConfigSpec(
-                    pf_enabled=config.pf_enabled,
+                    pf_enabled=rates.pf is not None,
                     pf_restrict_to_ceiling=config.pf_restrict_to_ceiling,
-                    esi_enabled=config.esi_enabled,
+                    esi_enabled=rates.esi is not None,
                     pt_enabled=False,
                     tds_enabled=False,
                 ),
@@ -2386,6 +3105,7 @@ class PayrollRunService:
     ) -> list[dict[str, Any]]:
         """8.8: overtime pay for the month's approved overtime hours, by each employee's
         overtime policy: wage base / working days / full-day hours x multiplier x hours."""
+        name_of = company_name_formatter(self.db, company_id)
         from app.modules.payroll.models import PayrollAdjustment
         from app.modules.payroll.repository import OvertimePolicyRepository
 
@@ -2446,7 +3166,7 @@ class PayrollRunService:
             out.append(
                 {
                     "employee_id": emp.id,
-                    "employee_name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                    "employee_name": name_of(emp),
                     "detail": f"{label}: {amount}",
                 }
             )
@@ -2462,12 +3182,17 @@ class PayrollRunService:
         difference becomes an arrears line (fewer loss-of-pay days now) or a recovery line
         (more), at a full month's gross / working days per day, on the next run. The paid
         month itself is never recalculated."""
+        name_of = company_name_formatter(self.db, company_id)
         from app.modules.identity.service import SettingsService
         from app.modules.payroll.models import PayrollAdjustment
 
         months_back = int(
             SettingsService(self.db).value(company_id, "payroll.lop_correction_months")
         )
+        # WP40: with an attendance cut-off the days after it are only ever settled here, so
+        # last month is always looked at, whatever this setting says.
+        if int(SettingsService(self.db).value(company_id, "payroll.attendance_cutoff_day")):
+            months_back = max(months_back, 1)
         target = date(year, month, 1)
         settings = self.settings_repo.get_by_company(company_id)
         out: list[dict[str, Any]] = []
@@ -2546,7 +3271,7 @@ class PayrollRunService:
                 out.append(
                     {
                         "employee_id": emp.id,
-                        "employee_name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                        "employee_name": name_of(emp),
                         "detail": f"{label}: {'-' if kind == 'deduction' else ''}{amount}",
                     }
                 )
@@ -2555,10 +3280,15 @@ class PayrollRunService:
         return out
 
     def _full_month_basic(
-        self, salary_record: EmployeeSalary, components: list[ComponentSpec], data: Any
+        self,
+        salary_record: EmployeeSalary,
+        components: list[ComponentSpec],
+        data: Any,
+        country: str,
     ) -> Decimal:
         """A full month's basic at this salary, as the full and final works it out: the
-        engine on a whole month with no statutory deductions; 40% of gross without BASIC."""
+        engine on a whole month with no statutory deductions; without a BASIC component the
+        country's fallback share of gross (its pack, WP33), or refused where it has none."""
         out = calculate_payslip(
             PayslipInput(
                 ctc_annual=salary_record.ctc,
@@ -2570,7 +3300,8 @@ class PayrollRunService:
                 tax_slabs=[],
                 month=data.month,
                 year=data.year,
-                financial_year=f"{data.year}-{data.year + 1}",
+                # No income tax here: the tax year is not needed.
+                financial_year=None,
                 working_days=Decimal("30"),
                 present_days=Decimal("30"),
                 paid_leave_days=Decimal("0"),
@@ -2578,7 +3309,7 @@ class PayrollRunService:
             )
         )
         basic = next((e.amount for e in out.earnings if e.code == "BASIC"), None)
-        return basic if basic is not None else out.gross_salary * Decimal("0.40")
+        return basic_or_fallback(country, basic, out.gross_salary)
 
     def _one_off_lines(
         self,
@@ -2597,7 +3328,12 @@ class PayrollRunService:
 
         rows = self.adjustment_repo.pending_for(company_id, emp.id, month_start)
         for balance, days in self.adjustment_repo.unpaid_encashments(company_id, emp.id):
-            per_day = self._full_month_basic(salary_record, components, data) / Decimal("30")
+            per_day = self._full_month_basic(
+                salary_record,
+                components,
+                data,
+                self.statutory_service.company_country(company_id),
+            ) / Decimal("30")
             amount = (days * per_day).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if amount <= 0:
                 continue
@@ -2715,6 +3451,10 @@ class PayrollRunService:
             [(line.employee_id, line.excluded_reason) for line in lines if line.excluded_reason]
             if lines
             else None
+        )
+        company = self.company_repo.get_by_id(company_id)
+        attach_money(
+            company.country if company else None, company.currency if company else None, items
         )
         return run, items, exclusions
 
@@ -2862,14 +3602,9 @@ class PayrollRunService:
         items = self.item_repo.list_by_run_id_for_update(run.id, company_id)
         item_map = {item.id: item for item in items}
 
-        today_utc = utcnow().date()
-        if run.approved_at:
-            if run.approved_at.tzinfo is not None:
-                approved_date = run.approved_at.astimezone(UTC).date()
-            else:
-                approved_date = run.approved_at.date()
-        else:
-            approved_date = today_utc
+        tz = company_timezone(self.db, company_id)
+        today = local_date(utcnow(), tz)
+        approved_date = local_date(run.approved_at, tz) if run.approved_at else today
         updated_item_ids: list[str] = []
         paid_employees: list[uuid.UUID] = []
 
@@ -2889,8 +3624,8 @@ class PayrollRunService:
                     details={"payroll_item_id": str(item.id)},
                 )
             if p.status == "paid":
-                paid_on = p.paid_on or today_utc
-                if paid_on > today_utc:
+                paid_on = p.paid_on or today
+                if paid_on > today:
                     raise ValidationError(
                         "Payment date cannot be in the future.",
                         details={"field": "paid_on"},
@@ -3120,15 +3855,18 @@ class PayrollRunService:
         month_dt = date(run.year, run.month, 1)
         month_name = month_dt.strftime("%B")
         num_days = monthrange(run.year, run.month)[1]
-        start_date = date(run.year, run.month, 1).strftime("%B %d, %Y")
-        end_date = date(run.year, run.month, num_days).strftime("%B %d, %Y")
-        pay_period = f"{start_date} - {end_date}"
+        fmt_date = company_date_formatter(self.db, company_id)
+        start_date = fmt_date(date(run.year, run.month, 1))
+        end_date = fmt_date(date(run.year, run.month, num_days))
+        pay_period = pay_period_text(start_date, end_date)
 
-        pay_dt = (run.approved_at or run.updated_at).date()
-        pay_date = pay_dt.strftime("%B %d, %Y")
+        pay_dt = run.pay_date or local_date(
+            run.approved_at or run.updated_at, company_timezone(self.db, company_id)
+        )
+        pay_date = fmt_date(pay_dt)
 
         company = self.company_repo.get_by_id(company_id)
-        currency = company.currency if company is not None else "INR"
+        currency = company.currency if company is not None else ""
         base_url = settings.FRONTEND_BASE_URL.rstrip("/")
         payslip_url = f"{base_url}/payroll/payslip"
 
@@ -3195,9 +3933,9 @@ class PayrollRunService:
                     "payslip.year": str(run.year),
                     "payslip.pay_period": pay_period,
                     "payslip.pay_date": pay_date,
-                    "payslip.gross_pay": f"{currency} {gross:.2f}",
-                    "payslip.deductions": f"{currency} {deductions:.2f}",
-                    "payslip.net_pay": f"{currency} {net:.2f}",
+                    "payslip.gross_pay": money_with_code(gross, currency),
+                    "payslip.deductions": money_with_code(deductions, currency),
+                    "payslip.net_pay": money_with_code(net, currency),
                     "payslip.link": payslip_url,
                 },
                 fallback=functools.partial(
@@ -3338,6 +4076,10 @@ class PayslipService:
         number. If mask=True, decrypt is never called and plaintext is never loaded."""
         if not items:
             return items
+        company = self.company_repo.get_by_id(company_id)
+        attach_money(
+            company.country if company else None, company.currency if company else None, items
+        )
         employee_ids = list({i.employee_id for i in items})
         bank_map = self.bank_repo.active_by_employee(company_id, employee_ids)
         for item in items:
@@ -3417,6 +4159,7 @@ class PayslipService:
     def export_payslip_pdf(
         self, actor: User, payroll_item_id: uuid.UUID, employee_id: uuid.UUID | None = None
     ) -> tuple[bytes, str]:
+        name_of = company_name_formatter(self.db, actor.company_id)
         from app.modules.payroll.pdf_export import generate_payslip_pdf
 
         company_id = actor.company_id
@@ -3467,16 +4210,18 @@ class PayslipService:
         period_title = f"{m_name} {year}"
 
         pan_val = "—"
-        if employee.pan_enc:
+        if employee.tax_id_enc:
             try:
-                pan_val = decrypt_field(employee.pan_enc, company_id=company_id, column="pan_enc")
+                pan_val = decrypt_field(
+                    employee.tax_id_enc, company_id=company_id, column=TAX_ID_AAD_COLUMN
+                )
             except Exception:
-                pan_val = f"•••••••{employee.pan_last3}" if employee.pan_last3 else "—"
-        elif employee.pan_last3:
-            pan_val = f"•••••••{employee.pan_last3}"
+                pan_val = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else "—"
+        elif employee.tax_id_last3:
+            pan_val = f"•••••••{employee.tax_id_last3}"
 
-        emp_name = f"{employee.first_name} {employee.last_name or ''}".strip()
-        doj = employee.hire_date.strftime("%d/%m/%Y") if employee.hire_date else "—"
+        emp_name = name_of(employee)
+        doj = company_date_formatter(self.db, company_id)(employee.hire_date) or "—"
 
         dept_name = "—"
         if employee.department_id:
@@ -3484,15 +4229,20 @@ class PayslipService:
             if dept:
                 dept_name = dept.name
 
+        # WP27: the company's country decides the currency, the tax identifier row and how
+        # the net pay is worded; the work location is the company's city, never a literal.
+        pack = pack_for(company.country if company else None) or pack_for(DEFAULT_COUNTRY)
+        assert pack is not None
+        sym = pack.currency_symbol
         emp_details = [
             ("Employee Name", emp_name),
             ("Employee ID", employee.employee_code or "—"),
             ("Designation", employee.position or "—"),
             ("Department", dept_name),
             ("Date of Joining", doj),
-            ("PAN", pan_val),
+            *([(pack.tax_id_label, pan_val)] if pack.tax_id_label else []),
             ("Pay Period", period_title),
-            ("Work Location", "Ahmedabad"),
+            ("Work Location", (company.city if company else None) or "—"),
         ]
 
         # Earnings & Deductions
@@ -3500,76 +4250,19 @@ class PayslipService:
         for e in item.earnings_json or []:
             name = e.get("name") or e.get("code") or "Earning"
             amt = e.get("amount", "0.00")
-            earnings_list.append((name, f"₹{Decimal(str(amt)):,.2f}"))
+            earnings_list.append((name, f"{sym}{Decimal(str(amt)):,.2f}"))
 
         deductions_list: list[tuple[str, str]] = []
         for d in item.deductions_json or []:
             name = d.get("name") or d.get("code") or "Deduction"
             amt = d.get("amount", "0.00")
-            deductions_list.append((name, f"₹{Decimal(str(amt)):,.2f}"))
+            deductions_list.append((name, f"{sym}{Decimal(str(amt)):,.2f}"))
 
-        net_val = f"₹{item.net_salary:,.2f}"
-        reimb_val = f"₹{item.reimbursement_amount:,.2f}"
+        net_val = f"{sym}{item.net_salary:,.2f}"
+        reimb_val = f"{sym}{item.reimbursement_amount:,.2f}"
 
-        # Indian words for net pay
-        int_net = int(item.net_salary)
-
-        def _in_words(num: int) -> str:
-            if num <= 0:
-                return "Zero"
-            a = [
-                "",
-                "One",
-                "Two",
-                "Three",
-                "Four",
-                "Five",
-                "Six",
-                "Seven",
-                "Eight",
-                "Nine",
-                "Ten",
-                "Eleven",
-                "Twelve",
-                "Thirteen",
-                "Fourteen",
-                "Fifteen",
-                "Sixteen",
-                "Seventeen",
-                "Eighteen",
-                "Nineteen",
-            ]
-            b = [
-                "",
-                "",
-                "Twenty",
-                "Thirty",
-                "Forty",
-                "Fifty",
-                "Sixty",
-                "Seventy",
-                "Eighty",
-                "Ninety",
-            ]
-
-            def _w(n: int) -> str:
-                if n < 20:
-                    return a[n]
-                if n < 100:
-                    return b[n // 10] + (" " + a[n % 10] if n % 10 else "")
-                if n < 1000:
-                    return a[n // 100] + " Hundred" + (" " + _w(n % 100) if n % 100 else "")
-                if n < 100000:
-                    return _w(n // 1000) + " Thousand" + (" " + _w(n % 1000) if n % 1000 else "")
-                if n < 10000000:
-                    return _w(n // 100000) + " Lakh" + (" " + _w(n % 100000) if n % 100000 else "")
-                return (
-                    _w(n // 10000000) + " Crore" + (" " + _w(n % 10000000) if n % 10000000 else "")
-                )
-
-            return f"Indian Rupee {_w(num)} Only"
-
-        words = _in_words(int_net)
+        # WP34: the net pay in words, the country's way (one shared formatter).
+        words = amount_in_words(item.net_salary, company.country if company else None)
 
         pdf_bytes = generate_payslip_pdf(
             company_name=co_name,
@@ -3583,6 +4276,7 @@ class PayslipService:
             earnings=earnings_list,
             deductions=deductions_list,
             reimbursements=reimb_val,
+            currency_symbol=sym,
             net_pay_words=words,
         )
 
@@ -3683,6 +4377,10 @@ class EmployeeBankAccountService:
         self.db.commit()
         return self._response(account, number)
 
+    @staticmethod
+    def _check_bank_format(country: str, data: BankAccountRequest) -> None:
+        check_bank_identifier(country, data.account_number, data.ifsc_code)
+
     def save(
         self, actor: User, employee_id: uuid.UUID | None, data: BankAccountRequest
     ) -> BankAccountResponse:
@@ -3692,6 +4390,7 @@ class EmployeeBankAccountService:
         if company is None or not is_payroll_ready(company.country):
             name = country_name(company.country) if company is not None else "this country"
             raise ConflictError(f"Payroll rules for {name} are not available yet")
+        self._check_bank_format(company.country, data)
 
         current = self.repo.get_active(employee.id, company_id, lock=True)
         blob, number_changed = self._number(current, data.account_number, company_id)
@@ -3847,7 +4546,7 @@ class PaymentFileService:
             raise ConflictError(NOBODY_PAYABLE_MESSAGE)
         company = self.company_repo.get_by_id(company_id)
         currency = company.currency if company is not None else ""
-        paid_on = (run.approved_at or run.updated_at).date().isoformat()
+        paid_on = (run.pay_date or (run.approved_at or run.updated_at).date()).isoformat()
         rows = [
             PaymentLine(
                 payment_reference=f"PAY-{run.year}{run.month:02d}-{line.employee_code}",
@@ -3859,7 +4558,7 @@ class PaymentFileService:
                     company_id=company_id,
                     column=PAYMENT_ACCOUNT_COLUMN,
                 ),
-                ifsc=line.ifsc_code or "",
+                bank_code=line.ifsc_code or "",
                 amount=f"{line.amount:.2f}",
                 currency=currency,
                 payment_date=paid_on,
@@ -3905,11 +4604,12 @@ class ReimbursementService:
     def submit_claim(
         self, company_id: uuid.UUID, data: ReimbursementCreateRequest, actor: User
     ) -> Reimbursement:
+        name_of = company_name_formatter(self.db, company_id)
         emp = self.employee_repo.get_by_user_id(company_id, actor.id)
         if emp is None:
             raise NotFoundError("Employee profile not found for current user.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if data.expense_date > today:
             raise ValidationError("The expense date cannot be in the future.")
         if data.expense_date < today - timedelta(days=MAX_EXPENSE_AGE_DAYS):
@@ -3944,7 +4644,7 @@ class ReimbursementService:
             raise ConflictError(DUPLICATE_CLAIM_MESSAGE) from None
 
         self._audit(company_id, actor, "REIMBURSEMENT_SUBMITTED", claim)
-        name = f"{emp.first_name} {emp.last_name or ''}".strip()
+        name = name_of(emp)
         for user_id in self._chain_user_ids(company_id, emp):
             self._tell(
                 company_id,
@@ -4222,17 +4922,32 @@ class TaxWorksheetService:
     def get_worksheet(
         self, actor: User, employee_id: uuid.UUID | None, month: int, year: int
     ) -> TaxWorksheetResponse:
+        name_of = company_name_formatter(self.db, actor.company_id)
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
-        fy_start_year = year if month >= 4 else year - 1
+        # WP35: the country is the company's, never a guess. A missing statutory config used
+        # to mean India's slabs for any company; a country whose pack has no income tax is
+        # now refused instead of computed.
+        company = self.company_repo.get_by_id(company_id)
+        country = company.country if company is not None else None
+        pack = pack_for(country)
+        start_month = pack.fiscal_year_start_month if pack is not None else None
+        if pack is None or start_month is None or not pack.offers("income_tax"):
+            raise ConflictError(
+                f"Income tax is not worked out for companies in {country_name(country or '')}."
+            )
+        fy_start_year = fiscal_year_start_year(start_month, year, month)
         fy_str = f"{fy_start_year}-{fy_start_year + 1}"
 
         statutory_config = self.statutory_repo.get_by_company(company_id)
-        country = statutory_config.country if statutory_config else "IN"
-        regime = statutory_config.default_tax_regime if statutory_config else TaxRegime.new
+        regime = (
+            statutory_config.default_tax_regime
+            if statutory_config
+            else TaxRegime(pack.default_tax_regime or TaxRegime.new.value)
+        )
 
-        tax_slabs = self.tax_repo.list_for(country, fy_str, regime)
+        tax_slabs = self.tax_repo.list_for(pack.country, fy_str, regime)
         if not tax_slabs:
             msg = (
                 f"No income-tax slabs for the {regime.value} regime, "
@@ -4261,16 +4976,18 @@ class TaxWorksheetService:
         released_rows = self.db.execute(stmt).all()
         released_by_month: dict[int, PayrollItem] = {run.month: item for item, run in released_rows}
 
-        emp_full_name = f"{employee.first_name} {employee.last_name or ''}".strip()
+        emp_full_name = name_of(employee)
         pan_num = None
         pan_warn = None
-        if employee.pan_enc:
+        if employee.tax_id_enc:
             try:
-                pan_num = decrypt_field(employee.pan_enc, company_id=company_id, column="pan_enc")
+                pan_num = decrypt_field(
+                    employee.tax_id_enc, company_id=company_id, column=TAX_ID_AAD_COLUMN
+                )
             except Exception:
-                pan_num = f"•••••••{employee.pan_last3}" if employee.pan_last3 else None
-        elif employee.pan_last3:
-            pan_num = f"•••••••{employee.pan_last3}"
+                pan_num = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None
+        elif employee.tax_id_last3:
+            pan_num = f"•••••••{employee.tax_id_last3}"
 
         if not pan_num:
             pan_warn = (
@@ -4371,7 +5088,7 @@ class TaxWorksheetService:
             deductions_json = item.deductions_json or []
             m_tds = Decimal("0.00")
             for d in deductions_json:
-                if d.get("code") == "TDS":
+                if d.get("code") == TAX_LINE_CODE:
                     m_tds += Decimal(str(d.get("amount", "0.00")))
             if m == month and y == year:
                 actual_tds_this_month += m_tds
@@ -4511,9 +5228,9 @@ class TaxWorksheetService:
                 bracket_tax = Decimal("0.00")
 
             slab_label = (
-                f"₹{min_inc:,.2f} - ₹{max_inc:,.2f}"
+                f"{format_money(min_inc, country)} - {format_money(max_inc, country)}"
                 if max_inc is not None
-                else f"Above ₹{min_inc:,.2f}"
+                else f"Above {format_money(min_inc, country)}"
             )
             slab_rows.append(
                 TaxWorksheetSlabRow(
@@ -4606,6 +5323,8 @@ class TaxWorksheetService:
         co_name = company.name if company else "Company"
         addr_line = company.address or "" if company else ""
         city_pin = f"{company.city or ''} {company.pincode or ''}".strip() if company else ""
+        ws_country = company.country if company else None
+        ws_pack = pack_for(ws_country)
 
         month_names = [
             "January",
@@ -4625,27 +5344,33 @@ class TaxWorksheetService:
         period_title = f"{m_name} {year}"
 
         gross_rows = [
-            ("Monthly Gross Salary", f"₹{Decimal(worksheet.total_gross.actual):,.2f}"),
+            ("Monthly Gross Salary", format_money(worksheet.total_gross.actual, ws_country)),
             (
                 "Gross Salary (Annualized: 12 Months)",
-                f"₹{Decimal(worksheet.total_gross.total):,.2f}",
+                format_money(worksheet.total_gross.total, ws_country),
             ),
-            ("Income from Other Sources", "₹0.00"),
-            ("Gross Total Income", f"₹{Decimal(worksheet.total_gross.total):,.2f}"),
+            ("Income from Other Sources", format_money(0, ws_country)),
+            ("Gross Total Income", format_money(worksheet.total_gross.total, ws_country)),
             (
                 "Less: Standard Deduction under Section 16(ia)",
-                f"- ₹{Decimal(worksheet.standard_deduction.total):,.2f}",
+                format_money(worksheet.standard_deduction.total, ws_country, signed_prefix="- "),
             ),
         ]
 
         tax_rows = [
             (
                 f"Tax as per Slabs ({worksheet.regime})",
-                f"₹{Decimal(worksheet.gross_tax_liability):,.2f}",
+                format_money(worksheet.gross_tax_liability, ws_country),
             ),
-            ("Less: Tax Rebate under Section 87A", f"- ₹{Decimal(worksheet.rebate_87a):,.2f}"),
-            ("Net Tax before Cess", f"₹{Decimal(worksheet.tax_after_rebate):,.2f}"),
-            ("Health & Education Cess (4%)", f"₹{Decimal(worksheet.health_education_cess):,.2f}"),
+            (
+                "Less: Tax Rebate under Section 87A",
+                format_money(worksheet.rebate_87a, ws_country, signed_prefix="- "),
+            ),
+            ("Net Tax before Cess", format_money(worksheet.tax_after_rebate, ws_country)),
+            (
+                "Health & Education Cess (4%)",
+                format_money(worksheet.health_education_cess, ws_country),
+            ),
         ]
 
         monthly_tds_val = (
@@ -4665,10 +5390,11 @@ class TaxWorksheetService:
             designation=worksheet.designation or "—",
             pan=worksheet.pan_number or "—",
             gross_income_rows=gross_rows,
-            net_taxable_income=f"₹{Decimal(worksheet.total_taxable_income):,.2f}",
+            net_taxable_income=format_money(worksheet.total_taxable_income, ws_country),
             tax_liability_rows=tax_rows,
-            total_tax_payable=f"₹{Decimal(worksheet.total_tax_payable):,.2f}",
-            monthly_tds=f"₹{Decimal(monthly_tds_val):,.2f}",
+            total_tax_payable=format_money(worksheet.total_tax_payable, ws_country),
+            monthly_tds=format_money(monthly_tds_val, ws_country),
+            tax_id_label=(ws_pack.tax_id_label if ws_pack else None) or "Tax ID",
         )
 
         clean_emp = worksheet.employee_name.replace(" ", "_")
@@ -4712,6 +5438,7 @@ class AnnualEarningsService:
     def get_annual_earnings(
         self, actor: User, employee_id: uuid.UUID | None, financial_year: str
     ) -> AnnualEarningsResponse:
+        name_of = company_name_formatter(self.db, actor.company_id)
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
@@ -4781,6 +5508,9 @@ class AnnualEarningsService:
         reimbursement_vals: list[Decimal | None] = [None] * 12
         net_pay_vals: list[Decimal | None] = [None] * 12
 
+        company = self.company_repo.get_by_id(company_id)
+        statutory_codes = statutory_deduction_codes(company.country if company else None)
+
         for idx, (m, _y, _) in enumerate(month_defs):
             item = released_by_month.get(m)
             if item is None:
@@ -4799,15 +5529,18 @@ class AnnualEarningsService:
                 earning_comps[code]["amounts"][idx] = amt
 
             # Deductions, Statutories, Taxes
+            # WP35: the engine says which of its codes are statutory and which is income tax;
+            # the report used to look for "EPF" and "ESI", which the engine never wrote, so
+            # PF and ESI were filed under other deductions.
             for d in item.deductions_json or []:
                 code = d.get("code", "DED")
                 name = d.get("name", code)
                 amt = Decimal(str(d.get("amount", "0.00")))
-                if code == "TDS":
+                if code == TAX_LINE_CODE:
                     if code not in tax_comps:
                         tax_comps[code] = {"name": name, "amounts": [None] * 12}
                     tax_comps[code]["amounts"][idx] = amt
-                elif code in ("EPF", "PF", "ESI", "PT", "LWF"):
+                elif code in statutory_codes:
                     if code not in statutory_comps:
                         statutory_comps[code] = {"name": name, "amounts": [None] * 12}
                     statutory_comps[code]["amounts"][idx] = amt
@@ -4898,7 +5631,7 @@ class AnnualEarningsService:
             )
         )
 
-        emp_full_name = f"{employee.first_name} {employee.last_name or ''}".strip()
+        emp_full_name = name_of(employee)
         return AnnualEarningsResponse(
             financial_year=financial_year,
             employee_id=employee.id,
@@ -4914,6 +5647,7 @@ class AnnualEarningsService:
         response = self.get_annual_earnings(actor, employee_id, financial_year)
         company = self.company_repo.get_by_id(actor.company_id)
         company_name = company.name if company else "Company"
+        sym = currency_symbol(company.country if company else None)
 
         month_labels = [m.label for m in response.months]
         export_rows = []
@@ -4930,8 +5664,8 @@ class AnnualEarningsService:
                 {
                     "group": group_label,
                     "name": r.name,
-                    "values": [f"₹{v}" if v is not None else "" for v in r.monthly_amounts],
-                    "total": f"₹{r.total_ytd}",
+                    "values": [f"{sym}{v}" if v is not None else "" for v in r.monthly_amounts],
+                    "total": f"{sym}{r.total_ytd}",
                 }
             )
 
@@ -4989,6 +5723,7 @@ class SalaryCertificateService:
     def get_certificate(
         self, actor: User, employee_id: uuid.UUID | None = None
     ) -> SalaryCertificateResponse:
+        name_of = company_name_formatter(self.db, actor.company_id)
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
@@ -5025,7 +5760,11 @@ class SalaryCertificateService:
             res_addr = ", ".join(p for p in res_parts if p)
 
         # Salary & Structure
-        salary = self.salary_repo.get_in_force(employee.id, company_id, utcnow().date())
+        from app.core.timezone import company_today
+
+        salary = self.salary_repo.get_in_force(
+            employee.id, company_id, company_today(self.db, company_id)
+        )
         if salary is None:
             salary = self.salary_repo.get_latest(employee.id, company_id)
         if salary is None:
@@ -5064,7 +5803,7 @@ class SalaryCertificateService:
         if actor.role == UserRole.hr_admin:
             hr_emp = self.employee_repo.get_by_user_id(company_id, actor.id)
             if hr_emp is not None:
-                signatory_name = f"{hr_emp.first_name} {hr_emp.last_name or ''}".strip()
+                signatory_name = name_of(hr_emp)
                 signatory_title = hr_emp.position or "Human Resources Manager"
             else:
                 signatory_name = actor.username or "HR Administrator"
@@ -5075,16 +5814,17 @@ class SalaryCertificateService:
                 owner = owners[0]
                 owner_emp = self.employee_repo.get_by_user_id(company_id, owner.id)
                 if owner_emp is not None:
-                    signatory_name = f"{owner_emp.first_name} {owner_emp.last_name or ''}".strip()
+                    signatory_name = name_of(owner_emp)
                 else:
                     signatory_name = owner.username or "Company Owner"
             else:
                 signatory_name = "Authorized Signatory"
             signatory_title = "CEO / Director"
 
-        emp_full_name = f"{employee.first_name} {employee.last_name or ''}".strip()
-        doj_str = employee.hire_date.strftime("%B %d, %Y") if employee.hire_date else ""
-        today_str = utcnow().strftime("%B %d, %Y")
+        emp_full_name = name_of(employee)
+        fmt_date = company_date_formatter(self.db, company_id)
+        doj_str = fmt_date(employee.hire_date)
+        today_str = fmt_date(company_today(self.db, company_id, now=utcnow()))
 
         return SalaryCertificateResponse(
             company_name=company.name,
@@ -5131,6 +5871,7 @@ class SalaryCertificateService:
             components=comps,
             signatory_name=cert.signatory_name,
             signatory_title=cert.signatory_title,
+            currency_symbol=currency_symbol(company.country if company else None),
         )
 
         clean_emp = cert.employee_name.replace(" ", "_")
@@ -5566,15 +6307,22 @@ class RaiseService:
             raise NotFoundError("Employee not found.")
         return employee
 
-    def _out(self, row: SalaryRevisionProposal, user: User) -> RaiseProposalOut:
+    def _out(
+        self,
+        row: SalaryRevisionProposal,
+        user: User,
+        name_of: Callable[[Employee], str] | None = None,
+    ) -> RaiseProposalOut:
+        """``name_of``: the company's name formatter, passed in by the list so it is read
+        once per request."""
+        if name_of is None:
+            name_of = company_name_formatter(self.db, row.company_id)
         employee = self.employees.get_by_id_any_status(row.employee_id, row.company_id)
         amounts = self._sees_amounts(user)
         return RaiseProposalOut(
             id=row.id,
             employee_id=row.employee_id,
-            employee_name=" ".join(p for p in (employee.first_name, employee.last_name) if p)
-            if employee
-            else "",
+            employee_name=name_of(employee) if employee else "",
             employee_code=employee.employee_code if employee else "",
             summary_id=row.summary_id,
             increment_percent=row.increment_percent,
@@ -5696,7 +6444,8 @@ class RaiseService:
         rows = self.repo.list_proposals(
             user.company_id, employee_ids=self._team_ids(user), status=status
         )
-        return [self._out(r, user) for r in rows]
+        name_of = company_name_formatter(self.db, user.company_id)
+        return [self._out(r, user, name_of) for r in rows]
 
     def get(self, user: User, proposal_id: uuid.UUID) -> RaiseProposalOut:
         row = self.repo.get(user.company_id, proposal_id)

@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from alembic import command
 from app.core.config import settings
 from app.core.exceptions import AppError
+from app.core.payroll_packs import PACKS
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
 from app.db.rls import bind_tenant_to_session
@@ -93,6 +94,9 @@ OFFICIAL_HOSTS = {
     "ato.gov.au",
     "ssa.gov",
     "dubai.ae",
+    # Added by work prompt 32 (it names both): the UAE's pension authority and labour ministry.
+    "gpssa.gov.ae",
+    "mohre.gov.ae",
 }
 
 
@@ -1084,6 +1088,7 @@ def _esi_input(gross: str, days: int, exempt: str | None = "176.00") -> PayslipI
             employer_rate=Decimal("3.250"),
             wage_ceiling=Decimal("21000.00"),
             employee_exempt_daily_wage=Decimal(exempt) if exempt is not None else None,
+            **_INDIA_ESI,
         )
     except TypeError as exc:
         pytest.fail(f"R5: EsiRateSpec has no employee_exempt_daily_wage yet: {exc}")
@@ -1148,7 +1153,9 @@ def test_R5_a_row_without_an_exemption_value_exempts_nobody() -> None:
 def test_R5_the_exemption_does_not_override_the_wage_ceiling_check() -> None:
     spec = _attr("app.modules.payroll.payslip_engine", "EsiRateSpec")
     try:
-        rate = spec(Decimal("0.750"), Decimal("3.250"), Decimal("4000.00"), Decimal("176.00"))
+        rate = spec(
+            Decimal("0.750"), Decimal("3.250"), Decimal("4000.00"), Decimal("176.00"), **_INDIA_ESI
+        )
     except TypeError as exc:
         pytest.fail(f"R5: EsiRateSpec has no daily-wage exemption field yet: {exc}")
     out = calculate_payslip(
@@ -1206,6 +1213,8 @@ def _pt_input(last_working_date: date | None, amount: str = "200.00", **over: An
                 income_min=Decimal("0.00"),
                 income_max=None,
                 monthly_amount=Decimal(amount),
+                # WP33: the rule is on Gujarat's slab rows now, not in the engine.
+                leaver_rule="days_worked",
             )
         ],
         month=4,
@@ -1373,6 +1382,13 @@ def test_R5_income_tax_slabs_equal_the_source_table(client, db, hr, fy, regime) 
         )
 
 
+#: WP33: India's scheme keys, line labels and CTC convention, and its tax-year start, as
+#: India's pack gives them (the engine no longer assumes any of them).
+_INDIA_PF = {"code": "EPF", "line_label": "PF", "employer_share_in_ctc": True}
+_INDIA_ESI = {"code": "ESI", "line_label": "ESI"}
+_INDIA_FY_START = PACKS["IN"].fiscal_year_start_month
+
+
 def _engine_input(**over: Any) -> PayslipInput:
     """A one-component payslip input: the whole CTC is one BASIC line."""
     ctc = over.pop("ctc", Decimal("480000.00"))
@@ -1400,6 +1416,7 @@ def _engine_input(**over: Any) -> PayslipInput:
         "month": 4,
         "year": 2030,
         "financial_year": "2030-2031",
+        "fiscal_year_start_month": _INDIA_FY_START,
         "working_days": Decimal("30"),
         "present_days": Decimal("30"),
         "paid_leave_days": Decimal("0"),
@@ -1545,6 +1562,7 @@ def _pf_input(ceiling: str, basic: str = "40000.00") -> PayslipInput:
         employee_rate=Decimal("12.000"),
         employer_rate=Decimal("12.000"),
         wage_ceiling=Decimal(ceiling),
+        **_INDIA_PF,
     )
     return _engine_input(
         ctc=Decimal(basic) * 12,
@@ -1584,6 +1602,7 @@ def test_R5_esi_applies_only_within_the_ceiling_of_the_rate_row(ceiling, applies
         employee_rate=Decimal("0.750"),
         employer_rate=Decimal("3.250"),
         wage_ceiling=Decimal(ceiling),
+        **_INDIA_ESI,
     )
     out = calculate_payslip(
         _engine_input(
@@ -1827,7 +1846,8 @@ def test_R7_running_the_seeds_twice_gives_the_same_rows(db: Session) -> None:
     _seed_all(db)
     second = _snapshot(db)
     assert first == second, "R7: a second seed run changed the data"
-    assert len(first["statutory_rates"]) == 3 and len(first["pt_slabs"]) == 2, {
+    # 3 Indian rows, plus the UAE's GPSSA row since work prompt 32.
+    assert len(first["statutory_rates"]) == 4 and len(first["pt_slabs"]) == 2, {
         k: len(v) for k, v in first.items()
     }
     assert len(first["tax_slabs"]) == 22, (

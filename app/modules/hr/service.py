@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.email_templates import employee_invitation_email
-from app.core.encryption import decrypt_field, encrypt_field
+from app.core.encryption import TAX_ID_AAD_COLUMN, decrypt_field, encrypt_field
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -18,20 +19,37 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locale import company_date_formatter, company_name_formatter
 from app.core.masking import mask_tail
 from app.core.pagination import Page, PageParams
+from app.core.payroll_packs import (
+    basic_or_fallback,
+    offers,
+    pack_for,
+    rated_schemes,
+    switch_defaults,
+    tax_id_problem,
+)
 from app.core.regions import DEFAULT_COUNTRY
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
 from app.core.time import utcnow
+from app.core.timezone import company_today
 from app.modules.hr.models import (
     ClearanceChecklistItem,
     Department,
+    Designation,
     Employee,
     EmployeeCareerEvent,
     EmployeeClearanceTick,
+    EmployeeCustomField,
+    EmployeeCustomFieldValue,
+    EmployeeFieldSection,
+    EmployeeFieldSetting,
     EmployeeGroup,
     EmploymentType,
+    EmploymentTypeOption,
+    Grade,
     GroupMatch,
     GroupMemberMode,
     InvitationStatus,
@@ -45,11 +63,13 @@ from app.modules.hr.repository import (
     CareerRepository,
     ClearanceChecklistRepository,
     DepartmentRepository,
+    EmployeeFieldRepository,
     EmployeeRepository,
     EmployeeSectionRepository,
     GroupRepository,
     LetterRepository,
     OrgChartRepository,
+    PeopleListRepository,
     ProfileChangeRepository,
 )
 from app.modules.hr.schemas import (
@@ -58,13 +78,21 @@ from app.modules.hr.schemas import (
     CareerEventOut,
     ChecklistItemCreate,
     ChecklistItemOut,
+    CustomFieldCreate,
+    CustomFieldUpdate,
     DepartmentCreateRequest,
     DepartmentTreeNode,
     DepartmentUpdateRequest,
     EmployeeChecklistItemOut,
     EmployeeCreateRequest,
+    EmployeeFieldLayout,
+    EmployeeFieldOut,
+    EmployeeNationalityOut,
     EmployeeUpdateRequest,
     ExitReasonOut,
+    FieldOrderWrite,
+    FieldSectionOut,
+    FieldSectionsWrite,
     FnFClearanceUpdateRequest,
     FnFSettlementResponse,
     GroupConditionOut,
@@ -79,11 +107,17 @@ from app.modules.hr.schemas import (
     LetterRequestCreate,
     LetterTypeOut,
     OrgChartPerson,
+    PeopleListItemCreate,
+    PeopleListItemOut,
+    PeopleListItemUpdate,
+    PeopleListKind,
+    PeopleListOrder,
     ProbationDecisionRequest,
     ProfileChangeCreate,
     ProfileChangeOut,
     ResignationApproveRequest,
     ResignationSubmitRequest,
+    StandardFieldUpdate,
     TerminationRequest,
 )
 from app.modules.identity.models import (
@@ -139,11 +173,119 @@ class DepartmentService:
             raise NotFoundError("Department not found.")
         return department
 
+    def _setting(self, company_id: uuid.UUID, key: str) -> Any:
+        from app.modules.identity.service import SettingsService
+
+        return SettingsService(self.db).value(company_id, key)
+
+    def _depth_above(self, company_id: uuid.UUID, parent_id: uuid.UUID | None) -> int:
+        """How many levels sit at and above ``parent_id`` (0 for a top-level place)."""
+        depth, current = 0, parent_id
+        while current is not None and depth <= 100:
+            depth += 1
+            parent = self.repo.get_by_id(current, company_id)
+            current = parent.parent_id if parent is not None else None
+        return depth
+
+    def _height(self, company_id: uuid.UUID, department_id: uuid.UUID) -> int:
+        """Levels in this department's own subtree, itself included (1 for a leaf)."""
+        children = [
+            d.id
+            for d in self.repo.all_active(company_id)
+            if d.parent_id == department_id and d.id != department_id
+        ]
+        return 1 + max((self._height(company_id, c) for c in children), default=0)
+
+    def _check_depth(
+        self, company_id: uuid.UUID, parent_id: uuid.UUID | None, own_id: uuid.UUID | None
+    ) -> None:
+        limit = int(self._setting(company_id, "hr.department_max_depth"))
+        height = self._height(company_id, own_id) if own_id is not None else 1
+        if self._depth_above(company_id, parent_id) + height > limit:
+            raise ValidationError(
+                f"Your company allows {limit} level(s) of departments; this would go deeper.",
+                details={"field": "parent_id"},
+            )
+
+    def _check_parent_active(self, company_id: uuid.UUID, parent_id: uuid.UUID | None) -> None:
+        if parent_id is None:
+            return
+        parent = self.repo.get_by_id(parent_id, company_id)
+        if parent is not None and not parent.is_active:
+            raise ValidationError(
+                "The parent department is inactive.", details={"field": "parent_id"}
+            )
+
+    def _validate_deputy(
+        self, company_id: uuid.UUID, deputy_id: uuid.UUID | None, head_id: uuid.UUID | None
+    ) -> None:
+        if deputy_id is None:
+            return
+        if deputy_id == head_id:
+            raise ValidationError(
+                "The deputy head must be someone other than the head.",
+                details={"field": "deputy_head_employee_id"},
+            )
+        try:
+            self._validate_head_employee(company_id, deputy_id)
+        except InvalidReferenceError as exc:
+            raise InvalidReferenceError(
+                "The specified deputy head does not exist or is inactive.",
+                details={"field": "deputy_head_employee_id"},
+            ) from exc
+
+    def check_can_take_employee(self, company_id: uuid.UUID, department_id: uuid.UUID) -> None:
+        """WP39: an inactive department takes nobody; a full one takes nobody when the
+        company blocks at the headcount limit. Called whenever someone joins or moves in."""
+        department = self.repo.get_by_id(department_id, company_id)
+        if department is None:
+            return
+        if not department.is_active:
+            raise ValidationError(
+                f"{department.name} is inactive and cannot take employees.",
+                details={"field": "department_id"},
+            )
+        limit = department.headcount_limit
+        if limit is None:
+            return
+        if self._setting(company_id, "hr.department_headcount_limit") != "block":
+            return
+        if self.repo.count_active_employees(company_id, department_id) >= limit:
+            raise ConflictError(
+                f"{department.name} is at its headcount limit of {limit}.",
+                details={"field": "department_id", "headcount_limit": limit},
+            )
+
+    def visible_employee_ids(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> set[uuid.UUID]:
+        """WP39: when the company allows it, everyone in the departments (and their
+        sub-departments) this employee heads or deputises. Empty otherwise."""
+        if not self._setting(company_id, "hr.department_head_sees_department"):
+            return set()
+        roots = {d.id for d in self.repo.headed_by(company_id, employee_id)}
+        if not roots:
+            return set()
+        everything = self.repo.all_active(company_id)
+        covered, frontier = set(roots), set(roots)
+        while frontier:
+            frontier = {d.id for d in everything if d.parent_id in frontier} - covered
+            covered |= frontier
+        return set(self.repo.active_employee_ids_in(company_id, list(covered)))
+
     def list_departments(
-        self, company_id: uuid.UUID, *, q: str | None, sort: str | None, page_params: PageParams
+        self,
+        company_id: uuid.UUID,
+        *,
+        q: str | None,
+        sort: str | None,
+        page_params: PageParams,
+        active_only: bool = False,
     ) -> tuple[list[Department], int, int, dict[uuid.UUID, int]]:
         items, total, pages = self.repo.list_departments(
-            company_id=company_id, q=q, sort=sort, page_params=page_params
+            company_id=company_id,
+            q=q,
+            sort=sort,
+            page_params=page_params,
+            active_only=active_only,
         )
         counts = self.repo.employee_counts(company_id, [d.id for d in items])
         return items, total, pages, counts
@@ -269,8 +411,15 @@ class DepartmentService:
             raise ConflictError("A department with this name already exists.")
 
         self._validate_head_employee(company_id, data.head_employee_id)
+        self._validate_deputy(company_id, data.deputy_head_employee_id, data.head_employee_id)
         code = self._validate_code(company_id, data.code)
+        if code is None and self._setting(company_id, "hr.department_code_required"):
+            raise ValidationError(
+                "Your company requires a code for every department.", details={"field": "code"}
+            )
         self._validate_parent(company_id, data.parent_id)
+        self._check_parent_active(company_id, data.parent_id)
+        self._check_depth(company_id, data.parent_id, None)
 
         try:
             department = self.repo.create(
@@ -278,6 +427,9 @@ class DepartmentService:
                 name=clean_name,
                 description=data.description,
                 head_employee_id=data.head_employee_id,
+                deputy_head_employee_id=data.deputy_head_employee_id,
+                cost_centre=(data.cost_centre or "").strip() or None,
+                headcount_limit=data.headcount_limit,
                 clearance_function=data.clearance_function,
                 code=code,
                 parent_id=data.parent_id,
@@ -327,10 +479,42 @@ class DepartmentService:
 
         if "head_employee_id" in updates:
             self._validate_head_employee(company_id, updates["head_employee_id"])
+        if "cost_centre" in updates:
+            updates["cost_centre"] = (updates["cost_centre"] or "").strip() or None
+        if "head_employee_id" in updates or "deputy_head_employee_id" in updates:
+            self._validate_deputy(
+                company_id,
+                updates.get("deputy_head_employee_id", department.deputy_head_employee_id),
+                updates.get("head_employee_id", department.head_employee_id),
+            )
         if "code" in updates:
             updates["code"] = self._validate_code(company_id, updates["code"], department.id)
-        if "parent_id" in updates:
+            if updates["code"] is None and self._setting(company_id, "hr.department_code_required"):
+                raise ValidationError(
+                    "Your company requires a code for every department.",
+                    details={"field": "code"},
+                )
+        if "parent_id" in updates and updates["parent_id"] != department.parent_id:
             self._validate_parent(company_id, updates["parent_id"], department.id)
+            self._check_parent_active(company_id, updates["parent_id"])
+            self._check_depth(company_id, updates["parent_id"], department.id)
+        if updates.get("is_active") is False and department.is_active:
+            count = self.repo.count_active_employees(company_id, department.id)
+            if count:
+                raise ConflictError(
+                    f"Move its {count} active employee(s) out before deactivating.",
+                    details={"employee_count": count},
+                )
+            children = self.repo.count_switched_on_children(company_id, department.id)
+            if children:
+                raise ConflictError(
+                    f"Deactivate or move its {children} active sub-department(s) first.",
+                    details={"child_count": children},
+                )
+        if updates.get("is_active") is True and not department.is_active:
+            self._check_parent_active(company_id, department.parent_id)
+        if updates.get("is_active") is None:
+            updates.pop("is_active", None)
 
         diff = {}
         for field, new_value in updates.items():
@@ -406,6 +590,9 @@ CONTACT_FIELDS = {
     "avatar_visibility",
 }
 
+#: Employee columns whose value never goes into an audit row (work prompt 32).
+UNAUDITED_VALUE_FIELDS = frozenset({"nationality"})
+
 
 def get_policy_notice_days(
     level: str | None,
@@ -479,6 +666,7 @@ class EmployeeService:
             raise InvalidReferenceError(
                 "The specified department does not exist.", details={"field": "department_id"}
             )
+        DepartmentService(self.db).check_can_take_employee(company_id, department_id)
 
     def _validate_location(self, company_id: uuid.UUID, location_id: uuid.UUID | None) -> None:
         if location_id is None:
@@ -648,11 +836,14 @@ class EmployeeService:
         sent_to = employee.personal_email or employee.email
         activation_link = f"{settings.FRONTEND_BASE_URL}/activate/{raw_token}"
         assert employee.activation_expires_at is not None
+        from app.modules.identity.service import SettingsService
+
         subject, text_body, html_body = employee_invitation_email(
             first_name=employee.first_name,
             company_name=company.name,
             activation_link=activation_link,
             expires_at=employee.activation_expires_at,
+            date_format=SettingsService(self.db).value(company_id, "locale.date_format"),
         )
         send_email_task.delay(to=sent_to, subject=subject, text_body=text_body, html_body=html_body)
         return sent_to
@@ -686,6 +877,29 @@ class EmployeeService:
 
         company_notice_defaults = CompanyService(self.db).get_notice_period_defaults(company_id)
 
+        # Work prompt 24: position, level and type resolve to list rows.
+        lists: dict[str, Any] = {
+            k: v
+            for k, v in {
+                "position": data.position,
+                "level": data.level,
+                "employment_type": data.employment_type,
+                "designation_id": data.designation_id,
+                "grade_id": data.grade_id,
+                "employment_type_id": data.employment_type_id,
+            }.items()
+            if v is not None
+        }
+        PeopleListService(self.db).resolve_for_employee(company_id, lists)
+        # Work prompt 25: the company's mandatory fields and custom field values.
+        field_service = EmployeeFieldService(self.db)
+        custom_values = field_service.check_employee_write(
+            company_id,
+            {**data.model_dump(exclude={"custom_fields"}), **lists},
+            data.custom_fields,
+            creating=True,
+        )
+
         raw_token = generate_refresh_token()
         employee = self.repo.create(
             company_id=company_id,
@@ -697,15 +911,18 @@ class EmployeeService:
             phone=data.phone,
             department_id=data.department_id,
             location_id=data.location_id,
-            position=data.position,
-            level=data.level,
+            position=lists.get("position"),
+            level=lists.get("level"),
+            designation_id=lists.get("designation_id"),
+            grade_id=lists.get("grade_id"),
+            employment_type_id=lists.get("employment_type_id"),
             reporting_manager_id=data.reporting_manager_id,
             second_reporting_manager_id=data.second_reporting_manager_id,
-            employment_type=data.employment_type,
+            employment_type=lists.get("employment_type", data.employment_type),
             hire_date=data.hire_date,
             probation_end_date=data.probation_end_date,
             notice_period_days=get_policy_notice_days(
-                level=data.level,
+                level=lists.get("level"),
                 is_probation=bool(
                     data.probation_end_date and data.probation_end_date > data.hire_date
                 ),
@@ -713,11 +930,14 @@ class EmployeeService:
                 company_defaults=company_notice_defaults,
             ),
             is_attendance_exempt=data.is_attendance_exempt,
+            nationality=data.nationality,
             invitation_status=InvitationStatus.sent,
             activation_token_hash=hash_token(raw_token),
             activation_expires_at=utcnow() + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
         )
         self._record_career(company_id, employee, {}, actor, data.hire_date)
+        field_service.save_values(company_id, employee.id, custom_values)
+        self.db.expire(employee, ["custom_values"])
         self.audit.record(
             company_id=company_id,
             actor=actor,
@@ -738,7 +958,10 @@ class EmployeeService:
         row goes through ``create_employee``, the same rules and invitation as by hand."""
         refs: dict[str, Any] = {}
         if row.get("department_code"):
-            dept = self.department_repo.get_by_code(company_id, row["department_code"] or "")
+            # WP35: the export writes a department's code, or its name when it has none.
+            dept = self.department_repo.get_by_code(
+                company_id, row["department_code"] or ""
+            ) or self.department_repo.get_by_name(company_id, row["department_code"] or "")
             if dept is None:
                 raise ValidationError(f"No department has the code {row['department_code']}.")
             refs["department_id"] = dept.id
@@ -768,11 +991,50 @@ class EmployeeService:
                 "position",
                 "level",
                 "employment_type",
+                "nationality",
+                "personal_email",
             )
             if row.get(k)
         }
+        custom = {k[len("custom_") :]: v for k, v in row.items() if k.startswith("custom_") and v}
+        if row.get("employee_code"):
+            return self._import_update(company_id, row["employee_code"] or "", fields, refs, actor)
+        if custom:
+            refs["custom_fields"] = custom
         data = EmployeeCreateRequest.model_validate({**fields, **refs})
         employee, _ = self.create_employee(company_id, data, actor)
+        return employee.id
+
+    def _import_update(
+        self,
+        company_id: uuid.UUID,
+        code: str,
+        fields: dict[str, Any],
+        refs: dict[str, Any],
+        actor: User,
+    ) -> uuid.UUID:
+        """WP35: a row with an employee code updates that employee, so an exported file can
+        be edited and imported back. Only the cells that differ from the employee's current
+        values are sent, through ``update_employee`` (its rules, audit and history); an empty
+        cell changes nothing. Custom-field cells are not changed this way."""
+        employee = self.repo.get_by_code(company_id, code)
+        if employee is None:
+            raise ValidationError(f"No active employee has the code {code}.")
+        parsed = EmployeeUpdateRequest.model_validate({**fields, **refs})
+        changes: dict[str, Any] = {}
+        for key in parsed.model_fields_set:
+            new = getattr(parsed, key)
+            old = getattr(employee, key, None)
+            if isinstance(new, str) and isinstance(old, str) and key in ("email", "personal_email"):
+                same = new.strip().lower() == old.strip().lower()
+            else:
+                same = new == old
+            if not same:
+                changes[key] = new
+        if changes:
+            self.update_employee(
+                company_id, employee.id, EmployeeUpdateRequest.model_validate(changes), actor
+            )
         return employee.id
 
     def exit_reasons(self, company_id: uuid.UUID) -> list[ExitReasonOut]:
@@ -854,10 +1116,11 @@ class EmployeeService:
         set (left, or deactivated) is dropped, so the person shows at the top."""
         people = OrgChartRepository(self.db).active_people(company_id)
         active = {e.id for e, _ in people}
+        name_of = company_name_formatter(self.db, company_id)
         return [
             OrgChartPerson(
                 id=e.id,
-                name=" ".join(p for p in (e.first_name, e.last_name) if p),
+                name=name_of(e),
                 position=e.position,
                 department=dept,
                 reporting_manager_id=(
@@ -893,6 +1156,24 @@ class EmployeeService:
             )
             for row in CareerRepository(self.db).for_employee(company_id, employee.id)
         ]
+
+    def nationality(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User
+    ) -> EmployeeNationalityOut:
+        """Work prompt 32. Own always; anyone else only an employee their reach covers
+        (route 22's rule). Out of reach is 404, the same as a missing employee."""
+        from app.core.regions import ISO_COUNTRIES
+
+        try:
+            employee = self.get_employee(company_id, employee_id, current_user)
+        except ForbiddenError as exc:
+            raise NotFoundError("Employee not found.") from exc
+        code = employee.nationality
+        return EmployeeNationalityOut(
+            employee_id=employee.id,
+            nationality=code,
+            nationality_name=ISO_COUNTRIES.get(code) if code else None,
+        )
 
     def get_my_employee_record(self, company_id: uuid.UUID, current_user: User) -> Employee:
         """Route 21."""
@@ -962,6 +1243,12 @@ class EmployeeService:
                     details={"fields": sorted(needs_approval)},
                 )
 
+        # Work prompt 25: mandatory fields being emptied, and custom field values.
+        custom_in = updates.pop("custom_fields", None)
+        custom_values = EmployeeFieldService(self.db).check_employee_write(
+            company_id, updates, custom_in, creating=False
+        )
+
         # Date sanity check: probation_end_date cannot be before hire_date
         effective_hire_date = updates.get("hire_date") or employee.hire_date
         effective_probation_end_date = (
@@ -1030,37 +1317,61 @@ class EmployeeService:
                 details={"field": "second_reporting_manager_id"},
             )
 
+        # Work prompt 24: position, level and type resolve to list rows (HR only;
+        # anyone else was refused above for touching them).
+        if set(updates) & {
+            "position",
+            "level",
+            "employment_type",
+            "designation_id",
+            "grade_id",
+            "employment_type_id",
+        }:
+            PeopleListService(self.db).resolve_for_employee(company_id, updates)
+
         # Compute real changes only
         diff: dict[str, dict[str, Any]] = {}
         real_updates: dict[str, Any] = {}
 
-        # Handle PAN encryption and last3 if PAN provided
-        if "pan" in updates:
-            new_pan = updates.pop("pan")
-            if new_pan:
-                new_pan_clean = new_pan.strip().upper()
-                new_pan_enc = encrypt_field(new_pan_clean, company_id=company_id, column="pan_enc")
-                new_pan_last3 = new_pan_clean[-3:]
-                old_pan_masked = f"•••••••{employee.pan_last3}" if employee.pan_last3 else None
-                new_pan_masked = f"•••••••{new_pan_last3}"
-                if employee.pan_last3 != new_pan_last3 or employee.pan_enc is None:
-                    real_updates["pan_enc"] = new_pan_enc
-                    real_updates["pan_last3"] = new_pan_last3
-                    diff["tax_id"] = {"from": old_pan_masked, "to": new_pan_masked}
-            else:
-                if employee.pan_enc is not None:
-                    real_updates["pan_enc"] = None
-                    real_updates["pan_last3"] = None
-                    diff["tax_id"] = {
-                        "from": f"•••••••{employee.pan_last3}" if employee.pan_last3 else None,
-                        "to": None,
-                    }
+        # WP34: the tax identifier (India: PAN), encrypted, in the country's format.
+        if "tax_id" in updates:
+            new_tax_id = updates.pop("tax_id")
+            if new_tax_id:
+                clean = new_tax_id.strip().upper()
+                company = self.company_repo.get_by_id(company_id)
+                problem = tax_id_problem(company.country if company else None, clean)
+                if problem:
+                    raise ValidationError(problem, details={"field": "tax_id"})
+                new_last3 = clean[-3:]
+                old_masked = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None
+                if employee.tax_id_last3 != new_last3 or employee.tax_id_enc is None:
+                    real_updates["tax_id_enc"] = encrypt_field(
+                        clean, company_id=company_id, column=TAX_ID_AAD_COLUMN
+                    )
+                    real_updates["tax_id_last3"] = new_last3
+                    diff["tax_id"] = {"from": old_masked, "to": f"•••••••{new_last3}"}
+            elif employee.tax_id_enc is not None:
+                real_updates["tax_id_enc"] = None
+                real_updates["tax_id_last3"] = None
+                diff["tax_id"] = {
+                    "from": f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None,
+                    "to": None,
+                }
 
         for field, new_val in updates.items():
             old_val = getattr(employee, field)
             # Compare JSONable representations
             if jsonable(old_val) != jsonable(new_val):
                 real_updates[field] = new_val
+                if field in ("designation_id", "grade_id", "employment_type_id"):
+                    # The link follows position, level or employment_type, whose
+                    # readable change is what the audit row shows.
+                    continue
+                if field in UNAUDITED_VALUE_FIELDS:
+                    # Personal data whose value never enters an audit row: only that it
+                    # changed (work prompt 32).
+                    diff[field] = {"changed": True}
+                    continue
                 # Personal data: audit details mask personal_email and phone with mask_tail
                 from_audit = (
                     mask_tail(old_val)
@@ -1074,11 +1385,37 @@ class EmployeeService:
                 )
                 diff[field] = {"from": from_audit, "to": to_audit}
 
+        custom_changed = EmployeeFieldService(self.db).save_values(
+            company_id, employee.id, custom_values
+        )
+        if custom_changed:
+            # Keys only: a custom value may be personal data.
+            diff["custom_fields"] = {"from": None, "to": sorted(custom_changed)}
+            self.db.expire(employee, ["custom_values"])
+            if not real_updates:
+                self.audit.record(
+                    company_id=company_id,
+                    actor=current_user,
+                    action="EMPLOYEE_UPDATED",
+                    entity_type="employee",
+                    entity_id=employee.id,
+                    details=diff,
+                )
+                self.db.commit()
+
         # Apply updates if any real changes exist
         if real_updates:
             career_before = {f: getattr(employee, f) for f in _CAREER_COLUMNS}
             self.repo.update(employee, **real_updates)
-            self._record_career(company_id, employee, career_before, current_user, utcnow().date())
+            from app.core.timezone import company_today
+
+            self._record_career(
+                company_id,
+                employee,
+                career_before,
+                current_user,
+                company_today(self.db, company_id),
+            )
 
             # If work email changed and employee has a linked user,
             # update users.email and revoke refresh tokens
@@ -1137,11 +1474,13 @@ class EmployeeService:
             if emp is None or emp.company_id != actor.company_id:
                 raise NotFoundError("Employee not found.")
 
-        if emp.pan_enc is None:
-            raise NotFoundError("No PAN on file for employee.")
+        if emp.tax_id_enc is None:
+            raise NotFoundError("No tax identifier on file for employee.")
 
-        decrypted = decrypt_field(emp.pan_enc, company_id=actor.company_id, column="pan_enc")
-        last3 = emp.pan_last3 or decrypted[-3:]
+        decrypted = decrypt_field(
+            emp.tax_id_enc, company_id=actor.company_id, column=TAX_ID_AAD_COLUMN
+        )
+        last3 = emp.tax_id_last3 or decrypted[-3:]
 
         self.audit.record(
             company_id=actor.company_id,
@@ -1160,26 +1499,23 @@ class EmployeeService:
     def clear_department_heads_for_employee(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, actor: User | None = None
     ) -> None:
-        """Clear head_employee_id from any department headed by this employee
-        and write DEPARTMENT_UPDATED audit logs without committing.
+        """Clear head_employee_id (and, since WP39, deputy_head_employee_id) from any
+        department this employee heads, and write DEPARTMENT_UPDATED audit logs without
+        committing.
         """
-        depts = self.db.scalars(
-            select(Department).where(
-                Department.company_id == company_id,
-                Department.head_employee_id == employee_id,
-                Department.deleted_at.is_(None),
-            )
-        ).all()
-        for dept in depts:
-            self.department_repo.update(dept, head_employee_id=None)
-            self.audit.record(
-                company_id=company_id,
-                actor=actor,
-                action="DEPARTMENT_UPDATED",
-                entity_type="department",
-                entity_id=dept.id,
-                details={"head_employee_id": {"from": str(employee_id), "to": None}},
-            )
+        for dept in self.department_repo.headed_by(company_id, employee_id):
+            for field in ("head_employee_id", "deputy_head_employee_id"):
+                if getattr(dept, field) != employee_id:
+                    continue
+                self.department_repo.update(dept, **{field: None})
+                self.audit.record(
+                    company_id=company_id,
+                    actor=actor,
+                    action="DEPARTMENT_UPDATED",
+                    entity_type="department",
+                    entity_id=dept.id,
+                    details={field: {"from": str(employee_id), "to": None}},
+                )
 
     def deactivate_employee(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, actor: User
@@ -1702,7 +2038,7 @@ class EmployeeService:
             )
 
         # Validate dates per Rule 2
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if data.resignation_date > today:
             raise ValidationError("Resignation date cannot be in the future.")
         if data.resignation_date < today - timedelta(days=30):
@@ -1775,7 +2111,7 @@ class EmployeeService:
         if employee.fnf_settled_at is not None:
             raise ConflictError("Cannot withdraw a resignation after full and final settlement.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if employee.resignation_status == ResignationStatus.submitted:
             # Both employee and HR-level can withdraw
             pass
@@ -1858,7 +2194,7 @@ class EmployeeService:
         if employee.fnf_settled_at is not None:
             raise ConflictError("Cannot amend resignation after settlement.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         # State check:
         if employee.resignation_status == ResignationStatus.approved:
             # An approved resignation can only be amended (approved=True), never
@@ -1996,7 +2332,7 @@ class EmployeeService:
             raise ConflictError("Employee is already separating or settled.")
 
         # Termination date from today up to today + notice_period_days
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if data.termination_date < today:
             raise ValidationError("Termination date cannot be in the past.")
         max_term_date = today + timedelta(days=employee.notice_period_days)
@@ -2061,7 +2397,7 @@ class EmployeeService:
         if employee.probation_end_date is None:
             raise ConflictError("Employee does not have a probation period configured.")
 
-        today = utcnow().date()
+        today = company_today(self.db, company_id, now=utcnow())
         if today < employee.probation_end_date:
             raise ConflictError(
                 f"Probation cannot be decided before the probation end date "
@@ -2127,7 +2463,9 @@ class EmployeeService:
         self, company_id: uuid.UUID, employee_id: uuid.UUID
     ) -> FnFSettlementResponse:
         employee = self._get_or_404(company_id, employee_id)
-        last_working = employee.last_working_date or utcnow().date()
+        from app.core.timezone import company_today
+
+        last_working = employee.last_working_date or company_today(self.db, company_id)
 
         # Calculate notice recovery / shortfall
         notice_required = employee.notice_period_days
@@ -2180,25 +2518,46 @@ class EmployeeService:
                 # component is what is left of the CTC after the employer PF), so it keeps
                 # the company's switch and uses the EPF row in force on the first day of the
                 # last working month.
-                pf_on = stat_row.pf_enabled if stat_row else True
                 first_day = last_working.replace(day=1)
                 company = self.company_repo.get_by_id(company_id)
-                pf_row = StatutoryRateRepository(self.db).get_in_force(
-                    company.country if company is not None else DEFAULT_COUNTRY,
-                    "epf",
-                    first_day,
-                )
+                fnf_country = company.country if company is not None else DEFAULT_COUNTRY
+                # WP27/WP33: the country's provident-fund-shaped scheme, by the pack's own key,
+                # only when the company switched it on (no config row: the country's default).
+                pf_spec = None
+                pf_switched = False
+                fnf_pack = pack_for(fnf_country)
+                for scheme, rule in rated_schemes(fnf_country).items():
+                    if rule.shape != "provident_fund":
+                        continue
+                    switched = (
+                        bool(getattr(stat_row, rule.switch))
+                        if stat_row
+                        else switch_defaults(fnf_country)[rule.switch]
+                    )
+                    pf_switched = pf_switched or switched
+                    pf_row = (
+                        StatutoryRateRepository(self.db).get_in_force(
+                            fnf_country, scheme, first_day
+                        )
+                        if switched
+                        else None
+                    )
+                    if pf_row is not None:
+                        pf_spec = PfRateSpec(
+                            pf_row.employee_rate,
+                            pf_row.employer_rate,
+                            pf_row.wage_ceiling,
+                            code=scheme.upper(),
+                            line_label=rule.line_label,
+                            employer_share_in_ctc=fnf_pack is not None
+                            and scheme in fnf_pack.ctc_includes_employer_share,
+                        )
                 stat_spec = StatutoryConfigSpec(
-                    pf_enabled=pf_on,
+                    pf_enabled=pf_switched,
                     pf_restrict_to_ceiling=stat_row.pf_restrict_to_ceiling if stat_row else True,
                     esi_enabled=False,
                     pt_enabled=False,
                     tds_enabled=False,
-                )
-                pf_spec = (
-                    PfRateSpec(pf_row.employee_rate, pf_row.employer_rate, pf_row.wage_ceiling)
-                    if pf_row is not None
-                    else None
                 )
                 comp_specs = [
                     ComponentSpec(
@@ -2215,6 +2574,12 @@ class EmployeeService:
                         is_taxable=c.is_taxable,
                         is_statutory=c.is_statutory,
                         display_order=c.display_order,
+                        in_pf_wage=c.in_pf_wage,
+                        in_esi_wage=c.in_esi_wage,
+                        is_prorated=c.is_prorated,
+                        rounding=c.rounding,
+                        hide_when_zero=c.hide_when_zero,
+                        payslip_name=c.payslip_name,
                     )
                     for c in struct.components
                 ]
@@ -2227,7 +2592,8 @@ class EmployeeService:
                     pf_rate=pf_spec,
                     month=last_working.month,
                     year=last_working.year,
-                    financial_year=f"{last_working.year}-{last_working.year + 1}",
+                    # No income tax here: the tax year is not needed.
+                    financial_year=None,
                     working_days=Decimal("30"),
                     present_days=Decimal("30"),
                     paid_leave_days=Decimal("0"),
@@ -2236,7 +2602,9 @@ class EmployeeService:
                 p_out = calculate_payslip(p_in)
                 monthly_gross = p_out.gross_salary
                 basic_comp = next((e for e in p_out.earnings if e.code == "BASIC"), None)
-                monthly_basic = basic_comp.amount if basic_comp else monthly_gross * Decimal("0.40")
+                monthly_basic = basic_or_fallback(
+                    fnf_country, basic_comp.amount if basic_comp else None, monthly_gross
+                )
 
         # 2. If no salary structure or gross resolved to 0, check latest payslip snapshot
         if monthly_gross <= Decimal("0.00"):
@@ -2253,8 +2621,11 @@ class EmployeeService:
                     ),
                     None,
                 )
-                monthly_basic = (
-                    basic_in_slip if basic_in_slip is not None else monthly_gross * Decimal("0.40")
+                slip_company = self.company_repo.get_by_id(company_id)
+                monthly_basic = basic_or_fallback(
+                    slip_company.country if slip_company is not None else DEFAULT_COUNTRY,
+                    basic_in_slip,
+                    monthly_gross,
                 )
 
         # Daily rate calculation: monthly / 30
@@ -2321,6 +2692,18 @@ class EmployeeService:
             Decimal("0.01")
         )
         gratuity_bonus = Decimal(str(employee.gratuity_bonus or 0)).quantize(Decimal("0.01"))
+        # WP27: the statutory end-of-service gratuity of the company's country (the UAE), on
+        # the monthly basic, from the country's rule in force on the last working day. HR's
+        # gratuity/bonus figure stays a separate, additional amount.
+        end_of_service = Decimal("0.00")
+        settle_company = self.company_repo.get_by_id(company_id)
+        settle_country = settle_company.country if settle_company is not None else None
+        if offers(settle_country, "eosb") and settle_country is not None:
+            from app.modules.payroll.service import GratuityService
+
+            end_of_service = GratuityService(self.db).end_of_service(
+                settle_country, monthly_basic, employee.hire_date, last_working
+            )
         asset_deductions = Decimal(str(employee.asset_deductions or 0)).quantize(Decimal("0.01"))
 
         # Net Formula:
@@ -2332,6 +2715,7 @@ class EmployeeService:
             + leave_encashment_amount
             + pending_reimbursements
             + gratuity_bonus
+            + end_of_service
             + severance_pay
         )
         total_deductions = notice_recovery_amount + asset_deductions
@@ -2343,7 +2727,7 @@ class EmployeeService:
 
         return FnFSettlementResponse(
             employee_id=employee.id,
-            employee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
+            employee_name=company_name_formatter(self.db, employee.company_id)(employee),
             last_working_date=last_working,
             separation_type=employee.separation_type or "voluntary",
             termination_reason=employee.termination_reason,
@@ -2361,6 +2745,7 @@ class EmployeeService:
             severance_pay=severance_pay,
             pending_reimbursements=pending_reimbursements,
             gratuity_bonus=gratuity_bonus,
+            end_of_service_gratuity=end_of_service,
             asset_deductions=asset_deductions,
             it_clearance=employee.it_clearance,
             hr_clearance=employee.hr_clearance,
@@ -2417,6 +2802,7 @@ class EmployeeService:
             company_id, function=function, page=page, limit=min(limit, 100)
         )
         items: list[dict[str, Any]] = []
+        name_of = company_name_formatter(self.db, company_id)
         for emp, dept_name in emp_rows:
             own_flag = False
             if function == "it":
@@ -2432,7 +2818,7 @@ class EmployeeService:
                 {
                     "id": emp.id,
                     "employee_code": emp.employee_code,
-                    "name": f"{emp.first_name} {emp.last_name or ''}".strip(),
+                    "name": name_of(emp),
                     "department_name": dept_name,
                     "last_working_date": emp.last_working_date,
                     "it_clearance": emp.it_clearance,
@@ -2607,7 +2993,7 @@ class EmployeeService:
                     "Maker-Checker Enforcement: Only HR Admin or Company Owner can authorize "
                     "final fund release."
                 )
-            today = utcnow().date()
+            today = company_today(self.db, company_id, now=utcnow())
             if employee.last_working_date and today < employee.last_working_date:
                 raise ConflictError(
                     "Full-and-final settlement can only be settled on or after the last working "
@@ -2807,6 +3193,9 @@ class EmployeeSectionService:
         # Default verification for education/experience
         create_kwargs = dict(data)
         if section in ("education", "experience"):
+            errors = self._future_date_errors(company_id, data)
+            if errors:
+                raise ValidationError("Validation error", details={"errors": errors})
             create_kwargs["verification_status"] = "unverified"
             create_kwargs["verified_by"] = None
             create_kwargs["verified_at"] = None
@@ -2829,6 +3218,26 @@ class EmployeeSectionService:
         )
         self.db.commit()
         return entry
+
+    def _future_date_errors(
+        self, company_id: uuid.UUID, data: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """A start or end date after the company's today (its ``locale.timezone``) is
+        refused. Checked here, not in the schema: a validator has no company."""
+        today = company_today(self.db, company_id, now=utcnow())
+        errors: list[dict[str, Any]] = []
+        for field in ("start_date", "end_date"):
+            value = data.get(field)
+            if value is not None and value > today:
+                errors.append(
+                    {
+                        "type": "value_error",
+                        "loc": ("body", field),
+                        "msg": "Date cannot be in the future.",
+                        "input": str(value),
+                    }
+                )
+        return errors
 
     def update_entry(
         self,
@@ -2867,33 +3276,10 @@ class EmployeeSectionService:
 
         # Effective date validation for education and experience
         if section in ("education", "experience"):
-            today_utc = utcnow().date()
             effective_start = data.get("start_date", getattr(entry, "start_date", None))
             effective_end = data.get("end_date", getattr(entry, "end_date", None))
 
-            errors = []
-            if (
-                "start_date" in data
-                and data["start_date"] is not None
-                and data["start_date"] > today_utc
-            ):
-                errors.append(
-                    {
-                        "type": "value_error",
-                        "loc": ("body", "start_date"),
-                        "msg": "Date cannot be in the future.",
-                        "input": str(data["start_date"]),
-                    }
-                )
-            if "end_date" in data and data["end_date"] is not None and data["end_date"] > today_utc:
-                errors.append(
-                    {
-                        "type": "value_error",
-                        "loc": ("body", "end_date"),
-                        "msg": "Date cannot be in the future.",
-                        "input": str(data["end_date"]),
-                    }
-                )
+            errors = self._future_date_errors(company_id, data)
             if effective_start and effective_end and effective_end < effective_start:
                 bad_loc = "end_date" if "end_date" in data else "start_date"
                 errors.append(
@@ -3043,10 +3429,6 @@ NamedPerson = tuple[uuid.UUID, GroupMemberMode]
 _GROUP_ID_FIELDS = {"department", "location", "reporting_manager"}
 
 
-def _display_name(employee: Employee) -> str:
-    return " ".join(p for p in (employee.first_name, employee.last_name) if p)
-
-
 class GroupService:
     """Saved audiences (phase 3, package 3.1). A group's members are the company's active
     employees matching its conditions (all or any), plus the people named to include,
@@ -3136,6 +3518,7 @@ class GroupService:
         people = {
             e.id: e for e in self.repo.employees_by_ids(group.company_id, [e for e, _ in named])
         }
+        name_of = company_name_formatter(self.db, group.company_id)
         return GroupResponse(
             id=group.id,
             name=group.name,
@@ -3150,7 +3533,7 @@ class GroupService:
                 GroupMemberOut(
                     employee_id=eid,
                     mode=mode,
-                    name=_display_name(people[eid]) if eid in people else "",
+                    name=name_of(people[eid]) if eid in people else "",
                     employee_code=people[eid].employee_code if eid in people else "",
                 )
                 for eid, mode in named
@@ -3175,14 +3558,17 @@ class GroupService:
     def get_group(self, company_id: uuid.UUID, group_id: uuid.UUID) -> GroupResponse:
         return self._response(self._get(company_id, group_id))
 
-    def _page(self, where, page_params: PageParams) -> Page[GroupMemberPreview]:
+    def _page(
+        self, company_id: uuid.UUID, where, page_params: PageParams
+    ) -> Page[GroupMemberPreview]:
         rows, total, pages = self.repo.page_members(where, page_params)
+        name_of = company_name_formatter(self.db, company_id)
         return Page[GroupMemberPreview](
             items=[
                 GroupMemberPreview(
                     id=e.id,
                     employee_code=e.employee_code,
-                    name=_display_name(e),
+                    name=name_of(e),
                     department_id=e.department_id,
                     position=e.position,
                 )
@@ -3198,7 +3584,7 @@ class GroupService:
     def list_members(
         self, company_id: uuid.UUID, group_id: uuid.UUID, page_params: PageParams
     ) -> Page[GroupMemberPreview]:
-        return self._page(self._where(self._get(company_id, group_id)), page_params)
+        return self._page(company_id, self._where(self._get(company_id, group_id)), page_params)
 
     def preview(
         self, company_id: uuid.UUID, definition: GroupDefinition, page_params: PageParams
@@ -3206,7 +3592,7 @@ class GroupService:
         """Who an unsaved definition would match, for the screen's live preview."""
         conditions, named = self._clean(company_id, definition)
         where = self.repo.member_filter(company_id, definition.match, conditions, named)
-        return self._page(where, page_params)
+        return self._page(company_id, where, page_params)
 
     def _audit(self, actor: User, action: str, group: EmployeeGroup, count: int) -> None:
         conditions, named = self._definition(group)
@@ -3507,10 +3893,6 @@ _FORMER_EMPLOYEE_LETTERS = frozenset({"experience", "relieving"})
 _PURPOSE_LETTERS = frozenset({"bonafide", "address_proof"})
 
 
-def _letter_date(value: Any) -> str:
-    return value.strftime("%d %b %Y") if value else ""
-
-
 class LetterService:
     """Letter requests (phase 6, package 6.4). An employee asks for a letter; HR issues
     it from the company's template (Templates screen, ``letter.<type>``) or rejects it.
@@ -3537,12 +3919,20 @@ class LetterService:
             for key, label in _LETTER_LABELS.items()
         ]
 
-    @staticmethod
-    def _out(row: LetterRequest, employee: Employee) -> LetterOut:
+    def _out(
+        self,
+        row: LetterRequest,
+        employee: Employee,
+        name_of: Callable[[Employee], str] | None = None,
+    ) -> LetterOut:
+        """``name_of``: the company's name formatter, passed in by list callers so it is
+        read once per request."""
+        if name_of is None:
+            name_of = company_name_formatter(self.db, row.company_id)
         return LetterOut(
             id=row.id,
             employee_id=row.employee_id,
-            employee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
+            employee_name=name_of(employee),
             employee_code=employee.employee_code,
             letter_type=row.letter_type,  # type: ignore[arg-type]
             purpose=row.purpose,
@@ -3574,7 +3964,7 @@ class LetterService:
 
     def _check_allowed(self, employee: Employee, letter_type: str, purpose: str | None) -> None:
         """The rules that decide whether a letter of this type fits this employee."""
-        today = utcnow().date()
+        today = company_today(self.db, employee.company_id, now=utcnow())
         has_left = employee.last_working_date is not None and employee.last_working_date <= today
         if letter_type in _FORMER_EMPLOYEE_LETTERS and not has_left:
             raise ValidationError(
@@ -3618,22 +4008,20 @@ class LetterService:
             if employee.department_id
             else None
         )
+        fmt_date = company_date_formatter(self.db, user.company_id)
+        name_of = company_name_formatter(self.db, user.company_id)
         values = {
             "company.name": company.name if company else "",
-            "employee.full_name": f"{employee.first_name} {employee.last_name or ''}".strip(),
+            "employee.full_name": name_of(employee),
             "employee.code": employee.employee_code or "",
             "employee.position": employee.position or "",
             "employee.department": department.name if department else "",
-            "employee.hire_date": _letter_date(employee.hire_date),
-            "employee.last_working_date": _letter_date(employee.last_working_date),
+            "employee.hire_date": fmt_date(employee.hire_date),
+            "employee.last_working_date": fmt_date(employee.last_working_date),
             "employee.address": address,
-            "letter.date": _letter_date(utcnow().date()),
+            "letter.date": fmt_date(company_today(self.db, user.company_id, now=utcnow())),
             "letter.purpose": row.purpose or "",
-            "issuer.name": (
-                f"{issuer.first_name} {issuer.last_name or ''}".strip()
-                if issuer
-                else "Authorised Signatory"
-            ),
+            "issuer.name": name_of(issuer) if issuer else "Authorised Signatory",
             "issuer.position": (issuer.position or "") if issuer else "",
         }
         key = f"letter.{row.letter_type}"
@@ -3702,8 +4090,9 @@ class LetterService:
 
     def list_mine(self, user: User) -> list[LetterOut]:
         employee = self._own_employee(user)
+        name_of = company_name_formatter(self.db, user.company_id)
         return [
-            self._out(row, emp)
+            self._out(row, emp, name_of)
             for row, emp in self.repo.list(user.company_id, employee_id=employee.id)
         ]
 
@@ -3745,7 +4134,11 @@ class LetterService:
     # --- HR ---
 
     def list_all(self, user: User, status: str | None) -> list[LetterOut]:
-        return [self._out(row, emp) for row, emp in self.repo.list(user.company_id, status=status)]
+        name_of = company_name_formatter(self.db, user.company_id)
+        return [
+            self._out(row, emp, name_of)
+            for row, emp in self.repo.list(user.company_id, status=status)
+        ]
 
     def issue(self, user: User, letter_id: uuid.UUID) -> LetterOut:
         row = self.repo.get(user.company_id, letter_id, lock=True)
@@ -3990,3 +4383,930 @@ class ClearanceChecklistService:
                 f"Tick every {_CLEARANCE_LABELS[function]} checklist item first.",
                 details={"missing": missing},
             )
+
+
+_PEOPLE_LIST_MODELS: dict[str, Any] = {
+    "designations": Designation,
+    "grades": Grade,
+    "employment-types": EmploymentTypeOption,
+}
+_PEOPLE_LIST_LABEL = {
+    "designations": "designation",
+    "grades": "grade",
+    "employment-types": "employment type",
+}
+_PEOPLE_LIST_NAME_MAX = {"designations": 150, "grades": 100, "employment-types": 100}
+_PEOPLE_LIST_CODE_MAX = {"designations": 20, "grades": 10, "employment-types": 30}
+
+
+def _slug(name: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:30] or "type"
+
+
+class PeopleListService:
+    """Designations, grades and employment types (work prompt 24). Each company starts
+    with the shipped rows ticked; the owner renames, reorders, deactivates and adds.
+    A row an employee points at (current or past) is deactivated, never deleted. A
+    rename reaches the employees' denormalised text (``position``, ``level``) in the
+    same commit; an employment type's pay category is fixed once the type is in use,
+    because changing it would change how existing people are paid."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = PeopleListRepository(db)
+        self.departments = DepartmentRepository(db)
+        self.audit = AuditService(db)
+
+    # --- reading -------------------------------------------------------------
+
+    def _out(self, kind: str, row: Any, in_use: int) -> PeopleListItemOut:
+        return PeopleListItemOut(
+            id=row.id,
+            name=row.name,
+            code=row.code,
+            is_active=row.is_active,
+            display_order=row.display_order,
+            department_id=getattr(row, "department_id", None),
+            category=getattr(row, "category", None),
+            in_use=in_use,
+        )
+
+    def items(
+        self, company_id: uuid.UUID, kind: PeopleListKind, include_inactive: bool = True
+    ) -> list[PeopleListItemOut]:
+        model = _PEOPLE_LIST_MODELS[kind]
+        usage = self.repo.usage(model, company_id)
+        return [
+            self._out(kind, r, usage.get(r.id, 0))
+            for r in self.repo.rows(model, company_id, include_inactive)
+        ]
+
+    def _get(self, company_id: uuid.UUID, kind: str, row_id: uuid.UUID) -> Any:
+        row = self.repo.get(_PEOPLE_LIST_MODELS[kind], company_id, row_id)
+        if row is None:
+            raise NotFoundError(f"No such {_PEOPLE_LIST_LABEL[kind]}.")
+        return row
+
+    # --- shared checks -------------------------------------------------------
+
+    def _check_name(self, company_id: uuid.UUID, kind: str, name: str, self_id: Any) -> None:
+        label = _PEOPLE_LIST_LABEL[kind]
+        if len(name) > _PEOPLE_LIST_NAME_MAX[kind]:
+            raise ValidationError(
+                f"A {label} name is at most {_PEOPLE_LIST_NAME_MAX[kind]} characters."
+            )
+        model = _PEOPLE_LIST_MODELS[kind]
+        same = self.repo.get_by_lower_name(model, company_id, name)
+        if same is not None and same.id != self_id:
+            raise ConflictError(f"There is already a {label} called {same.name}.")
+        if kind == "designations":
+            from app.db.seed.people_lists import normalize_title
+
+            key = normalize_title(name)
+            for row in self.repo.rows(model, company_id):
+                if row.id != self_id and normalize_title(row.name) == key:
+                    raise ConflictError(
+                        f"{name} is the same title as {row.name}. Rename that one instead."
+                    )
+
+    def _check_code(self, company_id: uuid.UUID, kind: str, code: str, self_id: Any) -> None:
+        label = _PEOPLE_LIST_LABEL[kind]
+        if len(code) > _PEOPLE_LIST_CODE_MAX[kind]:
+            raise ValidationError(
+                f"A {label} code is at most {_PEOPLE_LIST_CODE_MAX[kind]} characters."
+            )
+        same = self.repo.get_by_lower_code(_PEOPLE_LIST_MODELS[kind], company_id, code)
+        if same is not None and same.id != self_id:
+            raise ConflictError(f"The code {code} is already used by {same.name}.")
+
+    def _check_department(self, company_id: uuid.UUID, department_id: uuid.UUID) -> None:
+        if self.departments.get_by_id(department_id, company_id) is None:
+            raise InvalidReferenceError(
+                "The specified department does not exist.", details={"field": "department_id"}
+            )
+
+    def _check_fields(self, kind: str, fields: set[str]) -> None:
+        if "department_id" in fields and kind != "designations":
+            raise ValidationError("Only a designation belongs to a department.")
+        if "category" in fields and kind != "employment-types":
+            raise ValidationError("Only an employment type has a pay category.")
+
+    # --- writing -------------------------------------------------------------
+
+    def create(
+        self, actor: User, kind: PeopleListKind, data: PeopleListItemCreate
+    ) -> PeopleListItemOut:
+        company_id = actor.company_id
+        assert company_id is not None
+        self._check_fields(kind, set(data.model_dump(exclude_none=True)))
+        name = data.name.strip()
+        if not name:
+            raise ValidationError("A name is required.")
+        self._check_name(company_id, kind, name, None)
+        code = data.code
+        if kind == "employment-types" and code is None:
+            code = _slug(name)
+        if kind == "grades" and code is None:
+            raise ValidationError("A grade needs a code, such as L4.")
+        if code is not None:
+            self._check_code(company_id, kind, code, None)
+        model = _PEOPLE_LIST_MODELS[kind]
+        values: dict[str, Any] = {
+            "company_id": company_id,
+            "name": name,
+            "code": code,
+            "is_active": True,
+            "display_order": self.repo.next_order(model, company_id),
+        }
+        if kind == "designations" and data.department_id is not None:
+            self._check_department(company_id, data.department_id)
+            values["department_id"] = data.department_id
+        if kind == "employment-types":
+            if data.category is None:
+                raise ValidationError(
+                    "Choose how payroll treats this type: full time, part time, contract, "
+                    "intern or freelancer."
+                )
+            values["category"] = data.category
+        row = model(**values)
+        self.repo.add(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="PEOPLE_LIST_ITEM_CREATED",
+            entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+            entity_id=row.id,
+            details={"name": name, "code": code},
+        )
+        self.db.commit()
+        return self._out(kind, row, 0)
+
+    def update(
+        self, actor: User, kind: PeopleListKind, row_id: uuid.UUID, data: PeopleListItemUpdate
+    ) -> PeopleListItemOut:
+        company_id = actor.company_id
+        assert company_id is not None
+        row = self._get(company_id, kind, row_id)
+        changes = data.model_dump(exclude_unset=True)
+        self._check_fields(kind, set(changes))
+        model = _PEOPLE_LIST_MODELS[kind]
+        in_use = self.repo.usage(model, company_id).get(row.id, 0)
+        diff: dict[str, Any] = {}
+
+        if "name" in changes:
+            name = changes["name"]
+            if not name:
+                raise ValidationError("A name is required.")
+            if name != row.name:
+                self._check_name(company_id, kind, name, row.id)
+                diff["name"] = {"from": row.name, "to": name}
+                row.name = name
+                if kind == "designations":
+                    self.repo.set_employee_text(model, company_id, row.id, position=name)
+        if "code" in changes:
+            code = changes["code"]
+            if code is None and kind != "designations":
+                raise ValidationError(f"A {_PEOPLE_LIST_LABEL[kind]} needs a code.")
+            if code != row.code:
+                if code is not None:
+                    self._check_code(company_id, kind, code, row.id)
+                diff["code"] = {"from": row.code, "to": code}
+                row.code = code
+                if kind == "grades":
+                    self.repo.set_employee_text(model, company_id, row.id, level=code)
+        if "is_active" in changes and changes["is_active"] is not None:
+            if changes["is_active"] != row.is_active:
+                diff["is_active"] = {"from": row.is_active, "to": changes["is_active"]}
+                row.is_active = changes["is_active"]
+        if "department_id" in changes and changes["department_id"] != row.department_id:
+            if changes["department_id"] is not None:
+                self._check_department(company_id, changes["department_id"])
+            diff["department_id"] = {
+                "from": jsonable(row.department_id),
+                "to": jsonable(changes["department_id"]),
+            }
+            row.department_id = changes["department_id"]
+        if "category" in changes and changes["category"] != row.category:
+            if changes["category"] is None:
+                raise ValidationError("An employment type needs a pay category.")
+            if in_use:
+                raise ConflictError(
+                    "People already have this type, so how it is paid cannot change. "
+                    "Add a new type instead."
+                )
+            diff["category"] = {"from": row.category, "to": changes["category"]}
+            row.category = changes["category"]
+
+        if diff:
+            self.db.flush()
+            self.audit.record(
+                company_id=company_id,
+                actor=actor,
+                action="PEOPLE_LIST_ITEM_UPDATED",
+                entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+                entity_id=row.id,
+                details=diff,
+            )
+            self.db.commit()
+        return self._out(kind, row, in_use)
+
+    def reorder(
+        self, actor: User, kind: PeopleListKind, data: PeopleListOrder
+    ) -> list[PeopleListItemOut]:
+        company_id = actor.company_id
+        assert company_id is not None
+        model = _PEOPLE_LIST_MODELS[kind]
+        rows = {r.id: r for r in self.repo.rows(model, company_id)}
+        if len(set(data.ids)) != len(data.ids) or set(data.ids) != set(rows):
+            raise ValidationError("Send every row of the list exactly once, in the new order.")
+        for order, row_id in enumerate(data.ids):
+            rows[row_id].display_order = order
+        self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="PEOPLE_LIST_REORDERED",
+            entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+            entity_id=None,
+            details={"count": len(data.ids)},
+        )
+        self.db.commit()
+        return self.items(company_id, kind)
+
+    def delete(self, actor: User, kind: PeopleListKind, row_id: uuid.UUID) -> None:
+        company_id = actor.company_id
+        assert company_id is not None
+        row = self._get(company_id, kind, row_id)
+        in_use = self.repo.usage(_PEOPLE_LIST_MODELS[kind], company_id).get(row.id, 0)
+        if in_use:
+            raise ConflictError(
+                f"{in_use} employee(s) have this {_PEOPLE_LIST_LABEL[kind]}. "
+                "Deactivate it instead.",
+                details={"in_use": in_use},
+            )
+        name = row.name
+        self.repo.delete(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="PEOPLE_LIST_ITEM_DELETED",
+            entity_type=_PEOPLE_LIST_LABEL[kind].replace(" ", "_"),
+            entity_id=row_id,
+            details={"name": name},
+        )
+        self.db.commit()
+
+    # --- used by the employee service ---------------------------------------
+
+    def resolve_for_employee(self, company_id: uuid.UUID, values: dict[str, Any]) -> None:
+        """Turn an employee payload's list fields into links, in place. An id wins over
+        text; text (a title, a grade code, an enum value) is matched to a row. A title
+        that matches no designation (case, punctuation and Sr/Jr/Mgr spellings ignored)
+        becomes a new designation, so an import never loses a title. The text columns
+        are always rewritten to the row's own name or code. The caller commits."""
+        from app.db.seed.people_lists import normalize_title, seed_people_lists
+
+        # A company with no lists yet (one made before them and missed, or a bare
+        # test company) gets the shipped ones first, so an L1 level still resolves.
+        seed_people_lists(self.db, company_id)
+
+        # Designation and position.
+        if values.get("designation_id") is not None:
+            d = self._active(company_id, "designations", values["designation_id"])
+            values["position"] = d.name
+        elif "designation_id" in values:
+            values["position"] = None
+        elif "position" in values:
+            text = (values["position"] or "").strip()
+            if not text:
+                values["position"] = None
+                values["designation_id"] = None
+            else:
+                key = normalize_title(text)
+                match = next(
+                    (
+                        r
+                        for r in self.repo.rows(Designation, company_id)
+                        if normalize_title(r.name) == key
+                    ),
+                    None,
+                )
+                if match is None:
+                    match = Designation(
+                        company_id=company_id,
+                        name=text[:150],
+                        is_active=True,
+                        display_order=self.repo.next_order(Designation, company_id),
+                    )
+                    self.repo.add(match)
+                elif not match.is_active:
+                    raise ValidationError(
+                        f"The designation {match.name} is switched off.",
+                        details={"field": "position"},
+                    )
+                values["designation_id"] = match.id
+                values["position"] = match.name
+
+        # Grade and level.
+        if values.get("grade_id") is not None:
+            g = self._active(company_id, "grades", values["grade_id"])
+            values["level"] = g.code
+        elif "grade_id" in values:
+            values["level"] = None
+        elif "level" in values:
+            code = (values["level"] or "").strip()
+            if not code:
+                values["level"] = None
+                values["grade_id"] = None
+            else:
+                g = self.repo.get_by_lower_code(Grade, company_id, code)
+                if g is None or not g.is_active:
+                    raise ValidationError(
+                        f"No active grade has the code {code}.", details={"field": "level"}
+                    )
+                values["grade_id"] = g.id
+                values["level"] = g.code
+
+        # Employment type: the enum keeps the pay category payroll reads.
+        if values.get("employment_type_id") is not None:
+            t = self._active(company_id, "employment-types", values["employment_type_id"])
+            values["employment_type"] = EmploymentType(t.category)
+        elif values.get("employment_type") is not None:
+            category = EmploymentType(values["employment_type"]).value
+            t = self.repo.get_by_lower_code(EmploymentTypeOption, company_id, category)
+            if t is None or not t.is_active or t.category != category:
+                t = self.repo.first_active_by_category(company_id, category)
+            values["employment_type_id"] = t.id if t is not None else None
+
+    def _active(self, company_id: uuid.UUID, kind: str, row_id: uuid.UUID) -> Any:
+        row = self.repo.get(_PEOPLE_LIST_MODELS[kind], company_id, row_id)
+        field = {
+            "designations": "designation_id",
+            "grades": "grade_id",
+            "employment-types": "employment_type_id",
+        }[kind]
+        if row is None:
+            raise InvalidReferenceError(
+                f"The specified {_PEOPLE_LIST_LABEL[kind]} does not exist.",
+                details={"field": field},
+            )
+        if not row.is_active:
+            raise ValidationError(
+                f"The {_PEOPLE_LIST_LABEL[kind]} {row.name} is switched off.",
+                details={"field": field},
+            )
+        return row
+
+
+_EMPTY = (None, "")
+
+
+class EmployeeFieldService:
+    """Work prompt 25: which standard employee fields a company shows and requires, its
+    sections, and its custom fields and their values. Show, hide and mandatory per
+    company only: field-level permission per role is deferred."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = EmployeeFieldRepository(db)
+        self.audit = AuditService(db)
+
+    # --- the effective layout ----------------------------------------------
+
+    def _sections(self, company_id: uuid.UUID) -> list[FieldSectionOut]:
+        from app.core.employee_fields import DEFAULT_SECTIONS
+
+        rows = self.repo.sections(company_id)
+        if rows:
+            return [
+                FieldSectionOut(key=r.key, name=r.name, display_order=r.display_order) for r in rows
+            ]
+        return [
+            FieldSectionOut(key=k, name=n, display_order=i)
+            for i, (k, n) in enumerate(DEFAULT_SECTIONS)
+        ]
+
+    def _standard(self, company_id: uuid.UUID) -> list[EmployeeFieldOut]:
+        from app.core.employee_fields import STANDARD_FIELDS
+
+        overrides = self.repo.settings(company_id)
+        out = []
+        for i, f in enumerate(STANDARD_FIELDS):
+            o = None if f.protected else overrides.get(f.key)
+            out.append(
+                EmployeeFieldOut(
+                    kind="standard",
+                    key=f.key,
+                    label=f.label,
+                    section=o.section if o else f.section,
+                    display_order=o.display_order if o else i,
+                    visible=o.visible if o else True,
+                    mandatory=True if f.protected else (o.mandatory if o else False),
+                    protected=f.protected,
+                )
+            )
+        return out
+
+    def _custom_out(self, c: EmployeeCustomField) -> EmployeeFieldOut:
+        return EmployeeFieldOut(
+            kind="custom",
+            key=c.key,
+            id=c.id,
+            label=c.label,
+            section=c.section,
+            display_order=c.display_order,
+            visible=c.is_active,
+            mandatory=c.mandatory,
+            field_type=c.field_type,
+            options=c.options,
+            is_active=c.is_active,
+        )
+
+    def layout(self, company_id: uuid.UUID) -> EmployeeFieldLayout:
+        from app.core.employee_fields import MAX_CUSTOM_FIELDS
+
+        fields = self._standard(company_id) + [
+            self._custom_out(c) for c in self.repo.custom_fields(company_id)
+        ]
+        order = {s.key: s.display_order for s in self._sections(company_id)}
+        fields.sort(key=lambda f: (order.get(f.section, 999), f.display_order, f.label))
+        return EmployeeFieldLayout(
+            sections=self._sections(company_id),
+            fields=fields,
+            custom_field_limit=MAX_CUSTOM_FIELDS,
+        )
+
+    def hidden_response_keys(self, company_id: uuid.UUID) -> frozenset[str]:
+        from app.core.employee_fields import FIELDS_BY_KEY
+
+        keys: set[str] = set()
+        for key, row in self.repo.settings(company_id).items():
+            f = FIELDS_BY_KEY.get(key)
+            if f is not None and not f.protected and not row.visible:
+                keys.add(key)
+                keys.update(f.linked)
+        return frozenset(keys)
+
+    def mandatory_keys(self, company_id: uuid.UUID) -> set[str]:
+        from app.core.employee_fields import FIELDS_BY_KEY
+
+        return {
+            k
+            for k, r in self.repo.settings(company_id).items()
+            if r.mandatory and k in FIELDS_BY_KEY and not FIELDS_BY_KEY[k].protected
+        }
+
+    # --- changing the layout ------------------------------------------------
+
+    def _section_keys(self, company_id: uuid.UUID) -> set[str]:
+        return {s.key for s in self._sections(company_id)}
+
+    def update_standard(
+        self, actor: User, field_key: str, data: StandardFieldUpdate
+    ) -> EmployeeFieldOut:
+        from app.core.employee_fields import FIELDS_BY_KEY, STANDARD_FIELDS
+
+        company_id = actor.company_id
+        assert company_id is not None
+        f = FIELDS_BY_KEY.get(field_key)
+        if f is None:
+            raise NotFoundError("No such employee field.")
+        if f.protected:
+            raise ValidationError(
+                f"{f.label} is always shown and always required; it cannot be changed.",
+                details={"field": field_key},
+            )
+        current = next(x for x in self._standard(company_id) if x.key == field_key)
+        changes = data.model_dump(exclude_unset=True, exclude_none=True)
+        visible = changes.get("visible", current.visible)
+        mandatory = changes.get("mandatory", current.mandatory)
+        section = changes.get("section", current.section)
+        order = changes.get("display_order", current.display_order)
+        if mandatory and not visible:
+            raise ValidationError(
+                "A hidden field cannot be mandatory.", details={"field": field_key}
+            )
+        if section not in self._section_keys(company_id):
+            raise ValidationError("No such section.", details={"field": "section"})
+        default_order = [x.key for x in STANDARD_FIELDS].index(field_key)
+        row = self.repo.settings(company_id).get(field_key)
+        is_default = visible and not mandatory and section == f.section and order == default_order
+        if is_default:
+            if row is not None:
+                self.repo.delete(row)
+        elif row is None:
+            self.repo.add(
+                EmployeeFieldSetting(
+                    company_id=company_id,
+                    field_key=field_key,
+                    visible=visible,
+                    mandatory=mandatory,
+                    section=section,
+                    display_order=order,
+                )
+            )
+        else:
+            row.visible, row.mandatory, row.section, row.display_order = (
+                visible,
+                mandatory,
+                section,
+                order,
+            )
+            self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_FIELD_UPDATED",
+            entity_type="employee_field",
+            entity_id=None,
+            details={"field": field_key, **changes},
+        )
+        self.db.commit()
+        return next(x for x in self._standard(company_id) if x.key == field_key)
+
+    @staticmethod
+    def _check_options(field_type: str, options: list[str] | None) -> list[str] | None:
+        if field_type != "dropdown":
+            if options:
+                raise ValidationError("Only a dropdown field has options.")
+            return None
+        cleaned = [o.strip() for o in (options or []) if o and o.strip()]
+        if not cleaned:
+            raise ValidationError("A dropdown needs at least one option.")
+        if len({o.lower() for o in cleaned}) != len(cleaned):
+            raise ValidationError("Each dropdown option must be different.")
+        if any(len(o) > 100 for o in cleaned):
+            raise ValidationError("A dropdown option is at most 100 characters.")
+        return cleaned
+
+    def create_custom(self, actor: User, data: CustomFieldCreate) -> EmployeeFieldOut:
+        import re
+
+        from app.core.employee_fields import FIELDS_BY_KEY, MAX_CUSTOM_FIELDS
+
+        company_id = actor.company_id
+        assert company_id is not None
+        existing = self.repo.custom_fields(company_id)
+        if len(existing) >= MAX_CUSTOM_FIELDS:
+            raise ConflictError(
+                f"A company can have at most {MAX_CUSTOM_FIELDS} custom fields, and this one "
+                f"already has {len(existing)}. Reuse one you no longer need instead.",
+                details={"limit": MAX_CUSTOM_FIELDS},
+            )
+        label = data.label.strip()
+        if not label:
+            raise ValidationError("A label is required.")
+        key = data.key or re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:50]
+        if not key or not key[0].isalpha():
+            key = f"field_{key}"[:50]
+        if key in FIELDS_BY_KEY or any(c.key == key for c in existing):
+            raise ConflictError(f"A field with the key {key} already exists.")
+        if data.section not in self._section_keys(company_id):
+            raise ValidationError("No such section.", details={"field": "section"})
+        row = EmployeeCustomField(
+            company_id=company_id,
+            label=label,
+            key=key,
+            field_type=data.field_type,
+            options=self._check_options(data.field_type, data.options),
+            section=data.section,
+            display_order=1000 + len(existing),
+            mandatory=data.mandatory,
+            is_active=True,
+        )
+        self.repo.add(row)
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_CUSTOM_FIELD_CREATED",
+            entity_type="employee_custom_field",
+            entity_id=row.id,
+            details={"key": key, "type": data.field_type},
+        )
+        self.db.commit()
+        return self._custom_out(row)
+
+    def update_custom(
+        self, actor: User, field_id: uuid.UUID, data: CustomFieldUpdate
+    ) -> EmployeeFieldOut:
+        company_id = actor.company_id
+        assert company_id is not None
+        row = self.repo.custom_field(company_id, field_id)
+        if row is None:
+            raise NotFoundError("No such custom field.")
+        changes = data.model_dump(exclude_unset=True, exclude_none=True)
+        if "options" in changes:
+            row.options = self._check_options(row.field_type, changes["options"])
+        if "section" in changes:
+            if changes["section"] not in self._section_keys(company_id):
+                raise ValidationError("No such section.", details={"field": "section"})
+            row.section = changes["section"]
+        for attr in ("label", "display_order", "mandatory", "is_active"):
+            if attr in changes:
+                setattr(row, attr, changes[attr])
+        self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_CUSTOM_FIELD_UPDATED",
+            entity_type="employee_custom_field",
+            entity_id=row.id,
+            details={k: v for k, v in changes.items() if k != "options"},
+        )
+        self.db.commit()
+        return self._custom_out(row)
+
+    def write_sections(self, actor: User, data: FieldSectionsWrite) -> EmployeeFieldLayout:
+        import re
+
+        company_id = actor.company_id
+        assert company_id is not None
+        new: list[tuple[str, str]] = []
+        for s_in in data.sections:
+            key = s_in.key or re.sub(r"[^a-z0-9]+", "_", s_in.name.lower()).strip("_")[:50]
+            if not key or not key[0].isalpha():
+                key = f"section_{key}"[:50]
+            new.append((key, s_in.name.strip()))
+        keys = [k for k, _ in new]
+        if len(set(keys)) != len(keys):
+            raise ValidationError("Each section must have a different name.")
+        used = {f.section for f in self.layout(company_id).fields}
+        dropped = used - set(keys)
+        if dropped:
+            raise ConflictError(
+                "A section that still holds fields cannot be removed. Move its fields first.",
+                details={"sections": sorted(dropped)},
+            )
+        for row in self.repo.sections(company_id):
+            self.repo.delete(row)
+        for i, (k, n) in enumerate(new):
+            self.repo.add(
+                EmployeeFieldSection(company_id=company_id, key=k, name=n, display_order=i)
+            )
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_FIELD_SECTIONS_UPDATED",
+            entity_type="employee_field_section",
+            entity_id=None,
+            details={"sections": keys},
+        )
+        self.db.commit()
+        return self.layout(company_id)
+
+    def write_order(self, actor: User, data: FieldOrderWrite) -> EmployeeFieldLayout:
+        from app.core.employee_fields import FIELDS_BY_KEY
+
+        company_id = actor.company_id
+        assert company_id is not None
+        sections = self._section_keys(company_id)
+        current = {x.key: x for x in self._standard(company_id)}
+        customs = {str(c.id): c for c in self.repo.custom_fields(company_id)}
+        customs.update({c.key: c for c in customs.values()})
+        overrides = self.repo.settings(company_id)
+        for order, item in enumerate(data.items):
+            if item.section not in sections:
+                raise ValidationError("No such section.", details={"field": "section"})
+            if item.kind == "standard":
+                f = FIELDS_BY_KEY.get(item.key)
+                if f is None:
+                    raise ValidationError(f"No such employee field: {item.key}.")
+                if f.protected:
+                    continue  # protected fields keep their shipped place
+                row = overrides.get(item.key)
+                if row is None:
+                    cur = current[item.key]
+                    self.repo.add(
+                        EmployeeFieldSetting(
+                            company_id=company_id,
+                            field_key=item.key,
+                            visible=cur.visible,
+                            mandatory=cur.mandatory,
+                            section=item.section,
+                            display_order=order,
+                        )
+                    )
+                else:
+                    row.section, row.display_order = item.section, order
+            else:
+                c = customs.get(item.key)
+                if c is None:
+                    raise ValidationError(f"No such custom field: {item.key}.")
+                c.section, c.display_order = item.section, order
+        self.db.flush()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_FIELDS_REORDERED",
+            entity_type="employee_field",
+            entity_id=None,
+            details={"count": len(data.items)},
+        )
+        self.db.commit()
+        return self.layout(company_id)
+
+    # --- employee writes ----------------------------------------------------
+
+    @staticmethod
+    def _parse(field: EmployeeCustomField, raw: Any) -> Any:
+        from datetime import date as date_type
+        from decimal import InvalidOperation
+
+        t = field.field_type
+        if t in ("text", "dropdown", "file") and not isinstance(raw, str):
+            raise ValidationError(f"{field.label} must be text.", details={"field": field.key})
+        if t == "text":
+            if len(raw) > 1000:
+                raise ValidationError(
+                    f"{field.label} is at most 1000 characters.", details={"field": field.key}
+                )
+            return raw.strip()
+        if t == "dropdown":
+            if raw not in (field.options or []):
+                raise ValidationError(
+                    f"{field.label} must be one of its options.", details={"field": field.key}
+                )
+            return raw
+        if t == "file":
+            try:
+                return str(uuid.UUID(raw))
+            except ValueError as exc:
+                raise ValidationError(
+                    f"{field.label} must be the id of an uploaded file.",
+                    details={"field": field.key},
+                ) from exc
+        if t == "number":
+            if isinstance(raw, bool):
+                raise ValidationError(
+                    f"{field.label} must be a number.", details={"field": field.key}
+                )
+            try:
+                value = Decimal(str(raw).strip())
+            except InvalidOperation as exc:
+                raise ValidationError(
+                    f"{field.label} must be a number.", details={"field": field.key}
+                ) from exc
+            if not value.is_finite() or abs(value) >= Decimal("1e14"):
+                raise ValidationError(
+                    f"{field.label} is out of range.", details={"field": field.key}
+                )
+            return value
+        if t == "date":
+            try:
+                return raw if isinstance(raw, date_type) else date_type.fromisoformat(str(raw))
+            except ValueError as exc:
+                raise ValidationError(
+                    f"{field.label} must be a date (YYYY-MM-DD).", details={"field": field.key}
+                ) from exc
+        # checkbox
+        if isinstance(raw, bool):
+            return raw
+        text = str(raw).strip().lower()
+        if text in ("yes", "true", "1"):
+            return True
+        if text in ("no", "false", "0"):
+            return False
+        raise ValidationError(f"{field.label} must be yes or no.", details={"field": field.key})
+
+    def check_employee_write(
+        self,
+        company_id: uuid.UUID,
+        standard: dict[str, Any],
+        custom: dict[str, Any] | None,
+        creating: bool,
+    ) -> dict[EmployeeCustomField, Any]:
+        """Mandatory and type checks for one employee write. On create every mandatory
+        field must have a value; on update only the fields being changed are checked
+        (a mandatory field cannot be emptied). Returns the parsed custom values (None
+        clears one)."""
+        mandatory = self.mandatory_keys(company_id)
+        missing = sorted(
+            k
+            for k in mandatory
+            if (
+                standard.get(k) in _EMPTY if creating else (k in standard and standard[k] in _EMPTY)
+            )
+        )
+        fields = {c.key: c for c in self.repo.custom_fields(company_id)}
+        custom = custom or {}
+        unknown = sorted(set(custom) - set(fields))
+        if unknown:
+            raise ValidationError("Unknown custom fields.", details={"fields": unknown})
+        parsed: dict[EmployeeCustomField, Any] = {}
+        for key, raw in custom.items():
+            f = fields[key]
+            if not f.is_active:
+                raise ValidationError(f"{f.label} is switched off.", details={"field": key})
+            parsed[f] = None if raw in _EMPTY else self._parse(f, raw)
+        for f in fields.values():
+            if not (f.is_active and f.mandatory):
+                continue
+            if (creating and parsed.get(f) is None) or (f in parsed and parsed[f] is None):
+                missing.append(f.key)
+        if missing:
+            raise ValidationError(
+                "Some required fields are missing: " + ", ".join(missing) + ".",
+                details={"missing": missing},
+            )
+        return parsed
+
+    def save_values(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, parsed: dict[EmployeeCustomField, Any]
+    ) -> list[str]:
+        """Store parsed custom values; returns the keys that changed (for the audit row,
+        which never carries the values themselves)."""
+        existing = self.repo.values(company_id, employee_id)
+        changed = []
+        for f, value in parsed.items():
+            row = existing.get(f.id)
+            column = {
+                "number": "value_number",
+                "date": "value_date",
+                "checkbox": "value_bool",
+            }.get(f.field_type, "value_text")
+            if value is None:
+                if row is not None:
+                    self.repo.delete(row)
+                    changed.append(f.key)
+                continue
+            if row is None:
+                row = EmployeeCustomFieldValue(
+                    company_id=company_id, employee_id=employee_id, field_id=f.id
+                )
+                setattr(row, column, value)
+                self.repo.add(row)
+                changed.append(f.key)
+            elif getattr(row, column) != value:
+                setattr(row, column, value)
+                changed.append(f.key)
+        self.db.flush()
+        return changed
+
+    # --- import and export --------------------------------------------------
+
+    def import_form(self, company_id: uuid.UUID, form: Any) -> Any:
+        """The employees import form with this company's mandatory fields required and
+        its active custom fields as ``custom_<key>`` columns."""
+        from dataclasses import replace
+
+        from app.core.import_catalogue import ImportColumn
+
+        column_field = {
+            "last_name": "last_name",
+            "phone": "phone",
+            "department_code": "department_id",
+            "location": "location_id",
+            "position": "position",
+            "level": "level",
+            "reporting_manager_code": "reporting_manager_id",
+        }
+        mandatory = self.mandatory_keys(company_id)
+        hints = {
+            "text": "Text",
+            "number": "A number",
+            "date": "A date",
+            "dropdown": "One of: ",
+            "checkbox": "yes or no",
+            "file": "The id of an uploaded file",
+        }
+        columns = [
+            replace(c, required=True) if column_field.get(c.name) in mandatory else c
+            for c in form.columns
+        ]
+        for f in self.repo.custom_fields(company_id):
+            if not f.is_active:
+                continue
+            hint = hints[f.field_type] + (
+                ", ".join(f.options or []) if f.field_type == "dropdown" else ""
+            )
+            columns.append(
+                ImportColumn(
+                    name=f"custom_{f.key}",
+                    label=f.label,
+                    required=f.mandatory,
+                    hint=hint,
+                    example="",
+                    is_date=f.field_type == "date",
+                )
+            )
+        return replace(form, columns=tuple(columns))
+
+    def export_columns(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID]
+    ) -> tuple[list[str], dict[uuid.UUID, list[Any]]]:
+        """Active custom fields as extra export columns: their import names (`custom_<key>`,
+        WP35, so the file imports back), and per employee the values in that order."""
+        from app.modules.hr.schemas import _custom_value
+
+        fields = [f for f in self.repo.custom_fields(company_id) if f.is_active]
+        index = {f.id: i for i, f in enumerate(fields)}
+        rows: dict[uuid.UUID, list[Any]] = {e: [""] * len(fields) for e in employee_ids}
+        for v in self.repo.values_for(company_id, employee_ids):
+            if v.field_id in index:
+                value = _custom_value(v)
+                rows[v.employee_id][index[v.field_id]] = (
+                    ("yes" if value else "no") if isinstance(value, bool) else (value or "")
+                )
+        return [f"custom_{f.key}" for f in fields], rows

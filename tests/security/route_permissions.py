@@ -808,6 +808,13 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/employees/{employee_id}/career-history"): RouteRequirement(
         "hr.employee_edit", PermissionLevel.view, PermissionScope.own
     ),
+    # Work prompt 32: nationality, read under route 22's own / team / company reach.
+    ("GET", "/api/v1/employees/nationality-options"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/employees/{employee_id}/nationality"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
     ("GET", "/api/v1/imports/forms"): RouteRequirement(
         "platform.import_export", PermissionLevel.view, PermissionScope.company
     ),
@@ -855,6 +862,69 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("DELETE", "/api/v1/clearance-checklist/{item_id}"): RouteRequirement(
         "hr.clearance_checklist", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/questions"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/questions"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/performance/questions/order"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/performance/questions/{question_id}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/performance/questions/{question_id}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/cycles/{id}/config"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/performance/cycles/{id}/config"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/cycles/{id}/participants"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/cycles/{id}/answers"): RouteRequirement(
+        "performance.reviews", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/performance/cycles/{id}/answers/{employee_id}"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/employee-fields"): RouteRequirement(
+        "hr.employee_fields", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/employee-fields/standard/{field_key}"): RouteRequirement(
+        "hr.employee_fields", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/employee-fields/custom"): RouteRequirement(
+        "hr.employee_fields", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/employee-fields/custom/{field_id}"): RouteRequirement(
+        "hr.employee_fields", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/employee-fields/sections"): RouteRequirement(
+        "hr.employee_fields", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/employee-fields/order"): RouteRequirement(
+        "hr.employee_fields", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/people-lists/{kind}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/people-lists/{kind}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/people-lists/{kind}/order"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/people-lists/{kind}/{item_id}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/people-lists/{kind}/{item_id}"): RouteRequirement(
+        "hr.people_lists", PermissionLevel.configure, PermissionScope.company
     ),
     ("GET", "/api/v1/attendance-policies"): RouteRequirement(
         "time_leave.attendance_policies", PermissionLevel.view, PermissionScope.company
@@ -954,5 +1024,59 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("DELETE", "/api/v1/payroll/overtime-policies/{policy_id}"): RouteRequirement(
         "payroll.overtime", PermissionLevel.configure, PermissionScope.company
+    ),
+    # WP37: shift rotation, roster and day overrides.
+    ("GET", "/api/v1/shifts/rotations"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/shifts/rotations"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/shifts/rotations/{rotation_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/shifts/rotations/{rotation_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/shifts/rotation-assignments"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/shifts/rotation-assignments"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/shifts/rotation-assignments/{assignment_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/shifts/overrides"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/shifts/overrides/{override_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/shifts/roster"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
+    # WP38: holidays edit, copy a year, optional holidays.
+    ("PUT", "/api/v1/holidays/{holiday_id}"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/holidays/copy-year"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/holidays/optional"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/holidays/{holiday_id}/take"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/holidays/optional/claims"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/holidays/optional/claims/{claim_id}"): RouteRequirement(
+        "time_leave.holidays", PermissionLevel.view, PermissionScope.own
+    ),
+    # WP40: salary structures that fit an employee.
+    ("GET", "/api/v1/payroll/structures/for-employee/{employee_id}"): RouteRequirement(
+        "payroll.salary", PermissionLevel.operate, PermissionScope.company
     ),
 }

@@ -1913,6 +1913,96 @@ Audited as `LEAVE_YEAR_CHANGED`, with the effect and counts.
 
 `POST /shifts/{id}/assign-department {department_id, effective_from, effective_to}` (`time_leave.shift_assignments` operate) assigns the shift to every active employee of the department. Anyone who already has a shift on those dates is skipped and listed. Audited as `SHIFT_ASSIGNED_TO_DEPARTMENT`.
 
+**Shift rotation, roster and shift pay (WP37).**
+
+Tables (all tenant tables, `TenantBase`, RLS, isolation-tested):
+- `shift_rotations`: `name TEXT` (unique per company, case-insensitive, among live rows), `pattern JSONB NOT NULL`, a list of 1–62 days, each a shift id (string) or `null` for a day off; `is_active BOOL`. Every shift id must be a live shift of the same company.
+- `shift_rotation_assignments`: `rotation_id`, exactly one of `employee_id` / `department_id` / `group_id` (check constraint), `anchor_date DATE NOT NULL` (day 1 of the pattern), `effective_to DATE NULL` (≥ anchor). Two live assignments for the same target may not overlap.
+- `shift_day_overrides`: `employee_id`, `date`, `shift_id NULL` (`null` = a day off), `note TEXT NULL`. One live row per employee and date.
+- `shifts.shift_allowance NUMERIC(14,2) NOT NULL DEFAULT 0`: paid per day worked on the shift. `night_allowance` keeps its meaning (also per day worked) and is now paid.
+
+**The shift an employee works on a date** is resolved in this order, the first match wins:
+1. a day override for that date (a shift, or a day off);
+2. a direct assignment (`employee_shifts`), as before;
+3. a rotation assigned to the employee;
+4. a rotation assigned to a group the employee belongs to (the oldest assignment wins when several match);
+5. a rotation assigned to the employee's department.
+
+A rotation's day is `pattern[(date − anchor_date) mod len(pattern)]`. Late marks, payable-hour margins, auto check-out and weekly offs all use this resolver. A rotation day off counts as a weekly off. A rotation working day is a working day whatever the weekday.
+
+Routes (`time_leave.shifts`: `view` to read, `configure` to write; the roster at `view` with the caller's scope):
+- `GET/POST /shifts/rotations`, `PUT/DELETE /shifts/rotations/{id}`. A rotation still assigned cannot be deleted (409).
+- `GET/POST /shifts/rotation-assignments`, `DELETE /shifts/rotation-assignments/{id}`.
+- `PUT /shifts/overrides {employee_id, date, shift_id|null, note}` (upsert), `DELETE /shifts/overrides/{id}`.
+- `GET /shifts/roster?from&to[&department_id]`: at most 62 days. Each employee's resolved shift per date, with the source (`override`, `direct`, `rotation`). HR sees the company, a manager their team, anyone else themselves.
+
+Every write is audited (`SHIFT_ROTATION_*`, `SHIFT_ROTATION_ASSIGNED`, `SHIFT_ROTATION_UNASSIGNED`, `SHIFT_OVERRIDE_SET`, `SHIFT_OVERRIDE_REMOVED`).
+
+**Shift pay.** For a payroll month, each employee's days are counted per resolved shift: attendance `present` counts 1, `half_day` counts 0.5. Each shift's `shift_allowance + night_allowance` is multiplied by those days and rounded half-up to 0.01. The total becomes one automatic one-off earning (`auto_source = shift_pay`, category `shift_pay`, taxable), shown in the run gate and made pending before a run. HR may overwrite the amount or dismiss it, exactly like overtime (8.8). As a one-off line it is in gross and taxable, and it is not part of the statutory (PF/ESI) wage base. Employees with no allowance-bearing shift get no line, so their payslips are unchanged.
+
+**Holiday configuration (WP38).**
+
+- `holidays.applies_to_location_id` (nullable FK to `company_locations`) and `holidays.description` (text, at most 500 characters). A holiday applies to an employee when its department, if set, is theirs **and** its location, if set, is theirs. The uniqueness index is (company, date, department, location), nulls not distinct, live rows only.
+- `optional_holiday_claims` (TenantBase, RLS): `holiday_id`, `employee_id`, soft delete. There is at most one live claim per holiday and employee.
+- A **day off** for an employee is either a mandatory holiday that applies to them, or an optional one they have taken. Every consumer reads it through one repository query (`HolidayRepository.list_in_range(..., location_id, employee_id)`): leave day counts, attendance written for leave, regularization refusal, payroll working days and loss of pay, and the attendance calendar.
+- The setting `leave.optional_holidays_per_year` (integer 0–30, default 2, permission `time_leave.holidays`) sets how many optional holidays one person may take per calendar year of the holiday's date.
+- **Taking an optional holiday** (`POST /holidays/{id}/take`): the employee takes one for themselves, or HR names `employee_id`; anyone else naming someone gets 404. Refusals:
+  - a holiday that is not found, or does not apply to the person: 404;
+  - a holiday that is not optional: 422;
+  - a date before the company's today: 422;
+  - a holiday already taken, or the yearly limit reached: 409;
+  - a pending or approved leave on that date: 409.
+- **Cancelling** (`DELETE /holidays/optional/claims/{id}`): the owner or HR, before the day only. A passed day stays as it was.
+- **Lists:** `GET /holidays/optional?year` returns the person's optional holidays, `allowed` and `used`. `GET /holidays/optional/claims?year` is HR only.
+- **Editing** (`PUT /holidays/{id}`) replaces every field. An optional holiday someone has taken cannot be moved to another date or made mandatory (409); a rename or description change is allowed.
+- **Copying a year** (`POST /holidays/copy-year {from_year, to_year}`) copies each holiday to the same day and month. It skips 29 February and any holiday already present for the same department and location, and returns `copied` and `skipped`. Festivals with moving dates must then be corrected by hand.
+- **Audit actions:** `HOLIDAY_UPDATED`, `HOLIDAYS_COPIED`, `OPTIONAL_HOLIDAY_TAKEN`, `OPTIONAL_HOLIDAY_CANCELLED`.
+
+**Department configuration (WP39).**
+
+- **New columns on `departments`:**
+  - `is_active` (default true);
+  - `deputy_head_employee_id` (an FK to `employees`; must be an active employee, and not the head);
+  - `cost_centre` (up to 30 characters);
+  - `headcount_limit` (a positive integer or null; the check is `ck_departments_headcount_limit`).
+- **Company rules** (settings catalogue, section `departments`, permission `hr.departments`):
+  - `hr.department_code_required` (default false): with it on, a department cannot be created or saved without a code (422).
+  - `hr.department_max_depth` (1–10, default 5): placing a department, together with its own sub-departments, deeper than this is refused (422).
+  - `hr.department_headcount_limit` (`warn` or `block`, default `warn`):
+    - `warn` lets people in and marks the department `over_limit`;
+    - `block` refuses anyone joining, moving in or being reactivated into a full department (409).
+  - `hr.department_head_sees_department` (default false): the head and deputy head also see the attendance, leave and shift roster of everyone in their department and its sub-departments. This adds to their own scope, whatever their role.
+- **Deactivating** (`PUT … {is_active: false}`) is refused while the department has active employees (409, `employee_count`) or active sub-departments (409, `child_count`).
+  - An inactive department takes no employees and no sub-departments (422).
+  - It is left out of `GET /departments?active_only=true`.
+  - It can be reactivated only while its parent is active.
+- **The deputy head** acts with the head at a `department_head` approval level, never for their own requests. Leaving clears the deputy the same way it clears the head.
+- **Who may create, edit or deactivate departments** is the `hr.departments` grant in the permission matrix (Roles and permissions); the screen shows it.
+
+**Structures and statutory (WP40).**
+
+- **Component settings** (new columns on `salary_components`; earnings only, a deduction or employer line keeps the defaults or the save is refused 400):
+  - `in_pf_wage` (default false): the provident-fund wage is the earned amounts of the marked components; with none marked it is the basic, as before.
+  - `in_esi_wage` (default true): the state-insurance wage and its ceiling test use the marked components only.
+  - `is_prorated` (default true): false pays the component in full (its share of the month for a salary row that covers part of it) whenever the month has a paid day; no paid day pays nothing.
+  - `rounding`: `cent` (default, 2 places half up), `unit_nearest` (whole unit half up) or `unit_up` (whole unit, up). The balance absorbs the difference, so the balance itself is always prorated and `cent` (400 otherwise). Without a balance the residual goes on the largest prorated `cent` line.
+  - `hide_when_zero` (default false): a zero line of the component is left off the payslip.
+  - `payslip_name` (up to 100 characters): printed on the payslip instead of `name`.
+  - `is_taxable` (existing) now counts: income tax is projected on the taxable components and the taxable one-off lines. `payroll_items.taxable_gross` keeps that figure; the year-to-date taxable income sums it, or the gross for items made before WP40.
+- **Who a structure is for:** `salary_structures.location_ids`, `department_ids`, `group_ids` (empty means anyone) and `restrict_to_scope` (default false). An employee fits when they are in every list that is set (any one of the groups is enough) and, when `level` is set, has that level (ignoring case). Ids must be the company's own (422).
+  - `restrict_to_scope` true: assigning the structure to someone who does not fit is refused (422, `field: structure_id`). This includes an approved raise.
+  - `GET /payroll/structures/for-employee/{employee_id}` (`payroll.salary` operate): every active structure for that person's salary screen. Those that fit come first, the most matched first, then by name (`fits: true`, `matched_on`). Those that do not fit follow (`fits: false`), except a structure restricted to its scope, which is left out. Another company's employee: 404.
+- **Professional tax by work location:** `statutory_configs.pt_state_source` is `company` (default: everyone pays the slabs of `pt_state`) or `work_location`. With `work_location`:
+  - each employee pays the slabs of their work location's state;
+  - `pt_state` becomes optional and is the fallback for someone whose location has no state;
+  - `pt_exempt_states` lists states the company confirms charge no professional tax, chosen from the shared state list (422 otherwise); people there pay none;
+  - a state with no slabs in force and not listed stops the run (409, naming the state and the person). A location state that is not in the shared list, or a person with no state and no fallback, also stops the run (409).
+- **Pay day** (settings, section `payroll`, permission `payroll.runs` operate):
+  - `payroll.pay_day_rule`: `last_working_day` (default; the company's weekend and holidays), `last_day`, or `day_of_next_month`;
+  - `payroll.pay_day_of_month` (1–28, default 1) is used with `day_of_next_month`;
+  - a new run stores `payroll_runs.pay_date`, and payslip emails and the bank payment file use it. Runs made before WP40 keep using the approval day.
+- **Attendance cut-off:** `payroll.attendance_cutoff_day` (0–28, default 0 = the month end). A run does not count unpaid days after the cut-off while employed; days before joining or after leaving still count. The next run's loss-of-pay correction (8.7) recovers them, and with a cut-off set it always looks at least one month back, whatever `payroll.lop_correction_months` says.
+
 **The payroll run gate (phase 8, package 8.1).**
 
 `GET /payroll/runs/readiness?month&year` (`payroll.runs` operate) lists every check with its severity, the count found, and up to 20 people. `POST /payroll/runs` refuses with 409 while any blocking check finds something (`details.checks`).
@@ -2149,7 +2239,9 @@ A department with live sub-departments can't be deleted (409). `GET /departments
 | 77 | GET | `/performance/report` | HR | Company-wide distribution and completion rates |
 
 
-**A cycle for one group (phase 9, package 9.4).** `POST /performance/cycles` and `PUT /performance/cycles/{id}` take an optional `group_id` (a group from Settings → Groups, 10.2c; another company's is 404). Without one a cycle is for everyone, as before. With one, only the group's members (as they are at the time) take part: activation notifies only them; goals can be set (by anyone) only for them and a summary finalized only for them (409 for anyone else); the report counts only them. The group can be changed or cleared (null) only while the cycle is a draft (409 after). One active cycle per company stays the rule.
+**A cycle for one group (phase 9, package 9.4).** `POST /performance/cycles` and `PUT /performance/cycles/{id}` take an optional `group_id` (a group from Settings → Groups, 10.2c; another company's is 404). Without one a cycle is for everyone, as before. With one, only the group's members (as they are at the time) take part: activation notifies only them; goals can be set (by anyone) only for them and a summary finalized only for them (409 for anyone else); the report counts only them. The group can be changed or cleared (null) only while the cycle is a draft (409 after).
+
+**Several cycles at once (10.3, decided 12 Dec).** Cycles may overlap in dates and be active at the same time as long as they share no employee: creating a cycle whose dates overlap another, activating one while another active cycle exists, or changing a draft cycle's group is refused (409) when the two audiences have anyone in common (a cycle without a group holds everyone, so it shares with every other cycle). An employee's goals and summary come from their own active cycle (the most recently started one that holds them, should group membership change later). `GET /performance/report` takes an optional `cycle_id` (404 if not this company's); without it, the most recently started active cycle.
 
 ### 10.6 Payroll — 22 routes
 

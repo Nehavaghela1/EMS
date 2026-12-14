@@ -5,7 +5,7 @@ import { DataTable, type DataTableColumn } from "../../../shared/components/Data
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { useDebounce } from "../../../shared/hooks/useDebounce";
 import { useToast } from "../../../app/toast-context";
-import { useHasRole } from "../../../shared/hooks/useRole";
+import { useCan } from "../../../app/useCan";
 import { parseApiError } from "../../../shared/api/errors";
 import {
   listDepartments,
@@ -19,17 +19,15 @@ import {
   type Employee,
   type BulkActionResponse,
 } from "../api";
-import { listCompanies, updateUserRole } from "../../identity/api";
+import { updateUserRole } from "../../identity/api";
 
 export function EmployeeListPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const isSuperAdmin = useHasRole("super_admin");
-  const canCreate = useHasRole("hr_admin", "super_admin");
+  const canCreate = useCan("hr.employees", "operate", "company");
   const { page, limit, setPage } = usePagination();
   const [q, setQ] = useState(searchParams.get("q") || "");
   const debouncedQ = useDebounce(q);
-  const [companyId, setCompanyId] = useState(searchParams.get("companyId") || "");
   const [departmentId, setDepartmentId] = useState("");
   const [roleFilter, setRoleFilter] = useState(""); // "" | "owner" | "hr_admin" | "employee"
   const [sort, setSort] = useState<string | null>(null);
@@ -43,30 +41,18 @@ export function EmployeeListPage() {
     if (urlQ !== null) {
       setQ(urlQ);
     }
-    const cid = searchParams.get("companyId");
-    if (cid) {
-      setCompanyId(cid);
-    }
   }, [searchParams]);
-
-  const companiesQuery = useQuery({
-    queryKey: ["companies", "all-filter"],
-    queryFn: () => listCompanies({ page: 1, limit: 100 }),
-    enabled: isSuperAdmin,
-  });
 
   const departmentsQuery = useQuery({
     queryKey: ["departments", "all-for-filter"],
     queryFn: () => listDepartments({ page: 1, limit: 100 }),
-    enabled: !isSuperAdmin,
   });
 
   const employeesQuery = useQuery({
-    queryKey: ["employees", { q: debouncedQ, companyId, departmentId, role: roleFilter, sort, page, limit }],
+    queryKey: ["employees", { q: debouncedQ, departmentId, role: roleFilter, sort, page, limit }],
     queryFn: () =>
       listEmployees({
         q: debouncedQ || undefined,
-        company_id: (isSuperAdmin && companyId) ? companyId : undefined,
         department_id: departmentId || undefined,
         role: roleFilter || undefined,
         sort: sort ?? undefined,
@@ -1011,7 +997,7 @@ export function EmployeeListPage() {
             </svg>
           </div>
 
-          {!isSuperAdmin && (
+          {(
             <select
               value={departmentId}
               onChange={(e) => {
@@ -1037,31 +1023,6 @@ export function EmployeeListPage() {
             </select>
           )}
 
-          {isSuperAdmin && (
-            <select
-              value={companyId}
-              onChange={(e) => {
-                setCompanyId(e.target.value);
-                setPage(1);
-              }}
-              style={{
-                height: "36px",
-                borderRadius: "6px",
-                border: "1px solid #e2e8f0",
-                fontSize: "0.84rem",
-                padding: "0 10px",
-                minWidth: "160px",
-                background: "#f8fafc",
-              }}
-            >
-              <option value="">All Companies</option>
-              {companiesQuery.data?.items.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          )}
 
           <select
             value={roleFilter}

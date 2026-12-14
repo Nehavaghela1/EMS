@@ -14,6 +14,7 @@ from app.modules.payroll.payslip_engine import (
     calculate_payslip,
 )
 from tests.unit.test_payslip_engine import (
+    _INDIA_FY_START,
     _NEW_REGIME_RULES,
     TAX_SLABS_EXTENDED,
     _no_statutory,
@@ -45,6 +46,7 @@ def _run(**extra):
             month=4,
             year=2026,
             financial_year="2026-2027",
+            fiscal_year_start_month=_INDIA_FY_START,
             working_days=Decimal("30"),
             present_days=Decimal("30"),
             paid_leave_days=Decimal("0"),

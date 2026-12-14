@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
-import { useHasRole } from "../../../shared/hooks/useRole";
 import { listLocations } from "../../identity/api";
 import {
   createGroup,
@@ -22,6 +21,7 @@ import {
   type GroupMemberPreview,
   type GroupWriteInput,
 } from "../../hr/api";
+import { useCan } from "../../../app/useCan";
 
 /**
  * Groups (phase 3, package 3.2; API Spec 10.2c).
@@ -62,7 +62,7 @@ function words(value: string): string {
 }
 
 export function GroupsPage() {
-  const canEdit = useHasRole("hr_admin");
+  const canEdit = useCan("hr.groups", "configure", "company");
   const [groups, setGroups] = useState<GroupListItem[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [preview, setPreview] = useState<{ total: number; items: GroupMemberPreview[] } | null>(null);
