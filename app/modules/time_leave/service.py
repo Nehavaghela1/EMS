@@ -1,6 +1,7 @@
 import logging
 import os
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -291,6 +292,126 @@ def _status_for(hours: Decimal, half_threshold: Decimal) -> AttendanceStatus:
     return AttendanceStatus.present
 
 
+@dataclass(frozen=True)
+class ResolvedShift:
+    """WP37: the shift one employee works on one date. `shift` is None on a day off or
+    when nothing assigns a shift; `source` says which rule decided (None: no rule)."""
+
+    shift: Shift | None
+    source: str | None  # "override" | "direct" | "rotation" | None
+    day_off: bool = False
+
+
+class ShiftResolver:
+    """WP37 (Spec "Shift rotation, roster and shift pay"): the shift an employee works on
+    a date. First match wins: a day override; a direct assignment (employee_shifts); a
+    rotation assigned to the employee; to one of their groups (oldest assignment first);
+    to their department. Everything is read once per resolver and cached."""
+
+    def __init__(self, db: Session, company_id: uuid.UUID):
+        from app.modules.time_leave.repository import ShiftRotationRepository
+
+        self.db = db
+        self.company_id = company_id
+        self.repo = ShiftRotationRepository(db)
+        self._shifts: dict[uuid.UUID, Shift] | None = None
+        self._rotations: dict[uuid.UUID, Any] | None = None
+        self._assignments: list[Any] | None = None
+        self._members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self._overrides: dict[uuid.UUID, dict[date, Any]] = {}
+        self._direct: dict[uuid.UUID, list[tuple[date, date | None, Shift]]] = {}
+        self._departments: dict[uuid.UUID, uuid.UUID | None] = {}
+
+    def _shift_map(self) -> dict[uuid.UUID, Shift]:
+        if self._shifts is None:
+            self._shifts = self.repo.shifts_by_id(self.company_id)
+        return self._shifts
+
+    def _load_rotations(self) -> None:
+        if self._assignments is None:
+            self._rotations = {r.id: r for r in self.repo.list_rotations(self.company_id)}
+            self._assignments = [
+                a
+                for a in self.repo.list_assignments(self.company_id)
+                if a.rotation_id in self._rotations
+            ]
+
+    def _overrides_for(self, employee_id: uuid.UUID) -> dict[date, Any]:
+        if employee_id not in self._overrides:
+            rows = self.repo.overrides_between(self.company_id, [employee_id], date.min, date.max)
+            self._overrides[employee_id] = {r.date: r for r in rows}
+        return self._overrides[employee_id]
+
+    def _direct_for(self, employee_id: uuid.UUID) -> list[tuple[date, date | None, Shift]]:
+        if employee_id not in self._direct:
+            self._direct[employee_id] = [
+                (a.effective_from, a.effective_to, s)
+                for a, s in EmployeeShiftRepository(self.db).all_for_employee(
+                    self.company_id, employee_id
+                )
+            ]
+        return self._direct[employee_id]
+
+    def _department_of(self, employee: Any) -> uuid.UUID | None:
+        if hasattr(employee, "department_id"):
+            return employee.department_id
+        if employee not in self._departments:
+            row = EmployeeRepository(self.db).get_by_id_any_status(employee, self.company_id)
+            self._departments[employee] = row.department_id if row is not None else None
+        return self._departments[employee]
+
+    def _in_group(self, group_id: uuid.UUID, employee_id: uuid.UUID) -> bool:
+        if group_id not in self._members:
+            from app.modules.hr.service import GroupService
+
+            self._members[group_id] = GroupService(self.db).member_ids(self.company_id, group_id)
+        return employee_id in self._members[group_id]
+
+    def _rotation_day(self, assignment: Any, day: date) -> ResolvedShift:
+        assert self._rotations is not None
+        pattern = self._rotations[assignment.rotation_id].pattern or []
+        if not pattern:
+            return ResolvedShift(None, None)
+        entry = pattern[(day - assignment.anchor_date).days % len(pattern)]
+        if entry is None:
+            return ResolvedShift(None, "rotation", day_off=True)
+        shift = self._shift_map().get(uuid.UUID(str(entry)))
+        return ResolvedShift(shift, "rotation", day_off=shift is None)
+
+    def resolve(self, employee: Any, day: date) -> ResolvedShift:
+        """`employee` is an Employee row or an employee id."""
+        employee_id = employee.id if hasattr(employee, "id") else employee
+        override = self._overrides_for(employee_id).get(day)
+        if override is not None:
+            if override.shift_id is None:
+                return ResolvedShift(None, "override", day_off=True)
+            return ResolvedShift(self._shift_map().get(override.shift_id), "override")
+        for start, end, shift in self._direct_for(employee_id):
+            if start <= day and (end is None or day <= end):
+                return ResolvedShift(shift, "direct")
+        self._load_rotations()
+        assert self._assignments is not None
+        live = [
+            a
+            for a in self._assignments
+            if a.anchor_date <= day and (a.effective_to is None or day <= a.effective_to)
+        ]
+        for a in live:
+            if a.employee_id == employee_id:
+                return self._rotation_day(a, day)
+        for a in live:
+            if a.group_id is not None and self._in_group(a.group_id, employee_id):
+                return self._rotation_day(a, day)
+        department_id = self._department_of(employee)
+        for a in live:
+            if a.department_id is not None and a.department_id == department_id:
+                return self._rotation_day(a, day)
+        return ResolvedShift(None, None)
+
+    def shift_on(self, employee: Any, day: date) -> Shift | None:
+        return self.resolve(employee, day).shift
+
+
 class WorkCalendarResolver:
     """Which days are off for one employee (phase 7, package 7.2). In order: the shift
     the employee is on that day, when it has its own weekly offs; else the calendar of
@@ -307,6 +428,12 @@ class WorkCalendarResolver:
         self.default = set(settings_row.weekend_days) if settings_row else {6, 7}
         self._calendars: dict[uuid.UUID, WorkCalendar] | None = None
         self._shifts: dict[uuid.UUID, list[tuple[date, date | None, list | None]]] = {}
+        self._shift_resolver: ShiftResolver | None = None
+
+    def _resolver(self) -> "ShiftResolver":
+        if self._shift_resolver is None:
+            self._shift_resolver = ShiftResolver(self.db, self.company_id)
+        return self._shift_resolver
 
     def _calendar(self, location_id: uuid.UUID | None) -> WorkCalendar | None:
         if location_id is None:
@@ -332,6 +459,11 @@ class WorkCalendarResolver:
     def weight(self, employee: Any | None, day: date) -> Decimal:
         weekday = day.isoweekday()
         if employee is not None:
+            # WP37: a day override or a rotation decides the day outright (a rotation's
+            # pattern is its weekly offs). A direct assignment behaves as before.
+            resolved = self._resolver().resolve(employee, day)
+            if resolved.source in ("override", "rotation"):
+                return Decimal("0") if resolved.day_off else Decimal("1")
             offs = self._shift_offs(employee.id, day)
             if offs is not None:
                 return Decimal("0") if weekday in offs else Decimal("1")
@@ -682,13 +814,11 @@ class AttendanceService:
 
         if record.check_in is None or record.check_out is None:
             return
-        assigned = EmployeeShiftRepository(self.db).get_assigned_shift(
-            company_id=company_id, employee_id=record.employee_id, as_of_date=record.date
-        )
-        if assigned is None:
+        shift = ShiftResolver(self.db, company_id).shift_on(record.employee_id, record.date)
+        if shift is None:
             return
         tz = ZoneInfo(SettingsService(self.db).value(company_id, "locale.timezone"))
-        payable = payable_hours(assigned[1], record.date, tz, record.check_in, record.check_out)
+        payable = payable_hours(shift, record.date, tz, record.check_in, record.check_out)
         if payable is None:
             return
         record.hours_worked = payable
@@ -708,16 +838,13 @@ class AttendanceService:
         from app.modules.identity.service import SettingsService
 
         settings_service = SettingsService(self.db)
-        shifts = EmployeeShiftRepository(self.db)
+        shifts = ShiftResolver(self.db, company_id)
         closed = 0
         zones: dict[uuid.UUID, Any] = {}
         for record in self.repo.list_open_records(company_id):
-            assigned = shifts.get_assigned_shift(
-                company_id=record.company_id, employee_id=record.employee_id, as_of_date=record.date
-            )
-            if assigned is None or assigned[1].auto_checkout_after_minutes is None:
+            shift = shifts.shift_on(record.employee_id, record.date)
+            if shift is None or shift.auto_checkout_after_minutes is None:
                 continue
-            shift = assigned[1]
             if record.company_id not in zones:
                 zones[record.company_id] = ZoneInfo(
                     settings_service.value(record.company_id, "locale.timezone")
@@ -1667,6 +1794,251 @@ class AttendanceService:
             kind="attendance_export",
         )
         return task.id
+
+
+ROSTER_MAX_DAYS = 62
+
+
+class ShiftRotationService:
+    """WP37: rotations, who they apply to, one-day overrides and the roster. Business
+    rules only; the resolver decides which shift applies on a date."""
+
+    def __init__(self, db: Session):
+        from app.modules.time_leave.repository import ShiftRotationRepository
+
+        self.db = db
+        self.repo = ShiftRotationRepository(db)
+        self.employee_repo = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    # rotations ---------------------------------------------------------------------
+    def list_rotations(self, company_id: uuid.UUID) -> list[Any]:
+        return self.repo.list_rotations(company_id)
+
+    def _get_rotation(self, company_id: uuid.UUID, rotation_id: uuid.UUID) -> Any:
+        row = self.repo.get(company_id, rotation_id)
+        if row is None:
+            raise NotFoundError("Rotation not found.")
+        return row
+
+    def _check_pattern(self, company_id: uuid.UUID, pattern: list[uuid.UUID | None]) -> list:
+        ids = {p for p in pattern if p is not None}
+        missing = ids - self.repo.live_shift_ids(company_id, ids)
+        if missing:
+            raise ValidationError(
+                "Every day of a rotation must be one of your shifts or a day off."
+            )
+        if not ids:
+            raise ValidationError("A rotation needs at least one working day.")
+        return [str(p) if p is not None else None for p in pattern]
+
+    def create_rotation(self, company_id: uuid.UUID, data: Any, actor: User) -> Any:
+        from app.modules.time_leave.models import ShiftRotation
+
+        if self.repo.name_taken(company_id, data.name):
+            raise ConflictError("A rotation with this name already exists.")
+        row = ShiftRotation(
+            company_id=company_id,
+            name=data.name,
+            pattern=self._check_pattern(company_id, data.pattern),
+            is_active=data.is_active,
+        )
+        self.repo.add(row)
+        self._audit(company_id, actor, "SHIFT_ROTATION_CREATED", row, {"days": len(row.pattern)})
+        self.db.commit()
+        return row
+
+    def update_rotation(
+        self, company_id: uuid.UUID, rotation_id: uuid.UUID, data: Any, actor: User
+    ) -> Any:
+        row = self._get_rotation(company_id, rotation_id)
+        if self.repo.name_taken(company_id, data.name, exclude_id=row.id):
+            raise ConflictError("A rotation with this name already exists.")
+        row.name = data.name
+        row.pattern = self._check_pattern(company_id, data.pattern)
+        row.is_active = data.is_active
+        self._audit(company_id, actor, "SHIFT_ROTATION_UPDATED", row, {"days": len(row.pattern)})
+        self.db.commit()
+        return row
+
+    def delete_rotation(self, company_id: uuid.UUID, rotation_id: uuid.UUID, actor: User) -> None:
+        row = self._get_rotation(company_id, rotation_id)
+        if self.repo.list_assignments(company_id, rotation_id=row.id):
+            raise ConflictError("This rotation is still assigned. Remove its assignments first.")
+        row.deleted_at = utcnow()
+        self._audit(company_id, actor, "SHIFT_ROTATION_DELETED", row, {})
+        self.db.commit()
+
+    # assignments -------------------------------------------------------------------
+    def list_assignments(self, company_id: uuid.UUID) -> list[Any]:
+        return self.repo.list_assignments(company_id)
+
+    def assign(self, company_id: uuid.UUID, data: Any, actor: User) -> Any:
+        from app.modules.hr.repository import GroupRepository
+        from app.modules.time_leave.models import ShiftRotationAssignment
+
+        self._get_rotation(company_id, data.rotation_id)
+        if data.employee_id is not None and (
+            self.employee_repo.get_by_id(data.employee_id, company_id) is None
+        ):
+            raise NotFoundError("Employee not found.")
+        if data.department_id is not None and (
+            DepartmentRepository(self.db).get_by_id(data.department_id, company_id) is None
+        ):
+            raise NotFoundError("Department not found.")
+        if data.group_id is not None and (
+            GroupRepository(self.db).get(company_id, data.group_id) is None
+        ):
+            raise NotFoundError("Group not found.")
+        clash = self.repo.overlapping_assignment(
+            company_id,
+            employee_id=data.employee_id,
+            department_id=data.department_id,
+            group_id=data.group_id,
+            start=data.anchor_date,
+            end=data.effective_to,
+        )
+        if clash is not None:
+            raise ConflictError("This person, department or group already has a rotation then.")
+        row = ShiftRotationAssignment(
+            company_id=company_id,
+            rotation_id=data.rotation_id,
+            employee_id=data.employee_id,
+            department_id=data.department_id,
+            group_id=data.group_id,
+            anchor_date=data.anchor_date,
+            effective_to=data.effective_to,
+        )
+        self.repo.add(row)
+        target = "employee" if data.employee_id else "department" if data.department_id else "group"
+        self._audit(
+            company_id,
+            actor,
+            "SHIFT_ROTATION_ASSIGNED",
+            row,
+            {"rotation_id": str(data.rotation_id), "target": target},
+            entity_type="shift_rotation_assignment",
+        )
+        self.db.commit()
+        return row
+
+    def unassign(self, company_id: uuid.UUID, assignment_id: uuid.UUID, actor: User) -> None:
+        row = self.repo.get_assignment(company_id, assignment_id)
+        if row is None:
+            raise NotFoundError("Assignment not found.")
+        row.deleted_at = utcnow()
+        self._audit(
+            company_id,
+            actor,
+            "SHIFT_ROTATION_UNASSIGNED",
+            row,
+            {"rotation_id": str(row.rotation_id)},
+            entity_type="shift_rotation_assignment",
+        )
+        self.db.commit()
+
+    # one-day overrides -------------------------------------------------------------
+    def set_override(self, company_id: uuid.UUID, data: Any, actor: User) -> Any:
+        from app.modules.time_leave.models import ShiftDayOverride
+
+        if self.employee_repo.get_by_id(data.employee_id, company_id) is None:
+            raise NotFoundError("Employee not found.")
+        if data.shift_id is not None and not self.repo.live_shift_ids(company_id, {data.shift_id}):
+            raise NotFoundError("Shift not found.")
+        row = self.repo.override_for(company_id, data.employee_id, data.date)
+        if row is None:
+            row = ShiftDayOverride(
+                company_id=company_id, employee_id=data.employee_id, date=data.date
+            )
+            self.repo.add(row)
+        row.shift_id = data.shift_id
+        row.note = data.note
+        self.db.flush()
+        self._audit(
+            company_id,
+            actor,
+            "SHIFT_OVERRIDE_SET",
+            row,
+            {"date": data.date.isoformat(), "day_off": data.shift_id is None},
+            entity_type="shift_day_override",
+        )
+        self.db.commit()
+        return row
+
+    def remove_override(self, company_id: uuid.UUID, override_id: uuid.UUID, actor: User) -> None:
+        row = self.repo.get_override(company_id, override_id)
+        if row is None:
+            raise NotFoundError("Override not found.")
+        row.deleted_at = utcnow()
+        self._audit(
+            company_id,
+            actor,
+            "SHIFT_OVERRIDE_REMOVED",
+            row,
+            {"date": row.date.isoformat()},
+            entity_type="shift_day_override",
+        )
+        self.db.commit()
+
+    # roster ------------------------------------------------------------------------
+    def roster(
+        self,
+        company_id: uuid.UUID,
+        user: User,
+        start: date,
+        end: date,
+        department_id: uuid.UUID | None,
+    ) -> dict[str, Any]:
+        if end < start:
+            raise ValidationError("The end date cannot be before the start date.")
+        if (end - start).days + 1 > ROSTER_MAX_DAYS:
+            raise ValidationError(f"A roster covers at most {ROSTER_MAX_DAYS} days.")
+        allowed = AttendanceService(self.db)._resolve_scope(company_id, user)
+        employees = self.repo.roster_employees(company_id, department_id, allowed)
+        resolver = ShiftResolver(self.db, company_id)
+        name_of = company_name_formatter(self.db, company_id)
+        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+        rows = []
+        for emp in employees:
+            cells = []
+            for day in days:
+                r = resolver.resolve(emp, day)
+                cells.append(
+                    {
+                        "date": day,
+                        "shift_id": r.shift.id if r.shift is not None else None,
+                        "shift_name": r.shift.name if r.shift is not None else None,
+                        "source": r.source,
+                        "day_off": r.day_off,
+                    }
+                )
+            rows.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": name_of(emp),
+                    "employee_code": emp.employee_code,
+                    "days": cells,
+                }
+            )
+        return {"start": start, "end": end, "rows": rows}
+
+    def _audit(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        action: str,
+        row: Any,
+        details: dict[str, Any],
+        entity_type: str = "shift_rotation",
+    ) -> None:
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action=action,
+            entity_type=entity_type,
+            entity_id=row.id,
+            details=details,
+        )
 
 
 class ShiftService:
@@ -3367,7 +3739,7 @@ class AttendancePolicyService:
         tz: Any,
     ) -> list[tuple[str, list[date], Decimal]]:
         """(kind, dates marked, penalty days) for each rule that costs something."""
-        shifts = EmployeeShiftRepository(self.db)
+        shifts = ShiftResolver(self.db, company_id)
         late: list[date] = []
         short: list[date] = []
         missed: list[date] = []
@@ -3382,12 +3754,10 @@ class AttendancePolicyService:
                 and row.check_in is not None
                 and row.status in (AttendanceStatus.present, AttendanceStatus.half_day)
             ):
-                assigned = shifts.get_assigned_shift(
-                    company_id=company_id, employee_id=employee.id, as_of_date=row.date
-                )
-                if assigned is not None:
+                late_shift = shifts.shift_on(employee, row.date)
+                if late_shift is not None:
                     local = row.check_in.astimezone(tz)
-                    starts = datetime.combine(local.date(), assigned[1].start_time, tzinfo=tz)
+                    starts = datetime.combine(local.date(), late_shift.start_time, tzinfo=tz)
                     if local > starts + timedelta(minutes=policy.late_grace_minutes):
                         late.append(row.date)
             if policy.short_marks_per_penalty and row.status == AttendanceStatus.present:

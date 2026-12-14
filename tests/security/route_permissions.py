@@ -1016,4 +1016,35 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/payroll/overtime-policies/{policy_id}"): RouteRequirement(
         "payroll.overtime", PermissionLevel.configure, PermissionScope.company
     ),
+    # WP37: shift rotation, roster and day overrides.
+    ("GET", "/api/v1/shifts/rotations"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/shifts/rotations"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/shifts/rotations/{rotation_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/shifts/rotations/{rotation_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/shifts/rotation-assignments"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/shifts/rotation-assignments"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/shifts/rotation-assignments/{assignment_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/shifts/overrides"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/shifts/overrides/{override_id}"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/shifts/roster"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
 }

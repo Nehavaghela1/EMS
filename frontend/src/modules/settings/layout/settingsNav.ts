@@ -58,6 +58,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
       { label: "Work week and hours", to: "/settings/attendance", key: "company.attendance_settings", min: "configure" },
       { label: "Policies and calendars", to: "/settings/policies", key: "time_leave.attendance_policies", min: "configure" },
       { label: "Shifts", to: "/settings/shifts", key: "time_leave.shifts", min: "configure" },
+      { label: "Shift rotation and roster", to: "/settings/shift-roster", key: "time_leave.shifts", min: "configure" },
     ],
   },
   {

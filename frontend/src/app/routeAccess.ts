@@ -87,6 +87,7 @@ export const ROUTE_ACCESS = {
   // The same pages as /departments, /shifts, /holidays and /payroll/setup, opened inside Settings.
   "/settings/departments": { key: "hr.departments", level: "view" },
   "/settings/shifts": { key: "time_leave.shifts", level: "view" },
+  "/settings/shift-roster": { key: "time_leave.shifts", level: "view" },
   "/settings/holidays": { key: "time_leave.holidays", level: "view" },
   "/settings/payroll-setup": { key: "payroll.structures", level: "view", scope: "company" },
   "/settings/employee-fields": { key: "hr.employee_fields", level: "view", scope: "company" },

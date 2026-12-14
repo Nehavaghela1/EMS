@@ -212,7 +212,13 @@ describe("work prompt 23: configuration filed where people look", () => {
   it("Leave types sits in Leave and not in Attendance; Shifts sits in Attendance", () => {
     const groups = Object.fromEntries(titles(makeOwner()));
     expect(groups["Leave"]).toEqual(["Leave types", "Leave year", "Holidays"]);
-    expect(groups["Attendance"]).toEqual(["Work week and hours", "Policies and calendars", "Shifts"]);
+    // WP37 adds "Shift rotation and roster" to Attendance on purpose (rotations live beside Shifts).
+    expect(groups["Attendance"]).toEqual([
+      "Work week and hours",
+      "Policies and calendars",
+      "Shifts",
+      "Shift rotation and roster",
+    ]);
   });
 
   it("gating is unchanged: each moved item asks the same key its screen and API use", () => {

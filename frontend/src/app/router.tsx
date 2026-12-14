@@ -19,6 +19,7 @@ import { PlatformStatutoryPage } from "../modules/platform/pages/PlatformStatuto
 import { AttendancePage } from "../modules/time_leave/pages/AttendancePage";
 import { LeavePage } from "../modules/time_leave/pages/LeavePage";
 import { ShiftsPage } from "../modules/time_leave/pages/ShiftsPage";
+import { ShiftRosterPage } from "../modules/time_leave/pages/ShiftRosterPage";
 import { HolidaysPage } from "../modules/time_leave/pages/HolidaysPage";
 import { PayrollSetupPage } from "../modules/payroll/pages/PayrollSetupPage";
 import { PayrollRunPage } from "../modules/payroll/pages/PayrollRunPage";
@@ -560,6 +561,14 @@ export function AppRouter() {
         element={
           <Protected path="/settings/shifts">
             <SettingsLayout><ShiftsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/shift-roster"
+        element={
+          <Protected path="/settings/shift-roster">
+            <SettingsLayout><ShiftRosterPage /></SettingsLayout>
           </Protected>
         }
       />
