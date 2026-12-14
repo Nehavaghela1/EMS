@@ -333,6 +333,8 @@ export interface CompanyMonthlyPayrollStats {
   total_net_paid: string;
   total_employer_cost: string;
   total_statutory_contributions: string;
+  currency?: string;
+  number_locale?: string | null;
 }
 
 /** GET /platform/stats/payroll — one row per company per month. `from` and `to`

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient, setAccessToken, setOnSessionExpired } from "./api-client";
 import { challengeFrom, type LoginResult, type MfaChallenge } from "../modules/identity/mfa";
+import { setDateFormat } from "../shared/utils/date";
 
 export type UserRole = "owner" | "employee" | "manager" | "hr_admin" | "super_admin";
 
@@ -32,6 +33,19 @@ export interface CurrentUser {
   permissions: string[];
   /** 10.1: live grants from the permission matrix, per feature key with any access. */
   grants?: Record<string, { level: "view" | "operate" | "configure"; scope: string; mode: string }>;
+  /** WP34: the company's money, date and identifier conventions, from its country. */
+  locale?: CompanyLocale | null;
+}
+
+export interface CompanyLocale {
+  country: string;
+  currency: string;
+  date_format: string;
+  timezone: string;
+  number_locale?: string | null;
+  tax_id_label?: string | null;
+  bank_identifier?: string | null;
+  branch_code_label?: string | null;
 }
 
 interface TokenResponse {
@@ -74,6 +88,9 @@ const LOGOUT_SIGNAL_KEY = "ems_logout_signal";
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<CurrentUser | null>(null);
+  // Dates follow the company's own format. Set during render (it is idempotent) so the first
+  // screen drawn for this user already uses it (work prompt 34).
+  setDateFormat(user?.locale?.date_format);
   const [sessionExpired, setSessionExpired] = useState(false);
   const queryClient = useQueryClient();
 

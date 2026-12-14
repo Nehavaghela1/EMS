@@ -4,6 +4,8 @@ import { type CompanyResponse } from "../../identity/api";
 import { DocumentShell } from "./DocumentShell";
 import { DocumentActions } from "./DocumentActions";
 import { triggerBlobDownload } from "../utils";
+import { useMoney } from "../../../shared/hooks/useMoney";
+import { useAuth } from "../../../app/auth-context";
 
 interface TaxWorksheetModalProps {
   isOpen: boolean;
@@ -42,8 +44,10 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
     }
   };
 
-  const formatINR = (val: string | number | null | undefined) =>
-    "₹" + Number(val || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // WP34: amounts in the company's currency and grouping.
+  const { money } = useMoney();
+  const { user } = useAuth();
+  const formatMoneyValue = (val: string | number | null | undefined) => money(val);
 
   return (
     <div
@@ -169,7 +173,7 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div style={{ color: "#64748b" }}>PAN</div>
+                  <div style={{ color: "#64748b" }}>{user?.locale?.tax_id_label ?? "Tax ID"}</div>
                   <div style={{ fontWeight: 700, fontFamily: "monospace", color: "#0f172a", marginTop: "2px" }}>
                     {worksheet.pan_number && worksheet.pan_number !== "—" ? worksheet.pan_number : "Not on record"}
                   </div>
@@ -218,7 +222,7 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
                     marginBottom: "14px",
                   }}
                 >
-                  ℹ️ No finalized payroll run recorded for this month. All actual income values are ₹0.00.
+                  ℹ️ No finalized payroll run recorded for this month. All actual income values are {money(0)}.
                 </div>
               )}
 
@@ -240,28 +244,28 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
                     {worksheet.gross_earnings.map((e, idx) => (
                       <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
                         <td style={{ padding: "6px 8px", color: "#334155" }}>{e.name}</td>
-                        <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatINR(e.actual)}</td>
-                        <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatINR(e.projection)}</td>
-                        <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatINR(e.total)}</td>
+                        <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatMoneyValue(e.actual)}</td>
+                        <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatMoneyValue(e.projection)}</td>
+                        <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatMoneyValue(e.total)}</td>
                       </tr>
                     ))}
                     <tr style={{ borderBottom: "1.5px solid #cbd5e1", fontWeight: 700, background: "#f8fafc" }}>
                       <td style={{ padding: "7px 8px", color: "#0f172a" }}>Total Gross Salary</td>
-                      <td style={{ padding: "7px 8px", textAlign: "right" }}>{formatINR(worksheet.total_gross?.actual)}</td>
-                      <td style={{ padding: "7px 8px", textAlign: "right" }}>{formatINR(worksheet.total_gross?.projection)}</td>
-                      <td style={{ padding: "7px 8px", textAlign: "right" }}>{formatINR(worksheet.total_gross?.total)}</td>
+                      <td style={{ padding: "7px 8px", textAlign: "right" }}>{formatMoneyValue(worksheet.total_gross?.actual)}</td>
+                      <td style={{ padding: "7px 8px", textAlign: "right" }}>{formatMoneyValue(worksheet.total_gross?.projection)}</td>
+                      <td style={{ padding: "7px 8px", textAlign: "right" }}>{formatMoneyValue(worksheet.total_gross?.total)}</td>
                     </tr>
                     <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                       <td style={{ padding: "6px 8px", color: "#334155" }}>Less: Standard Deduction under Section 16(ia)</td>
-                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#dc2626" }}>- {formatINR(worksheet.standard_deduction?.actual)}</td>
-                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#dc2626" }}>- {formatINR(worksheet.standard_deduction?.projection)}</td>
-                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#dc2626", fontWeight: 600 }}>- {formatINR(worksheet.standard_deduction?.total)}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#dc2626" }}>- {formatMoneyValue(worksheet.standard_deduction?.actual)}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#dc2626" }}>- {formatMoneyValue(worksheet.standard_deduction?.projection)}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#dc2626", fontWeight: 600 }}>- {formatMoneyValue(worksheet.standard_deduction?.total)}</td>
                     </tr>
                     <tr style={{ borderTop: "2px solid #cbd5e1", fontWeight: 800, background: "#f0fdf4" }}>
                       <td style={{ padding: "8px 8px", color: "#166534" }}>Net Taxable Income</td>
-                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#166534" }}>{formatINR(worksheet.income_chargeable_salaries?.actual)}</td>
-                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#166534" }}>{formatINR(worksheet.income_chargeable_salaries?.projection)}</td>
-                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#166534" }}>{formatINR(worksheet.total_taxable_income)}</td>
+                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#166534" }}>{formatMoneyValue(worksheet.income_chargeable_salaries?.actual)}</td>
+                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#166534" }}>{formatMoneyValue(worksheet.income_chargeable_salaries?.projection)}</td>
+                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#166534" }}>{formatMoneyValue(worksheet.total_taxable_income)}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -286,29 +290,29 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
                       <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
                         <td style={{ padding: "6px 8px", color: "#334155" }}>{sb.slab_range}</td>
                         <td style={{ padding: "6px 8px", textAlign: "center", color: "#64748b" }}>{sb.rate_percent}</td>
-                        <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatINR(sb.taxable_amount)}</td>
-                        <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatINR(sb.tax_amount)}</td>
+                        <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatMoneyValue(sb.taxable_amount)}</td>
+                        <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatMoneyValue(sb.tax_amount)}</td>
                       </tr>
                     ))}
                     <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                       <td colSpan={3} style={{ padding: "6px 8px", color: "#334155" }}>Gross Tax Liability</td>
-                      <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatINR(worksheet.gross_tax_liability)}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatMoneyValue(worksheet.gross_tax_liability)}</td>
                     </tr>
                     <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                       <td colSpan={3} style={{ padding: "6px 8px", color: "#334155" }}>Less: Tax Rebate under Section 87A</td>
-                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#16a34a", fontWeight: 600 }}>- {formatINR(worksheet.rebate_87a)}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right", color: "#16a34a", fontWeight: 600 }}>- {formatMoneyValue(worksheet.rebate_87a)}</td>
                     </tr>
                     <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                       <td colSpan={3} style={{ padding: "6px 8px", color: "#334155" }}>Health & Education Cess (4%)</td>
-                      <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatINR(worksheet.health_education_cess)}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 600 }}>{formatMoneyValue(worksheet.health_education_cess)}</td>
                     </tr>
                     <tr style={{ borderTop: "2px solid #cbd5e1", fontWeight: 800, background: "#fef3c7" }}>
                       <td colSpan={3} style={{ padding: "8px 8px", color: "#92400e" }}>Total Annual Tax Payable</td>
-                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#92400e" }}>{formatINR(worksheet.total_tax_payable)}</td>
+                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#92400e" }}>{formatMoneyValue(worksheet.total_tax_payable)}</td>
                     </tr>
                     <tr style={{ borderTop: "1px solid #cbd5e1", fontWeight: 700, background: "#f8fafc" }}>
                       <td colSpan={3} style={{ padding: "8px 8px", color: "#0f172a" }}>Monthly TDS Deduction</td>
-                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#0284c7" }}>{formatINR(worksheet.monthly_tds_remaining)}</td>
+                      <td style={{ padding: "8px 8px", textAlign: "right", color: "#0284c7" }}>{formatMoneyValue(worksheet.monthly_tds_remaining)}</td>
                     </tr>
                   </tbody>
                 </table>

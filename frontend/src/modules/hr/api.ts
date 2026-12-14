@@ -83,7 +83,8 @@ export interface Employee {
   manager_email?: string | null;
   manager_position?: string | null;
   second_manager_name?: string | null;
-  pan_last3?: string | null;
+  /** WP34: last three characters of the tax identifier (India: PAN). */
+  tax_id_last3?: string | null;
   created_at: string;
 }
 
@@ -159,7 +160,7 @@ export interface EmployeeUpdateInput {
   notice_period_days?: number;
   attendance_pay_mode?: string | null;
   is_attendance_exempt?: boolean;
-  pan?: string | null;
+  tax_id?: string | null;
 }
 
 export interface EmployeeCreateResponse extends Employee {
@@ -193,8 +194,8 @@ export async function getEmployee(id: string): Promise<Employee> {
 
 export interface EmployeePanRevealResult {
   employee_id: string;
-  pan: string;
-  pan_last3: string;
+  tax_id: string;
+  tax_id_last3: string;
 }
 
 export async function revealEmployeePan(employeeId?: string): Promise<EmployeePanRevealResult> {

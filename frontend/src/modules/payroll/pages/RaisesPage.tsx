@@ -6,6 +6,7 @@ import { useAuth } from "../../../app/auth-context";
 import { listEmployees, type Employee } from "../../hr/api";
 import { cancelRaise, listRaises, proposeRaise, type RaiseProposal, type RaiseStatus } from "../api";
 import { canGrant } from "../../../app/useCan";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 /**
  * Raises (phase 9, package 9.2). Propose a raise in percent or as a new CTC; it goes to
@@ -21,13 +22,10 @@ const STATUS_LABEL: Record<RaiseStatus, string> = {
   cancelled: "Cancelled",
 };
 
-function money(value: string | null): string {
-  if (value === null) return "—";
-  return `₹${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
-}
-
 export function RaisesPage() {
   const { user } = useAuth();
+  const { money: fmtMoney, mark } = useMoney();
+  const money = (value: string | null): string => (value === null ? "—" : fmtMoney(value));
   const [params] = useSearchParams();
   const isHr = canGrant(user, "payroll.salary", "operate", "company");
   const [rows, setRows] = useState<RaiseProposal[] | null>(null);
@@ -124,7 +122,7 @@ export function RaisesPage() {
             </select>
           </div>
           <div className="field">
-            <label htmlFor="raise_amount">{mode === "percent" ? "Percent" : "New CTC (₹)"}</label>
+            <label htmlFor="raise_amount">{mode === "percent" ? "Percent" : `New CTC (${mark})`}</label>
             <input
               id="raise_amount"
               inputMode="decimal"

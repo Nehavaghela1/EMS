@@ -22,6 +22,7 @@ import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 import { formatDate } from "../../../shared/utils/date";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 const SUPPORTED_COUNTRIES = [
   { code: "IN", name: "India" },
@@ -36,13 +37,6 @@ const SUPPORTED_LEVELS = [
   { code: "L2", label: "L2 — Mid Level" },
   { code: "L3", label: "L3 — Lead / Senior / Executive" },
 ];
-
-/** Shows a configured ceiling as rupees, or a dash when it is not set. */
-function formatCeiling(value: string | null | undefined): string {
-  const n = Number(value);
-  if (!value || Number.isNaN(n)) return "—";
-  return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-}
 
 /** The fields the statutory settings screen may change (the server refuses any other). */
 const STATUTORY_EDITABLE = [
@@ -60,6 +54,13 @@ const STATUTORY_EDITABLE = [
 
 export function PayrollSetupPage() {
   const { notify } = useToast();
+  const { money, mark } = useMoney();
+  /** A configured ceiling in the company's currency, or a dash when it is not set. */
+  const formatCeiling = (value: string | null | undefined): string => {
+    const n = Number(value);
+    if (!value || Number.isNaN(n)) return "—";
+    return money(n, "0");
+  };
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialTab = (searchParams.get("tab") as "structures" | "statutory" | "pt_slabs" | "tax_slabs") || "structures";
@@ -703,7 +704,7 @@ export function PayrollSetupPage() {
                           }}
                         >
                           <option value="percentage">% Percentage</option>
-                          <option value="fixed">Fixed Rupee (₹)</option>
+                          <option value="fixed">Fixed amount ({mark})</option>
                           <option value="balance">Balance of CTC</option>
                         </select>
                       </div>
@@ -790,7 +791,7 @@ export function PayrollSetupPage() {
                     {comp.calculation_type === "fixed" && (
                       <div style={{ marginTop: "10px", maxWidth: "260px" }}>
                         <label style={{ fontSize: "0.72rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
-                          Fixed Monthly Amount (₹) *
+                          Fixed Monthly Amount ({mark}) *
                         </label>
                         <input
                           type="number"
@@ -1236,7 +1237,7 @@ export function PayrollSetupPage() {
             <thead>
               <tr style={{ borderBottom: "1px solid #e2e8f0", color: "#64748b", fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "left", background: "#f8fafc" }}>
                 <th style={{ padding: "12px 16px" }}>MONTHLY INCOME RANGE</th>
-                <th style={{ padding: "12px 16px" }}>MONTHLY TAX (₹)</th>
+                <th style={{ padding: "12px 16px" }}>MONTHLY TAX ({mark})</th>
                 <th style={{ padding: "12px 16px" }}>REMARKS</th>
               </tr>
             </thead>
@@ -1244,9 +1245,9 @@ export function PayrollSetupPage() {
               {ptSlabs.map((s) => (
                 <tr key={s.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "14px 16px", color: "#0f172a", fontWeight: 600 }}>
-                    ₹{Number(s.income_min).toLocaleString()} {s.income_max ? `- ₹${Number(s.income_max).toLocaleString()}` : "and above"}
+                    {money(s.income_min, "auto")} {s.income_max ? `- ${money(s.income_max, "auto")}` : "and above"}
                   </td>
-                  <td style={{ padding: "14px 16px", fontWeight: 700, color: "#2563eb" }}>₹{s.monthly_amount}</td>
+                  <td style={{ padding: "14px 16px", fontWeight: 700, color: "#2563eb" }}>{money(s.monthly_amount)}</td>
                   <td style={{ padding: "14px 16px", color: "#64748b" }}>{s.source_note || "Standard Gujarat PT Schedule"}</td>
                 </tr>
               ))}
@@ -1275,7 +1276,7 @@ export function PayrollSetupPage() {
               {taxSlabs.map((s) => (
                 <tr key={s.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "14px 16px", fontWeight: 600, color: "#0f172a" }}>
-                    ₹{Number(s.min_income).toLocaleString()} {s.max_income ? `- ₹${Number(s.max_income).toLocaleString()}` : "and above"}
+                    {money(s.min_income, "auto")} {s.max_income ? `- ${money(s.max_income, "auto")}` : "and above"}
                   </td>
                   <td style={{ padding: "14px 16px", fontWeight: 700, color: "#0f172a" }}>{s.rate_percent}%</td>
                   <td style={{ padding: "14px 16px", color: "#475569" }}>{s.cess_percent}%</td>
@@ -1373,7 +1374,7 @@ export function PayrollSetupPage() {
                   <div style={{ display: "grid", gridTemplateColumns: isHourlyEmp ? "1fr 1fr 1fr" : "1fr 1fr", gap: "12px" }}>
                     <div>
                       <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
-                        Annual CTC (₹) <span style={{ color: "#ef4444" }}>*</span>
+                        Annual CTC ({mark}) <span style={{ color: "#ef4444" }}>*</span>
                       </label>
                       <input
                         type="number"
@@ -1389,7 +1390,7 @@ export function PayrollSetupPage() {
                     {isHourlyEmp && (
                       <div>
                         <label htmlFor="assign-hourly-rate" style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
-                          Hourly Rate (₹/hr)
+                          Hourly Rate ({mark}/hr)
                         </label>
                         <input
                           id="assign-hourly-rate"

@@ -28,34 +28,15 @@ import { DocumentActions } from "../components/DocumentActions";
 import { CATEGORICAL_PALETTE } from "../../../shared/utils/palette";
 import { formatMonthYear, formatShortMonthYear, triggerBlobDownload } from "../utils";
 import { printCleanPayslip } from "../printUtils";
-
-// Number to Indian Words converter
-function numberToIndianWords(num: number): string {
-  if (isNaN(num) || num <= 0) return "Zero Only";
-  const a = [
-    "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
-    "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
-    "Seventeen", "Eighteen", "Nineteen",
-  ];
-  const b = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-
-  function inWords(n: number): string {
-    if (n < 20) return a[n];
-    if (n < 100) return b[Math.floor(n / 10)] + (n % 10 !== 0 ? " " + a[n % 10] : "");
-    if (n < 1000) return a[Math.floor(n / 100)] + " Hundred" + (n % 100 !== 0 ? " " + inWords(n % 100) : "");
-    if (n < 100000) return inWords(Math.floor(n / 1000)) + " Thousand" + (n % 1000 !== 0 ? " " + inWords(n % 1000) : "");
-    if (n < 10000000) return inWords(Math.floor(n / 100000)) + " Lakh" + (n % 100000 !== 0 ? " " + inWords(n % 100000) : "");
-    return inWords(Math.floor(n / 10000000)) + " Crore" + (n % 10000000 !== 0 ? " " + inWords(n % 10000000) : "");
-  }
-
-  const intPart = Math.floor(num);
-  return `Indian Rupee ${inWords(intPart)} Only`;
-}
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 type SalarySubTab = "structure" | "payslips" | "annual_earnings" | "bank_details" | "salary_certificate";
 
 export function MyPayslipPage() {
   const { user } = useAuth();
+  const { money, mark, locale } = useMoney();
+  // WP34: the branch code (India: IFSC) only where the country has one; its name is the pack's.
+  const branchLabel = user?.locale ? user.locale.branch_code_label ?? null : "Branch code";
 
   // Navigation state
   const [salarySubTab, setSalarySubTab] = useState<SalarySubTab>("payslips");
@@ -136,7 +117,7 @@ export function MyPayslipPage() {
       setBankAccount(acc);
       setBankHolder(acc.account_holder);
       setBankName(acc.bank_name);
-      setBankIfsc(acc.ifsc_code);
+      setBankIfsc(acc.ifsc_code ?? "");
     } catch {
       setBankAccount(null);
     } finally {
@@ -249,7 +230,7 @@ export function MyPayslipPage() {
         account_holder: bankHolder,
         bank_name: bankName,
         account_number: bankNumber,
-        ifsc_code: bankIfsc,
+        ifsc_code: branchLabel ? bankIfsc : null,
       });
       setBankAccount(updated);
       setIsEditingBank(false);
@@ -266,7 +247,7 @@ export function MyPayslipPage() {
 
   const handlePrint = () => {
     if (selectedPayslip) {
-      printCleanPayslip(selectedPayslip, user?.employee as any, company);
+      printCleanPayslip(selectedPayslip, user?.employee as any, company, locale);
     } else {
       window.print();
     }
@@ -333,8 +314,8 @@ export function MyPayslipPage() {
     }
   };
 
-  const formatINR = (val: number | string | null | undefined) =>
-    "₹" + Number(val || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // WP34: money in the company's currency and grouping (one shared formatter).
+  const formatINR = (val: number | string | null | undefined) => money(val);
 
   const filteredPayslips = useMemo(() => {
     return payslips;
@@ -725,7 +706,7 @@ export function MyPayslipPage() {
                 </div>
                 <div style={{ borderLeft: "3px solid #f59e0b", paddingLeft: "10px" }}>
                   <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Benefits</div>
-                  <strong style={{ fontSize: "1rem", color: "#0f172a" }}>₹0.00</strong>
+                  <strong style={{ fontSize: "1rem", color: "#0f172a" }}>{money(0)}</strong>
                 </div>
               </div>
             </div>
@@ -1242,7 +1223,7 @@ export function MyPayslipPage() {
                             {formatINR(Number(selectedPayslip.net_salary))}
                           </div>
                           <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "2px" }}>
-                            {numberToIndianWords(Number(selectedPayslip.net_salary))}
+                            {selectedPayslip.net_pay_in_words ?? ""}
                           </div>
                         </div>
                         <div style={{ fontSize: "0.75rem", color: "#94a3b8" }}>
@@ -1280,7 +1261,7 @@ export function MyPayslipPage() {
                               <div style={{ fontWeight: 600 }}>{taxWorksheet.designation || empDesignation}</div>
                             </div>
                             <div>
-                              <span style={{ color: "#64748b" }}>PAN</span>
+                              <span style={{ color: "#64748b" }}>{user?.locale?.tax_id_label ?? "Tax ID"}</span>
                               <div style={{ fontWeight: 600, fontFamily: "monospace" }}>
                                 {taxWorksheet.pan_number && taxWorksheet.pan_number !== "—"
                                   ? taxWorksheet.pan_number
@@ -1452,7 +1433,7 @@ export function MyPayslipPage() {
                             <>
                               <circle cx={x} cy={y} r="5" fill="#ffffff" stroke={blueChart} strokeWidth="3" />
                               <text x={x} y={y - 10} textAnchor="middle" fontSize="10" fill="#0f172a" fontWeight="600">
-                                ₹{netVal >= 1000 ? `${Math.round(netVal / 1000)}k` : netVal}
+                                {mark}{netVal >= 1000 ? `${Math.round(netVal / 1000)}k` : netVal}
                               </text>
                             </>
                           )}
@@ -1667,10 +1648,12 @@ export function MyPayslipPage() {
                       <span style={{ color: "#64748b" }}>Bank Name</span>
                       <strong style={{ color: "#0f172a" }}>{bankAccount?.bank_name || "—"}</strong>
                     </div>
+                    {branchLabel && (
                     <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid #f1f5f9", paddingBottom: "6px" }}>
-                      <span style={{ color: "#64748b" }}>IFSC Code</span>
+                      <span style={{ color: "#64748b" }}>{branchLabel}</span>
                       <strong style={{ color: "#0f172a", fontFamily: "monospace" }}>{bankAccount?.ifsc_code || "—"}</strong>
                     </div>
+                    )}
                     <div style={{ display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#64748b" }}>Account Type</span>
                       <strong style={{ color: "#0f172a" }}>Savings</strong>
@@ -1732,9 +1715,10 @@ export function MyPayslipPage() {
                     </div>
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: "16px", marginBottom: "16px" }}>
+                      {branchLabel && (
                       <div>
                         <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 600, color: "#475569", marginBottom: "6px" }}>
-                          IFSC Code
+                          {branchLabel}
                         </label>
                         <input
                           type="text"
@@ -1745,6 +1729,7 @@ export function MyPayslipPage() {
                           style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.85rem", boxSizing: "border-box" }}
                         />
                       </div>
+                      )}
                     </div>
 
                     <div style={{ display: "flex", gap: "10px" }}>
@@ -1881,7 +1866,7 @@ export function MyPayslipPage() {
                   <div style={{ marginTop: "40px", display: "flex", justifyContent: "space-between", alignItems: "flex-end" }}>
                     <div>
                       <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Status: Active / Full-Time</div>
-                      <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Work Location: {company?.city || "Ahmedabad, India"}</div>
+                      <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Work Location: {company?.city || "—"}</div>
                     </div>
 
                     <div style={{ textAlign: "right" }}>

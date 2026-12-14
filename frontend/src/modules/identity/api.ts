@@ -77,6 +77,7 @@ export interface CreateWorkspaceInput {
   country?: string;
   currency?: string;
   timezone?: string;
+  date_format?: string;
   seed_departments?: boolean;
   seed_shift?: boolean;
 }

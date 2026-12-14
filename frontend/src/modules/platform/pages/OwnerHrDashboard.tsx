@@ -8,6 +8,7 @@ import { listLeaves } from "../../time_leave/api";
 import { listReimbursements } from "../../payroll/api";
 import { listEmployees } from "../../hr/api";
 import { canGrant } from "../../../app/useCan";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 export interface ZohoOwnerDashboardProps {
   data: {
@@ -43,6 +44,7 @@ interface TooltipState {
 }
 
 export function ZohoOwnerDashboard({ data, user, role, announcements, generatedAt }: ZohoOwnerDashboardProps) {
+  const { money, mark } = useMoney();
   const isOwner = role === "owner";
   const firstName = user?.employee?.first_name || (isOwner ? "Owner" : "Admin");
 
@@ -871,7 +873,7 @@ export function ZohoOwnerDashboard({ data, user, role, announcements, generatedA
                             visible: true,
                             x: e.clientX,
                             y: e.clientY,
-                            text: `${label}: ₹${val.toLocaleString()}`,
+                            text: `${label}: ${money(val, "auto")}`,
                             subtext: `Status: ${r.status} (${r.total_employees ?? 0} employees)`,
                           });
                         }}
@@ -904,7 +906,7 @@ export function ZohoOwnerDashboard({ data, user, role, announcements, generatedA
 
             <div style={{ textAlign: "right", marginTop: "4px" }}>
               <span style={{ fontSize: "0.72rem", color: "var(--color-text-muted)" }}>
-                Total finalized runs: {recentRuns.length} • Series: Gross Payroll (₹)
+                Total finalized runs: {recentRuns.length} • Series: Gross Payroll ({mark})
               </span>
             </div>
           </div>

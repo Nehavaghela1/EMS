@@ -194,6 +194,9 @@ export interface PayrollItem {
   lop_days: string;
   reimbursement_amount: string;
   payout_account_number?: string | null;
+  /** WP34: the currency the amounts are in, and the net pay in words, both from the server. */
+  currency?: string | null;
+  net_pay_in_words?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -390,6 +393,9 @@ export interface RegionStateItem {
   code: string;
   name: string;
   states: string[];
+  currency?: string;
+  timezone?: string;
+  date_format?: string;
 }
 
 export async function listSupportedRegions(): Promise<RegionStateItem[]> {
@@ -620,7 +626,8 @@ export interface BankAccountRequest {
   account_holder: string;
   bank_name: string;
   account_number: string;
-  ifsc_code: string;
+  /** The branch code where the country uses one (India: IFSC); null where an IBAN serves. */
+  ifsc_code: string | null;
 }
 
 export interface BankAccountResponse {
@@ -628,7 +635,7 @@ export interface BankAccountResponse {
   account_holder: string;
   bank_name: string;
   account_number: string;
-  ifsc_code: string;
+  ifsc_code: string | null;
   updated_at: string;
 }
 

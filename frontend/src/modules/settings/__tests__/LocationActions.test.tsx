@@ -6,6 +6,8 @@ import { AxiosError, type AxiosResponse } from "axios";
 import { LocationListPage } from "../pages/LocationListPage";
 import { LocationFormPage } from "../pages/LocationFormPage";
 import * as identity from "../../identity/api";
+import * as AuthContextModule from "../../../app/auth-context";
+import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 /** Package 1.10 (closes the 1.6 gaps): edit with country, head office, deactivate / reactivate. */
 
@@ -21,6 +23,15 @@ function row(name: string) {
 describe("1.10 Location actions", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // A new location starts in the company's own country, read from the session (work prompt 34).
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: { id: "u-1", email: "o@acme.test", role: "owner", company_id: "c", locale: INDIA_LOCALE } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
     vi.spyOn(identity, "listLocations").mockResolvedValue([HQ, BR, OLD]);
   });
 

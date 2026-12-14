@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { createLocation, listLocations, updateLocation, type CompanyLocationCreate } from "../../identity/api";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
+import { useAuth } from "../../../app/auth-context";
 
 /** Add or (1.10) edit a work location, country included. The head office is chosen on the list. */
 export function LocationFormPage() {
@@ -10,6 +11,8 @@ export function LocationFormPage() {
   const { id } = useParams<{ id: string }>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A new location starts in the company's own country (work prompt 34).
+  const companyCountry = useAuth().user?.locale?.country ?? "";
 
   const [formData, setFormData] = useState<CompanyLocationCreate>({
     name: "",
@@ -17,7 +20,7 @@ export function LocationFormPage() {
     address_line1: "",
     city: "",
     state: "",
-    country: "IN",
+    country: companyCountry,
     postal_code: "",
     is_primary: false,
     latitude: undefined,
@@ -217,7 +220,7 @@ export function LocationFormPage() {
                   id="loc_country"
                   type="text"
                   maxLength={2}
-                  placeholder="IN"
+                  placeholder={companyCountry || "AE"}
                   value={formData.country || ""}
                   onChange={(e) => setFormData({ ...formData, country: e.target.value.toUpperCase() })}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
