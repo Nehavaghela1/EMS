@@ -2574,6 +2574,12 @@ class EmployeeService:
                         is_taxable=c.is_taxable,
                         is_statutory=c.is_statutory,
                         display_order=c.display_order,
+                        in_pf_wage=c.in_pf_wage,
+                        in_esi_wage=c.in_esi_wage,
+                        is_prorated=c.is_prorated,
+                        rounding=c.rounding,
+                        hide_when_zero=c.hide_when_zero,
+                        payslip_name=c.payslip_name,
                     )
                     for c in struct.components
                 ]

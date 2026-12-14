@@ -581,7 +581,8 @@ def test_R5_the_csv_has_the_columns_in_order_and_the_amounts_add_up_to_the_net_t
     assert len(mine["amount"].split(".")[1]) == 2, "R5: two decimals"
     assert mine["currency"] == "INR", f"R5: the company currency: {mine}"
     approved_on = run["approved_at"][:10]
-    assert mine["payment_date"] == approved_on, f"R5: the date the run was approved: {mine}"
+    expected_payment_date = run.get("pay_date") or approved_on
+    assert mine["payment_date"] == expected_payment_date, f"R5: payment date: {mine}"
     assert mine["account_holder"] == BANK["account_holder"]
     assert mine["bank_code"] == BANK["ifsc_code"]
     assert mine["narration"], "R5: a narration is expected"

@@ -7,17 +7,29 @@ import {
   updateStructure,
   deleteStructure,
   assignEmployeeSalary,
+  suggestStructures,
+  listSupportedRegions,
   getStatutoryConfig,
   updateStatutoryConfig,
   listPtSlabs,
   listTaxSlabs,
   type SalaryStructureListItem,
   type SalaryComponentInput,
+  type StructureSuggestion,
+  type ComponentRounding,
+  type RegionStateItem,
   type StatutoryConfig,
   type PtSlab,
   type TaxSlab,
 } from "../api";
-import { listEmployees, type Employee } from "../../hr/api";
+import {
+  listEmployees,
+  listDepartments,
+  listGroups,
+  listPeopleList,
+  type Employee,
+} from "../../hr/api";
+import { listLocations } from "../../identity/api";
 import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 import { formatDate } from "../../../shared/utils/date";
@@ -31,12 +43,24 @@ const SUPPORTED_COUNTRIES = [
   { code: "GB", name: "United Kingdom" },
 ];
 
-const SUPPORTED_LEVELS = [
-  { code: "ALL", label: "All Levels" },
-  { code: "L1", label: "L1 — Junior / Entry Level" },
-  { code: "L2", label: "L2 — Mid Level" },
-  { code: "L3", label: "L3 — Lead / Senior / Executive" },
-];
+/** WP40: a choice in the structure's "who it is for" lists. */
+interface ScopeOption {
+  id: string;
+  name: string;
+}
+
+const ROUNDING_LABELS: Record<ComponentRounding, string> = {
+  cent: "To the cent",
+  unit_nearest: "To the nearest whole amount",
+  unit_up: "Up to the next whole amount",
+};
+
+const MATCH_LABELS: Record<string, string> = {
+  location: "location",
+  department: "department",
+  group: "group",
+  level: "level",
+};
 
 /** The fields the statutory settings screen may change (the server refuses any other). */
 const STATUTORY_EDITABLE = [
@@ -45,6 +69,8 @@ const STATUTORY_EDITABLE = [
   "esi_enabled",
   "pt_enabled",
   "pt_state",
+  "pt_state_source",
+  "pt_exempt_states",
   "lwf_enabled",
   "lwf_employee_amount",
   "lwf_months",
@@ -93,7 +119,18 @@ export function PayrollSetupPage() {
   // Form for New Structure
   const [structName, setStructName] = useState("");
   const [structCountry, setStructCountry] = useState("IN");
-  const [structLevel, setStructLevel] = useState("L1");
+  const [structLevel, setStructLevel] = useState("");
+  // WP40: who the structure is for, and the lists to choose from.
+  const [scopeLocations, setScopeLocations] = useState<string[]>([]);
+  const [scopeDepartments, setScopeDepartments] = useState<string[]>([]);
+  const [scopeGroups, setScopeGroups] = useState<string[]>([]);
+  const [restrictToScope, setRestrictToScope] = useState(false);
+  const [locationOptions, setLocationOptions] = useState<ScopeOption[]>([]);
+  const [departmentOptions, setDepartmentOptions] = useState<ScopeOption[]>([]);
+  const [groupOptions, setGroupOptions] = useState<ScopeOption[]>([]);
+  const [gradeOptions, setGradeOptions] = useState<{ code: string; name: string }[]>([]);
+  const [suggestions, setSuggestions] = useState<StructureSuggestion[] | null>(null);
+  const [regions, setRegions] = useState<RegionStateItem[]>([]);
   const [components, setComponents] = useState<SalaryComponentInput[]>([
     {
       code: "BASIC",
@@ -165,6 +202,50 @@ export function PayrollSetupPage() {
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (!showStructureModal) return;
+    let live = true;
+    Promise.allSettled([
+      listLocations(),
+      listDepartments({ page: 1, limit: 100 }),
+      listGroups(),
+      listPeopleList("grades"),
+    ]).then(([locs, depts, groups, grades]) => {
+      if (!live) return;
+      if (locs.status === "fulfilled") setLocationOptions(locs.value.map((l) => ({ id: l.id, name: l.name })));
+      if (depts.status === "fulfilled") setDepartmentOptions(depts.value.items.map((d) => ({ id: d.id, name: d.name })));
+      if (groups.status === "fulfilled") setGroupOptions(groups.value.map((g) => ({ id: g.id, name: g.name })));
+      if (grades.status === "fulfilled")
+        setGradeOptions(
+          grades.value.filter((g) => g.is_active).map((g) => ({ code: g.code ?? g.name, name: g.name })),
+        );
+    });
+    return () => {
+      live = false;
+    };
+  }, [showStructureModal]);
+
+  useEffect(() => {
+    setSuggestions(null);
+    if (!selectedEmpId) return;
+    let live = true;
+    suggestStructures(selectedEmpId)
+      .then((list) => {
+        if (!live) return;
+        setSuggestions(list);
+        // Pick the best fit when nothing is chosen yet, or the choice is not offered.
+        setSelectedStructId((current) =>
+          current && list.some((s) => s.id === current) ? current : (list.find((s) => s.fits)?.id ?? ""),
+        );
+      })
+      .catch(() => {
+        if (live) setSuggestions(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [selectedEmpId]);
+
   async function fetchStructures() {
     setLoadingStructures(true);
     try {
@@ -191,6 +272,9 @@ export function PayrollSetupPage() {
     try {
       const data = await getStatutoryConfig();
       setStatConfig(data);
+      listSupportedRegions()
+        .then(setRegions)
+        .catch(() => setRegions([]));
     } catch {
       notify("Failed to load statutory settings", "error");
     } finally {
@@ -202,6 +286,11 @@ export function PayrollSetupPage() {
     setEditingStructureVersion(null);
     setEditingStructureId(null);
     setStructIsActive(true);
+    setStructLevel("");
+    setScopeLocations([]);
+    setScopeDepartments([]);
+    setScopeGroups([]);
+    setRestrictToScope(false);
     setShowStructureModal(true);
   }
 
@@ -213,8 +302,12 @@ export function PayrollSetupPage() {
       setEditingStructureVersion(full.version);
       setStructName(full.name);
       setStructCountry(full.country);
-      setStructLevel(full.level || "L1");
+      setStructLevel(full.level || "");
       setStructIsActive(full.is_active);
+      setScopeLocations(full.location_ids ?? []);
+      setScopeDepartments(full.department_ids ?? []);
+      setScopeGroups(full.group_ids ?? []);
+      setRestrictToScope(full.restrict_to_scope ?? false);
       setComponents(
         full.components.map((c, idx) => ({
           code: c.code,
@@ -226,6 +319,12 @@ export function PayrollSetupPage() {
           is_taxable: c.is_taxable,
           is_statutory: c.is_statutory,
           display_order: c.display_order ?? idx + 1,
+          in_pf_wage: c.in_pf_wage ?? false,
+          in_esi_wage: c.in_esi_wage ?? true,
+          is_prorated: c.is_prorated ?? true,
+          rounding: c.rounding ?? "cent",
+          hide_when_zero: c.hide_when_zero ?? false,
+          payslip_name: c.payslip_name ?? null,
         }))
       );
       setShowStructureModal(true);
@@ -293,13 +392,20 @@ export function PayrollSetupPage() {
       }
     }
 
+    const scope = {
+      location_ids: scopeLocations,
+      department_ids: scopeDepartments,
+      group_ids: scopeGroups,
+      restrict_to_scope: restrictToScope,
+    };
     try {
       if (editingStructureId) {
         await updateStructure(editingStructureId, {
           name: structName,
-          level: structLevel,
+          level: structLevel || null,
           is_active: structIsActive,
           components,
+          ...scope,
           ...(editingStructureVersion !== null ? { version: editingStructureVersion } : {}),
         });
         notify("Salary structure updated. Issued payslips are unchanged.", "success");
@@ -313,8 +419,9 @@ export function PayrollSetupPage() {
       const created = await createStructure({
         name: structName,
         country: structCountry,
-        level: structLevel,
+        level: structLevel || null,
         components,
+        ...scope,
       });
       notify("Salary structure created successfully", "success");
       setShowStructureModal(false);
@@ -375,6 +482,8 @@ export function PayrollSetupPage() {
     esi_enabled: "esi",
     pt_enabled: "professional_tax",
     pt_state: "professional_tax",
+    pt_state_source: "professional_tax",
+    pt_exempt_states: "professional_tax",
     lwf_enabled: "lwf",
     lwf_employee_amount: "lwf",
     lwf_months: "lwf",
@@ -397,14 +506,21 @@ export function PayrollSetupPage() {
       // Only what this screen edits: the server forbids read-only fields such as the
       // country, the rates in force or the offered schemes.
       const editable = Object.fromEntries(
-        STATUTORY_EDITABLE.filter((key) => offersSwitch(key)).map((key) => [key, statConfig[key]]),
+        STATUTORY_EDITABLE.filter((key) => offersSwitch(key) && statConfig[key] !== undefined).map((key) => [
+          key,
+          statConfig[key],
+        ]),
       ) as Partial<StatutoryConfig>;
       if (schemeKeys.length > 0) editable.scheme_switches = schemeSwitches;
+      // An empty state means none (by work location the company state is only a fallback).
+      if ("pt_state" in editable) {
+        (editable as Record<string, unknown>).pt_state = statConfig.pt_state || null;
+      }
       const updated = await updateStatutoryConfig(editable as StatutoryConfig);
       setStatConfig(updated);
       notify("Statutory configuration updated successfully", "success");
-    } catch {
-      notify("Failed to update statutory configuration", "error");
+    } catch (err) {
+      notify(parseApiError(err).message || "Failed to update statutory configuration", "error");
     } finally {
       setSavingStat(false);
     }
@@ -557,21 +673,64 @@ export function PayrollSetupPage() {
                 </div>
                 <div>
                   <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "6px" }}>
-                    Level (Band) <span style={{ color: "#ef4444" }}>*</span>
+                    Level (grade)
                   </label>
                   <select
+                    aria-label="Level (grade)"
                     value={structLevel}
                     onChange={(e) => setStructLevel(e.target.value)}
                     style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", width: "100%", background: "#f8fafc" }}
                   >
-                    {SUPPORTED_LEVELS.map((lvl) => (
-                      <option key={lvl.code} value={lvl.code}>
-                        {lvl.label}
+                    <option value="">Any level</option>
+                    {gradeOptions.map((g) => (
+                      <option key={g.code} value={g.code}>
+                        {g.name} ({g.code})
                       </option>
                     ))}
+                    {structLevel && !gradeOptions.some((g) => g.code === structLevel) && (
+                      <option value={structLevel}>{structLevel} (not one of your grades)</option>
+                    )}
                   </select>
                 </div>
               </div>
+            </div>
+
+            {/* WP40: who the structure is for */}
+            <div style={{ background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0", padding: "1.75rem", boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)" }}>
+              <h3 style={{ margin: "0 0 0.35rem 0", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Who it is for</h3>
+              <p style={{ margin: "0 0 1rem", fontSize: "0.78rem", color: "#64748b" }}>
+                Leave a list empty to mean everyone. A person fits when they are in every list you fill in. The salary screen suggests the structures that fit first.
+              </p>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "1rem" }}>
+                {(
+                  [
+                    ["Locations", locationOptions, scopeLocations, setScopeLocations],
+                    ["Departments", departmentOptions, scopeDepartments, setScopeDepartments],
+                    ["Groups", groupOptions, scopeGroups, setScopeGroups],
+                  ] as const
+                ).map(([title, options, picked, setPicked]) => (
+                  <fieldset key={title} aria-label={title} style={{ border: "1px solid #e2e8f0", borderRadius: "6px", padding: "8px 10px", maxHeight: "160px", overflowY: "auto" }}>
+                    <legend style={{ fontSize: "0.78rem", fontWeight: 600, color: "#334155", padding: "0 4px" }}>{title}</legend>
+                    {options.length === 0 && <span style={{ fontSize: "0.78rem", color: "#94a3b8" }}>None set up yet</span>}
+                    {options.map((o) => (
+                      <label key={o.id} style={{ display: "flex", gap: "6px", alignItems: "center", fontSize: "0.82rem" }}>
+                        <input
+                          type="checkbox"
+                          checked={picked.includes(o.id)}
+                          onChange={(e) =>
+                            setPicked(e.target.checked ? [...picked, o.id] : picked.filter((x) => x !== o.id))
+                          }
+                        />
+                        {o.name}
+                      </label>
+                    ))}
+                  </fieldset>
+                ))}
+              </div>
+              <label style={{ display: "flex", gap: "6px", alignItems: "center", fontSize: "0.84rem", marginTop: "0.9rem" }}>
+                <input type="checkbox" checked={restrictToScope} onChange={(e) => setRestrictToScope(e.target.checked)} />
+                Only people who fit may be given this structure
+              </label>
             </div>
 
             {/* Components Breakdown Card */}
@@ -815,6 +974,83 @@ export function PayrollSetupPage() {
                         <span>ℹ️</span>
                         <span>Auto-computed residual component: absorbs whatever remains of the CTC so the total sums to exactly 100%.</span>
                       </div>
+                    )}
+
+                    {comp.type === "earning" && (
+                      <details style={{ marginTop: "10px" }}>
+                        <summary style={{ fontSize: "0.78rem", fontWeight: 600, color: "#334155", cursor: "pointer" }}>
+                          Payroll settings for {comp.code}
+                        </summary>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 16px", marginTop: "8px", fontSize: "0.82rem" }}>
+                          {(
+                            [
+                              ["is_taxable", "Taxable (counts for income tax)", true],
+                              ["in_pf_wage", "Counts toward the provident-fund wage", false],
+                              ["in_esi_wage", "Counts toward the state-insurance wage", true],
+                              ["is_prorated", "Cut for unpaid days", true],
+                              ["hide_when_zero", "Hide on the payslip when zero", false],
+                            ] as const
+                          ).map(([field, label, fallback]) => {
+                            const locked = field === "is_prorated" && comp.calculation_type === "balance";
+                            return (
+                              <label key={field} style={{ display: "flex", gap: "6px", alignItems: "center", color: locked ? "#94a3b8" : undefined }}>
+                                <input
+                                  type="checkbox"
+                                  disabled={locked}
+                                  checked={locked ? true : (comp[field] ?? fallback)}
+                                  onChange={(e) => {
+                                    const updated = [...components];
+                                    updated[idx] = { ...updated[idx], [field]: e.target.checked };
+                                    setComponents(updated);
+                                  }}
+                                />
+                                {label}
+                              </label>
+                            );
+                          })}
+                          <label style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                            <span>Rounding</span>
+                            <select
+                              aria-label={`Rounding for ${comp.code}`}
+                              disabled={comp.calculation_type === "balance"}
+                              value={comp.calculation_type === "balance" ? "cent" : (comp.rounding ?? "cent")}
+                              onChange={(e) => {
+                                const updated = [...components];
+                                updated[idx] = { ...updated[idx], rounding: e.target.value as ComponentRounding };
+                                setComponents(updated);
+                              }}
+                              style={{ padding: "5px 8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
+                            >
+                              {(Object.keys(ROUNDING_LABELS) as ComponentRounding[]).map((r) => (
+                                <option key={r} value={r}>
+                                  {ROUNDING_LABELS[r]}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                            <span>Name on the payslip</span>
+                            <input
+                              type="text"
+                              aria-label={`Name on the payslip for ${comp.code}`}
+                              placeholder={comp.name}
+                              value={comp.payslip_name ?? ""}
+                              maxLength={100}
+                              onChange={(e) => {
+                                const updated = [...components];
+                                updated[idx] = { ...updated[idx], payslip_name: e.target.value.trim() ? e.target.value : null };
+                                setComponents(updated);
+                              }}
+                              style={{ padding: "5px 8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
+                            />
+                          </label>
+                        </div>
+                        {comp.calculation_type === "balance" && (
+                          <p style={{ margin: "6px 0 0", fontSize: "0.75rem", color: "#64748b" }}>
+                            The balance always follows unpaid days and is rounded to the cent, because it absorbs the other lines&apos; rounding.
+                          </p>
+                        )}
+                      </details>
                     )}
                   </div>
                 ))}
@@ -1180,19 +1416,71 @@ export function PayrollSetupPage() {
               {(has("professional_tax") || has("income_tax")) && (<>
               <h3 style={{ margin: "1rem 0 0.5rem", fontSize: "0.98rem", color: "#0f172a" }}>Professional Tax & TDS</h3>
               <div className="grid grid-2 gap-4">
-                {has("professional_tax") && (
-                <div>
-                  <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
-                    PT State
-                  </label>
-                  <input
-                    type="text"
-                    value={statConfig.pt_state}
-                    onChange={(e) => setStatConfig({ ...statConfig, pt_state: e.target.value })}
-                    style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", width: "100%" }}
-                  />
-                </div>
-                )}
+                {has("professional_tax") && (() => {
+                  const states = regions.find((r) => r.code === statConfig.country)?.states ?? [];
+                  const byLocation = statConfig.pt_state_source === "work_location";
+                  const exempt = statConfig.pt_exempt_states ?? [];
+                  return (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                      <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "flex", flexDirection: "column", gap: "4px" }}>
+                        Charge professional tax by
+                        <select
+                          value={statConfig.pt_state_source ?? "company"}
+                          onChange={(e) =>
+                            setStatConfig({ ...statConfig, pt_state_source: e.target.value as "company" | "work_location" })
+                          }
+                          style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", background: "#f8fafc" }}
+                        >
+                          <option value="company">One state for the whole company</option>
+                          <option value="work_location">Each employee&apos;s work-location state</option>
+                        </select>
+                      </label>
+                      <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "flex", flexDirection: "column", gap: "4px" }}>
+                        {byLocation ? "Fallback state (for people whose location has no state)" : "PT State"}
+                        <select
+                          value={statConfig.pt_state ?? ""}
+                          onChange={(e) => setStatConfig({ ...statConfig, pt_state: e.target.value })}
+                          style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", background: "#f8fafc" }}
+                        >
+                          <option value="">{byLocation ? "No fallback" : "-- Choose a state --"}</option>
+                          {statConfig.pt_state && !states.includes(statConfig.pt_state) && (
+                            <option value={statConfig.pt_state}>{statConfig.pt_state}</option>
+                          )}
+                          {states.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {byLocation && (
+                        <fieldset aria-label="States with no professional tax" style={{ border: "1px solid #e2e8f0", borderRadius: "6px", padding: "8px 10px", maxHeight: "180px", overflowY: "auto" }}>
+                          <legend style={{ fontSize: "0.78rem", fontWeight: 600, color: "#334155", padding: "0 4px" }}>
+                            States with no professional tax
+                          </legend>
+                          <p style={{ margin: "0 0 6px", fontSize: "0.75rem", color: "#64748b" }}>
+                            People working in a ticked state pay none. A state that is neither ticked nor has rates on file stops the payroll run, so nobody is left out by mistake.
+                          </p>
+                          {states.map((st) => (
+                            <label key={st} style={{ display: "flex", gap: "6px", alignItems: "center", fontSize: "0.82rem" }}>
+                              <input
+                                type="checkbox"
+                                checked={exempt.includes(st)}
+                                onChange={(e) =>
+                                  setStatConfig({
+                                    ...statConfig,
+                                    pt_exempt_states: e.target.checked ? [...exempt, st] : exempt.filter((x) => x !== st),
+                                  })
+                                }
+                              />
+                              {st}
+                            </label>
+                          ))}
+                        </fieldset>
+                      )}
+                    </div>
+                  );
+                })()}
                 {has("income_tax") && (
                 <div>
                   <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
@@ -1359,12 +1647,28 @@ export function PayrollSetupPage() {
                   required
                 >
                   <option value="">-- Choose Structure --</option>
-                  {structures.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.component_count} components)
-                    </option>
-                  ))}
+                  {suggestions
+                    ? suggestions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                          {s.fits
+                            ? s.matched_on.length
+                              ? ` — fits (${s.matched_on.map((m) => MATCH_LABELS[m] ?? m).join(", ")})`
+                              : " — for everyone"
+                            : " — not set for this person"}
+                        </option>
+                      ))
+                    : structures.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.component_count} components)
+                        </option>
+                      ))}
                 </select>
+                {suggestions && (
+                  <p style={{ margin: "4px 0 0", fontSize: "0.75rem", color: "#64748b" }}>
+                    Structures that fit this person come first. Structures limited to other people are not offered.
+                  </p>
+                )}
               </div>
 
               {(() => {

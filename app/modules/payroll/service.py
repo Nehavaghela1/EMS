@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -109,6 +109,7 @@ from app.modules.payroll.models import (
 )
 from app.modules.payroll.payment_files import PAYMENT_FILE_FORMATS, PaymentLine
 from app.modules.payroll.payslip_engine import (
+    ROUNDING_CENT,
     TAX_LINE_CODE,
     TWO_PLACES,
     ComponentSpec,
@@ -190,6 +191,27 @@ from app.modules.time_leave.service import (
 from app.workers.tasks.email import send_email_task
 
 logger = logging.getLogger(__name__)
+
+#: WP40: statutory_configs.pt_state_source values.
+PT_SOURCE_COMPANY = "company"
+PT_SOURCE_WORK_LOCATION = "work_location"
+
+
+def pay_date_for(
+    year: int, month: int, rule: str, day_of_next_month: int, working_dates: Sequence[date]
+) -> date:
+    """WP40: the day a month's salary is paid, from the company's pay-day settings.
+    "last_working_day": the last of the month's working dates (the last day of the month
+    when it has none); "last_day": the month's last day; "day_of_next_month": that day of
+    the following month."""
+    last = date(year, month, monthrange(year, month)[1])
+    if rule == "day_of_next_month":
+        nxt_year, nxt_month = (year + 1, 1) if month == 12 else (year, month + 1)
+        return date(nxt_year, nxt_month, day_of_next_month)
+    if rule == "last_working_day":
+        in_month = [d for d in working_dates if d.year == year and d.month == month]
+        return max(in_month) if in_month else last
+    return last
 
 
 class InvalidStructureError(AppError):
@@ -277,7 +299,40 @@ class SalaryStructureService:
                 is_taxable=c.is_taxable,
                 is_statutory=c.is_statutory,
                 display_order=c.display_order,
+                in_pf_wage=c.in_pf_wage,
+                in_esi_wage=c.in_esi_wage,
+                is_prorated=c.is_prorated,
+                rounding=c.rounding,
+                hide_when_zero=c.hide_when_zero,
+                payslip_name=c.payslip_name,
             )
+
+    def _scope_fields(
+        self,
+        company_id: uuid.UUID,
+        data: SalaryStructureCreateRequest | SalaryStructureUpdateRequest,
+    ) -> dict[str, Any]:
+        """WP40: the scope lists sent, de-duplicated, each id checked to be this company's.
+        An unknown id is refused (422) without saying whether it exists elsewhere."""
+        sent = data.model_fields_set
+        fields: dict[str, list[uuid.UUID]] = {}
+        for name in ("location_ids", "department_ids", "group_ids"):
+            if name in sent:
+                fields[name] = list(dict.fromkeys(getattr(data, name) or []))
+        if not fields:
+            return {}
+        known = self.repo.known_scope_ids(
+            company_id,
+            fields.get("location_ids", []),
+            fields.get("department_ids", []),
+            fields.get("group_ids", []),
+        )
+        labels = {"location_ids": "location", "department_ids": "department", "group_ids": "group"}
+        for (name, label), found in zip(labels.items(), known, strict=True):
+            unknown = [i for i in fields.get(name, []) if i not in found]
+            if unknown:
+                raise ValidationError(f"Unknown {label}: {unknown[0]}.", details={"field": name})
+        return dict(fields)
 
     def _assert_assigned_salaries_stay_valid(
         self,
@@ -328,6 +383,23 @@ class SalaryStructureService:
         balance_count = sum(1 for c in components if c.calculation_type == CalculationType.balance)
         if balance_count > 1:
             raise InvalidStructureError("A structure may have at most one `balance` component.")
+        for c in components:
+            # WP40: the balance absorbs the rounding of every other line and is cut for unpaid
+            # days with them, so it is always prorated and rounded to the cent.
+            if c.calculation_type == CalculationType.balance and (
+                not c.is_prorated or c.rounding != ROUNDING_CENT
+            ):
+                raise InvalidStructureError(
+                    f"Component '{c.code}' is the balance: it is always cut for unpaid days "
+                    "and rounded to the cent."
+                )
+            if c.type != SalaryComponentType.earning and (
+                c.in_pf_wage or not c.is_prorated or c.rounding != ROUNDING_CENT
+            ):
+                raise InvalidStructureError(
+                    f"Component '{c.code}' is not an earning: wage, proration and rounding "
+                    "settings apply to earnings only."
+                )
 
         percentage_of_ctc_total = Decimal("0")
         for c in components:
@@ -375,14 +447,17 @@ class SalaryStructureService:
     ) -> SalaryStructure:
         self._validate_components(data.components)
         self._assert_name_free(company_id, data.name)
+        scope = self._scope_fields(company_id, data)
         try:
             structure = self.repo.create(
                 company_id=company_id,
                 name=data.name,
                 country=data.country,
                 level=data.level,
+                restrict_to_scope=data.restrict_to_scope,
                 created_by=actor.id,
                 updated_by=actor.id,
+                **scope,
             )
         except IntegrityError as exc:
             # Two requests passed the look-up above at the same moment; the unique index decided.
@@ -428,6 +503,7 @@ class SalaryStructureService:
                 "editing it. Reload the structure and apply your change again."
             )
         # Every check runs before the first write, so a refused edit changes nothing.
+        updates.update(self._scope_fields(company_id, data))
         if "name" in updates:
             self._assert_name_free(company_id, updates["name"], exclude_id=structure.id)
         if data.components is not None:
@@ -639,6 +715,32 @@ def check_ctc_covers_earnings(earning_components: list[SalaryComponent], ctc: De
         )
 
 
+def structure_match(
+    structure: SalaryStructure, employee: Employee, group_ids: set[uuid.UUID]
+) -> list[str] | None:
+    """WP40: what a structure matched an employee on, or None when it does not fit. Every
+    scope list that is set must hold the employee (any one group of the list is enough), and
+    a level, when set, must be the employee's (ignoring case)."""
+    matched: list[str] = []
+    if structure.location_ids:
+        if employee.location_id not in structure.location_ids:
+            return None
+        matched.append("location")
+    if structure.department_ids:
+        if employee.department_id not in structure.department_ids:
+            return None
+        matched.append("department")
+    if structure.group_ids:
+        if not group_ids.intersection(structure.group_ids):
+            return None
+        matched.append("group")
+    if structure.level:
+        if (employee.level or "").lower() != structure.level.lower():
+            return None
+        matched.append("level")
+    return matched
+
+
 class EmployeeSalaryService:
     """Route 83-84 (Spec 10.6)."""
 
@@ -665,6 +767,18 @@ class EmployeeSalaryService:
             raise NotFoundError("Salary structure not found.")
         if not structure.is_active:
             raise ConflictError("This salary structure is inactive and cannot be assigned.")
+        if (
+            structure.restrict_to_scope
+            and structure_match(
+                structure, employee, self._employee_groups(company_id, employee.id, [structure])
+            )
+            is None
+        ):
+            raise ValidationError(
+                f"The salary structure '{structure.name}' is only for the locations, "
+                "departments, groups or level it is set to, and this employee is not in them.",
+                details={"field": "structure_id"},
+            )
 
         if self.repo.count_for_employee(employee_id, target_company_id) and not (
             data.revision_reason
@@ -750,6 +864,52 @@ class EmployeeSalaryService:
             raise
         earnings, deductions, gross = resolve_earning_breakdown(structure.components, salary.ctc)
         return salary, structure, earnings, deductions, gross
+
+    def _employee_groups(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        structures: list[SalaryStructure],
+    ) -> set[uuid.UUID]:
+        """The groups named on these structures that hold the employee right now."""
+        from app.modules.hr.service import GroupService
+
+        wanted = {g for s in structures for g in (s.group_ids or [])}
+        if not wanted:
+            return set()
+        groups = GroupService(self.db)
+        found: set[uuid.UUID] = set()
+        for group_id in wanted:
+            try:
+                if groups.is_member(company_id, group_id, employee_id):
+                    found.add(group_id)
+            except NotFoundError:
+                continue  # a group deleted since the structure named it holds nobody
+        return found
+
+    def suggest_structures(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[tuple[SalaryStructure, list[str] | None]]:
+        """WP40: the active structures for the employee's salary screen. Those that fit come
+        first, most specific first (the most things matched), then by name; a structure meant
+        for anyone fits everyone. A structure that does not fit is listed after them (matched
+        None), unless it is limited to its scope, when it is left out."""
+        employee = self.employee_repo.get_by_id(employee_id, company_id)
+        if employee is None:
+            raise NotFoundError("Employee not found.")
+        structures = self.structure_repo.list_active(company_id)
+        groups = self._employee_groups(company_id, employee.id, structures)
+        fits: list[tuple[SalaryStructure, list[str]]] = []
+        others: list[tuple[SalaryStructure, list[str] | None]] = []
+        for structure in structures:
+            matched = structure_match(structure, employee, groups)
+            if matched is not None:
+                fits.append((structure, matched))
+            elif not structure.restrict_to_scope:
+                others.append((structure, None))
+        fits.sort(key=lambda f: (-len(f[1]), f[0].name.lower()))
+        others.sort(key=lambda f: f[0].name.lower())
+        return [*fits, *others]
 
     def get_current_salary(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, current_user: User
@@ -974,10 +1134,11 @@ class StatutoryConfigService:
                     f"{SCHEME_NAMES[scheme]} is not a statutory scheme in {country_name(country)}.",
                     details={"field": switch},
                 )
-        if changes.get("pt_state") and excluded(country, "professional_tax"):
-            raise ValidationError(
-                f"{country_name(country)} has no professional tax.", details={"field": "pt_state"}
-            )
+        for field in ("pt_state", "pt_exempt_states"):
+            if changes.get(field) and excluded(country, "professional_tax"):
+                raise ValidationError(
+                    f"{country_name(country)} has no professional tax.", details={"field": field}
+                )
         if "scheme_switches" in changes:
             wanted = changes.pop("scheme_switches") or {}
             offered = contributions(country)
@@ -1043,10 +1204,32 @@ class StatutoryConfigService:
                     details={"field": "pt_state"},
                 )
             changes["pt_state"] = canonical
-        if "pt_enabled" in changes or "pt_state" in changes:
+        if "pt_exempt_states" in changes:
+            # WP40: states the company confirms charge no professional tax, chosen from the
+            # same shared list and stored in its spelling.
+            exempt: list[str] = []
+            for raw in cast("list[str]", changes["pt_exempt_states"] or []):
+                found = canonical_state(country, str(raw))
+                if found is None:
+                    raise ValidationError(
+                        f"'{raw}' is not one of the states of {country_name(country)} in the "
+                        "shared list.",
+                        details={"field": "pt_exempt_states"},
+                    )
+                if found not in exempt:
+                    exempt.append(found)
+            changes["pt_exempt_states"] = exempt
+        if {"pt_enabled", "pt_state", "pt_state_source"} & changes.keys():
             enabled = changes.get("pt_enabled", config.pt_enabled)
-            state = changes["pt_state"] if "pt_state" in changes else config.pt_state
-            if enabled and not state:
+            state = (
+                (str(changes["pt_state"]) if changes["pt_state"] else None)
+                if "pt_state" in changes
+                else config.pt_state
+            )
+            source = str(changes.get("pt_state_source", config.pt_state_source))
+            # By work location the state comes from each employee's location; the company
+            # state is then only the fallback for someone with no location state.
+            if enabled and not state and source == PT_SOURCE_COMPANY:
                 raise ValidationError(
                     "Professional tax is switched on, so a state must be chosen.",
                     details={"field": "pt_state"},
@@ -1600,13 +1783,18 @@ def summarise_attendance(
     worked_hours_basis: WorkedHoursBasis = WorkedHoursBasis.intervals,
     full_day_hours: Decimal = Decimal("8"),
     attendance_hours: dict[date, tuple[Decimal | None, Decimal | None]] | None = None,
+    lop_cutoff: date | None = None,
 ) -> AttendanceSummary:
     """Loss of pay for one employee and month, one date at a time so that no date is counted
     twice. A calendar day before joining or after the approved last working date is loss of
     pay. On a working date, an approved leave decides (unpaid = loss of pay, paid = none) and
     attendance is not looked at; otherwise a missing or `absent` row is a full day and a
     `half_day` row half a day. Weekends and holidays are never loss of pay. Mispunch and
-    pending_regularization rows are not deducted."""
+    pending_regularization rows are not deducted.
+
+    WP40: with `lop_cutoff`, a date after it while employed is not loss of pay this month
+    (absence and unpaid leave there are recovered by the next run's correction); days
+    before joining or after leaving still are."""
     working = set(working_dates)
     leave_on: dict[date, tuple[bool, Decimal]] = {}
     for leave, is_paid in leaves:
@@ -1624,6 +1812,8 @@ def summarise_attendance(
         lop_before = lop
         if day < joined_on or (last_working_date is not None and day > last_working_date):
             lop += _ONE
+        elif lop_cutoff is not None and day > lop_cutoff:
+            pass  # after the attendance cut-off: settled by next month's correction
         elif day in working:
             covered = leave_on.get(day)
             if covered is not None:
@@ -1862,6 +2052,7 @@ class PayrollRunService:
                 run_type=run_type_enum,
                 idempotency_key=idempotency_key,
                 run_by=actor.id,
+                pay_date=self._pay_date(company_id, data.year, data.month),
             )
         except IntegrityError:
             self.db.rollback()
@@ -1879,6 +2070,29 @@ class PayrollRunService:
             self.db.rollback()
             raise
 
+    def _lop_cutoff(self, company_id: uuid.UUID, year: int, month: int) -> date | None:
+        """WP40: the attendance cut-off date of the month (setting
+        `payroll.attendance_cutoff_day`), None when it is 0 (the month end)."""
+        from app.modules.identity.service import SettingsService
+
+        day = int(SettingsService(self.db).value(company_id, "payroll.attendance_cutoff_day"))
+        return date(year, month, day) if day else None
+
+    def _pay_date(self, company_id: uuid.UUID, year: int, month: int) -> date:
+        """WP40: the run's pay date from the settings `payroll.pay_day_rule` and
+        `payroll.pay_day_of_month`; working days are the company's (weekend and holidays)."""
+        from app.modules.identity.service import SettingsService
+
+        settings_service = SettingsService(self.db)
+        rule = str(settings_service.value(company_id, "payroll.pay_day_rule"))
+        day = int(settings_service.value(company_id, "payroll.pay_day_of_month"))
+        working: list[date] = []
+        if rule == "last_working_day":
+            start = date(year, month, 1)
+            end = date(year, month, monthrange(year, month)[1])
+            working = self.leave_service.working_dates(company_id, None, start, end)
+        return pay_date_for(year, month, rule, day, working)
+
     @staticmethod
     def _component_specs(structure: SalaryStructure) -> list[ComponentSpec]:
         return [
@@ -1892,6 +2106,12 @@ class PayrollRunService:
                 is_taxable=c.is_taxable,
                 is_statutory=c.is_statutory,
                 display_order=c.display_order,
+                in_pf_wage=c.in_pf_wage,
+                in_esi_wage=c.in_esi_wage,
+                is_prorated=c.is_prorated,
+                rounding=c.rounding,
+                hide_when_zero=c.hide_when_zero,
+                payslip_name=c.payslip_name,
             )
             for c in structure.components
         ]
@@ -1980,17 +2200,20 @@ class PayrollRunService:
                 )
 
         pt_state = statutory_config.pt_state
-        if pt_on and not pt_state:
+        # WP40: by work location each employee's state is resolved in the run; the company
+        # state is then only a fallback and its slabs are loaded only when someone needs them.
+        by_location = statutory_config.pt_state_source == PT_SOURCE_WORK_LOCATION
+        if pt_on and not pt_state and not by_location:
             raise MissingRateError(
                 "Professional tax is switched on but no professional-tax state is set; choose "
                 "the state in the company's statutory settings or switch professional tax off."
             )
         pt_rows = (
             self.pt_repo.list_for_state(country, pt_state, on_date=first_day)
-            if pt_on and pt_state
+            if pt_on and pt_state and not by_location
             else []
         )
-        if pt_on and not pt_rows:
+        if pt_on and not pt_rows and not by_location:
             raise MissingRateError(
                 f"No professional-tax slabs for {pt_state} are in force on {when}."
             )
@@ -2100,6 +2323,7 @@ class PayrollRunService:
             )
             for s in month_rates.pt_slabs
         ]
+        pt_by_state: dict[str, list[PTSlabSpec]] = {}
 
         tax_spec_list = [
             TaxSlabSpec(
@@ -2118,6 +2342,7 @@ class PayrollRunService:
         _, last_day = monthrange(data.year, data.month)
         month_start = date(data.year, data.month, 1)
         month_end = date(data.year, data.month, last_day)
+        lop_cutoff = self._lop_cutoff(company_id, data.year, data.month)
 
         skipped: list[dict[str, str]] = []
         employees = self._select_employees(company_id, data, skipped)
@@ -2177,7 +2402,7 @@ class PayrollRunService:
             # ── Attendance and loss of pay (one helper: the run and the 8.7 corrections) ──
             settings = self.settings_repo.get_by_company(company_id)
             month_att = self._month_attendance(
-                company_id, emp, settings, month_start, month_end, last_working_date
+                company_id, emp, settings, month_start, month_end, last_working_date, lop_cutoff
             )
             working_days = month_att.working_days
             summary = month_att.summary
@@ -2334,6 +2559,21 @@ class PayrollRunService:
             emp_statutory, emp_tax_slabs = self._employee_statutory(
                 company_id, emp.id, statutory_spec, tax_spec_list, fy_str, month_start
             )
+            emp_pt_slabs = pt_spec_list
+            if (
+                emp_statutory.pt_enabled
+                and statutory_config.pt_state_source == PT_SOURCE_WORK_LOCATION
+            ):
+                emp_statutory, emp_pt_slabs = self._work_location_pt(
+                    company_id,
+                    emp,
+                    country,
+                    statutory_config,
+                    emp_statutory,
+                    pt_by_state,
+                    month_start,
+                    name_of(emp),
+                )
             one_off_earnings, one_off_deductions = self._one_off_lines(
                 company_id, emp, run, month_start, salary_record, component_specs, data
             )
@@ -2343,7 +2583,7 @@ class PayrollRunService:
                 segments=segments or None,
                 last_working_date=self._approved_last_working_date(emp),
                 statutory=emp_statutory,
-                pt_slabs=pt_spec_list,
+                pt_slabs=emp_pt_slabs,
                 tax_slabs=emp_tax_slabs,
                 month=data.month,
                 year=data.year,
@@ -2414,6 +2654,7 @@ class PayrollRunService:
                 employee_id=emp.id,
                 ctc_snapshot=salary_record.ctc,
                 gross_salary=final_gross,
+                taxable_gross=payslip_out.taxable_gross + project_hours_pay,
                 total_deductions=payslip_out.total_deductions,
                 net_salary=final_net,
                 employer_cost=final_employer_cost,
@@ -2510,6 +2751,63 @@ class PayrollRunService:
         self.db.commit()
         return run
 
+    def _work_location_pt(
+        self,
+        company_id: uuid.UUID,
+        emp: Employee,
+        country: str,
+        config: StatutoryConfig,
+        spec: StatutoryConfigSpec,
+        cache: dict[str, list[PTSlabSpec]],
+        month_start: date,
+        name: str,
+    ) -> tuple[StatutoryConfigSpec, list[PTSlabSpec]]:
+        """WP40: professional tax by the state of the employee's work location (the company
+        state when the location has none). A state the company marked as having no
+        professional tax charges none; any other state without slabs in force stops the run,
+        naming the state and the employee, so nobody is quietly left out."""
+        from app.modules.identity.repository import CompanyLocationRepository
+
+        state: str | None = None
+        if emp.location_id is not None:
+            location = CompanyLocationRepository(self.db).get_by_id(emp.location_id, company_id)
+            if location is not None and location.state:
+                state = canonical_state(country, location.state)
+                if state is None:
+                    raise MissingRateError(
+                        f"The work location of {name} has the state '{location.state}', which "
+                        f"is not one of the states of {country_name(country)}. Correct the "
+                        "location's state."
+                    )
+        state = state or config.pt_state
+        if state is None:
+            raise MissingRateError(
+                f"Professional tax is charged by work location, but {name} has no work "
+                "location with a state and the company has no fallback state. Set one of them."
+            )
+        if state in (config.pt_exempt_states or []):
+            return dataclasses.replace(spec, pt_enabled=False, pt_state=state), []
+        if state not in cache:
+            cache[state] = [
+                PTSlabSpec(
+                    state=s.state,
+                    income_min=s.income_min,
+                    income_max=s.income_max,
+                    monthly_amount=s.monthly_amount,
+                    special_month=s.special_month,
+                    special_month_amount=s.special_month_amount,
+                    leaver_rule=s.leaver_rule,
+                )
+                for s in self.pt_repo.list_for_state(country, state, on_date=month_start)
+            ]
+        if not cache[state]:
+            raise MissingRateError(
+                f"No professional-tax slabs for {state} are in force on {month_start} "
+                f"({name} works there). Ask the platform administrator to add them, or mark "
+                f"{state} as a state with no professional tax in the statutory settings."
+            )
+        return dataclasses.replace(spec, pt_state=state), cache[state]
+
     def _employee_statutory(
         self,
         company_id: uuid.UUID,
@@ -2584,9 +2882,11 @@ class PayrollRunService:
         month_start: date,
         month_end: date,
         last_working_date: date | None,
+        lop_cutoff: date | None = None,
     ) -> "MonthAttendance":
         """One employee's working days and loss of pay for a month, as a run computes them:
-        attendance, approved leave, joining and leaving, and settled penalties (8.2)."""
+        attendance, approved leave, joining and leaving, and settled penalties (8.2).
+        WP40: `lop_cutoff` (the run only) leaves out unpaid days after the cut-off day."""
         last_day = month_end.day
         emp_working_dates = self.leave_service.working_dates(
             company_id, emp.department_id, month_start, month_end, emp
@@ -2626,6 +2926,7 @@ class PayrollRunService:
             attendance_hours=self.attendance_repo.hours_by_date(
                 company_id, emp.id, month_start, month_end
             ),
+            lop_cutoff=lop_cutoff,
         )
         lop_days = summary.lop_days
         lop_by_date = summary.lop_by_date
@@ -2888,6 +3189,10 @@ class PayrollRunService:
         months_back = int(
             SettingsService(self.db).value(company_id, "payroll.lop_correction_months")
         )
+        # WP40: with an attendance cut-off the days after it are only ever settled here, so
+        # last month is always looked at, whatever this setting says.
+        if int(SettingsService(self.db).value(company_id, "payroll.attendance_cutoff_day")):
+            months_back = max(months_back, 1)
         target = date(year, month, 1)
         settings = self.settings_repo.get_by_company(company_id)
         out: list[dict[str, Any]] = []
@@ -3555,7 +3860,7 @@ class PayrollRunService:
         end_date = fmt_date(date(run.year, run.month, num_days))
         pay_period = pay_period_text(start_date, end_date)
 
-        pay_dt = local_date(
+        pay_dt = run.pay_date or local_date(
             run.approved_at or run.updated_at, company_timezone(self.db, company_id)
         )
         pay_date = fmt_date(pay_dt)
@@ -4241,7 +4546,7 @@ class PaymentFileService:
             raise ConflictError(NOBODY_PAYABLE_MESSAGE)
         company = self.company_repo.get_by_id(company_id)
         currency = company.currency if company is not None else ""
-        paid_on = (run.approved_at or run.updated_at).date().isoformat()
+        paid_on = (run.pay_date or (run.approved_at or run.updated_at).date()).isoformat()
         rows = [
             PaymentLine(
                 payment_reference=f"PAY-{run.year}{run.month:02d}-{line.employee_code}",

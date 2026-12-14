@@ -1979,6 +1979,30 @@ Every write is audited (`SHIFT_ROTATION_*`, `SHIFT_ROTATION_ASSIGNED`, `SHIFT_RO
 - **The deputy head** acts with the head at a `department_head` approval level, never for their own requests. Leaving clears the deputy the same way it clears the head.
 - **Who may create, edit or deactivate departments** is the `hr.departments` grant in the permission matrix (Roles and permissions); the screen shows it.
 
+**Structures and statutory (WP40).**
+
+- **Component settings** (new columns on `salary_components`; earnings only, a deduction or employer line keeps the defaults or the save is refused 400):
+  - `in_pf_wage` (default false): the provident-fund wage is the earned amounts of the marked components; with none marked it is the basic, as before.
+  - `in_esi_wage` (default true): the state-insurance wage and its ceiling test use the marked components only.
+  - `is_prorated` (default true): false pays the component in full (its share of the month for a salary row that covers part of it) whenever the month has a paid day; no paid day pays nothing.
+  - `rounding`: `cent` (default, 2 places half up), `unit_nearest` (whole unit half up) or `unit_up` (whole unit, up). The balance absorbs the difference, so the balance itself is always prorated and `cent` (400 otherwise). Without a balance the residual goes on the largest prorated `cent` line.
+  - `hide_when_zero` (default false): a zero line of the component is left off the payslip.
+  - `payslip_name` (up to 100 characters): printed on the payslip instead of `name`.
+  - `is_taxable` (existing) now counts: income tax is projected on the taxable components and the taxable one-off lines. `payroll_items.taxable_gross` keeps that figure; the year-to-date taxable income sums it, or the gross for items made before WP40.
+- **Who a structure is for:** `salary_structures.location_ids`, `department_ids`, `group_ids` (empty means anyone) and `restrict_to_scope` (default false). An employee fits when they are in every list that is set (any one of the groups is enough) and, when `level` is set, has that level (ignoring case). Ids must be the company's own (422).
+  - `restrict_to_scope` true: assigning the structure to someone who does not fit is refused (422, `field: structure_id`). This includes an approved raise.
+  - `GET /payroll/structures/for-employee/{employee_id}` (`payroll.salary` operate): every active structure for that person's salary screen. Those that fit come first, the most matched first, then by name (`fits: true`, `matched_on`). Those that do not fit follow (`fits: false`), except a structure restricted to its scope, which is left out. Another company's employee: 404.
+- **Professional tax by work location:** `statutory_configs.pt_state_source` is `company` (default: everyone pays the slabs of `pt_state`) or `work_location`. With `work_location`:
+  - each employee pays the slabs of their work location's state;
+  - `pt_state` becomes optional and is the fallback for someone whose location has no state;
+  - `pt_exempt_states` lists states the company confirms charge no professional tax, chosen from the shared state list (422 otherwise); people there pay none;
+  - a state with no slabs in force and not listed stops the run (409, naming the state and the person). A location state that is not in the shared list, or a person with no state and no fallback, also stops the run (409).
+- **Pay day** (settings, section `payroll`, permission `payroll.runs` operate):
+  - `payroll.pay_day_rule`: `last_working_day` (default; the company's weekend and holidays), `last_day`, or `day_of_next_month`;
+  - `payroll.pay_day_of_month` (1–28, default 1) is used with `day_of_next_month`;
+  - a new run stores `payroll_runs.pay_date`, and payslip emails and the bank payment file use it. Runs made before WP40 keep using the approval day.
+- **Attendance cut-off:** `payroll.attendance_cutoff_day` (0–28, default 0 = the month end). A run does not count unpaid days after the cut-off while employed; days before joining or after leaving still count. The next run's loss-of-pay correction (8.7) recovers them, and with a cut-off set it always looks at least one month back, whatever `payroll.lop_correction_months` says.
+
 **The payroll run gate (phase 8, package 8.1).**
 
 `GET /payroll/runs/readiness?month&year` (`payroll.runs` operate) lists every check with its severity, the count found, and up to 20 people. `POST /payroll/runs` refuses with 409 while any blocking check finds something (`details.checks`).

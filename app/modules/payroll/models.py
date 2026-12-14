@@ -87,6 +87,22 @@ class SalaryStructure(TenantBase):
     country: Mapped[str] = mapped_column(String(2), nullable=False, default="IN")
     level: Mapped[str | None] = mapped_column(String(10), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # WP40: who the structure is meant for. Empty lists mean "anyone". With
+    # `restrict_to_scope` a salary on this structure can only be given to an employee who
+    # matches every list that is set (and `level`, when set); without it the lists only
+    # rank the suggestions on the salary screen.
+    location_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(PGUUID(as_uuid=True)), nullable=False, default=list, server_default=text("'{}'")
+    )
+    department_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(PGUUID(as_uuid=True)), nullable=False, default=list, server_default=text("'{}'")
+    )
+    group_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(PGUUID(as_uuid=True)), nullable=False, default=list, server_default=text("'{}'")
+    )
+    restrict_to_scope: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # A structure is the one payroll record edited in place rather than
     # appended to (employee_salaries adds a row per revision), so two people
     # editing it at once could overwrite each other silently. Every update
@@ -122,6 +138,9 @@ class SalaryComponent(TenantBase):
     __tablename__ = "salary_components"
     __table_args__ = (
         UniqueConstraint("structure_id", "code", name="uq_salary_components_structure_code"),
+        CheckConstraint(
+            "rounding IN ('cent', 'unit_nearest', 'unit_up')", name="ck_salary_components_rounding"
+        ),
     )
 
     structure_id: Mapped[uuid.UUID] = mapped_column(
@@ -151,6 +170,28 @@ class SalaryComponent(TenantBase):
     is_taxable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_statutory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # WP40. Provident-fund wage: the earned amounts of the components marked here; when no
+    # component of the structure is marked, the basic (as before).
+    in_pf_wage: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # State-insurance wage (and its ceiling test): the components marked here.
+    in_esi_wage: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    # False: paid in full for any month with at least one paid day (not cut for unpaid days).
+    is_prorated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    # "cent" (two places, half up), "unit_nearest" (whole unit, half up), "unit_up".
+    rounding: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="cent", server_default="cent"
+    )
+    hide_when_zero: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # The name printed on the payslip; NULL prints `name`.
+    payslip_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
 
 class EmployeeSalary(TenantBase):
@@ -207,7 +248,13 @@ class StatutoryConfig(TenantBase):
     """
 
     __tablename__ = "statutory_configs"
-    __table_args__ = (Index("uq_statutory_configs_company_id", "company_id", unique=True),)
+    __table_args__ = (
+        Index("uq_statutory_configs_company_id", "company_id", unique=True),
+        CheckConstraint(
+            "pt_state_source IN ('company', 'work_location')",
+            name="ck_statutory_configs_pt_state_source",
+        ),
+    )
 
     country: Mapped[str] = mapped_column(String(2), nullable=False)
 
@@ -220,6 +267,16 @@ class StatutoryConfig(TenantBase):
 
     pt_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pt_state: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # WP40: "company" charges every employee the slabs of `pt_state`; "work_location" the
+    # slabs of the state of the employee's work location (falling back to `pt_state`).
+    pt_state_source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="company", server_default="company"
+    )
+    # States the company has confirmed charge no professional tax: employees working there
+    # pay none. A state neither here nor with slabs on file stops the run.
+    pt_exempt_states: Mapped[list[str]] = mapped_column(
+        ARRAY(String(50)), nullable=False, default=list, server_default=text("'{}'")
+    )
 
     # LWF — deliberately unverified this session (Spec 12, §0.3): no
     # default rate is set, and it stays disabled until a real one is.
@@ -482,6 +539,8 @@ class PayrollRun(TenantBase):
         PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # WP40: the day the run pays, from the company's pay-day settings when the run is made.
+    pay_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Employees left out of this run: [{"employee_id": ..., "reason": ...}]
     skipped_json: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
@@ -524,6 +583,9 @@ class PayrollItem(TenantBase):
     )
     ctc_snapshot: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
     gross_salary: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    # WP40: the part of the gross that is taxable (components marked taxable and taxable
+    # one-off lines). NULL on items made before WP40: the gross counts as taxable.
+    taxable_gross: Mapped[Decimal | None] = mapped_column(SANumeric(14, 2), nullable=True)
     total_deductions: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
     net_salary: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
     employer_cost: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)

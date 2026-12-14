@@ -8,7 +8,7 @@ from calendar import monthrange
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 from app.core.exceptions import ConflictError
 from app.core.payroll_packs import FIXED_LINE_CODES, months_left_in_fiscal_year, pack_for
@@ -38,6 +38,13 @@ def statutory_deduction_codes(country: str | None) -> frozenset[str]:
 
 
 TWO_PLACES = Decimal("0.01")
+WHOLE_UNIT = Decimal("1")
+
+#: WP40: how a component's amount is rounded (salary_components.rounding).
+ROUNDING_CENT = "cent"  # two places, half up
+ROUNDING_UNIT_NEAREST = "unit_nearest"  # whole unit, half up
+ROUNDING_UNIT_UP = "unit_up"  # whole unit, always up
+ROUNDING_CHOICES = (ROUNDING_CENT, ROUNDING_UNIT_NEAREST, ROUNDING_UNIT_UP)
 
 
 class MissingRateError(ConflictError):
@@ -48,6 +55,16 @@ class MissingRateError(ConflictError):
 
 def _round(value: Decimal) -> Decimal:
     return value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+
+
+def round_component(value: Decimal, rounding: str) -> Decimal:
+    """A component amount rounded the way the company set it on the component (WP40).
+    Whole-unit modes still return two places (e.g. 1235.00)."""
+    if rounding == ROUNDING_UNIT_NEAREST:
+        return value.quantize(WHOLE_UNIT, rounding=ROUND_HALF_UP).quantize(TWO_PLACES)
+    if rounding == ROUNDING_UNIT_UP:
+        return value.quantize(WHOLE_UNIT, rounding=ROUND_CEILING).quantize(TWO_PLACES)
+    return _round(value)
 
 
 def _rule_amount(rules: dict, key: str, regime: str, financial_year: str | None) -> Decimal:
@@ -71,6 +88,13 @@ class ComponentSpec:
     is_taxable: bool = True
     is_statutory: bool = False
     display_order: int = 0
+    # WP40: the component's own settings (salary_components columns of the same names).
+    in_pf_wage: bool = False
+    in_esi_wage: bool = True
+    is_prorated: bool = True
+    rounding: str = ROUNDING_CENT
+    hide_when_zero: bool = False
+    payslip_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -264,6 +288,8 @@ class PayslipOutput:
     total_deductions: Decimal
     net_salary: Decimal
     employer_cost: Decimal
+    #: WP40: the earned amounts of the taxable components plus the taxable one-off lines.
+    taxable_gross: Decimal = Decimal("0.00")
 
 
 BASIC_CODE = "BASIC"
@@ -274,6 +300,25 @@ class _SegmentAmounts:
     full_gross: Decimal  # a full month at this salary
     earned: dict[str, Decimal]  # per component: this segment's share of the month, after LOP
     specs: list[ComponentSpec]  # the earning components, in display order
+    full: dict[str, Decimal]  # per component: a full month at this salary
+
+
+def _is_basic(c: ComponentSpec) -> bool:
+    return c.code.upper() in ("BASIC", "BASIC_PAY", "BASIC_SALARY") or "BASIC" in c.name.upper()
+
+
+def pf_wage_of(amounts: dict[str, Decimal], specs: Sequence[ComponentSpec]) -> Decimal | None:
+    """WP40: the provident-fund wage out of per-component amounts: the components marked
+    `in_pf_wage`; with none marked, the basic (None when there is no basic either)."""
+    marked = [c for c in specs if c.type == "earning" and c.in_pf_wage]
+    if marked:
+        return sum((amounts.get(c.code, Decimal("0")) for c in marked), Decimal("0.00"))
+    if BASIC_CODE in amounts:
+        return amounts[BASIC_CODE]
+    for c in specs:
+        if c.type == "earning" and _is_basic(c) and c.code in amounts:
+            return amounts[c.code]
+    return None
 
 
 def _segment_amounts(
@@ -303,20 +348,14 @@ def _segment_amounts(
     for c in earning_specs_sorted:
         if c.calculation_type == "percentage" and c.percentage_of == "ctc":
             assert c.value is not None
-            val = _round(monthly_ctc * c.value / Decimal("100"))
+            val = round_component(monthly_ctc * c.value / Decimal("100"), c.rounding)
             full_earnings[c.code] = val
-            if (
-                c.code.upper() in ("BASIC", "BASIC_PAY", "BASIC_SALARY")
-                or "BASIC" in c.name.upper()
-            ):
+            if _is_basic(c):
                 basic_full = val
         elif c.calculation_type == "fixed":
             assert c.value is not None
-            full_earnings[c.code] = _round(c.value)
-            if (
-                c.code.upper() in ("BASIC", "BASIC_PAY", "BASIC_SALARY")
-                or "BASIC" in c.name.upper()
-            ):
+            full_earnings[c.code] = round_component(c.value, c.rounding)
+            if _is_basic(c):
                 basic_full = full_earnings[c.code]
 
     # Second pass: Percentage of BASIC components
@@ -324,21 +363,24 @@ def _segment_amounts(
         if c.calculation_type == "percentage" and c.percentage_of == "basic":
             assert c.value is not None
             base = basic_full if basic_full is not None else Decimal("0")
-            full_earnings[c.code] = _round(base * c.value / Decimal("100"))
+            full_earnings[c.code] = round_component(base * c.value / Decimal("100"), c.rounding)
 
     # The employer shares the country's CTC convention puts inside the CTC (work prompt 33;
     # India: the employer's PF), for a full month, taken out of the balance component.
     employer_in_ctc = Decimal("0")
+    pf_full = (
+        pf_wage_of(full_earnings, earning_specs_sorted)
+        if any(c.in_pf_wage for c in earning_specs_sorted)
+        else basic_full
+    )
     if (
         pf is not None
         and pf.employer_share_in_ctc
         and statutory.pf_enabled
-        and basic_full is not None
-        and basic_full > 0
+        and pf_full is not None
+        and pf_full > 0
     ):
-        pf_wage = (
-            min(basic_full, pf.wage_ceiling) if statutory.pf_restrict_to_ceiling else basic_full
-        )
+        pf_wage = min(pf_full, pf.wage_ceiling) if statutory.pf_restrict_to_ceiling else pf_full
         employer_in_ctc += _round(pf_wage * pf.employer_rate / Decimal("100"))
     for scheme in contributions:
         if scheme.employer_share_in_ctc and scheme.wage_base == "basic" and basic_full:
@@ -353,33 +395,48 @@ def _segment_amounts(
 
     full_gross = sum(full_earnings.values(), Decimal("0"))
 
-    # 2. Apply the segment's days and Loss of Pay (LOP) and allocate rounding residual
+    # 2. Apply the segment's days and Loss of Pay (LOP) and allocate rounding residual.
+    # WP40: a component that is not prorated is paid in full (its share of the month for a
+    # salary that covers part of it) whenever the segment has a paid day; the rest are cut by
+    # the paid-days ratio, and their rounding residual goes on the balance line, or on the
+    # largest prorated line rounded to the cent.
     paid_days = segment_days - lop_days
     if working_days <= 0 or paid_days <= 0:
         earned_earnings = {code: Decimal("0.00") for code in full_earnings}
     else:
         ratio = paid_days / working_days
-        target_gross = _round(full_gross * ratio)
+        share = min(Decimal("1"), segment_days / working_days)
+        prorated = [
+            c for c in earning_specs_sorted if c.is_prorated or c.calculation_type == "balance"
+        ]
+        prorated_full = sum((full_earnings.get(c.code, Decimal("0")) for c in prorated), Decimal(0))
+        target_prorated = _round(prorated_full * ratio)
 
         earned_earnings = {}
         for c in earning_specs_sorted:
-            if c.calculation_type != "balance":
-                earned_earnings[c.code] = _round(full_earnings.get(c.code, Decimal("0")) * ratio)
+            if c.calculation_type == "balance":
+                continue
+            factor = ratio if c.is_prorated else share
+            earned_earnings[c.code] = round_component(
+                full_earnings.get(c.code, Decimal("0")) * factor, c.rounding
+            )
 
+        prorated_earned = sum(
+            (earned_earnings[c.code] for c in prorated if c.calculation_type != "balance"),
+            Decimal("0"),
+        )
         if balance_spec is not None:
-            non_balance_earned = sum(earned_earnings.values(), Decimal("0"))
-            earned_earnings[balance_spec.code] = _round(target_gross - non_balance_earned)
+            earned_earnings[balance_spec.code] = _round(target_prorated - prorated_earned)
         else:
-            # If no balance component, allocate residual to largest earning line
-            non_balance_earned = sum(earned_earnings.values(), Decimal("0"))
-            residual = target_gross - non_balance_earned
-            if residual != 0 and earning_specs_sorted:
-                largest = max(
-                    earning_specs_sorted, key=lambda c: earned_earnings.get(c.code, Decimal("0"))
-                )
+            # If no balance component, allocate residual to the largest prorated line that is
+            # rounded to the cent (a whole-unit line keeps its whole amount).
+            residual = target_prorated - prorated_earned
+            takers = [c for c in prorated if c.rounding == ROUNDING_CENT]
+            if residual != 0 and takers:
+                largest = max(takers, key=lambda c: earned_earnings.get(c.code, Decimal("0")))
                 earned_earnings[largest.code] = earned_earnings[largest.code] + residual
 
-    return _SegmentAmounts(full_gross, earned_earnings, earning_specs_sorted)
+    return _SegmentAmounts(full_gross, earned_earnings, earning_specs_sorted, full_earnings)
 
 
 def calculate_payslip(data: PayslipInput) -> PayslipOutput:
@@ -426,6 +483,8 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
     earned_earnings: dict[str, Decimal] = {}
     merged_specs: dict[str, ComponentSpec] = {}
     full_gross = Decimal("0")
+    full_last: dict[str, Decimal] = {}
+    last_specs: list[ComponentSpec] = []
     for segment in segments:
         amounts = _segment_amounts(
             segment.ctc_annual,
@@ -443,14 +502,42 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         for spec in amounts.specs:
             merged_specs.setdefault(spec.code, spec)
         full_gross = amounts.full_gross
+        full_last = amounts.full
+        last_specs = amounts.specs
     earning_specs_sorted = sorted(merged_specs.values(), key=lambda c: c.display_order)
     earned_gross = sum(earned_earnings.values(), Decimal("0.00"))
 
-    # Build earning line items
+    # Build earning line items. WP40: the payslip name when set; a zero line of a component
+    # set to hide when zero is left out (it adds nothing to the totals).
     earning_lines = [
-        LineItem(code=c.code, name=c.name, amount=earned_earnings.get(c.code, Decimal("0.00")))
+        LineItem(
+            code=c.code,
+            name=c.payslip_name or c.name,
+            amount=earned_earnings.get(c.code, Decimal("0.00")),
+        )
         for c in earning_specs_sorted
+        if not (c.hide_when_zero and earned_earnings.get(c.code, Decimal("0.00")) == 0)
     ]
+
+    # WP40: the state-insurance wage is the components marked for it (all earnings unless a
+    # company unmarked one); its ceiling is tested on a full month at the month-end salary.
+    esi_earned = sum(
+        (earned_earnings.get(c.code, Decimal("0")) for c in earning_specs_sorted if c.in_esi_wage),
+        Decimal("0.00"),
+    )
+    esi_full = sum(
+        (full_last.get(c.code, Decimal("0")) for c in last_specs if c.in_esi_wage),
+        Decimal("0.00"),
+    )
+    # Income tax is projected on the taxable components only.
+    taxable_earned = sum(
+        (earned_earnings.get(c.code, Decimal("0")) for c in earning_specs_sorted if c.is_taxable),
+        Decimal("0.00"),
+    )
+    taxable_full = sum(
+        (full_last.get(c.code, Decimal("0")) for c in last_specs if c.is_taxable),
+        Decimal("0.00"),
+    )
 
     # 3. Statutory deductions & Employer contributions
     deduction_lines: list[LineItem] = []
@@ -459,22 +546,22 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
     earned_basic = earned_earnings.get(BASIC_CODE)
     if earned_basic is None:
         for c in earning_specs_sorted:
-            if (
-                c.code.upper() in ("BASIC", "BASIC_PAY", "BASIC_SALARY")
-                or "BASIC" in c.name.upper()
-            ):
+            if _is_basic(c):
                 earned_basic = earned_earnings.get(c.code)
                 break
     if earned_basic is None:
         earned_basic = Decimal("0.00")
+    # WP40: the provident-fund wage is the earned amounts of the components marked for it,
+    # or the earned basic when none is marked.
+    earned_pf_wage = pf_wage_of(earned_earnings, earning_specs_sorted) or Decimal("0.00")
 
-    # Provident fund: the row's percentages of earned basic, capped at the row's wage ceiling
-    # when the company restricts it. Line codes and names come from the scheme (India: EPF).
-    if pf is not None and data.statutory.pf_enabled and earned_basic > 0:
+    # Provident fund: the row's percentages of the earned PF wage, capped at the row's wage
+    # ceiling when the company restricts it. Line codes and names come from the scheme.
+    if pf is not None and data.statutory.pf_enabled and earned_pf_wage > 0:
         pf_wage = (
-            min(earned_basic, pf.wage_ceiling)
+            min(earned_pf_wage, pf.wage_ceiling)
             if data.statutory.pf_restrict_to_ceiling
-            else earned_basic
+            else earned_pf_wage
         )
         epf_ee = _round(pf_wage * pf.employee_rate / Decimal("100"))
         epf_er = _round(pf_wage * pf.employer_rate / Decimal("100"))
@@ -490,19 +577,19 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
     if (
         esi is not None
         and data.statutory.esi_enabled
-        and full_gross <= esi.wage_ceiling
-        and earned_gross > 0
+        and esi_full <= esi.wage_ceiling
+        and esi_earned > 0
     ):
         exempt_limit = esi.employee_exempt_daily_wage
         employee_exempt = exempt_limit is not None and (
-            esi_average_daily_wage(earned_gross, data.working_days) <= exempt_limit
+            esi_average_daily_wage(esi_earned, data.working_days) <= exempt_limit
         )
         esi_ee = (
             Decimal("0.00")
             if employee_exempt
-            else _round(earned_gross * esi.employee_rate / Decimal("100"))
+            else _round(esi_earned * esi.employee_rate / Decimal("100"))
         )
-        esi_er = _round(earned_gross * esi.employer_rate / Decimal("100"))
+        esi_er = _round(esi_earned * esi.employer_rate / Decimal("100"))
 
         deduction_lines.append(
             LineItem(code=f"{esi.code}_EE", name=f"Employee {esi.line_label}", amount=esi_ee)
@@ -599,8 +686,10 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         months_remaining = months_left_in_fiscal_year(data.fiscal_year_start_month, data.month)
 
         # Fix 2: Projected annual gross incorporates actual gross earned in FY so far
+        # WP40: taxable components only; `gross_earned_ytd` is the taxable part of the
+        # year's earlier payslips.
         projected_annual_gross = (
-            data.gross_earned_ytd + full_gross * Decimal(str(months_remaining)) + taxable_one_off
+            data.gross_earned_ytd + taxable_full * Decimal(str(months_remaining)) + taxable_one_off
         )
         tax_regime = data.statutory.default_tax_regime
         if tax_regime is None:
@@ -679,4 +768,5 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         total_deductions=total_deductions,
         net_salary=net_salary,
         employer_cost=employer_cost,
+        taxable_gross=taxable_earned + taxable_one_off,
     )
