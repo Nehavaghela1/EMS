@@ -51,11 +51,11 @@ def test_employee_pan_validation_and_rejection(
     assert res.status_code == 200, res.text
     body = res.json()
     assert "pan" not in body
-    assert body["pan_last3"] == LAST3
+    assert body["tax_id_last3"] == LAST3
     # Reveal endpoint gives full value
     reveal_res = client.post(f"/api/v1/employees/{emp_id}/pan/reveal", headers=hr_headers)
     assert reveal_res.status_code == 200
-    assert reveal_res.json()["pan"] == "ABCDE1234F"
+    assert reveal_res.json()["tax_id"] == "ABCDE1234F"
 
     # Invalid PAN - wrong format
     invalid_val = "INVALID123"
@@ -103,7 +103,7 @@ def test_employee_pan_encrypted_at_rest(client: TestClient, db: Session, company
 
     # Inspect raw SQL row
     row = db.execute(
-        text("SELECT pan_enc, pan_last3 FROM employees WHERE id = :id"),
+        text("SELECT tax_id_enc, tax_id_last3 FROM employees WHERE id = :id"),
         {"id": emp_id},
     ).one()
 
@@ -144,19 +144,19 @@ def test_pan_reveal_access_control_and_audit(
     # 1. Employee reveals own PAN via /me/pan/reveal
     me_res = client.post("/api/v1/employees/me/pan/reveal", headers=emp_headers)
     assert me_res.status_code == 200, me_res.text
-    assert me_res.json()["pan"] == VALID_PAN
-    assert me_res.json()["pan_last3"] == LAST3
+    assert me_res.json()["tax_id"] == VALID_PAN
+    assert me_res.json()["tax_id_last3"] == LAST3
     assert "no-store" in me_res.headers.get("Cache-Control", "")
 
     # 2. Employee reveals own PAN via /{employee_id}/pan/reveal
     emp_res = client.post(f"/api/v1/employees/{emp_id}/pan/reveal", headers=emp_headers)
     assert emp_res.status_code == 200
-    assert emp_res.json()["pan"] == VALID_PAN
+    assert emp_res.json()["tax_id"] == VALID_PAN
 
     # 3. HR Admin reveals employee PAN
     hr_res = client.post(f"/api/v1/employees/{emp_id}/pan/reveal", headers=hr_headers)
     assert hr_res.status_code == 200
-    assert hr_res.json()["pan"] == VALID_PAN
+    assert hr_res.json()["tax_id"] == VALID_PAN
 
     # 4. Another employee reveals this employee PAN -> 404 (NotFoundError per security spec)
     other_dict = _create_employee(client, hr_headers)

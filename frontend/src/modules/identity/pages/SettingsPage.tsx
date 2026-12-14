@@ -10,6 +10,7 @@ import { getMyEmployee, listDepartments, updateEmployee, submitResignation, list
 import { changePassword, listAdministrators, updateUserRole, getMyCompany, updateMyCompany, type AdminUser } from "../api";
 import { changePasswordSchema } from "../schemas";
 import { canGrant } from "../../../app/useCan";
+import { formatDate } from "../../../shared/utils/date";
 
 /**
  * Page 27 (Spec 14.3): own profile plus change-password, in one page —
@@ -268,7 +269,7 @@ function AdminDelegationSection() {
                     : admin.email[0].toUpperCase();
                   const isOwner = admin.role === "owner";
                   const memberSince = admin.hire_date
-                    ? new Date(admin.hire_date).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" })
+                    ? formatDate(admin.hire_date)
                     : "—";
 
                   return (

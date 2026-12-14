@@ -11,7 +11,31 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.core.exceptions import ConflictError
-from app.core.payroll_packs import months_left_in_fiscal_year
+from app.core.payroll_packs import FIXED_LINE_CODES, months_left_in_fiscal_year, pack_for
+
+#: The line codes the engine writes for the schemes that are not worked out from a rate row.
+#: Reports ask `statutory_deduction_codes` / `TAX_LINE_CODE`, never a list of their own (WP35).
+PT_LINE_CODE = "PT"
+LWF_LINE_CODE = "LWF"
+TAX_LINE_CODE = "TDS"
+
+
+def contribution_codes(scheme_key: str) -> tuple[str, str]:
+    """The employee and employer line codes of a rate-row scheme (key "abc" -> ABC_EE, ABC_ER)."""
+    code = scheme_key.upper()
+    return f"{code}_EE", f"{code}_ER"
+
+
+def statutory_deduction_codes(country: str | None) -> frozenset[str]:
+    """Work prompt 35: the codes of the employee statutory deduction lines this engine can
+    write for the country (income tax excluded: `TAX_LINE_CODE`). Read from the pack."""
+    pack = pack_for(country)
+    if pack is None:
+        return frozenset()
+    codes = {contribution_codes(k)[0] for k in (*pack.rated_schemes, *pack.contributions)}
+    codes |= {code for scheme, code in FIXED_LINE_CODES.items() if pack.offers(scheme)}
+    return frozenset(codes)
+
 
 TWO_PLACES = Decimal("0.01")
 
@@ -519,7 +543,7 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
 
             if pt_amount > 0:
                 deduction_lines.append(
-                    LineItem(code="PT", name="Professional Tax", amount=_round(pt_amount))
+                    LineItem(code=PT_LINE_CODE, name="Professional Tax", amount=_round(pt_amount))
                 )
 
     # Labour Welfare Fund (LWF) Calculation
@@ -530,7 +554,7 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
     ):
         deduction_lines.append(
             LineItem(
-                code="LWF",
+                code=LWF_LINE_CODE,
                 name="Labour Welfare Fund",
                 amount=_round(data.statutory.lwf_employee_amount),
             )
@@ -629,7 +653,7 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         )
         if monthly_tds > 0:
             deduction_lines.append(
-                LineItem(code="TDS", name="Income Tax (Estimated)", amount=monthly_tds)
+                LineItem(code=TAX_LINE_CODE, name="Income Tax (Estimated)", amount=monthly_tds)
             )
 
     for line in data.one_off_deductions:

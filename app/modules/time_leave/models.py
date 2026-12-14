@@ -175,6 +175,90 @@ class Shift(TenantBase):
     # Phase 7: a check-in still open this many minutes after the shift ends is checked
     # out at the shift end automatically. NULL: never.
     auto_checkout_after_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # WP37: paid per day worked on this shift (as night_allowance is), through payroll's
+    # automatic shift-pay line.
+    shift_allowance: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
+    )
+
+
+class ShiftRotation(TenantBase):
+    """RLS: Yes. WP37: a named, repeating pattern of shifts. `pattern` is a list of
+    1-62 days, each a shift id (string) or null for a day off."""
+
+    __tablename__ = "shift_rotations"
+    __table_args__ = (
+        Index(
+            "uq_shift_rotations_company_lower_name",
+            "company_id",
+            func.lower(text("name")),
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    pattern: Mapped[list] = mapped_column(JSONB, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class ShiftRotationAssignment(TenantBase):
+    """RLS: Yes. WP37: a rotation applied to one employee, department or group from
+    `anchor_date` (day 1 of the pattern) until `effective_to` (open when null)."""
+
+    __tablename__ = "shift_rotation_assignments"
+    __table_args__ = (
+        Index("ix_shift_rotation_assignments_rotation_id", "rotation_id"),
+        CheckConstraint(
+            "(employee_id IS NOT NULL)::int + (department_id IS NOT NULL)::int"
+            " + (group_id IS NOT NULL)::int = 1",
+            name="ck_shift_rotation_assignments_one_target",
+        ),
+        CheckConstraint(
+            "effective_to IS NULL OR effective_to >= anchor_date",
+            name="ck_shift_rotation_assignments_dates",
+        ),
+    )
+
+    rotation_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("shift_rotations.id"), nullable=False
+    )
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=True
+    )
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id"), nullable=True
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
+    )
+    anchor_date: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class ShiftDayOverride(TenantBase):
+    """RLS: Yes. WP37: one employee's shift changed for one date (a swap, cover or day
+    off). `shift_id` null means a day off. One live row per employee and date."""
+
+    __tablename__ = "shift_day_overrides"
+    __table_args__ = (
+        Index(
+            "uq_shift_day_overrides_employee_date",
+            "employee_id",
+            "date",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=False
+    )
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    shift_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("shifts.id"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class EmployeeShift(TenantBase):
@@ -215,6 +299,7 @@ class Holiday(TenantBase):
             "company_id",
             "date",
             "applies_to_department_id",
+            "applies_to_location_id",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
             postgresql_nulls_not_distinct=True,
@@ -222,10 +307,40 @@ class Holiday(TenantBase):
     )
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     date: Mapped[date] = mapped_column(Date, nullable=False)
     is_optional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     applies_to_department_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("departments.id"), nullable=True
+    )
+    # WP38: a holiday for one branch only. With a department as well, both must match.
+    applies_to_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("company_locations.id"), nullable=True
+    )
+
+
+class OptionalHolidayClaim(TenantBase):
+    """RLS: Yes. WP38: an employee taking an optional holiday. A live claim makes that
+    date a day off for that employee only. Cancelling soft-deletes the row, so the
+    same holiday can be taken again."""
+
+    __tablename__ = "optional_holiday_claims"
+    __table_args__ = (
+        Index(
+            "uq_optional_holiday_claims_holiday_employee",
+            "holiday_id",
+            "employee_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index("ix_optional_holiday_claims_employee_id", "employee_id"),
+    )
+
+    holiday_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("holidays.id"), nullable=False
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=False
     )
 
 

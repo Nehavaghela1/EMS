@@ -2,13 +2,16 @@ import { type PayrollItem } from "./api";
 import { type Employee } from "../hr/api";
 import { type CompanyResponse } from "../identity/api";
 import { formatMonthYear } from "./utils";
-import { numberToWords } from "./components/PayslipDocument";
+import { formatMoney, type MoneyLocale } from "../../shared/utils/money";
 
 export function printCleanPayslip(
   item: PayrollItem,
   employee: Employee | undefined | null,
-  company: CompanyResponse | null | undefined
+  company: CompanyResponse | null | undefined,
+  /** WP34: the company's number grouping; the currency is the payslip's own. */
+  locale: MoneyLocale = {},
 ): void {
+  const money = (value: unknown) => formatMoney(value, { ...locale, currency: item.currency ?? locale.currency });
   const printWindow = window.open("", "_blank");
   if (!printWindow) {
     window.print();
@@ -41,14 +44,14 @@ export function printCleanPayslip(
             (e) => `
         <tr style="border-bottom: 1px solid #f1f5f9;">
           <td style="padding: 6px 0; color: #334155;">${e.name}</td>
-          <td style="padding: 6px 0; text-align: right; font-weight: 600;">₹${Number(e.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+          <td style="padding: 6px 0; text-align: right; font-weight: 600;">${money(Number(e.amount))}</td>
         </tr>`
           )
           .join("")
       : `
         <tr style="border-bottom: 1px solid #f1f5f9;">
           <td style="padding: 6px 0; color: #334155;">Gross Salary</td>
-          <td style="padding: 6px 0; text-align: right; font-weight: 600;">₹${grossPayNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+          <td style="padding: 6px 0; text-align: right; font-weight: 600;">${money(grossPayNum)}</td>
         </tr>`;
 
   const deductionsRows =
@@ -58,19 +61,19 @@ export function printCleanPayslip(
             (d) => `
         <tr style="border-bottom: 1px solid #f1f5f9;">
           <td style="padding: 6px 0; color: #334155;">${d.name}</td>
-          <td style="padding: 6px 0; text-align: right; font-weight: 600; color: #dc2626;">₹${Number(d.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+          <td style="padding: 6px 0; text-align: right; font-weight: 600; color: #dc2626;">${money(Number(d.amount))}</td>
         </tr>`
           )
           .join("")
       : `
         <tr style="border-bottom: 1px solid #f1f5f9;">
           <td style="padding: 6px 0; color: #334155;">Deductions</td>
-          <td style="padding: 6px 0; text-align: right; font-weight: 600; color: #dc2626;">₹${totalDeductionsNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+          <td style="padding: 6px 0; text-align: right; font-weight: 600; color: #dc2626;">${money(totalDeductionsNum)}</td>
         </tr>`;
 
   const reimbursementsNote =
     reimbursementNum > 0
-      ? ` + Reimbursements (₹${reimbursementNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })})`
+      ? ` + Reimbursements (${money(reimbursementNum)})`
       : "";
 
   const html = `<!DOCTYPE html>
@@ -175,7 +178,7 @@ export function printCleanPayslip(
             ${earningsRows}
             <tr style="border-top: 1.5px solid #cbd5e1; font-weight: 700;">
               <td style="padding: 8px 0; color: #0f172a;">Total Earnings</td>
-              <td style="padding: 8px 0; text-align: right; color: #16a34a;">₹${grossPayNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+              <td style="padding: 8px 0; text-align: right; color: #16a34a;">${money(grossPayNum)}</td>
             </tr>
           </tbody>
         </table>
@@ -194,7 +197,7 @@ export function printCleanPayslip(
             ${deductionsRows}
             <tr style="border-top: 1.5px solid #cbd5e1; font-weight: 700;">
               <td style="padding: 8px 0; color: #0f172a;">Total Deductions</td>
-              <td style="padding: 8px 0; text-align: right; color: #dc2626;">₹${totalDeductionsNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+              <td style="padding: 8px 0; text-align: right; color: #dc2626;">${money(totalDeductionsNum)}</td>
             </tr>
           </tbody>
         </table>
@@ -208,13 +211,13 @@ export function printCleanPayslip(
         <div style="font-size: 0.72rem; color: #64748b;">Gross Earnings - Total Deductions${reimbursementsNote}</div>
       </div>
       <div style="font-size: 1.25rem; font-weight: 800; color: #0f172a;">
-        ₹${netPayNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+        ${money(netPayNum)}
       </div>
     </div>
 
     <!-- Amount in words -->
     <div style="text-align: right; font-size: 0.75rem; color: #475569; margin-bottom: 24px;">
-      <strong>Amount In Words: </strong> ${numberToWords(netPayNum)}
+      <strong>Amount In Words: </strong> ${item.net_pay_in_words ?? ""}
     </div>
 
     <div style="text-align: center; font-size: 0.72rem; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 14px;">

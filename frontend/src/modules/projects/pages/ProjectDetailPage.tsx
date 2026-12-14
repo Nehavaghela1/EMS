@@ -21,10 +21,12 @@ import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
 import { UPLOAD_ACCEPT, UPLOAD_HINT } from "../../platform/api";
 import { canGrant } from "../../../app/useCan";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const { money, mark } = useMoney();
   const { activeTimer, startTimer, stopTimer, formatTime, elapsedSeconds } = useTimer();
   const canManage = canGrant(user, "projects.projects", "operate", "team");
   const [taskFilter, setTaskFilter] = useState<"all" | "my">("all");
@@ -1356,7 +1358,7 @@ export function ProjectDetailPage() {
                   <th>Team Member</th>
                   <th>Role</th>
                   <th>Department</th>
-                  <th>Rate (₹/hr)</th>
+                  <th>Rate ({mark}/hr)</th>
                   <th>Assigned On</th>
                   {canManage && <th style={{ textAlign: "right" }}>Actions</th>}
                 </tr>
@@ -1431,7 +1433,7 @@ export function ProjectDetailPage() {
                         <td>
                           {m.hourly_rate ? (
                             <span style={{ fontWeight: 600, color: "#0f172a" }}>
-                              ₹{Number(m.hourly_rate).toLocaleString("en-IN", { minimumFractionDigits: 2 })}/hr
+                              {money(Number(m.hourly_rate))}/hr
                             </span>
                           ) : (
                             <span className="text-muted">—</span>
@@ -1760,14 +1762,14 @@ export function ProjectDetailPage() {
                           borderRadius: "4px",
                           transition: "width 0.3s ease",
                         }}
-                        title={`Spent: ₹${spent.toLocaleString("en-IN")}`}
+                        title={`Spent: ${money(spent, "auto")}`}
                       />
                     </div>
 
                     <div style={{ display: "flex", justifyContent: "space-between", marginTop: "8px", fontSize: "11px", color: "#64748b" }}>
-                      <span>Spent: <strong style={{ color: isOverBudget ? "#dc2626" : "#0f172a" }}>₹{spent.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong></span>
-                      <span>Remaining: <strong style={{ color: remaining > 0 ? "#16a34a" : "#dc2626" }}>₹{remaining.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong></span>
-                      <span>Cap: <strong>₹{totalB.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong></span>
+                      <span>Spent: <strong style={{ color: isOverBudget ? "#dc2626" : "#0f172a" }}>{money(spent)}</strong></span>
+                      <span>Remaining: <strong style={{ color: remaining > 0 ? "#16a34a" : "#dc2626" }}>{money(remaining)}</strong></span>
+                      <span>Cap: <strong>{money(totalB)}</strong></span>
                     </div>
                   </div>
                 );
@@ -1777,7 +1779,7 @@ export function ProjectDetailPage() {
                 <div className="field">
                   <label style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--color-text-muted)" }}>Total Budget</label>
                   <div style={{ fontSize: "1.35rem", fontWeight: 700, color: "var(--color-primary)" }}>
-                    ₹{project.budget ? Number(project.budget).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}
+                    {money(project.budget ? Number(project.budget) : 0)}
                   </div>
                   <span className="text-muted text-xs">Fixed Project Budget</span>
                 </div>
@@ -1785,7 +1787,7 @@ export function ProjectDetailPage() {
                 <div className="field">
                   <label style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--color-text-muted)" }}>Budget Spent</label>
                   <div style={{ fontSize: "1.35rem", fontWeight: 700, color: Number(summary.budget_spent || 0) > 0 ? "#b45309" : "var(--color-text-default)" }}>
-                    ₹{Number(summary.budget_spent || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {money(Number(summary.budget_spent || 0))}
                   </div>
                   <span className="text-muted text-xs">Approved Billable × Hourly Cost</span>
                 </div>
@@ -1804,12 +1806,13 @@ export function ProjectDetailPage() {
                           : "var(--color-text-default)",
                     }}
                   >
-                    ₹
-                    {summary.budget_remaining !== undefined && summary.budget_remaining !== null
-                      ? Number(summary.budget_remaining).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                      : project.budget
-                      ? Number(project.budget).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                      : "0.00"}
+                    {money(
+                      summary.budget_remaining !== undefined && summary.budget_remaining !== null
+                        ? Number(summary.budget_remaining)
+                        : project.budget
+                        ? Number(project.budget)
+                        : 0,
+                    )}
                   </div>
                   <span className="text-muted text-xs">Total Budget − Budget Spent</span>
                 </div>
@@ -2299,7 +2302,7 @@ export function ProjectDetailPage() {
                 </p>
               </div>
               <div className="field">
-                <label>Hourly Rate (₹/hr) *</label>
+                <label>Hourly Rate ({mark}/hr) *</label>
                 <input
                   type="number"
                   step="0.01"

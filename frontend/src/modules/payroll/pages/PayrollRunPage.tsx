@@ -26,6 +26,7 @@ import { parseApiError } from "../../../shared/api/errors";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
 import { canGrant } from "../../../app/useCan";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 
 /** Days in a 1-based month (30 for November, 28 or 29 for February). */
@@ -35,6 +36,9 @@ function daysInMonth(year: number, month: number): number {
 
 export function PayrollRunPage() {
   const { user } = useAuth();
+  const { money, mark } = useMoney();
+  // WP34: the bank-branch code (India: IFSC) only where the country has one.
+  const branchLabel = user?.locale ? user.locale.branch_code_label ?? null : "Branch code";
   const { notify } = useToast();
   const [runs, setRuns] = useState<PayrollRun[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -60,9 +64,10 @@ export function PayrollRunPage() {
 
   // Zoho Payout Gateway Setup Modal
   const [showPayoutSetupModal, setShowPayoutSetupModal] = useState(false);
-  const [payoutBankName, setPayoutBankName] = useState("ICICI Bank Corporate");
-  const [payoutAccNumber, setPayoutAccNumber] = useState("•••• •••• 9281");
-  const [payoutIfsc, setPayoutIfsc] = useState("ICIC0000412");
+  // WP34: start empty; the saved account (if any) is loaded below. Never a sample account.
+  const [payoutBankName, setPayoutBankName] = useState("");
+  const [payoutAccNumber, setPayoutAccNumber] = useState("");
+  const [payoutIfsc, setPayoutIfsc] = useState("");
   const [payoutSaving, setPayoutSaving] = useState(false);
 
   // Send Payslips Modal (B6)
@@ -653,7 +658,7 @@ export function PayrollRunPage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
               <div>
                 <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a" }}>
-                  ₹{detailTotals.gross ? detailTotals.gross.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "0.00"}
+                  {money(detailTotals.gross || 0)}
                 </div>
                 <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "#64748b", fontWeight: 600, letterSpacing: "0.04em", marginTop: "2px" }}>
                   Payroll Cost
@@ -661,7 +666,7 @@ export function PayrollRunPage() {
               </div>
               <div>
                 <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a" }}>
-                  ₹{detailTotals.net ? detailTotals.net.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "0.00"}
+                  {money(detailTotals.net || 0)}
                 </div>
                 <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "#64748b", fontWeight: 600, letterSpacing: "0.04em", marginTop: "2px" }}>
                   Total Net Pay
@@ -714,7 +719,7 @@ export function PayrollRunPage() {
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", paddingTop: "6px" }}>
               <span style={{ color: "#334155", fontWeight: 600 }}>Total Deductions</span>
-              <span style={{ fontWeight: 700, color: "#0f172a" }}>₹{detailTotals.deductions.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+              <span style={{ fontWeight: 700, color: "#0f172a" }}>{money(detailTotals.deductions)}</span>
             </div>
           </div>
         </div>
@@ -789,7 +794,7 @@ export function PayrollRunPage() {
                     <th style={{ padding: "10px 8px", textAlign: "center" }}>PAID DAYS</th>
                     <th style={{ padding: "10px 8px", textAlign: "right" }}>NET PAY</th>
                     <th style={{ padding: "10px 8px", textAlign: "center" }}>PAYSLIP</th>
-                    <th style={{ padding: "10px 8px", textAlign: "center" }}>TDS SHEET</th>
+                    <th style={{ padding: "10px 8px", textAlign: "center" }}>TAX SHEET</th>
                     <th style={{ padding: "10px 8px" }}>PAYMENT MODE</th>
                     <th style={{ padding: "10px 8px" }}>PAYMENT STATUS</th>
                   </tr>
@@ -835,7 +840,7 @@ export function PayrollRunPage() {
                             {item.working_days || "31"}
                           </td>
                           <td style={{ padding: "12px 8px", textAlign: "right", fontWeight: 700, color: "#0f172a" }}>
-                            ₹{Number(item.net_salary).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            {money(Number(item.net_salary))}
                           </td>
                           <td style={{ padding: "12px 8px", textAlign: "center" }}>
                             <button
@@ -916,7 +921,7 @@ export function PayrollRunPage() {
                         Employee
                       </th>
                       <th style={{ padding: "10px 12px", textAlign: "right", fontSize: "0.78rem", fontWeight: 700, color: "#475569" }}>
-                        Net Amount (₹)
+                        Net Amount ({mark})
                       </th>
                       <th style={{ padding: "10px 12px", textAlign: "center", fontSize: "0.78rem", fontWeight: 700, color: "#475569" }}>
                         Payment Status
@@ -937,7 +942,7 @@ export function PayrollRunPage() {
                           <div className="text-muted text-xs">{pay.employee_code}</div>
                         </td>
                         <td style={{ padding: "12px", textAlign: "right", fontWeight: 700, color: "#0f172a" }}>
-                          ₹{Number(pay.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          {money(Number(pay.amount))}
                         </td>
                         <td style={{ padding: "12px", textAlign: "center" }}>
                           <span
@@ -1191,7 +1196,7 @@ export function PayrollRunPage() {
                             </label>
 
                             <div style={{ textAlign: "right", fontSize: "0.85rem", fontWeight: 600, color: "#334155" }}>
-                              ₹{Number(it.net_salary || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              {money(Number(it.net_salary || 0))}
                             </div>
                           </div>
                         );
@@ -1520,7 +1525,7 @@ export function PayrollRunPage() {
                     Employees' Net Pay
                   </div>
                   <div style={{ fontSize: "0.95rem", fontWeight: 700, color: "#0f172a" }}>
-                    {readyRun && readyRun.total_net ? `₹${Number(readyRun.total_net).toLocaleString("en-IN")}` : "YET TO PROCESS"}
+                    {readyRun && readyRun.total_net ? `${money(Number(readyRun.total_net), "auto")}` : "YET TO PROCESS"}
                   </div>
                 </div>
 
@@ -1838,7 +1843,7 @@ export function PayrollRunPage() {
                   await updateStatutoryConfig({
                     payout_bank_name: payoutBankName,
                     payout_account_number: payoutAccNumber,
-                    payout_ifsc_code: payoutIfsc,
+                    payout_ifsc_code: branchLabel ? payoutIfsc : null,
                     payout_enabled: true,
                   });
                   setShowPayoutSetupModal(false);
@@ -1865,24 +1870,21 @@ export function PayrollRunPage() {
                   }}
                 >
                   <span>🔒</span>
-                  <span>Instant 256-bit encrypted disbursement via RBI / NPCI Banking Rails (NEFT / RTGS / IMPS).</span>
+                  <span>The account number is encrypted when saved and shown masked afterwards.</span>
                 </div>
 
                 <div className="field">
                   <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", marginBottom: "4px", display: "block" }}>
                     Corporate Disbursement Bank
                   </label>
-                  <select
+                  <input
+                    type="text"
                     value={payoutBankName}
                     onChange={(e) => setPayoutBankName(e.target.value)}
+                    placeholder="Bank name"
                     style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", background: "#f8fafc" }}
-                  >
-                    <option value="ICICI Bank Corporate">ICICI Bank (Connected Banking)</option>
-                    <option value="HDFC Bank Corporate">HDFC Bank Direct Payout</option>
-                    <option value="Axis Bank Corporate">Axis Bank Corporate Gateway</option>
-                    <option value="State Bank of India Corporate">State Bank of India (e-Pay)</option>
-                    <option value="Yes Bank Smart API">Yes Bank API Payouts</option>
-                  </select>
+                    required
+                  />
                 </div>
 
                 <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "12px" }}>
@@ -1894,24 +1896,25 @@ export function PayrollRunPage() {
                       type="text"
                       value={payoutAccNumber}
                       onChange={(e) => setPayoutAccNumber(e.target.value)}
-                      placeholder="Enter 12-16 digit account number"
+                      placeholder={branchLabel ? "Account number" : "IBAN"}
                       style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem" }}
                       required
                     />
                   </div>
+                  {branchLabel && (
                   <div className="field">
                     <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", marginBottom: "4px", display: "block" }}>
-                      Bank IFSC Code
+                      {branchLabel}
                     </label>
                     <input
                       type="text"
                       value={payoutIfsc}
                       onChange={(e) => setPayoutIfsc(e.target.value.toUpperCase())}
-                      placeholder="e.g. ICIC0000412"
                       style={{ width: "100%", padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", textTransform: "uppercase" }}
                       required
                     />
                   </div>
+                  )}
                 </div>
 
                 <div className="field">

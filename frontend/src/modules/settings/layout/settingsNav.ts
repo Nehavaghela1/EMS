@@ -42,7 +42,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     title: "People and onboarding",
     items: [
       { label: "Employee codes", to: "/settings/employee-codes", key: "hr.employees", min: "operate" },
-      { label: "Departments", to: "/departments", key: "hr.departments", min: "configure", external: true },
+      { label: "Departments", to: "/settings/departments", key: "hr.departments", min: "configure" },
       { label: "Employee fields", to: "/settings/employee-fields", key: "hr.employee_fields", min: "configure" },
       { label: "Designations", to: "/settings/designations", key: "hr.people_lists", min: "configure" },
       { label: "Grades", to: "/settings/grades", key: "hr.people_lists", min: "configure" },
@@ -57,7 +57,8 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Work week and hours", to: "/settings/attendance", key: "company.attendance_settings", min: "configure" },
       { label: "Policies and calendars", to: "/settings/policies", key: "time_leave.attendance_policies", min: "configure" },
-      { label: "Shifts", to: "/shifts", key: "time_leave.shifts", min: "configure", external: true },
+      { label: "Shifts", to: "/settings/shifts", key: "time_leave.shifts", min: "configure" },
+      { label: "Shift rotation and roster", to: "/settings/shift-roster", key: "time_leave.shifts", min: "configure" },
     ],
   },
   {
@@ -65,7 +66,8 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Leave types", to: "/settings/leave-types", key: "time_leave.leave_types", min: "configure" },
       { label: "Leave year", to: "/settings/leave", key: "time_leave.leave_types", min: "configure" },
-      { label: "Holidays", to: "/holidays", key: "time_leave.holidays", min: "configure", external: true },
+      { label: "Holidays", to: "/settings/holidays", key: "time_leave.holidays", min: "configure" },
+      { label: "Optional holidays", to: "/settings/optional-holidays", key: "time_leave.holidays", min: "configure" },
     ],
   },
   {
@@ -73,7 +75,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
     items: [
       { label: "Pay basis and raises", to: "/settings/payroll", key: "payroll.structures", min: "configure" },
       { label: "Run checks", to: "/settings/payroll-checks", key: "payroll.runs", min: "operate" },
-      { label: "Structures and statutory", to: "/payroll/setup", key: "payroll.structures", min: "configure", external: true },
+      { label: "Structures and statutory", to: "/settings/payroll-setup", key: "payroll.structures", min: "configure" },
       { label: "Overtime", to: "/settings/overtime", key: "payroll.overtime", min: "configure" },
     ],
   },

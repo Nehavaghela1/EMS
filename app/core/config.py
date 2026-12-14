@@ -113,8 +113,6 @@ class Settings(BaseSettings):
     # Seed a company's company_settings row at approval time and are never
     # read again afterwards. Per-tenant policy lives in company_settings
     # (7.2), not here.
-    DEFAULT_COUNTRY: str = "IN"
-    DEFAULT_CURRENCY: str = "INR"
     DEFAULT_WORKING_WEEK_DAYS: int = 5
     DEFAULT_HALF_DAY_HOURS_THRESHOLD: float = 4
 

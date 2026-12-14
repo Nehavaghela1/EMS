@@ -3,6 +3,7 @@ import { type PayrollItem } from "../api";
 import { type Employee } from "../../hr/api";
 import { type CompanyResponse } from "../../identity/api";
 import { DocumentShell } from "./DocumentShell";
+import { useMoney } from "../../../shared/hooks/useMoney";
 
 interface PayslipDocumentProps {
   item: PayrollItem;
@@ -10,29 +11,6 @@ interface PayslipDocumentProps {
   company?: CompanyResponse | null;
   monthName: string;
   year: number;
-}
-
-// Number to Indian Words converter
-export function numberToWords(num: number): string {
-  if (isNaN(num) || num <= 0) return "Zero Only";
-  const a = [
-    "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
-    "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
-    "Seventeen", "Eighteen", "Nineteen",
-  ];
-  const b = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-
-  function inWords(n: number): string {
-    if (n < 20) return a[n];
-    if (n < 100) return b[Math.floor(n / 10)] + (n % 10 !== 0 ? " " + a[n % 10] : "");
-    if (n < 1000) return a[Math.floor(n / 100)] + " Hundred" + (n % 100 !== 0 ? " " + inWords(n % 100) : "");
-    if (n < 100000) return inWords(Math.floor(n / 1000)) + " Thousand" + (n % 1000 !== 0 ? " " + inWords(n % 1000) : "");
-    if (n < 10000000) return inWords(Math.floor(n / 100000)) + " Lakh" + (n % 100000 !== 0 ? " " + inWords(n % 100000) : "");
-    return inWords(Math.floor(n / 10000000)) + " Crore" + (n % 10000000 !== 0 ? " " + inWords(n % 10000000) : "");
-  }
-
-  const intPart = Math.floor(num);
-  return `Indian Rupee ${inWords(intPart)} Only`;
 }
 
 export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
@@ -53,6 +31,9 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
   const grossPayNum = Number(item.gross_salary) || 0;
   const totalDeductionsNum = Number(item.total_deductions) || 0;
   const reimbursementNum = Number(item.reimbursement_amount) || 0;
+
+  // WP34: the amounts in the payslip's own currency, the words as the server wrote them.
+  const { money } = useMoney(item.currency);
 
   const cleanPeriod = monthName.includes(String(year)) ? monthName : `${monthName} ${year}`;
 
@@ -159,7 +140,7 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
                   <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
                     <td style={{ padding: "6px 0", color: "#334155" }}>{e.name}</td>
                     <td style={{ padding: "6px 0", textAlign: "right", fontWeight: 600 }}>
-                      ₹{Number(e.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      {money(Number(e.amount))}
                     </td>
                   </tr>
                 ))
@@ -167,14 +148,14 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
                 <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "6px 0", color: "#334155" }}>Gross Salary</td>
                   <td style={{ padding: "6px 0", textAlign: "right", fontWeight: 600 }}>
-                    ₹{grossPayNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    {money(grossPayNum)}
                   </td>
                 </tr>
               )}
               <tr style={{ borderTop: "1.5px solid #cbd5e1", fontWeight: 700 }}>
                 <td style={{ padding: "8px 0", color: "#0f172a" }}>Total Earnings</td>
                 <td style={{ padding: "8px 0", textAlign: "right", color: "#16a34a" }}>
-                  ₹{grossPayNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {money(grossPayNum)}
                 </td>
               </tr>
             </tbody>
@@ -196,7 +177,7 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
                   <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
                     <td style={{ padding: "6px 0", color: "#334155" }}>{d.name}</td>
                     <td style={{ padding: "6px 0", textAlign: "right", fontWeight: 600, color: "#dc2626" }}>
-                      ₹{Number(d.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      {money(Number(d.amount))}
                     </td>
                   </tr>
                 ))
@@ -204,14 +185,14 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
                 <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "6px 0", color: "#334155" }}>Deductions</td>
                   <td style={{ padding: "6px 0", textAlign: "right", fontWeight: 600, color: "#dc2626" }}>
-                    ₹{totalDeductionsNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    {money(totalDeductionsNum)}
                   </td>
                 </tr>
               )}
               <tr style={{ borderTop: "1.5px solid #cbd5e1", fontWeight: 700 }}>
                 <td style={{ padding: "8px 0", color: "#0f172a" }}>Total Deductions</td>
                 <td style={{ padding: "8px 0", textAlign: "right", color: "#dc2626" }}>
-                  ₹{totalDeductionsNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  {money(totalDeductionsNum)}
                 </td>
               </tr>
             </tbody>
@@ -237,18 +218,18 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
             TOTAL NET PAYABLE
           </div>
           <div style={{ fontSize: "0.72rem", color: "#64748b" }}>
-            Gross Earnings - Total Deductions {reimbursementNum > 0 ? `+ Reimbursements (₹${reimbursementNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })})` : ""}
+            Gross Earnings - Total Deductions {reimbursementNum > 0 ? `+ Reimbursements (${money(reimbursementNum)})` : ""}
           </div>
         </div>
 
         <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#0f172a" }}>
-          ₹{netPayNum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+          {money(netPayNum)}
         </div>
       </div>
 
       {/* Amount in words */}
       <div style={{ textAlign: "right", fontSize: "0.75rem", color: "#475569" }}>
-        <strong>Amount In Words: </strong> {numberToWords(netPayNum)}
+        <strong>Amount In Words: </strong> {item.net_pay_in_words ?? ""}
       </div>
     </DocumentShell>
   );

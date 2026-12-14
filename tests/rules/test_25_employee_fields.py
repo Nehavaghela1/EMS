@@ -268,10 +268,11 @@ def test_F7_import_template_import_and_export(client, db, company_a, monkeypatch
     )
     with open(res["file_path"], encoding="utf-8-sig") as fh:
         rows = list(csv.reader(fh))
-    assert "Union number" in rows[0]
-    assert "Personal Email" not in rows[0]
+    # WP35: the export writes the import names (custom_<key>, personal_email) so it imports back.
+    assert "custom_union_number" in rows[0]
+    assert "personal_email" not in rows[0]
     imported = next(r for r in rows if email in r)
-    assert imported[rows[0].index("Union number")] == "U-99"
+    assert imported[rows[0].index("custom_union_number")] == "U-99"
 
 
 def test_F8_another_companys_configuration_is_invisible(client, company_a, company_b):

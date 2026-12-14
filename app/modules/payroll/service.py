@@ -17,7 +17,12 @@ from sqlalchemy.orm import Session
 from app.core.approval_authority import DEFAULT_FORBIDDEN_MESSAGE, can_approve_for
 from app.core.config import settings
 from app.core.email_templates import payslip_email
-from app.core.encryption import DecryptionFailedError, decrypt_field, encrypt_field
+from app.core.encryption import (
+    TAX_ID_AAD_COLUMN,
+    DecryptionFailedError,
+    decrypt_field,
+    encrypt_field,
+)
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -26,6 +31,13 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.locale import company_date_formatter, company_name_formatter
+from app.core.money_format import (
+    amount_in_words,
+    currency_symbol,
+    format_money,
+    money_with_code,
+    pay_period_text,
+)
 from app.core.pagination import PageParams
 from app.core.payroll_packs import (
     SCHEME_NAMES,
@@ -38,10 +50,12 @@ from app.core.payroll_packs import (
     fiscal_year_start_month,
     fiscal_year_start_year,
     pack_for,
+    rate_row_schemes,
     rated_schemes,
     switch_defaults,
 )
 from app.core.regions import (
+    COUNTRY_REGIONS_MAP,
     DEFAULT_COUNTRY,
     allowed_country_codes,
     canonical_country,
@@ -95,6 +109,7 @@ from app.modules.payroll.models import (
 )
 from app.modules.payroll.payment_files import PAYMENT_FILE_FORMATS, PaymentLine
 from app.modules.payroll.payslip_engine import (
+    TAX_LINE_CODE,
     TWO_PLACES,
     ComponentSpec,
     ContributionSpec,
@@ -108,6 +123,7 @@ from app.modules.payroll.payslip_engine import (
     StatutoryConfigSpec,
     TaxSlabSpec,
     calculate_payslip,
+    statutory_deduction_codes,
 )
 from app.modules.payroll.repository import (
     EmployeeBankAccountRepository,
@@ -820,6 +836,10 @@ PAYOUT_FIELDS = frozenset(
     {"payout_bank_name", "payout_account_number", "payout_ifsc_code", "payout_enabled"}
 )
 PAYOUT_ACCOUNT_COLUMN = "payout_account_number"
+#: WP34: the company payout account's branch-code field, and an employee account's (the
+#: columns keep their names; what the code is called comes from the pack).
+PAYOUT_BRANCH_CODE = "payout_ifsc_code"
+BRANCH_CODE_FIELD = "ifsc_code"
 PAYOUT_FORBIDDEN_MESSAGE = "You do not have permission to view or change the payout settings."
 
 # 5.6 reimbursement claims. The age window and the receipt types are the claim rules the
@@ -975,12 +995,22 @@ class StatutoryConfigService:
                 }
         self._check_professional_tax(config, changes, country)
 
+        if payout_touched:
+            # WP34: the payout account follows the country's rule, as employee accounts do.
+            check_bank_identifier(
+                country,
+                changes.get("payout_account_number"),
+                changes.get(PAYOUT_BRANCH_CODE),
+                number_field="payout_account_number",
+                code_field=PAYOUT_BRANCH_CODE,
+                code_required=False,
+            )
         number_columns: dict[str, object] = {}
         if "payout_account_number" in changes:
             number_columns = self._number_columns(config, changes.pop("payout_account_number"))
 
         if payout_touched:
-            self._assert_payout_can_be_enabled(config, changes, number_columns)
+            self._assert_payout_can_be_enabled(config, changes, number_columns, country)
 
         # Field names only: the audit row never holds a value (not even a masked one).
         fields = sorted([*changes, *([PAYOUT_ACCOUNT_COLUMN] if number_columns else [])])
@@ -1100,19 +1130,82 @@ class StatutoryConfigService:
 
     @staticmethod
     def _assert_payout_can_be_enabled(
-        config: StatutoryConfig, changes: dict[str, object], number_columns: dict[str, object]
+        config: StatutoryConfig,
+        changes: dict[str, object],
+        number_columns: dict[str, object],
+        country: str | None,
     ) -> None:
         enabled = changes.get("payout_enabled", config.payout_enabled)
         if not enabled:
             return
         bank = changes.get("payout_bank_name", config.payout_bank_name)
-        ifsc = changes.get("payout_ifsc_code", config.payout_ifsc_code)
+        code = changes.get(PAYOUT_BRANCH_CODE, getattr(config, PAYOUT_BRANCH_CODE))
         number = number_columns.get("payout_account_number_enc", config.payout_account_number_enc)
-        if not (bank and ifsc and number):
+        # WP34: the branch code is needed only where the country identifies accounts by it.
+        pack = pack_for(country)
+        label = pack.branch_code_label if pack is not None else None
+        if not (bank and number and (code or label is None)):
             raise ValidationError(
-                "Payout can be enabled only when the bank name, account number and IFSC code "
+                f"Payout can be enabled only when the bank name, account number and {label} "
                 "are all set."
+                if label
+                else "Payout can be enabled only when the bank name and account number are set."
             )
+
+
+def attach_money(country: str | None, currency: str | None, items: list[PayrollItem]) -> None:
+    """WP34: each payslip carries the unit it was computed in and its net pay in words, the
+    country's way, so a screen never guesses either (Spec rule 13 extends to the unit)."""
+    for item in items:
+        object.__setattr__(item, "currency", currency)
+        object.__setattr__(item, "net_pay_in_words", amount_in_words(item.net_salary, country))
+
+
+def check_bank_identifier(
+    country: str | None,
+    account_number: str | None,
+    branch_code: str | None,
+    *,
+    number_field: str = "account_number",
+    code_field: str = BRANCH_CODE_FIELD,
+    code_required: bool = True,
+) -> None:
+    """WP27/WP34: an account is identified the way its company's country does it: a branch
+    code (the pack names it, e.g. India's) and a 9-18 digit number, or an IBAN of that
+    country and no branch code where the pack says "iban". Employee accounts and the
+    company's payout account both ask here.
+    A country with no pack is not checked (it is not payroll ready)."""
+    pack = pack_for(country)
+    if pack is None:
+        return
+    is_iban = account_number is not None and IBAN.fullmatch(account_number) is not None
+    if pack.bank_identifier != "iban":
+        if code_required and branch_code is None:
+            raise ValidationError(
+                f"{pack.branch_code_label} is required.", details={"field": code_field}
+            )
+        if is_iban:
+            raise ValidationError(
+                "Account number must be 9 to 18 digits.", details={"field": number_field}
+            )
+        return
+    if branch_code is not None:
+        raise ValidationError(
+            f"Accounts in {country_name(pack.country)} have no branch code; give the IBAN.",
+            details={"field": code_field},
+        )
+    if account_number is None or is_masked_account_number(account_number):
+        return
+    if not (
+        is_iban
+        and account_number.startswith(pack.country)
+        and len(account_number) == pack.iban_length
+    ):
+        raise ValidationError(
+            f"The account number must be a {country_name(pack.country)} IBAN "
+            f"({pack.iban_length} characters starting {pack.country}).",
+            details={"field": number_field},
+        )
 
 
 _ONE_PAISA = Decimal("0.01")
@@ -1208,14 +1301,17 @@ class StatutoryRateService:
             country = _listed_country(country)
         if scheme is not None:
             scheme = scheme.strip().lower()
-            target_country = country or "IN"
-            from app.core.regions import COUNTRY_STATUTORY_SCHEMES_MAP
-
-            valid_schemes = set(COUNTRY_STATUTORY_SCHEMES_MAP.get(target_country, ["epf", "esi"]))
-            if target_country == "IN" and scheme not in valid_schemes:
+            # WP35: checked for every country (it used to be India only). With no country
+            # given, a scheme any listed country uses is accepted.
+            valid_schemes = (
+                set(rate_row_schemes(country))
+                if country is not None
+                else set().union(*(rate_row_schemes(c) for c in COUNTRY_REGIONS_MAP))
+            )
+            if scheme not in valid_schemes:
                 allowed_str = ", ".join(sorted(valid_schemes))
                 raise ValidationError(
-                    f"Scheme for {target_country} must be one of: {allowed_str}.",
+                    f"Scheme for {country or 'any country'} must be one of: {allowed_str}.",
                     details={"field": "scheme", "allowed": sorted(valid_schemes)},
                 )
         return self.repo.list_rates(page_params, scheme, on_date, country)
@@ -1227,10 +1323,9 @@ class StatutoryRateService:
         a scheme in one country never overlap: checked here (naming the dates) and by the
         database."""
         country = _listed_country(data.country)
-        from app.core.regions import COUNTRY_STATUTORY_SCHEMES_MAP
-
-        valid_schemes = set(COUNTRY_STATUTORY_SCHEMES_MAP.get(country, []))
-        if country == "IN" and data.scheme not in valid_schemes:
+        # WP35: every country's rows are checked against its own schemes.
+        valid_schemes = set(rate_row_schemes(country))
+        if data.scheme not in valid_schemes:
             raise ValidationError(
                 f"Scheme for {country} must be one of: {', '.join(sorted(valid_schemes))}.",
                 details={"field": "scheme", "allowed": sorted(valid_schemes)},
@@ -2175,7 +2270,8 @@ class PayrollRunService:
 
                     fallback_note = " [Fallback Rate Used]" if is_fb else ""
                     line_name = (
-                        f"Hourly Pay — {p_name}: {p_hours} hrs @ ₹{r_rate}/hr{fallback_note}"
+                        f"Hourly Pay — {p_name}: {p_hours} hrs @ "
+                        f"{currency_symbol(country)}{r_rate}/hr{fallback_note}"
                     )
                     hourly_lines.append(
                         {
@@ -2558,9 +2654,100 @@ class PayrollRunService:
         """8.7 and 8.8: the lines the system works out for a month's run, shown in the run
         gate (write=False) and made as pending one-off lines before a run (write=True), where
         HR may overwrite the amount or dismiss the line."""
-        return self._lop_corrections(company_id, year, month, write=write) + self._overtime_lines(
-            company_id, year, month, write=write
+        return (
+            self._lop_corrections(company_id, year, month, write=write)
+            + self._overtime_lines(company_id, year, month, write=write)
+            + self._shift_pay_lines(company_id, year, month, write=write)
         )
+
+    def _shift_pay_lines(
+        self, company_id: uuid.UUID, year: int, month: int, *, write: bool
+    ) -> list[dict[str, Any]]:
+        """WP37: each shift's shift and night allowance x the days worked on it (present 1,
+        half day 0.5), as one automatic one-off earning per employee. HR may overwrite or
+        dismiss it like overtime. Nobody on an allowance-bearing shift gets no line."""
+        from app.modules.payroll.models import PayrollAdjustment
+        from app.modules.time_leave.models import AttendanceStatus
+        from app.modules.time_leave.service import ShiftResolver
+
+        resolver = ShiftResolver(self.db, company_id)
+        if not any(
+            (s.shift_allowance or 0) > 0 or (s.night_allowance or 0) > 0
+            for s in resolver._shift_map().values()
+        ):
+            return []
+        name_of = company_name_formatter(self.db, company_id)
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        weights = {
+            AttendanceStatus.present: Decimal("1"),
+            AttendanceStatus.half_day: Decimal("0.5"),
+        }
+        out: list[dict[str, Any]] = []
+        for employee_id in self.attendance_repo.employee_ids_worked_between(company_id, start, end):
+            emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
+            if emp is None:
+                continue
+            if self.adjustment_repo.dismissed_auto(company_id, "shift_pay", emp.id, start):
+                continue
+            statuses = self.attendance_repo.status_by_date(company_id, emp.id, start, end)
+            days_by_shift: dict[uuid.UUID, Decimal] = {}
+            shift_by_id: dict[uuid.UUID, Any] = {}
+            for day, status in statuses.items():
+                weight = weights.get(status)
+                if weight is None:
+                    continue
+                shift = resolver.shift_on(emp, day)
+                if shift is None:
+                    continue
+                days_by_shift[shift.id] = days_by_shift.get(shift.id, Decimal("0")) + weight
+                shift_by_id[shift.id] = shift
+            amount = Decimal("0")
+            parts: list[str] = []
+            for shift_id, days in days_by_shift.items():
+                shift = shift_by_id[shift_id]
+                per_day = (shift.shift_allowance or Decimal("0")) + (
+                    shift.night_allowance or Decimal("0")
+                )
+                if per_day <= 0:
+                    continue
+                amount += per_day * days
+                parts.append(f"{shift.name} {days.normalize()} d")
+            amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if amount <= 0:
+                continue
+            label = f"Shift pay: {', '.join(parts)}"[:100]
+            if write:
+                row = self.adjustment_repo.pending_auto(
+                    company_id, "shift_pay", employee_id=emp.id, month=start
+                )
+                if row is None:
+                    row = PayrollAdjustment(
+                        company_id=company_id,
+                        employee_id=emp.id,
+                        month=start,
+                        kind="earning",
+                        category="shift_pay",
+                        auto_source="shift_pay",
+                        status="pending",
+                        taxable=True,
+                        label=label,
+                        amount=amount,
+                    )
+                    self.adjustment_repo.add(row)
+                row.label = label
+                if not row.amount_overridden:
+                    row.amount = amount
+            out.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": name_of(emp),
+                    "detail": f"{label}: {amount}",
+                }
+            )
+        if write:
+            self.db.flush()
+        return out
 
     def _wage_bases(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int, on: date
@@ -2959,6 +3146,10 @@ class PayrollRunService:
             [(line.employee_id, line.excluded_reason) for line in lines if line.excluded_reason]
             if lines
             else None
+        )
+        company = self.company_repo.get_by_id(company_id)
+        attach_money(
+            company.country if company else None, company.currency if company else None, items
         )
         return run, items, exclusions
 
@@ -3362,7 +3553,7 @@ class PayrollRunService:
         fmt_date = company_date_formatter(self.db, company_id)
         start_date = fmt_date(date(run.year, run.month, 1))
         end_date = fmt_date(date(run.year, run.month, num_days))
-        pay_period = f"{start_date} - {end_date}"
+        pay_period = pay_period_text(start_date, end_date)
 
         pay_dt = local_date(
             run.approved_at or run.updated_at, company_timezone(self.db, company_id)
@@ -3370,7 +3561,7 @@ class PayrollRunService:
         pay_date = fmt_date(pay_dt)
 
         company = self.company_repo.get_by_id(company_id)
-        currency = company.currency if company is not None else "INR"
+        currency = company.currency if company is not None else ""
         base_url = settings.FRONTEND_BASE_URL.rstrip("/")
         payslip_url = f"{base_url}/payroll/payslip"
 
@@ -3437,9 +3628,9 @@ class PayrollRunService:
                     "payslip.year": str(run.year),
                     "payslip.pay_period": pay_period,
                     "payslip.pay_date": pay_date,
-                    "payslip.gross_pay": f"{currency} {gross:.2f}",
-                    "payslip.deductions": f"{currency} {deductions:.2f}",
-                    "payslip.net_pay": f"{currency} {net:.2f}",
+                    "payslip.gross_pay": money_with_code(gross, currency),
+                    "payslip.deductions": money_with_code(deductions, currency),
+                    "payslip.net_pay": money_with_code(net, currency),
                     "payslip.link": payslip_url,
                 },
                 fallback=functools.partial(
@@ -3580,6 +3771,10 @@ class PayslipService:
         number. If mask=True, decrypt is never called and plaintext is never loaded."""
         if not items:
             return items
+        company = self.company_repo.get_by_id(company_id)
+        attach_money(
+            company.country if company else None, company.currency if company else None, items
+        )
         employee_ids = list({i.employee_id for i in items})
         bank_map = self.bank_repo.active_by_employee(company_id, employee_ids)
         for item in items:
@@ -3710,13 +3905,15 @@ class PayslipService:
         period_title = f"{m_name} {year}"
 
         pan_val = "—"
-        if employee.pan_enc:
+        if employee.tax_id_enc:
             try:
-                pan_val = decrypt_field(employee.pan_enc, company_id=company_id, column="pan_enc")
+                pan_val = decrypt_field(
+                    employee.tax_id_enc, company_id=company_id, column=TAX_ID_AAD_COLUMN
+                )
             except Exception:
-                pan_val = f"•••••••{employee.pan_last3}" if employee.pan_last3 else "—"
-        elif employee.pan_last3:
-            pan_val = f"•••••••{employee.pan_last3}"
+                pan_val = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else "—"
+        elif employee.tax_id_last3:
+            pan_val = f"•••••••{employee.tax_id_last3}"
 
         emp_name = name_of(employee)
         doj = company_date_formatter(self.db, company_id)(employee.hire_date) or "—"
@@ -3759,74 +3956,8 @@ class PayslipService:
         net_val = f"{sym}{item.net_salary:,.2f}"
         reimb_val = f"{sym}{item.reimbursement_amount:,.2f}"
 
-        # Indian words for net pay
-        int_net = int(item.net_salary)
-
-        def _in_words(num: int) -> str:
-            if num <= 0:
-                return "Zero"
-            a = [
-                "",
-                "One",
-                "Two",
-                "Three",
-                "Four",
-                "Five",
-                "Six",
-                "Seven",
-                "Eight",
-                "Nine",
-                "Ten",
-                "Eleven",
-                "Twelve",
-                "Thirteen",
-                "Fourteen",
-                "Fifteen",
-                "Sixteen",
-                "Seventeen",
-                "Eighteen",
-                "Nineteen",
-            ]
-            b = [
-                "",
-                "",
-                "Twenty",
-                "Thirty",
-                "Forty",
-                "Fifty",
-                "Sixty",
-                "Seventy",
-                "Eighty",
-                "Ninety",
-            ]
-
-            def _w(n: int) -> str:
-                if n < 20:
-                    return a[n]
-                if n < 100:
-                    return b[n // 10] + (" " + a[n % 10] if n % 10 else "")
-                if n < 1000:
-                    return a[n // 100] + " Hundred" + (" " + _w(n % 100) if n % 100 else "")
-                if pack.amount_words == "international":
-                    for size, word in (
-                        (10**9, " Billion"),
-                        (10**6, " Million"),
-                        (10**3, " Thousand"),
-                    ):
-                        if n >= size:
-                            rest = n % size
-                            return _w(n // size) + word + (" " + _w(rest) if rest else "")
-                if n < 100000:
-                    return _w(n // 1000) + " Thousand" + (" " + _w(n % 1000) if n % 1000 else "")
-                if n < 10000000:
-                    return _w(n // 100000) + " Lakh" + (" " + _w(n % 100000) if n % 100000 else "")
-                return (
-                    _w(n // 10000000) + " Crore" + (" " + _w(n % 10000000) if n % 10000000 else "")
-                )
-
-            return f"{pack.currency_name} {_w(num)} Only"
-
-        words = _in_words(int_net)
+        # WP34: the net pay in words, the country's way (one shared formatter).
+        words = amount_in_words(item.net_salary, company.country if company else None)
 
         pdf_bytes = generate_payslip_pdf(
             company_name=co_name,
@@ -3943,37 +4074,7 @@ class EmployeeBankAccountService:
 
     @staticmethod
     def _check_bank_format(country: str, data: BankAccountRequest) -> None:
-        """WP27: the account is identified the way the company's country does it. India: an
-        IFSC and a 9-18 digit number. The UAE: an IBAN of that country, and no IFSC."""
-        pack = pack_for(country)
-        if pack is None:
-            return
-        is_iban = IBAN.fullmatch(data.account_number) is not None
-        if pack.bank_identifier == "ifsc":
-            if data.ifsc_code is None:
-                raise ValidationError("IFSC code is required.", details={"field": "ifsc_code"})
-            if is_iban:
-                raise ValidationError(
-                    "Account number must be 9 to 18 digits.", details={"field": "account_number"}
-                )
-            return
-        if data.ifsc_code is not None:
-            raise ValidationError(
-                f"Accounts in {country_name(country)} have no IFSC code; give the IBAN.",
-                details={"field": "ifsc_code"},
-            )
-        if is_masked_account_number(data.account_number):
-            return
-        if not (
-            is_iban
-            and data.account_number.startswith(pack.country)
-            and len(data.account_number) == pack.iban_length
-        ):
-            raise ValidationError(
-                f"The account number must be a {country_name(country)} IBAN "
-                f"({pack.iban_length} characters starting {pack.country}).",
-                details={"field": "account_number"},
-            )
+        check_bank_identifier(country, data.account_number, data.ifsc_code)
 
     def save(
         self, actor: User, employee_id: uuid.UUID | None, data: BankAccountRequest
@@ -4152,7 +4253,7 @@ class PaymentFileService:
                     company_id=company_id,
                     column=PAYMENT_ACCOUNT_COLUMN,
                 ),
-                ifsc=line.ifsc_code or "",
+                bank_code=line.ifsc_code or "",
                 amount=f"{line.amount:.2f}",
                 currency=currency,
                 payment_date=paid_on,
@@ -4520,14 +4621,28 @@ class TaxWorksheetService:
         company_id = actor.company_id
         employee = self._resolve_target_employee(actor, employee_id)
 
-        fy_start_year = year if month >= 4 else year - 1
+        # WP35: the country is the company's, never a guess. A missing statutory config used
+        # to mean India's slabs for any company; a country whose pack has no income tax is
+        # now refused instead of computed.
+        company = self.company_repo.get_by_id(company_id)
+        country = company.country if company is not None else None
+        pack = pack_for(country)
+        start_month = pack.fiscal_year_start_month if pack is not None else None
+        if pack is None or start_month is None or not pack.offers("income_tax"):
+            raise ConflictError(
+                f"Income tax is not worked out for companies in {country_name(country or '')}."
+            )
+        fy_start_year = fiscal_year_start_year(start_month, year, month)
         fy_str = f"{fy_start_year}-{fy_start_year + 1}"
 
         statutory_config = self.statutory_repo.get_by_company(company_id)
-        country = statutory_config.country if statutory_config else "IN"
-        regime = statutory_config.default_tax_regime if statutory_config else TaxRegime.new
+        regime = (
+            statutory_config.default_tax_regime
+            if statutory_config
+            else TaxRegime(pack.default_tax_regime or TaxRegime.new.value)
+        )
 
-        tax_slabs = self.tax_repo.list_for(country, fy_str, regime)
+        tax_slabs = self.tax_repo.list_for(pack.country, fy_str, regime)
         if not tax_slabs:
             msg = (
                 f"No income-tax slabs for the {regime.value} regime, "
@@ -4559,13 +4674,15 @@ class TaxWorksheetService:
         emp_full_name = name_of(employee)
         pan_num = None
         pan_warn = None
-        if employee.pan_enc:
+        if employee.tax_id_enc:
             try:
-                pan_num = decrypt_field(employee.pan_enc, company_id=company_id, column="pan_enc")
+                pan_num = decrypt_field(
+                    employee.tax_id_enc, company_id=company_id, column=TAX_ID_AAD_COLUMN
+                )
             except Exception:
-                pan_num = f"•••••••{employee.pan_last3}" if employee.pan_last3 else None
-        elif employee.pan_last3:
-            pan_num = f"•••••••{employee.pan_last3}"
+                pan_num = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None
+        elif employee.tax_id_last3:
+            pan_num = f"•••••••{employee.tax_id_last3}"
 
         if not pan_num:
             pan_warn = (
@@ -4666,7 +4783,7 @@ class TaxWorksheetService:
             deductions_json = item.deductions_json or []
             m_tds = Decimal("0.00")
             for d in deductions_json:
-                if d.get("code") == "TDS":
+                if d.get("code") == TAX_LINE_CODE:
                     m_tds += Decimal(str(d.get("amount", "0.00")))
             if m == month and y == year:
                 actual_tds_this_month += m_tds
@@ -4806,9 +4923,9 @@ class TaxWorksheetService:
                 bracket_tax = Decimal("0.00")
 
             slab_label = (
-                f"₹{min_inc:,.2f} - ₹{max_inc:,.2f}"
+                f"{format_money(min_inc, country)} - {format_money(max_inc, country)}"
                 if max_inc is not None
-                else f"Above ₹{min_inc:,.2f}"
+                else f"Above {format_money(min_inc, country)}"
             )
             slab_rows.append(
                 TaxWorksheetSlabRow(
@@ -4901,6 +5018,8 @@ class TaxWorksheetService:
         co_name = company.name if company else "Company"
         addr_line = company.address or "" if company else ""
         city_pin = f"{company.city or ''} {company.pincode or ''}".strip() if company else ""
+        ws_country = company.country if company else None
+        ws_pack = pack_for(ws_country)
 
         month_names = [
             "January",
@@ -4920,27 +5039,33 @@ class TaxWorksheetService:
         period_title = f"{m_name} {year}"
 
         gross_rows = [
-            ("Monthly Gross Salary", f"₹{Decimal(worksheet.total_gross.actual):,.2f}"),
+            ("Monthly Gross Salary", format_money(worksheet.total_gross.actual, ws_country)),
             (
                 "Gross Salary (Annualized: 12 Months)",
-                f"₹{Decimal(worksheet.total_gross.total):,.2f}",
+                format_money(worksheet.total_gross.total, ws_country),
             ),
-            ("Income from Other Sources", "₹0.00"),
-            ("Gross Total Income", f"₹{Decimal(worksheet.total_gross.total):,.2f}"),
+            ("Income from Other Sources", format_money(0, ws_country)),
+            ("Gross Total Income", format_money(worksheet.total_gross.total, ws_country)),
             (
                 "Less: Standard Deduction under Section 16(ia)",
-                f"- ₹{Decimal(worksheet.standard_deduction.total):,.2f}",
+                format_money(worksheet.standard_deduction.total, ws_country, signed_prefix="- "),
             ),
         ]
 
         tax_rows = [
             (
                 f"Tax as per Slabs ({worksheet.regime})",
-                f"₹{Decimal(worksheet.gross_tax_liability):,.2f}",
+                format_money(worksheet.gross_tax_liability, ws_country),
             ),
-            ("Less: Tax Rebate under Section 87A", f"- ₹{Decimal(worksheet.rebate_87a):,.2f}"),
-            ("Net Tax before Cess", f"₹{Decimal(worksheet.tax_after_rebate):,.2f}"),
-            ("Health & Education Cess (4%)", f"₹{Decimal(worksheet.health_education_cess):,.2f}"),
+            (
+                "Less: Tax Rebate under Section 87A",
+                format_money(worksheet.rebate_87a, ws_country, signed_prefix="- "),
+            ),
+            ("Net Tax before Cess", format_money(worksheet.tax_after_rebate, ws_country)),
+            (
+                "Health & Education Cess (4%)",
+                format_money(worksheet.health_education_cess, ws_country),
+            ),
         ]
 
         monthly_tds_val = (
@@ -4960,10 +5085,11 @@ class TaxWorksheetService:
             designation=worksheet.designation or "—",
             pan=worksheet.pan_number or "—",
             gross_income_rows=gross_rows,
-            net_taxable_income=f"₹{Decimal(worksheet.total_taxable_income):,.2f}",
+            net_taxable_income=format_money(worksheet.total_taxable_income, ws_country),
             tax_liability_rows=tax_rows,
-            total_tax_payable=f"₹{Decimal(worksheet.total_tax_payable):,.2f}",
-            monthly_tds=f"₹{Decimal(monthly_tds_val):,.2f}",
+            total_tax_payable=format_money(worksheet.total_tax_payable, ws_country),
+            monthly_tds=format_money(monthly_tds_val, ws_country),
+            tax_id_label=(ws_pack.tax_id_label if ws_pack else None) or "Tax ID",
         )
 
         clean_emp = worksheet.employee_name.replace(" ", "_")
@@ -5077,6 +5203,9 @@ class AnnualEarningsService:
         reimbursement_vals: list[Decimal | None] = [None] * 12
         net_pay_vals: list[Decimal | None] = [None] * 12
 
+        company = self.company_repo.get_by_id(company_id)
+        statutory_codes = statutory_deduction_codes(company.country if company else None)
+
         for idx, (m, _y, _) in enumerate(month_defs):
             item = released_by_month.get(m)
             if item is None:
@@ -5095,15 +5224,18 @@ class AnnualEarningsService:
                 earning_comps[code]["amounts"][idx] = amt
 
             # Deductions, Statutories, Taxes
+            # WP35: the engine says which of its codes are statutory and which is income tax;
+            # the report used to look for "EPF" and "ESI", which the engine never wrote, so
+            # PF and ESI were filed under other deductions.
             for d in item.deductions_json or []:
                 code = d.get("code", "DED")
                 name = d.get("name", code)
                 amt = Decimal(str(d.get("amount", "0.00")))
-                if code == "TDS":
+                if code == TAX_LINE_CODE:
                     if code not in tax_comps:
                         tax_comps[code] = {"name": name, "amounts": [None] * 12}
                     tax_comps[code]["amounts"][idx] = amt
-                elif code in ("EPF", "PF", "ESI", "PT", "LWF"):
+                elif code in statutory_codes:
                     if code not in statutory_comps:
                         statutory_comps[code] = {"name": name, "amounts": [None] * 12}
                     statutory_comps[code]["amounts"][idx] = amt
@@ -5210,6 +5342,7 @@ class AnnualEarningsService:
         response = self.get_annual_earnings(actor, employee_id, financial_year)
         company = self.company_repo.get_by_id(actor.company_id)
         company_name = company.name if company else "Company"
+        sym = currency_symbol(company.country if company else None)
 
         month_labels = [m.label for m in response.months]
         export_rows = []
@@ -5226,8 +5359,8 @@ class AnnualEarningsService:
                 {
                     "group": group_label,
                     "name": r.name,
-                    "values": [f"₹{v}" if v is not None else "" for v in r.monthly_amounts],
-                    "total": f"₹{r.total_ytd}",
+                    "values": [f"{sym}{v}" if v is not None else "" for v in r.monthly_amounts],
+                    "total": f"{sym}{r.total_ytd}",
                 }
             )
 
@@ -5433,6 +5566,7 @@ class SalaryCertificateService:
             components=comps,
             signatory_name=cert.signatory_name,
             signatory_title=cert.signatory_title,
+            currency_symbol=currency_symbol(company.country if company else None),
         )
 
         clean_emp = cert.employee_name.replace(" ", "_")

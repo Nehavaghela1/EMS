@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.email_templates import employee_invitation_email
-from app.core.encryption import decrypt_field, encrypt_field
+from app.core.encryption import TAX_ID_AAD_COLUMN, decrypt_field, encrypt_field
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -28,6 +28,7 @@ from app.core.payroll_packs import (
     pack_for,
     rated_schemes,
     switch_defaults,
+    tax_id_problem,
 )
 from app.core.regions import DEFAULT_COUNTRY
 from app.core.roles import HR_LEVEL_ROLES
@@ -806,7 +807,10 @@ class EmployeeService:
         row goes through ``create_employee``, the same rules and invitation as by hand."""
         refs: dict[str, Any] = {}
         if row.get("department_code"):
-            dept = self.department_repo.get_by_code(company_id, row["department_code"] or "")
+            # WP35: the export writes a department's code, or its name when it has none.
+            dept = self.department_repo.get_by_code(
+                company_id, row["department_code"] or ""
+            ) or self.department_repo.get_by_name(company_id, row["department_code"] or "")
             if dept is None:
                 raise ValidationError(f"No department has the code {row['department_code']}.")
             refs["department_id"] = dept.id
@@ -837,14 +841,49 @@ class EmployeeService:
                 "level",
                 "employment_type",
                 "nationality",
+                "personal_email",
             )
             if row.get(k)
         }
         custom = {k[len("custom_") :]: v for k, v in row.items() if k.startswith("custom_") and v}
+        if row.get("employee_code"):
+            return self._import_update(company_id, row["employee_code"] or "", fields, refs, actor)
         if custom:
             refs["custom_fields"] = custom
         data = EmployeeCreateRequest.model_validate({**fields, **refs})
         employee, _ = self.create_employee(company_id, data, actor)
+        return employee.id
+
+    def _import_update(
+        self,
+        company_id: uuid.UUID,
+        code: str,
+        fields: dict[str, Any],
+        refs: dict[str, Any],
+        actor: User,
+    ) -> uuid.UUID:
+        """WP35: a row with an employee code updates that employee, so an exported file can
+        be edited and imported back. Only the cells that differ from the employee's current
+        values are sent, through ``update_employee`` (its rules, audit and history); an empty
+        cell changes nothing. Custom-field cells are not changed this way."""
+        employee = self.repo.get_by_code(company_id, code)
+        if employee is None:
+            raise ValidationError(f"No active employee has the code {code}.")
+        parsed = EmployeeUpdateRequest.model_validate({**fields, **refs})
+        changes: dict[str, Any] = {}
+        for key in parsed.model_fields_set:
+            new = getattr(parsed, key)
+            old = getattr(employee, key, None)
+            if isinstance(new, str) and isinstance(old, str) and key in ("email", "personal_email"):
+                same = new.strip().lower() == old.strip().lower()
+            else:
+                same = new == old
+            if not same:
+                changes[key] = new
+        if changes:
+            self.update_employee(
+                company_id, employee.id, EmployeeUpdateRequest.model_validate(changes), actor
+            )
         return employee.id
 
     def exit_reasons(self, company_id: uuid.UUID) -> list[ExitReasonOut]:
@@ -1143,27 +1182,30 @@ class EmployeeService:
         diff: dict[str, dict[str, Any]] = {}
         real_updates: dict[str, Any] = {}
 
-        # Handle PAN encryption and last3 if PAN provided
-        if "pan" in updates:
-            new_pan = updates.pop("pan")
-            if new_pan:
-                new_pan_clean = new_pan.strip().upper()
-                new_pan_enc = encrypt_field(new_pan_clean, company_id=company_id, column="pan_enc")
-                new_pan_last3 = new_pan_clean[-3:]
-                old_pan_masked = f"•••••••{employee.pan_last3}" if employee.pan_last3 else None
-                new_pan_masked = f"•••••••{new_pan_last3}"
-                if employee.pan_last3 != new_pan_last3 or employee.pan_enc is None:
-                    real_updates["pan_enc"] = new_pan_enc
-                    real_updates["pan_last3"] = new_pan_last3
-                    diff["tax_id"] = {"from": old_pan_masked, "to": new_pan_masked}
-            else:
-                if employee.pan_enc is not None:
-                    real_updates["pan_enc"] = None
-                    real_updates["pan_last3"] = None
-                    diff["tax_id"] = {
-                        "from": f"•••••••{employee.pan_last3}" if employee.pan_last3 else None,
-                        "to": None,
-                    }
+        # WP34: the tax identifier (India: PAN), encrypted, in the country's format.
+        if "tax_id" in updates:
+            new_tax_id = updates.pop("tax_id")
+            if new_tax_id:
+                clean = new_tax_id.strip().upper()
+                company = self.company_repo.get_by_id(company_id)
+                problem = tax_id_problem(company.country if company else None, clean)
+                if problem:
+                    raise ValidationError(problem, details={"field": "tax_id"})
+                new_last3 = clean[-3:]
+                old_masked = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None
+                if employee.tax_id_last3 != new_last3 or employee.tax_id_enc is None:
+                    real_updates["tax_id_enc"] = encrypt_field(
+                        clean, company_id=company_id, column=TAX_ID_AAD_COLUMN
+                    )
+                    real_updates["tax_id_last3"] = new_last3
+                    diff["tax_id"] = {"from": old_masked, "to": f"•••••••{new_last3}"}
+            elif employee.tax_id_enc is not None:
+                real_updates["tax_id_enc"] = None
+                real_updates["tax_id_last3"] = None
+                diff["tax_id"] = {
+                    "from": f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None,
+                    "to": None,
+                }
 
         for field, new_val in updates.items():
             old_val = getattr(employee, field)
@@ -1281,11 +1323,13 @@ class EmployeeService:
             if emp is None or emp.company_id != actor.company_id:
                 raise NotFoundError("Employee not found.")
 
-        if emp.pan_enc is None:
-            raise NotFoundError("No PAN on file for employee.")
+        if emp.tax_id_enc is None:
+            raise NotFoundError("No tax identifier on file for employee.")
 
-        decrypted = decrypt_field(emp.pan_enc, company_id=actor.company_id, column="pan_enc")
-        last3 = emp.pan_last3 or decrypted[-3:]
+        decrypted = decrypt_field(
+            emp.tax_id_enc, company_id=actor.company_id, column=TAX_ID_AAD_COLUMN
+        )
+        last3 = emp.tax_id_last3 or decrypted[-3:]
 
         self.audit.record(
             company_id=actor.company_id,
@@ -5098,8 +5142,8 @@ class EmployeeFieldService:
     def export_columns(
         self, company_id: uuid.UUID, employee_ids: list[uuid.UUID]
     ) -> tuple[list[str], dict[uuid.UUID, list[Any]]]:
-        """Active custom fields as extra export columns: their labels, and per employee
-        the values in that order."""
+        """Active custom fields as extra export columns: their import names (`custom_<key>`,
+        WP35, so the file imports back), and per employee the values in that order."""
         from app.modules.hr.schemas import _custom_value
 
         fields = [f for f in self.repo.custom_fields(company_id) if f.is_active]
@@ -5111,4 +5155,4 @@ class EmployeeFieldService:
                 rows[v.employee_id][index[v.field_id]] = (
                     ("yes" if value else "no") if isinstance(value, bool) else (value or "")
                 )
-        return [f.label for f in fields], rows
+        return [f"custom_{f.key}" for f in fields], rows

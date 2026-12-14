@@ -1,5 +1,23 @@
 /**
- * Formats any date string or Date object to DD/MM/YYYY.
+ * The company's date format, from `/auth/me` → `locale.date_format` (work prompt 34). The auth
+ * context sets it on sign-in; until then, and for a user with no company, it is DD/MM/YYYY.
+ */
+export type DateFormat = "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD";
+const DATE_FORMATS: readonly DateFormat[] = ["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"];
+let activeFormat: DateFormat = "DD/MM/YYYY";
+
+export function setDateFormat(format: string | null | undefined): void {
+  activeFormat = DATE_FORMATS.find((f) => f === format) ?? "DD/MM/YYYY";
+}
+
+function writeDate(dd: string, mm: string, yyyy: string | number): string {
+  if (activeFormat === "MM/DD/YYYY") return `${mm}/${dd}/${yyyy}`;
+  if (activeFormat === "YYYY-MM-DD") return `${yyyy}-${mm}-${dd}`;
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+/**
+ * Formats any date string or Date object in the company's date format (DD/MM/YYYY by default).
  * Handles ISO strings (YYYY-MM-DD, YYYY-MM-DDTHH:mm:ssZ), Date instances, and timestamp strings.
  * Returns fallback (default "—") if invalid or empty.
  */
@@ -14,7 +32,7 @@ export function formatDate(val: string | Date | null | undefined, fallback: stri
     const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
     if (ymdMatch) {
       const [, yyyy, mm, dd] = ymdMatch;
-      return `${dd}/${mm}/${yyyy}`;
+      return writeDate(dd, mm, yyyy);
     }
   }
 
@@ -25,7 +43,7 @@ export function formatDate(val: string | Date | null | undefined, fallback: stri
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const yyyy = d.getFullYear();
 
-  return `${dd}/${mm}/${yyyy}`;
+  return writeDate(dd, mm, yyyy);
 }
 
 /**
@@ -42,7 +60,7 @@ export function formatDateTime(val: string | Date | null | undefined, fallback: 
   const hh = String(d.getHours()).padStart(2, "0");
   const min = String(d.getMinutes()).padStart(2, "0");
 
-  return `${dd}/${mm}/${yyyy}, ${hh}:${min}`;
+  return `${writeDate(dd, mm, yyyy)}, ${hh}:${min}`;
 }
 
 /**

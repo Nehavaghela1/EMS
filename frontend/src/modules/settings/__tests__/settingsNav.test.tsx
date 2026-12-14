@@ -206,20 +206,27 @@ describe("work prompt 23: configuration filed where people look", () => {
       }
     }
     expect(groupForPath("/settings/leave-types", visibleNav(makeOwner()))?.title).toBe("Leave");
-    expect(groupForPath("/shifts", visibleNav(makeOwner()))?.title).toBe("Attendance");
+    expect(groupForPath("/settings/shifts", visibleNav(makeOwner()))?.title).toBe("Attendance");
   });
 
   it("Leave types sits in Leave and not in Attendance; Shifts sits in Attendance", () => {
     const groups = Object.fromEntries(titles(makeOwner()));
-    expect(groups["Leave"]).toEqual(["Leave types", "Leave year", "Holidays"]);
-    expect(groups["Attendance"]).toEqual(["Work week and hours", "Policies and calendars", "Shifts"]);
+    // WP38 adds "Optional holidays" to Leave on purpose (the yearly limit lives beside Holidays).
+    expect(groups["Leave"]).toEqual(["Leave types", "Leave year", "Holidays", "Optional holidays"]);
+    // WP37 adds "Shift rotation and roster" to Attendance on purpose (rotations live beside Shifts).
+    expect(groups["Attendance"]).toEqual([
+      "Work week and hours",
+      "Policies and calendars",
+      "Shifts",
+      "Shift rotation and roster",
+    ]);
   });
 
   it("gating is unchanged: each moved item asks the same key its screen and API use", () => {
     const item = (to: string) => SETTINGS_NAV.flatMap((g) => g.items).find((i) => i.to === to);
     expect(item("/settings/leave-types")).toMatchObject({ key: "time_leave.leave_types", min: "configure" });
     expect(item("/settings/leave")).toMatchObject({ key: "time_leave.leave_types", min: "configure" });
-    expect(item("/shifts")).toMatchObject({ key: "time_leave.shifts", min: "configure" });
+    expect(item("/settings/shifts")).toMatchObject({ key: "time_leave.shifts", min: "configure" });
 
     // view-only on both keys (the employee default) sees neither; configure sees both.
     const viewer = makeEmployee({

@@ -4,6 +4,7 @@ import { PageHeader } from "../../../shared/components/PageHeader";
 import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 import { formatDate } from "../../../shared/utils/date";
+import { currencyMark, formatMoney } from "../../../shared/utils/money";
 import {
   listStatutoryRates,
   createStatutoryRate,
@@ -30,7 +31,6 @@ export interface SchemeConfigOption {
 }
 
 export interface CountryMeta {
-  currencySymbol: string;
   currencyCode: string;
   defaultSourceUrl: string;
   schemes: SchemeConfigOption[];
@@ -38,7 +38,6 @@ export interface CountryMeta {
 
 export const COUNTRY_SCHEMES_CATALOG: Record<string, CountryMeta> = {
   IN: {
-    currencySymbol: "₹",
     currencyCode: "INR",
     defaultSourceUrl: "https://epfindia.gov.in",
     schemes: [
@@ -66,7 +65,6 @@ export const COUNTRY_SCHEMES_CATALOG: Record<string, CountryMeta> = {
     ],
   },
   US: {
-    currencySymbol: "$",
     currencyCode: "USD",
     defaultSourceUrl: "https://www.ssa.gov",
     schemes: [
@@ -100,7 +98,6 @@ export const COUNTRY_SCHEMES_CATALOG: Record<string, CountryMeta> = {
     ],
   },
   GB: {
-    currencySymbol: "£",
     currencyCode: "GBP",
     defaultSourceUrl: "https://www.gov.uk",
     schemes: [
@@ -125,7 +122,6 @@ export const COUNTRY_SCHEMES_CATALOG: Record<string, CountryMeta> = {
     ],
   },
   AE: {
-    currencySymbol: "AED ",
     currencyCode: "AED",
     defaultSourceUrl: "https://www.dubai.ae",
     schemes: [
@@ -150,7 +146,6 @@ export const COUNTRY_SCHEMES_CATALOG: Record<string, CountryMeta> = {
     ],
   },
   SG: {
-    currencySymbol: "S$",
     currencyCode: "SGD",
     defaultSourceUrl: "https://www.cpf.gov.sg",
     schemes: [
@@ -175,7 +170,6 @@ export const COUNTRY_SCHEMES_CATALOG: Record<string, CountryMeta> = {
     ],
   },
   CA: {
-    currencySymbol: "CA$",
     currencyCode: "CAD",
     defaultSourceUrl: "https://www.canada.ca",
     schemes: [
@@ -200,7 +194,6 @@ export const COUNTRY_SCHEMES_CATALOG: Record<string, CountryMeta> = {
     ],
   },
   AU: {
-    currencySymbol: "A$",
     currencyCode: "AUD",
     defaultSourceUrl: "https://www.ato.gov.au",
     schemes: [
@@ -312,6 +305,10 @@ export function PlatformStatutoryPage() {
     queryFn: () => listPtSlabs("Gujarat"),
     enabled: activeTab === "pt_slabs",
   });
+
+  // Professional-tax and income-tax slabs on this screen are the Indian pack's tables, so
+  // they are written in that pack's currency, taken from the catalogue rather than a symbol.
+  const ptMoney = { currency: COUNTRY_SCHEMES_CATALOG.IN.currencyCode };
 
   const taxSlabsQuery = useQuery({
     queryKey: ["platform", "tax-slabs"],
@@ -689,7 +686,7 @@ export function PlatformStatutoryPage() {
                           )}
                         </td>
                         <td style={{ padding: "12px 14px", fontWeight: 500 }}>
-                          {cMeta.currencySymbol}{Number(rate.wage_ceiling).toLocaleString()}
+                          {formatMoney(rate.wage_ceiling, { currency: cMeta.currencyCode }, "auto")}
                         </td>
                         <td style={{ padding: "12px 14px", color: "#334155" }}>
                           <div>From: <strong>{formatDate(rate.effective_from)}</strong></div>
@@ -895,14 +892,14 @@ export function PlatformStatutoryPage() {
               {ptSlabsQuery.data?.map((slab, i) => (
                 <tr key={slab.id || i} style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "12px 14px", fontWeight: 600 }}>
-                    ₹{Number(slab.income_min).toLocaleString("en-IN")} —{" "}
-                    {slab.income_max ? `₹${Number(slab.income_max).toLocaleString("en-IN")}` : "Above"}
+                    {formatMoney(slab.income_min, ptMoney, "auto")} —{" "}
+                    {slab.income_max ? formatMoney(slab.income_max, ptMoney, "auto") : "Above"}
                   </td>
                   <td style={{ padding: "12px 14px", fontWeight: 600, color: "#0f172a" }}>
-                    ₹{Number(slab.monthly_amount).toLocaleString("en-IN")} / month
+                    {formatMoney(slab.monthly_amount, ptMoney, "auto")} / month
                   </td>
                   <td style={{ padding: "12px 14px", color: "#64748b" }}>
-                    {slab.special_month_amount ? `₹${Number(slab.special_month_amount).toLocaleString("en-IN")}` : "—"}
+                    {slab.special_month_amount ? formatMoney(slab.special_month_amount, ptMoney, "auto") : "—"}
                   </td>
                   <td style={{ padding: "12px 14px", color: "#475569" }}>
                     {slab.source_note || "Gujarat Panchayats, Municipalities and State Tax on Professions Act"}
@@ -942,8 +939,8 @@ export function PlatformStatutoryPage() {
               {taxSlabsQuery.data?.map((slab, i) => (
                 <tr key={slab.id || i} style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "12px 14px", fontWeight: 600 }}>
-                    ₹{Number(slab.min_income).toLocaleString("en-IN")} —{" "}
-                    {slab.max_income ? `₹${Number(slab.max_income).toLocaleString("en-IN")}` : "Above"}
+                    {formatMoney(slab.min_income, ptMoney, "auto")} —{" "}
+                    {slab.max_income ? formatMoney(slab.max_income, ptMoney, "auto") : "Above"}
                   </td>
                   <td style={{ padding: "12px 14px", fontWeight: 700, color: "#0f172a" }}>
                     {slab.rate_percent}%
@@ -1059,7 +1056,7 @@ export function PlatformStatutoryPage() {
                 </div>
 
                 <div className="field">
-                  <label>Wage Ceiling ({currentCountryMeta.currencySymbol}) *</label>
+                  <label>Wage Ceiling ({currencyMark({ currency: currentCountryMeta.currencyCode })}) *</label>
                   <input
                     type="number"
                     step="0.01"
@@ -1103,7 +1100,7 @@ export function PlatformStatutoryPage() {
 
               {formData.scheme === "esi" && formData.country === "IN" && (
                 <div className="field">
-                  <label>Exempt Average Daily Wage ({currentCountryMeta.currencySymbol})</label>
+                  <label>Exempt Average Daily Wage ({currencyMark({ currency: currentCountryMeta.currencyCode })})</label>
                   <input
                     type="number"
                     step="0.01"
