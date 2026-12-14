@@ -839,10 +839,12 @@ class PayrollItemRepository:
         company_id: uuid.UUID,
         employee_id: uuid.UUID,
         start_year: int,
+        start_month: int,
         exclude_run_id: uuid.UUID | None = None,
     ) -> Decimal:
         """Sums gross_salary for the employee across approved/paid runs in the financial year
-        (April of start_year through March of start_year + 1), excluding the specified run
+        that began in month `start_month` of `start_year` (the country's fiscal year, from its
+        pack, WP33), excluding the specified run
         if provided (e.g. current rebuild).
         """
         stmt = (
@@ -855,8 +857,8 @@ class PayrollItemRepository:
                 PayrollItem.deleted_at.is_(None),
                 PayrollRun.deleted_at.is_(None),
                 or_(
-                    and_(PayrollRun.year == start_year, PayrollRun.month >= 4),
-                    and_(PayrollRun.year == start_year + 1, PayrollRun.month <= 3),
+                    and_(PayrollRun.year == start_year, PayrollRun.month >= start_month),
+                    and_(PayrollRun.year == start_year + 1, PayrollRun.month < start_month),
                 ),
             )
         )
@@ -870,10 +872,11 @@ class PayrollItemRepository:
         company_id: uuid.UUID,
         employee_id: uuid.UUID,
         start_year: int,
+        start_month: int,
         exclude_run_id: uuid.UUID | None = None,
     ) -> Decimal:
         """Sums TDS deducted for the employee across approved/paid runs in the financial year
-        (April of start_year through March of start_year + 1), reading from deductions_json,
+        that began in month `start_month` of `start_year` (WP33), reading from deductions_json,
         and excluding the specified run if provided.
         """
         stmt = (
@@ -886,8 +889,8 @@ class PayrollItemRepository:
                 PayrollItem.deleted_at.is_(None),
                 PayrollRun.deleted_at.is_(None),
                 or_(
-                    and_(PayrollRun.year == start_year, PayrollRun.month >= 4),
-                    and_(PayrollRun.year == start_year + 1, PayrollRun.month <= 3),
+                    and_(PayrollRun.year == start_year, PayrollRun.month >= start_month),
+                    and_(PayrollRun.year == start_year + 1, PayrollRun.month < start_month),
                 ),
             )
         )

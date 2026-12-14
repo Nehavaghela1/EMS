@@ -22,7 +22,13 @@ from app.core.exceptions import (
 from app.core.locale import company_date_formatter, company_name_formatter
 from app.core.masking import mask_tail
 from app.core.pagination import Page, PageParams
-from app.core.payroll_packs import excluded, offers
+from app.core.payroll_packs import (
+    basic_or_fallback,
+    offers,
+    pack_for,
+    rated_schemes,
+    switch_defaults,
+)
 from app.core.regions import DEFAULT_COUNTRY
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
@@ -2323,26 +2329,43 @@ class EmployeeService:
                 first_day = last_working.replace(day=1)
                 company = self.company_repo.get_by_id(company_id)
                 fnf_country = company.country if company is not None else DEFAULT_COUNTRY
-                # WP27: PF only where the company's country has it.
-                pf_on = (stat_row.pf_enabled if stat_row else True) and not excluded(
-                    fnf_country, "epf"
-                )
-                pf_row = StatutoryRateRepository(self.db).get_in_force(
-                    fnf_country,
-                    "epf",
-                    first_day,
-                )
+                # WP27/WP33: the country's provident-fund-shaped scheme, by the pack's own key,
+                # only when the company switched it on (no config row: the country's default).
+                pf_spec = None
+                pf_switched = False
+                fnf_pack = pack_for(fnf_country)
+                for scheme, rule in rated_schemes(fnf_country).items():
+                    if rule.shape != "provident_fund":
+                        continue
+                    switched = (
+                        bool(getattr(stat_row, rule.switch))
+                        if stat_row
+                        else switch_defaults(fnf_country)[rule.switch]
+                    )
+                    pf_switched = pf_switched or switched
+                    pf_row = (
+                        StatutoryRateRepository(self.db).get_in_force(
+                            fnf_country, scheme, first_day
+                        )
+                        if switched
+                        else None
+                    )
+                    if pf_row is not None:
+                        pf_spec = PfRateSpec(
+                            pf_row.employee_rate,
+                            pf_row.employer_rate,
+                            pf_row.wage_ceiling,
+                            code=scheme.upper(),
+                            line_label=rule.line_label,
+                            employer_share_in_ctc=fnf_pack is not None
+                            and scheme in fnf_pack.ctc_includes_employer_share,
+                        )
                 stat_spec = StatutoryConfigSpec(
-                    pf_enabled=pf_on,
+                    pf_enabled=pf_switched,
                     pf_restrict_to_ceiling=stat_row.pf_restrict_to_ceiling if stat_row else True,
                     esi_enabled=False,
                     pt_enabled=False,
                     tds_enabled=False,
-                )
-                pf_spec = (
-                    PfRateSpec(pf_row.employee_rate, pf_row.employer_rate, pf_row.wage_ceiling)
-                    if pf_row is not None
-                    else None
                 )
                 comp_specs = [
                     ComponentSpec(
@@ -2371,7 +2394,8 @@ class EmployeeService:
                     pf_rate=pf_spec,
                     month=last_working.month,
                     year=last_working.year,
-                    financial_year=f"{last_working.year}-{last_working.year + 1}",
+                    # No income tax here: the tax year is not needed.
+                    financial_year=None,
                     working_days=Decimal("30"),
                     present_days=Decimal("30"),
                     paid_leave_days=Decimal("0"),
@@ -2380,7 +2404,9 @@ class EmployeeService:
                 p_out = calculate_payslip(p_in)
                 monthly_gross = p_out.gross_salary
                 basic_comp = next((e for e in p_out.earnings if e.code == "BASIC"), None)
-                monthly_basic = basic_comp.amount if basic_comp else monthly_gross * Decimal("0.40")
+                monthly_basic = basic_or_fallback(
+                    fnf_country, basic_comp.amount if basic_comp else None, monthly_gross
+                )
 
         # 2. If no salary structure or gross resolved to 0, check latest payslip snapshot
         if monthly_gross <= Decimal("0.00"):
@@ -2397,8 +2423,11 @@ class EmployeeService:
                     ),
                     None,
                 )
-                monthly_basic = (
-                    basic_in_slip if basic_in_slip is not None else monthly_gross * Decimal("0.40")
+                slip_company = self.company_repo.get_by_id(company_id)
+                monthly_basic = basic_or_fallback(
+                    slip_company.country if slip_company is not None else DEFAULT_COUNTRY,
+                    basic_in_slip,
+                    monthly_gross,
                 )
 
         # Daily rate calculation: monthly / 30

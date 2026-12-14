@@ -486,7 +486,8 @@ def country_name(code: str) -> str:
 
 
 def is_payroll_ready(code: str) -> bool:
-    return code in PAYROLL_READY_COUNTRIES
+    # Asked of the packs themselves, so a country is ready exactly when it has one.
+    return code in PACKS
 
 
 def canonical_state(country: str, value: str | None) -> str | None:

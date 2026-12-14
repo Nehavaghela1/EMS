@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.core.payroll_packs import switch_defaults
 from app.db.rls import bind_tenant_to_session
 from app.modules.hr.models import Employee, EmploymentType
 from app.modules.identity.models import (
@@ -76,7 +77,9 @@ def _setup_company_with_basis(
                 )
             )
 
-    db.add(StatutoryConfig(company_id=cid, country="IN", pt_state="Gujarat"))
+    db.add(
+        StatutoryConfig(company_id=cid, country="IN", pt_state="Gujarat", **switch_defaults("IN"))
+    )
     db.flush()
 
     hr_user = User(

@@ -209,16 +209,16 @@ class StatutoryConfig(TenantBase):
     __tablename__ = "statutory_configs"
     __table_args__ = (Index("uq_statutory_configs_company_id", "company_id", unique=True),)
 
-    country: Mapped[str] = mapped_column(String(2), nullable=False, default="IN")
+    country: Mapped[str] = mapped_column(String(2), nullable=False)
 
     # A company only switches PF and ESI on or off here. The rates and wage ceilings are
     # platform-managed, effective-dated rows in `statutory_rates` (5.2), each with its
     # official source; the row in force on the first day of the payroll month applies.
-    pf_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    pf_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pf_restrict_to_ceiling: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    esi_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    esi_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
-    pt_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    pt_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pt_state: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     # LWF — deliberately unverified this session (Spec 12, §0.3): no
@@ -227,7 +227,7 @@ class StatutoryConfig(TenantBase):
     lwf_employee_amount: Mapped[Decimal | None] = mapped_column(SANumeric(14, 2), nullable=True)
     lwf_months: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger), nullable=True)
 
-    tds_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    tds_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Work prompt 32: on/off for the country's percentage schemes that have no column above
     # (the pack's `contributions`, e.g. the UAE's GPSSA), by scheme key. A missing key is off.
     scheme_switches: Mapped[dict] = mapped_column(
@@ -263,6 +263,9 @@ class PtSlab(TimeStampedBase):
     __tablename__ = "pt_slabs"
     __table_args__ = (
         Index("ix_pt_slabs_country_state_effective_from", "country", "state", "effective_from"),
+        CheckConstraint(
+            "leaver_rule IS NULL OR leaver_rule IN ('days_worked')", name="ck_pt_slabs_leaver_rule"
+        ),
     )
 
     country: Mapped[str] = mapped_column(
@@ -279,6 +282,10 @@ class PtSlab(TimeStampedBase):
     # column is set for its seeded rows (Spec 12.2).
     special_month: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     special_month_amount: Mapped[Decimal | None] = mapped_column(SANumeric(14, 2), nullable=True)
+    # Work prompt 33: how the state charges a leaver in their last month. "days_worked":
+    # the month's amount x days up to the last working day / days of the month (Gujarat's
+    # schedule, Entry 1, Explanation II). NULL: the full month's amount.
+    leaver_rule: Mapped[str | None] = mapped_column(String(20), nullable=True)
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
     # Official source (5.2): a link on the government list, a title, the day it was checked.

@@ -6,11 +6,12 @@ All money is Decimal with explicit ROUND_HALF_UP quantization to 2 places.
 
 from calendar import monthrange
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.core.exceptions import ConflictError
+from app.core.payroll_packs import months_left_in_fiscal_year
 
 TWO_PLACES = Decimal("0.01")
 
@@ -25,7 +26,7 @@ def _round(value: Decimal) -> Decimal:
     return value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
-def _rule_amount(rules: dict, key: str, regime: str, financial_year: str) -> Decimal:
+def _rule_amount(rules: dict, key: str, regime: str, financial_year: str | None) -> Decimal:
     value = rules.get(key)
     if value is None:
         raise MissingRateError(
@@ -51,39 +52,54 @@ class ComponentSpec:
 @dataclass(frozen=True)
 class StatutoryConfigSpec:
     """A company's switches and choices. Rates and ceilings are not here: they come from the
-    effective-dated platform rows (`PfRateSpec`, `EsiRateSpec`, the slabs) of the payroll month."""
+    effective-dated platform rows (`PfRateSpec`, `EsiRateSpec`, the slabs) of the payroll month.
 
-    pf_enabled: bool = True
+    Work prompt 33: every switch defaults OFF and there is no default tax regime. What a
+    company starts with comes from its country's pack (`switch_defaults`), never from here.
+    `pf_enabled` / `esi_enabled` switch the engine's provident-fund and state-insurance
+    calculations, whichever scheme of the country they price."""
+
+    pf_enabled: bool = False
     pf_restrict_to_ceiling: bool = True
-    esi_enabled: bool = True
-    pt_enabled: bool = True
+    esi_enabled: bool = False
+    pt_enabled: bool = False
     pt_state: str | None = None
     lwf_enabled: bool = False
     lwf_employee_amount: Decimal | None = None
     lwf_months: tuple[int, ...] = ()
-    tds_enabled: bool = True
-    default_tax_regime: str = "new"
+    tds_enabled: bool = False
+    default_tax_regime: str | None = None
 
 
 @dataclass(frozen=True)
 class PfRateSpec:
-    """The EPF row in force on the first day of the payroll month."""
+    """The provident-fund-shaped scheme's row in force on the first day of the payroll month
+    (India: EPF). `code` is the scheme's key upper-cased (lines `{code}_EE` / `{code}_ER`),
+    `line_label` the short name on those lines; both come from the country's pack.
+    `employer_share_in_ctc`: the employer share is paid out of the CTC (the pack's CTC
+    convention), so the balancing component is the CTC less that share."""
 
     employee_rate: Decimal
     employer_rate: Decimal
     wage_ceiling: Decimal
+    code: str = field(kw_only=True)
+    line_label: str = field(kw_only=True)
+    employer_share_in_ctc: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
 class EsiRateSpec:
-    """The ESI row in force on the first day of the payroll month. An employee whose average
-    daily wage is at or below `employee_exempt_daily_wage` pays no employee share (the
-    employer still pays its own)."""
+    """The state-insurance-shaped scheme's row in force on the first day of the payroll month
+    (India: ESI). An employee whose average daily wage is at or below
+    `employee_exempt_daily_wage` pays no employee share (the employer still pays its own).
+    `code` and `line_label` as for `PfRateSpec`."""
 
     employee_rate: Decimal
     employer_rate: Decimal
     wage_ceiling: Decimal
     employee_exempt_daily_wage: Decimal | None = None
+    code: str = field(kw_only=True)
+    line_label: str = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -99,6 +115,9 @@ class ContributionSpec:
     employer_rate: Decimal
     wage_ceiling: Decimal
     wage_base: str  # "basic" or "gross"
+    #: Work prompt 33: the employer share is paid out of the CTC (only a basic-based scheme
+    #: can be: a gross-based one would depend on the balance it is taken from).
+    employer_share_in_ctc: bool = False
 
 
 def esi_average_daily_wage(earned_gross: Decimal, days_in_month: Decimal) -> Decimal:
@@ -136,6 +155,13 @@ class PTSlabSpec:
     monthly_amount: Decimal
     special_month: int | None = None
     special_month_amount: Decimal | None = None
+    #: Work prompt 33: how the state charges a leaver in their last month, from the slab
+    #: row. "days_worked": the month's amount x days up to the last working day / days of
+    #: the month. None: the full month's amount.
+    leaver_rule: str | None = None
+
+
+LEAVER_DAYS_WORKED = "days_worked"
 
 
 @dataclass(frozen=True)
@@ -159,7 +185,9 @@ class PayslipInput:
     tax_slabs: Sequence[TaxSlabSpec]
     month: int  # 1-12
     year: int
-    financial_year: str  # e.g. "2026-2027"
+    # The income-tax year's key (e.g. "2026-2027"), or None where the country has no
+    # income tax; only used in messages.
+    financial_year: str | None
     working_days: Decimal
     present_days: Decimal
     paid_leave_days: Decimal
@@ -182,6 +210,9 @@ class PayslipInput:
     one_off_deductions: Sequence["OneOffLine"] = ()
     # Work prompt 32: the country's percentage schemes that apply to this employee.
     contributions: Sequence[ContributionSpec] = ()
+    # Work prompt 33: the first month of the country's income-tax year (from its pack).
+    # None: the country has no fiscal year for tax purposes; income tax cannot be on.
+    fiscal_year_start_month: int | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +260,7 @@ def _segment_amounts(
     working_days: Decimal,
     segment_days: Decimal,
     lop_days: Decimal,
+    contributions: Sequence[ContributionSpec] = (),
 ) -> _SegmentAmounts:
     """One salary's earnings for its days of the month: the full-month amounts of every
     component, scaled by (segment days - loss-of-pay days) / days of the month, each line rounded
@@ -270,21 +302,30 @@ def _segment_amounts(
             base = basic_full if basic_full is not None else Decimal("0")
             full_earnings[c.code] = _round(base * c.value / Decimal("100"))
 
-    # Estimate full employer PF for balance component calculation
-    employer_pf_full = Decimal("0")
-    if pf is not None and statutory.pf_enabled and basic_full is not None and basic_full > 0:
+    # The employer shares the country's CTC convention puts inside the CTC (work prompt 33;
+    # India: the employer's PF), for a full month, taken out of the balance component.
+    employer_in_ctc = Decimal("0")
+    if (
+        pf is not None
+        and pf.employer_share_in_ctc
+        and statutory.pf_enabled
+        and basic_full is not None
+        and basic_full > 0
+    ):
         pf_wage = (
             min(basic_full, pf.wage_ceiling) if statutory.pf_restrict_to_ceiling else basic_full
         )
-        employer_pf_full = _round(pf_wage * pf.employer_rate / Decimal("100"))
+        employer_in_ctc += _round(pf_wage * pf.employer_rate / Decimal("100"))
+    for scheme in contributions:
+        if scheme.employer_share_in_ctc and scheme.wage_base == "basic" and basic_full:
+            wage = min(basic_full, scheme.wage_ceiling)
+            employer_in_ctc += _round(wage * scheme.employer_rate / Decimal("100"))
 
     # Third pass: Balance component
     balance_spec = next((c for c in earning_specs_sorted if c.calculation_type == "balance"), None)
     if balance_spec is not None:
         non_balance_sum = sum(full_earnings.values(), Decimal("0"))
-        full_earnings[balance_spec.code] = _round(
-            monthly_ctc - (non_balance_sum + employer_pf_full)
-        )
+        full_earnings[balance_spec.code] = _round(monthly_ctc - (non_balance_sum + employer_in_ctc))
 
     full_gross = sum(full_earnings.values(), Decimal("0"))
 
@@ -326,11 +367,17 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
     esi = data.esi_rate
     if data.statutory.pf_enabled and pf is None:
         raise MissingRateError(
-            f"No EPF rate is on file for {data.year}-{data.month:02d}, but PF is switched on."
+            f"No provident-fund rate is on file for {data.year}-{data.month:02d}, but it is "
+            "switched on."
         )
     if data.statutory.esi_enabled and esi is None:
         raise MissingRateError(
-            f"No ESI rate is on file for {data.year}-{data.month:02d}, but ESI is switched on."
+            f"No state-insurance rate is on file for {data.year}-{data.month:02d}, but it is "
+            "switched on."
+        )
+    if data.statutory.tds_enabled and data.fiscal_year_start_month is None:
+        raise MissingRateError(
+            "Income tax is switched on, but the company's country has no income-tax year."
         )
 
     # 1-2. Earnings: one calculation per salary segment of the month (B1-B3). The month's
@@ -365,6 +412,7 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
             # A single segment of a plain run covers the whole month by definition.
             data.working_days if not data.segments else Decimal(segment.days),
             segment.lop_days,
+            data.contributions,
         )
         for code, value in amounts.earned.items():
             earned_earnings[code] = earned_earnings.get(code, Decimal("0")) + value
@@ -396,7 +444,8 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
     if earned_basic is None:
         earned_basic = Decimal("0.00")
 
-    # EPF Calculation (12% of Basic Pay, capped at statutory ceiling if checked)
+    # Provident fund: the row's percentages of earned basic, capped at the row's wage ceiling
+    # when the company restricts it. Line codes and names come from the scheme (India: EPF).
     if pf is not None and data.statutory.pf_enabled and earned_basic > 0:
         pf_wage = (
             min(earned_basic, pf.wage_ceiling)
@@ -406,10 +455,14 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         epf_ee = _round(pf_wage * pf.employee_rate / Decimal("100"))
         epf_er = _round(pf_wage * pf.employer_rate / Decimal("100"))
 
-        deduction_lines.append(LineItem(code="EPF_EE", name="Employee PF", amount=epf_ee))
-        employer_lines.append(LineItem(code="EPF_ER", name="Employer PF", amount=epf_er))
+        deduction_lines.append(
+            LineItem(code=f"{pf.code}_EE", name=f"Employee {pf.line_label}", amount=epf_ee)
+        )
+        employer_lines.append(
+            LineItem(code=f"{pf.code}_ER", name=f"Employer {pf.line_label}", amount=epf_er)
+        )
 
-    # ESI Calculation (Tested on FULL-MONTH gross; rate applied to earned gross)
+    # State insurance (tested on FULL-MONTH gross; rate applied to earned gross; India: ESI)
     if (
         esi is not None
         and data.statutory.esi_enabled
@@ -427,8 +480,12 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         )
         esi_er = _round(earned_gross * esi.employer_rate / Decimal("100"))
 
-        deduction_lines.append(LineItem(code="ESI_EE", name="Employee ESI", amount=esi_ee))
-        employer_lines.append(LineItem(code="ESI_ER", name="Employer ESI", amount=esi_er))
+        deduction_lines.append(
+            LineItem(code=f"{esi.code}_EE", name=f"Employee {esi.line_label}", amount=esi_ee)
+        )
+        employer_lines.append(
+            LineItem(code=f"{esi.code}_ER", name=f"Employer {esi.line_label}", amount=esi_er)
+        )
 
     # Professional Tax (PT) Calculation (Tested on FULL-MONTH gross)
     if data.statutory.pt_enabled and earned_gross > 0 and data.pt_slabs:
@@ -448,10 +505,15 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
             ):
                 pt_amount = matching_slab.special_month_amount
 
-            # A leaver pays for the days worked (Gujarat schedule, Entry 1, Explanation II):
-            # days from the 1st up to and including the last working day, over the month's days.
+            # A leaver's last month, by the state's own rule on its slab row (work prompt 33).
+            # "days_worked": days from the 1st up to and including the last working day,
+            # over the month's days. No rule: the month's full amount.
             last_day = data.last_working_date
-            if last_day is not None and (last_day.year, last_day.month) == (data.year, data.month):
+            if (
+                matching_slab.leaver_rule == LEAVER_DAYS_WORKED
+                and last_day is not None
+                and (last_day.year, last_day.month) == (data.year, data.month)
+            ):
                 month_days = monthrange(data.year, data.month)[1]
                 pt_amount = _round(pt_amount * Decimal(last_day.day) / Decimal(month_days))
 
@@ -507,20 +569,18 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
 
     # TDS (Income Tax) Calculation
     if data.statutory.tds_enabled and full_gross > 0:
-        # Financial year is April (month 4) to March (month 3)
-        # Months remaining in FY including current month:
-        # April (4) -> 12, May (5) -> 11, ..., March (3) -> 1
-        if data.month >= 4:
-            months_remaining = 16 - data.month
-        else:
-            months_remaining = 4 - data.month
-        months_remaining = max(1, months_remaining)
+        # Months left in the country's income-tax year, this month included (work prompt 33:
+        # the year's first month comes from the pack; India's April gives April 12 ... March 1).
+        assert data.fiscal_year_start_month is not None  # refused above when missing
+        months_remaining = months_left_in_fiscal_year(data.fiscal_year_start_month, data.month)
 
         # Fix 2: Projected annual gross incorporates actual gross earned in FY so far
         projected_annual_gross = (
             data.gross_earned_ytd + full_gross * Decimal(str(months_remaining)) + taxable_one_off
         )
         tax_regime = data.statutory.default_tax_regime
+        if tax_regime is None:
+            raise MissingRateError("Income tax is switched on, but no tax regime is chosen.")
 
         # Filter tax slabs for matching regime. Every figure below comes from the slab rows
         # (brackets, cess, standard deduction, 87A rebate); a missing one stops the run.

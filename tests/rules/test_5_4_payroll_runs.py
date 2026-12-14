@@ -20,6 +20,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.payroll_packs import switch_defaults
 from app.core.rate_limit import limiter
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
@@ -664,7 +665,11 @@ def test_R6_two_simultaneous_creates_give_one_202_and_one_409(
             setup.flush()
             bind_tenant_to_session(setup, company_id=cid, is_platform_admin=False)
             setup.add(CompanySettings(company_id=cid))
-            setup.add(StatutoryConfig(company_id=cid, country="IN", pt_state="Gujarat"))
+            setup.add(
+                StatutoryConfig(
+                    company_id=cid, country="IN", pt_state="Gujarat", **switch_defaults("IN")
+                )
+            )
             user = User(
                 id=uuid.uuid4(),
                 company_id=cid,
