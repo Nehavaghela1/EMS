@@ -193,6 +193,22 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>(user?.company_id || "");
   const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
   const workspaceDropdownRef = useRef<HTMLDivElement>(null);
+  const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
+  const profilePopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleProfileClickOutside(event: MouseEvent) {
+      if (profilePopoverRef.current && !profilePopoverRef.current.contains(event.target as Node)) {
+        setIsProfilePopoverOpen(false);
+      }
+    }
+    if (isProfilePopoverOpen) {
+      document.addEventListener("mousedown", handleProfileClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleProfileClickOutside);
+    };
+  }, [isProfilePopoverOpen]);
 
   useEffect(() => {
     if (user?.company_id) {
@@ -945,7 +961,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
         {/* Compact User Footer */}
         <div
+          ref={profilePopoverRef}
           style={{
+            position: "relative",
             padding: "0.65rem 0.5rem",
             borderTop: "1px solid rgba(255, 255, 255, 0.08)",
             background: "#0f172a",
@@ -955,15 +973,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
             gap: "0.5rem",
           }}
         >
-          <div
-            title={`${
-              user?.employee
-                ? `${user.employee.first_name} ${user.employee.last_name || ""}`.trim()
-                : user?.email
-            } (${user?.role?.replace("_", " ")})`}
+          <button
+            type="button"
+            onClick={() => setIsProfilePopoverOpen((prev) => !prev)}
+            title="Account & Profile"
+            aria-label="Account & Profile"
             style={{
-              width: "34px",
-              height: "34px",
+              width: "36px",
+              height: "36px",
               borderRadius: "50%",
               background: user?.employee?.avatar_url ? "transparent" : "linear-gradient(135deg, #475569, #334155)",
               color: "#f8fafc",
@@ -971,9 +988,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
               alignItems: "center",
               justifyContent: "center",
               fontWeight: 700,
-              fontSize: "0.82rem",
+              fontSize: "0.85rem",
               flexShrink: 0,
               overflow: "hidden",
+              border: isProfilePopoverOpen ? "2px solid #38bdf8" : "2px solid transparent",
+              cursor: "pointer",
+              padding: 0,
             }}
           >
             {user?.employee?.avatar_url ? (
@@ -985,7 +1005,139 @@ export function AppLayout({ children }: { children: ReactNode }) {
             ) : (
               (user?.employee?.first_name || user?.email || "U").charAt(0).toUpperCase()
             )}
-          </div>
+          </button>
+
+          {isProfilePopoverOpen && (
+            <div
+              style={{
+                position: "fixed",
+                bottom: "14px",
+                left: "88px",
+                width: "300px",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "12px",
+                boxShadow: "0 16px 36px -6px rgba(15, 23, 42, 0.22)",
+                zIndex: 1000,
+                overflow: "hidden",
+                color: "#0f172a",
+              }}
+            >
+              <div style={{ padding: "1rem", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                <div
+                  style={{
+                    width: "44px",
+                    height: "44px",
+                    borderRadius: "50%",
+                    background: user?.employee?.avatar_url ? "transparent" : "#e2e8f0",
+                    color: "#334155",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontWeight: 700,
+                    fontSize: "1.05rem",
+                    flexShrink: 0,
+                    overflow: "hidden",
+                  }}
+                >
+                  {user?.employee?.avatar_url ? (
+                    <img src={user.employee.avatar_url} alt={user.employee.first_name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  ) : (
+                    (user?.employee?.first_name || user?.email || "U").charAt(0).toUpperCase()
+                  )}
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {user?.employee ? `${user.employee.first_name} ${user.employee.last_name || ""}`.trim() : user?.email}
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "2px" }}>
+                    {user?.employee?.employee_code ? `${user.employee.employee_code} • ` : ""}
+                    {user?.role?.replace("_", " ")}
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {user?.email}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ padding: "0.65rem 1rem", display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #f1f5f9", background: "#f8fafc" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfilePopoverOpen(false);
+                    navigate("/settings");
+                  }}
+                  style={{
+                    padding: "0.35rem 0.75rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    color: "#2563eb",
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: "6px",
+                    cursor: "pointer",
+                  }}
+                >
+                  My Account
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  style={{
+                    padding: "0.35rem 0.75rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    color: "#dc2626",
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Sign Out
+                </button>
+              </div>
+
+              <div style={{ padding: "0.75rem 1rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.78rem" }}>
+                  <span style={{ fontWeight: 600, color: "#334155" }}>{activeCompanyName}</span>
+                  {user?.role !== "employee" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfilePopoverOpen(false);
+                        navigate("/settings/company");
+                      }}
+                      style={{ background: "none", border: "none", color: "#2563eb", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer", padding: 0 }}
+                    >
+                      Manage Organization
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem", paddingTop: "0.25rem", borderTop: "1px solid #f1f5f9" }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfilePopoverOpen(false);
+                      navigate("/settings/sign-in-policy");
+                    }}
+                    style={{ textAlign: "left", padding: "0.4rem 0.5rem", borderRadius: "6px", background: "#f8fafc", border: "none", fontSize: "0.75rem", color: "#334155", cursor: "pointer" }}
+                  >
+                    Privacy & Security
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfilePopoverOpen(false);
+                      navigate("/employees");
+                    }}
+                    style={{ textAlign: "left", padding: "0.4rem 0.5rem", borderRadius: "6px", background: "#f8fafc", border: "none", fontSize: "0.75rem", color: "#334155", cursor: "pointer" }}
+                  >
+                    People Directory
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           <button
             type="button"
             onClick={handleLogout}

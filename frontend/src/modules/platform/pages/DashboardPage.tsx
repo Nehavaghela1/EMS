@@ -8,6 +8,7 @@ import { parseApiError } from "../../../shared/api/errors";
 import { TodayAttendanceCard } from "../../time_leave/components/TodayAttendanceCard";
 import { ZohoOwnerDashboard } from "./OwnerHrDashboard";
 import { ManagerDashboard } from "./ManagerDashboard";
+import { CustomizableDashboard } from "../components/CustomizableDashboard";
 import { fetchDashboard, fetchAnnouncements, type EmployeeDashboardData } from "../api";
 import {
   listHolidays,
@@ -73,11 +74,69 @@ export function DashboardPage() {
 
   const isOwnerOrHr = data?.role === "owner" || data?.role === "hr_admin";
   const isEmployee = data?.role === "employee";
+  const [homeTab, setHomeTab] = useState<"overview" | "dashboard">("overview");
 
   return (
     <div>
-      {/* Suppress duplicate generic header for owner/hr/employee who have tailored Zoho hero banners */}
-      {!isOwnerOrHr && !isEmployee && <PageHeader title="Dashboard" breadcrumb="Overview" />}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.5rem",
+          borderBottom: "1px solid #e2e8f0",
+          marginBottom: "1.25rem",
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setHomeTab("overview")}
+          style={{
+            padding: "0.55rem 0.9rem",
+            fontSize: "0.86rem",
+            fontWeight: homeTab === "overview" ? 600 : 500,
+            color: homeTab === "overview" ? "#2563eb" : "#64748b",
+            background: "transparent",
+            border: "none",
+            borderBottom: homeTab === "overview" ? "2px solid #2563eb" : "2px solid transparent",
+            cursor: "pointer",
+          }}
+        >
+          Overview
+        </button>
+        <button
+          type="button"
+          onClick={() => setHomeTab("dashboard")}
+          style={{
+            padding: "0.55rem 0.9rem",
+            fontSize: "0.86rem",
+            fontWeight: homeTab === "dashboard" ? 600 : 500,
+            color: homeTab === "dashboard" ? "#2563eb" : "#64748b",
+            background: "transparent",
+            border: "none",
+            borderBottom: homeTab === "dashboard" ? "2px solid #2563eb" : "2px solid transparent",
+            cursor: "pointer",
+          }}
+        >
+          Dashboard
+        </button>
+      </div>
+
+      {homeTab === "dashboard" ? (
+        <CustomizableDashboard
+          announcements={announcementsQuery.data ?? []}
+          leaveBalances={
+            data && "leave_balances" in data && Array.isArray(data.leave_balances)
+              ? data.leave_balances.map((lb: { leave_type_name?: string; name?: string; available?: number; balance?: number }) => ({
+                  name: lb.leave_type_name || lb.name || "Leave",
+                  available: lb.available ?? lb.balance ?? 0,
+                }))
+              : undefined
+          }
+        />
+      ) : (
+        <>
+          {/* Suppress duplicate generic header for owner/hr/employee who have tailored hero banners */}
+          {!isOwnerOrHr && !isEmployee && <PageHeader title="Dashboard" breadcrumb="Overview" />}
 
       {/* Persistent Amber PIP Warning Banner — suppressed for owners */}
       {activePip && user?.role !== 'owner' && (
@@ -189,6 +248,8 @@ export function DashboardPage() {
             />
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );
@@ -1854,6 +1915,8 @@ function SuperAdminCompaniesSection() {
             )}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
