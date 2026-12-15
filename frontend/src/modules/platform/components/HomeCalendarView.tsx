@@ -121,7 +121,7 @@ export function HomeCalendarView() {
 
         {cells.map((cell, idx) => {
           if (!cell.day || !cell.dateStr) {
-            return <div key={`empty-${idx}`} style={{ minHeight: "76px", borderRadius: "8px", background: "#f8fafc" }} />;
+            return <div key={`empty-${idx}`} style={{ minHeight: "74px", borderRadius: "8px", background: "#f8fafc" }} />;
           }
 
           const cellDate = new Date(cell.dateStr);
@@ -179,8 +179,8 @@ export function HomeCalendarView() {
             <div
               key={cell.dateStr}
               style={{
-                minHeight: "110px",
-                padding: "0.55rem",
+                minHeight: "74px",
+                padding: "0.45rem",
                 borderRadius: "8px",
                 background: bg,
                 border: `1px solid ${border}`,
