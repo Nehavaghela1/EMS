@@ -13,7 +13,7 @@ export function HomeCalendarView() {
 
   const attendanceQuery = useQuery({
     queryKey: ["home_calendar_attendance", year, month],
-    queryFn: () => listAttendance({ page: 1, page_size: 100 }),
+    queryFn: () => listAttendance({ page: 1, limit: 100 }),
   });
 
   const holidaysQuery = useQuery({
@@ -21,7 +21,8 @@ export function HomeCalendarView() {
     queryFn: () => listHolidays(),
   });
 
-  const hireDate = user?.employee?.hire_date ? new Date(user.employee.hire_date) : null;
+  const hireDateRaw = (user?.employee as { hire_date?: string } | undefined)?.hire_date;
+  const hireDate = hireDateRaw ? new Date(hireDateRaw) : null;
 
   const { daysInMonth, firstDayOfWeek } = useMemo(() => {
     const first = new Date(year, month, 1);
@@ -45,7 +46,7 @@ export function HomeCalendarView() {
     const map = new Map<string, string>();
     const items = attendanceQuery.data?.items ?? [];
     for (const a of items) {
-      const d = (a.date || a.check_in_at || "").slice(0, 10);
+      const d = (a.date || a.check_in || "").slice(0, 10);
       if (d) map.set(d, a.status || "present");
     }
     return map;
@@ -130,7 +131,7 @@ export function HomeCalendarView() {
           const beforeJoining = hireDate ? cellDate < hireDate : false;
           const holidayName = holidayMap.get(cell.dateStr);
           const status = attendanceMap.get(cell.dateStr);
-          const isExempt = Boolean(user?.employee?.is_attendance_exempt);
+          const isExempt = user?.role === "owner";
 
           let bg = "#ffffff";
           let border = "#e2e8f0";
