@@ -10,6 +10,7 @@ import { ZohoOwnerDashboard } from "./OwnerHrDashboard";
 import { ManagerDashboard } from "./ManagerDashboard";
 import { CustomizableDashboard } from "../components/CustomizableDashboard";
 import { HomeCalendarView } from "../components/HomeCalendarView";
+import { MySpaceOverview } from "../components/MySpaceOverview";
 import { fetchDashboard, fetchAnnouncements, type EmployeeDashboardData } from "../api";
 import {
   listHolidays,
@@ -254,9 +255,30 @@ export function DashboardPage() {
         </div>
       )}
 
-      {homeTab === "calendar" ? (
+      {spaceTab === "team" ? (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "1rem" }}>
+          <Link to="/employees" style={{ textDecoration: "none", color: "inherit" }}>
+            <div className="card" style={{ padding: "1.25rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+              <h3 style={{ margin: "0 0 0.35rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Team List & Reportees</h3>
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>View your direct reportees and team directory.</p>
+            </div>
+          </Link>
+          <Link to="/settings/departments" style={{ textDecoration: "none", color: "inherit" }}>
+            <div className="card" style={{ padding: "1.25rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+              <h3 style={{ margin: "0 0 0.35rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Department</h3>
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>View department structure and members.</p>
+            </div>
+          </Link>
+          <Link to="/approvals" style={{ textDecoration: "none", color: "inherit" }}>
+            <div className="card" style={{ padding: "1.25rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+              <h3 style={{ margin: "0 0 0.35rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Team Approvals</h3>
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>Review pending leave, attendance, and HR approvals.</p>
+            </div>
+          </Link>
+        </div>
+      ) : spaceTab === "my_space" && homeTab === "calendar" ? (
         <HomeCalendarView />
-      ) : homeTab === "dashboard" ? (
+      ) : spaceTab === "my_space" && homeTab === "dashboard" ? (
         <CustomizableDashboard
           announcements={announcementsQuery.data ?? []}
           leaveBalances={
@@ -268,6 +290,8 @@ export function DashboardPage() {
               : undefined
           }
         />
+      ) : spaceTab === "my_space" && homeTab === "overview" ? (
+        <MySpaceOverview />
       ) : (
         <>
           {/* Suppress duplicate generic header for owner/hr/employee who have tailored hero banners */}
