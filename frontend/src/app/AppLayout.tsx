@@ -897,7 +897,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
         {/* Compact Icon Rail Navigation */}
         <nav style={{ flex: 1, overflowY: "auto", padding: "0.5rem 0.35rem", display: "flex", flexDirection: "column", gap: "4px" }}>
           {visibleSections.map((sec) => {
-            const hasChildren = Boolean(sec.children && sec.children.length > 0);
             const isChildActive = sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
             const isSelfActive = sec.to ? (location.pathname === sec.to || (sec.to !== "/" && location.pathname.startsWith(sec.to + "/"))) : false;
             const isSectionActive = Boolean(isSelfActive || isChildActive);
