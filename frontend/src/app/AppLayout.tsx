@@ -535,62 +535,29 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   width: "100%",
                   display: "flex",
                   alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "0.85rem 1rem",
+                  justifyContent: "center",
+                  gap: "4px",
+                  padding: "0.75rem 0.5rem",
                   background: isWorkspaceDropdownOpen ? "rgba(30, 41, 59, 0.9)" : "transparent",
                   border: "none",
                   color: "#f8fafc",
                   cursor: "pointer",
-                  textAlign: "left",
                   transition: "background 0.15s ease",
                 }}
-                title="Switch company / organization"
+                title={`${activeCompanyName} — Switch company / organization`}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
-                  <CompanyLogo
-                    name={activeCompanyName}
-                    logoUrl={activeCompanyLogo}
-                    size={34}
-                    style={{
-                      boxShadow: "0 2px 4px rgba(0, 0, 0, 0.2)",
-                    }}
-                  />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: "0.92rem",
-                        fontWeight: 700,
-                        color: "#f8fafc",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        letterSpacing: "-0.01em",
-                      }}
-                    >
-                      {activeCompanyName}
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "2px" }}>
-                      {activeCompanyCode && (
-                        <span
-                          style={{
-                            fontSize: "0.65rem",
-                            color: "#94a3b8",
-                            fontFamily: "monospace",
-                            background: "rgba(255, 255, 255, 0.08)",
-                            padding: "1px 5px",
-                            borderRadius: "4px",
-                          }}
-                        >
-                          {activeCompanyCode}
-                        </span>
-                      )}
-                      <span style={{ fontSize: "0.66rem", color: "#64748b" }}>Organization</span>
-                    </div>
-                  </div>
-                </div>
+                <CompanyLogo
+                  name={activeCompanyName}
+                  logoUrl={activeCompanyLogo}
+                  size={34}
+                  style={{
+                    boxShadow: "0 2px 4px rgba(0, 0, 0, 0.2)",
+                    flexShrink: 0,
+                  }}
+                />
                 <svg
-                  width="14"
-                  height="14"
+                  width="12"
+                  height="12"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="#94a3b8"
@@ -608,19 +575,19 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 </svg>
               </button>
 
-              {/* Zoho Style Organization / Workspace Dropdown */}
+              {/* Organization / Workspace Popover */}
               {isWorkspaceDropdownOpen && (
                 <div
                   style={{
-                    position: "absolute",
-                    top: "calc(100% + 4px)",
-                    left: "0.5rem",
-                    right: "0.5rem",
+                    position: "fixed",
+                    top: "10px",
+                    left: "86px",
+                    width: "260px",
                     background: "#0f172a",
                     border: "1px solid #334155",
-                    borderRadius: "8px",
+                    borderRadius: "10px",
                     boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.5)",
-                    zIndex: 100,
+                    zIndex: 1000,
                     overflow: "hidden",
                     animation: "fadeIn 0.12s ease-out",
                   }}
@@ -976,82 +943,70 @@ export function AppLayout({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        {/* User footer */}
+        {/* Compact User Footer */}
         <div
           style={{
-            padding: "0.85rem",
+            padding: "0.65rem 0.5rem",
             borderTop: "1px solid rgba(255, 255, 255, 0.08)",
             background: "#0f172a",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: "0.5rem",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.5rem" }}>
-            <div
-              style={{
-                width: "32px",
-                height: "32px",
-                borderRadius: "50%",
-                background: user?.employee?.avatar_url
-                  ? "transparent"
-                  : "linear-gradient(135deg, #475569, #334155)",
-                color: "#e2e8f0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: 700,
-                fontSize: "0.82rem",
-                flexShrink: 0,
-                overflow: "hidden",
-              }}
-            >
-              {user?.employee?.avatar_url ? (
-                <img
-                  src={user.employee.avatar_url}
-                  alt={user.employee.first_name}
-                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                />
-              ) : (
-                (user?.employee?.first_name || user?.email || "U").charAt(0).toUpperCase()
-              )}
-            </div>
-            <div style={{ minWidth: 0, overflow: "hidden" }}>
-              <div
-                style={{
-                  fontSize: "0.8rem",
-                  fontWeight: 600,
-                  color: "#f1f5f9",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {user?.employee
-                  ? `${user.employee.first_name} ${user.employee.last_name || ""}`.trim()
-                  : user?.email}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "0.66rem", color: "#94a3b8" }}>
-                {user?.employee?.employee_code && (
-                  <span style={{ fontFamily: "monospace", color: "#38bdf8", fontWeight: 600 }}>
-                    {user.employee.employee_code}
-                  </span>
-                )}
-                <span>•</span>
-                <span>{user?.role?.replace("_", " ")}</span>
-              </div>
-            </div>
+          <div
+            title={`${
+              user?.employee
+                ? `${user.employee.first_name} ${user.employee.last_name || ""}`.trim()
+                : user?.email
+            } (${user?.role?.replace("_", " ")})`}
+            style={{
+              width: "34px",
+              height: "34px",
+              borderRadius: "50%",
+              background: user?.employee?.avatar_url ? "transparent" : "linear-gradient(135deg, #475569, #334155)",
+              color: "#f8fafc",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontWeight: 700,
+              fontSize: "0.82rem",
+              flexShrink: 0,
+              overflow: "hidden",
+            }}
+          >
+            {user?.employee?.avatar_url ? (
+              <img
+                src={user.employee.avatar_url}
+                alt={user.employee.first_name}
+                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              />
+            ) : (
+              (user?.employee?.first_name || user?.email || "U").charAt(0).toUpperCase()
+            )}
           </div>
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
             onClick={handleLogout}
+            title="Log out"
+            aria-label="Log out"
             style={{
-              width: "100%",
-              color: "#ef4444",
-              border: "1px solid rgba(239, 68, 68, 0.2)",
-              fontSize: "0.75rem",
-              padding: "0.3rem",
+              width: "36px",
+              height: "32px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: "8px",
+              background: "rgba(239, 68, 68, 0.12)",
+              color: "#f87171",
+              border: "1px solid rgba(239, 68, 68, 0.25)",
+              cursor: "pointer",
             }}
           >
-            Log out
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>
+            </svg>
           </button>
         </div>
       </aside>
