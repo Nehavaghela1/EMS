@@ -24,10 +24,12 @@ import enum
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date as _date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import available_timezones
 
+from app.core.document_layouts import PORTAL_DOCUMENT_CHOICES
 from app.core.exit_reasons import EXIT_REASONS
 from app.modules.identity.models import PermissionLevel
 
@@ -41,6 +43,7 @@ class SettingType(str, enum.Enum):
     timezone = "timezone"
     weekdays = "weekdays"
     choices = "choices"  # several of ``choices``
+    date = "date"  # an ISO date, YYYY-MM-DD
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,8 @@ class SettingSpec:
     allow_empty: bool = False
     #: Text settings only: the characters the value may use.
     pattern: str | None = None
+    #: What to tell the user when ``pattern`` does not match.
+    pattern_message: str | None = None
     #: Decimal places a decimal setting is stored with (rounded half up).
     places: int | None = None
     #: A typed column on ``company_settings`` that holds this setting instead of a
@@ -275,6 +280,81 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         choices=("1", "10", "100"),
         permission="payroll.structures",
         change_level=PermissionLevel.operate,
+    ),
+    # -- payroll employee portal ------------------------------------------------
+    SettingSpec(
+        key="payroll.enabled_letters",
+        section="payroll_portal",
+        label="Letters switched on",
+        description=(
+            "Which payroll letters the company uses. A letter that is switched off cannot be "
+            "issued by HR or downloaded by employees until it is enabled on its template page."
+        ),
+        type=SettingType.choices,
+        default=list(PORTAL_DOCUMENT_CHOICES),
+        choices=PORTAL_DOCUMENT_CHOICES,
+        permission="payroll.documents",
+    ),
+    SettingSpec(
+        key="payroll.portal_documents",
+        section="payroll_portal",
+        label="Letters employees can download themselves",
+        description=(
+            "Which payroll letters employees may download from My payslips. HR can always "
+            "download them for anyone."
+        ),
+        type=SettingType.choices,
+        default=["salary_certificate"],
+        choices=PORTAL_DOCUMENT_CHOICES,
+        permission="payroll.documents",
+    ),
+    SettingSpec(
+        key="payroll.portal_banner_message",
+        section="payroll_portal",
+        label="Banner message",
+        description=(
+            "Shown at the top of every employee's payroll pages, for example a reminder to "
+            "submit investment proofs. Leave empty for no banner."
+        ),
+        type=SettingType.text,
+        default="",
+        allow_empty=True,
+        max_length=500,
+        permission="payroll.documents",
+    ),
+    SettingSpec(
+        key="payroll.portal_banner_until",
+        section="payroll_portal",
+        label="Show the banner until",
+        description="The last day the banner is shown. Empty means until you remove it.",
+        type=SettingType.date,
+        default="",
+        allow_empty=True,
+        permission="payroll.documents",
+    ),
+    SettingSpec(
+        key="payroll.portal_contact_name",
+        section="payroll_portal",
+        label="Payroll contact name",
+        description="Whom employees should contact with payroll questions.",
+        type=SettingType.text,
+        default="",
+        allow_empty=True,
+        max_length=100,
+        permission="payroll.documents",
+    ),
+    SettingSpec(
+        key="payroll.portal_contact_email",
+        section="payroll_portal",
+        label="Payroll contact email",
+        description="Shown to employees beside the contact name.",
+        type=SettingType.text,
+        default="",
+        allow_empty=True,
+        max_length=254,
+        pattern=r"[^@\s]+@[^@\s]+\.[^@\s]+",
+        pattern_message="Payroll contact email must be an email address.",
+        permission="payroll.documents",
     ),
     # -- WP40: pay day and attendance cut-off -----------------------------------
     SettingSpec(
@@ -661,8 +741,20 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
         if not value or len(value) > spec.max_length:
             raise InvalidSettingValue(f"{spec.label} must be 1 to {spec.max_length} characters.")
         if spec.pattern is not None and not re.fullmatch(spec.pattern, value):
-            raise InvalidSettingValue(f"{spec.label} may use only letters, digits and hyphens.")
+            raise InvalidSettingValue(
+                spec.pattern_message or f"{spec.label} may use only letters, digits and hyphens."
+            )
         return value
+    if t is SettingType.date:
+        value = raw.strip()
+        if not value and spec.allow_empty:
+            return ""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise InvalidSettingValue(f"{spec.label} must be a date (YYYY-MM-DD).")
+        try:
+            return _date.fromisoformat(value).isoformat()
+        except ValueError as exc:
+            raise InvalidSettingValue(f"{spec.label} must be a date (YYYY-MM-DD).") from exc
     if t is SettingType.choice:
         if raw not in spec.choices:
             raise InvalidSettingValue(f"{spec.label} must be one of: {', '.join(spec.choices)}.")

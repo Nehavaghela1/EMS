@@ -205,6 +205,19 @@ describe("Sub-feature 2.3: Profile & Editing Frontend", () => {
     });
   });
 
+  it("Permissions: with profile editing set to view only, the employee sees no edit buttons", async () => {
+    renderProfile({
+      ...selfEmployeeUser,
+      grants: {
+        ...defaultGrants("employee"),
+        "hr.employee_edit": { level: "view", scope: "own", mode: "custom" },
+      },
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: /Alice Smith/i })).toBeInTheDocument();
+    expect(screen.queryByTitle("Edit Personal Information")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("Edit Contact Information")).not.toBeInTheDocument();
+  });
+
   it("Rule 3: employee cannot edit protected first_name and work email in Basic Information modal", async () => {
     const user = userEvent.setup();
     renderProfile(selfEmployeeUser);

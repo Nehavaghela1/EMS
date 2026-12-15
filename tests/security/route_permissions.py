@@ -1100,4 +1100,74 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/payroll/structures/for-employee/{employee_id}"): RouteRequirement(
         "payroll.salary", PermissionLevel.operate, PermissionScope.company
     ),
+    # Payslip and letter templates, payroll letters and the employee portal.
+    ("GET", "/api/v1/payroll/document-templates"): RouteRequirement(
+        "payroll.documents", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/document-templates/{kind}"): RouteRequirement(
+        "payroll.documents", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/document-templates/{kind}/{layout}"): RouteRequirement(
+        "payroll.documents", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/document-templates/{kind}/{layout}"): RouteRequirement(
+        "payroll.documents", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/employees/{employee_id}/pf-settings"): RouteRequirement(
+        "payroll.salary", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/employees/{employee_id}/pf-settings"): RouteRequirement(
+        "payroll.salary", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/statutory-ids/me"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/statutory-ids/{employee_id}"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/payroll/statutory-ids/{employee_id}"): RouteRequirement(
+        "payroll.salary", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/enabled"): RouteRequirement(
+        "payroll.documents", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/default"): RouteRequirement(
+        "payroll.documents", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview"): RouteRequirement(
+        "payroll.documents", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/letters/portal"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/letters/me/revisions"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/letters/me/revisions/{salary_id}/pdf"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/letters/me/bonuses"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/letters/me/bonuses/{adjustment_id}/pdf"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/letters/employees/{employee_id}/revisions"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    (
+        "GET",
+        "/api/v1/payroll/letters/employees/{employee_id}/revisions/{salary_id}/pdf",
+    ): RouteRequirement("payroll.statements", PermissionLevel.view, PermissionScope.company),
+    ("GET", "/api/v1/payroll/letters/employees/{employee_id}/bonuses"): RouteRequirement(
+        "payroll.statements", PermissionLevel.view, PermissionScope.company
+    ),
+    (
+        "GET",
+        "/api/v1/payroll/letters/employees/{employee_id}/bonuses/{adjustment_id}/pdf",
+    ): RouteRequirement("payroll.statements", PermissionLevel.view, PermissionScope.company),
+    (
+        "GET",
+        "/api/v1/payroll/letters/employees/{employee_id}/final-settlement/pdf",
+    ): RouteRequirement("payroll.statements", PermissionLevel.view, PermissionScope.company),
 }

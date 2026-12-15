@@ -407,7 +407,7 @@ export interface CompanySetting {
   section: string;
   label: string;
   description: string;
-  type: "decimal" | "integer" | "boolean" | "text" | "choice" | "choices" | "timezone" | "weekdays";
+  type: "decimal" | "integer" | "boolean" | "text" | "choice" | "choices" | "timezone" | "weekdays" | "date";
   choices: string[];
   minimum: string | null;
   maximum: string | null;

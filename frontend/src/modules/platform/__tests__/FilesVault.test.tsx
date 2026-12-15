@@ -1,4 +1,5 @@
 import { AxiosError, type AxiosResponse } from "axios";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -56,6 +57,7 @@ describe("Sub-feature 3.3: project documents (ProjectDetailPage)", () => {
       position: "HR Manager",
     },
     permissions: [],
+    grants: defaultGrants("hr_admin"),
   };
 
   const project: Project = {

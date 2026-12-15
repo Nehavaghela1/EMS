@@ -1,12 +1,15 @@
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { groupForPath, isOutbound, itemForPath } from "../../modules/settings/layout/settingsNav";
 
 /**
  * Global Keyboard Navigation Controller:
  * 1. Escape Key:
  *    - If a modal or dialog is open (.modal-backdrop or [role="dialog"]), close it (triggers close button / cancel / click backdrop).
  *    - If an input/select/textarea is focused with no modal, blur focus.
- *    - If on a child/detail page with no modal open, go back in history.
+ *    - If a page has an in-page editor open, click its [data-esc-back] button.
+ *    - Inside Settings, go up to the current tab's main page, never to another tab.
+ *    - Elsewhere, on a child/detail page with no modal open, go back in history.
  * 2. Enter Key:
  *    - Inside form inputs (except multi-line textareas and buttons), pressing Enter
  *      automatically advances focus to the next empty input or next editable field,
@@ -76,6 +79,34 @@ export function GlobalKeyboardHandler() {
             active.tagName === "SELECT")
         ) {
           active.blur();
+          return;
+        }
+
+        // A page with an in-page editor open (no address change) marks its way back
+        // with data-esc-back: Escape closes that editor and stays on the page.
+        const backButton = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-esc-back]"),
+        ).find(
+          (el) =>
+            !el.hasAttribute("disabled") &&
+            (el.offsetParent !== null || window.getComputedStyle(el).display !== "none"),
+        );
+        if (backButton) {
+          e.preventDefault();
+          backButton.click();
+          return;
+        }
+
+        // Inside Settings, Escape never leaves the current tab: a detail page goes up to
+        // its tab's main page; a main page stays where it is.
+        if (location.pathname.startsWith("/settings")) {
+          const group = groupForPath(location.pathname);
+          const item = group ? itemForPath(location.pathname, group) : undefined;
+          const here = location.pathname.replace(/\/+$/, "");
+          if (item && here !== item.to && !isOutbound(item)) {
+            e.preventDefault();
+            navigate(item.to);
+          }
           return;
         }
 

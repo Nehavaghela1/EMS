@@ -104,6 +104,8 @@ export const ROUTE_ACCESS = {
   "/settings/payroll": { key: "payroll.structures", level: "configure", scope: "company" },
   "/settings/payroll-checks": { key: "payroll.runs", level: "operate", scope: "company" },
   "/settings/overtime": { key: "payroll.overtime", level: "view", scope: "company" },
+  "/settings/payroll-templates": { key: "payroll.documents", level: "view", scope: "company" },
+  "/settings/payroll-portal": { key: "payroll.documents", level: "configure", scope: "company" },
   "/settings/groups": { key: "hr.groups", level: "view", scope: "company" },
   "/settings/approvals": { key: "platform.approvals", level: "view", scope: "company" },
   "/settings/notifications": { key: "platform.notifications_config", level: "view", scope: "company" },

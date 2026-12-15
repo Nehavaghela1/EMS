@@ -623,6 +623,16 @@ class CalendarResponse(BaseModel):
 # --- Attendance policies (phase 7, package 7.1) ---
 
 PenaltyDays = Literal["0", "0.5", "1"]
+PolicyRole = Literal["owner", "hr_admin", "manager", "employee"]
+POLICY_TARGET_FIELDS = (
+    "employee_id",
+    "department_id",
+    "designation_id",
+    "grade_id",
+    "location_id",
+    "user_role",
+    "group_id",
+)
 
 
 class AttendancePolicyWrite(BaseModel):
@@ -631,7 +641,14 @@ class AttendancePolicyWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    # Who it applies to: at most one of these; none means everyone.
     group_id: uuid.UUID | None = None
+    employee_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+    designation_id: uuid.UUID | None = None
+    grade_id: uuid.UUID | None = None
+    location_id: uuid.UUID | None = None
+    user_role: PolicyRole | None = None
     priority: int = Field(default=100, ge=1, le=1000)
     late_grace_minutes: int = Field(default=0, ge=0, le=240)
     late_marks_per_penalty: int = Field(default=0, ge=0, le=31)
@@ -648,6 +665,15 @@ class AttendancePolicyWrite(BaseModel):
             raise ValueError("A penalty is 0, 0.5 or 1 day.")
         return v
 
+    @model_validator(mode="after")
+    def _one_target(self) -> "AttendancePolicyWrite":
+        if sum(getattr(self, f) is not None for f in POLICY_TARGET_FIELDS) > 1:
+            raise ValueError(
+                "A policy applies to one thing: a person, a department, a role, a level, "
+                "a location or a group."
+            )
+        return self
+
 
 class AttendancePolicyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -655,6 +681,12 @@ class AttendancePolicyOut(BaseModel):
     id: uuid.UUID
     name: str
     group_id: uuid.UUID | None
+    employee_id: uuid.UUID | None
+    department_id: uuid.UUID | None
+    designation_id: uuid.UUID | None
+    grade_id: uuid.UUID | None
+    location_id: uuid.UUID | None
+    user_role: str | None
     priority: int
     late_grace_minutes: int
     late_marks_per_penalty: int

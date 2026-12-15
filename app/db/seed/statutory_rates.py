@@ -56,7 +56,11 @@ _ESI_NOTE = (
     "page does not give a date for the 176 figure. The page does not define how the average "
     "daily wage is computed. This system uses the ESI-liable earned gross of the payroll month "
     "divided by the calendar days of that month. That formula is an assumption, to be "
-    "confirmed against the ESI (Central) Rules, 1950."
+    "confirmed against the ESI (Central) Rules, 1950. "
+    "WP45 contribution periods: 1 April to 30 September and 1 October to 31 March; an "
+    "employee covered at any point in a period stays covered to its end even if the wage "
+    "rises over the ceiling (ESI Act 1948 s.2(9) proviso and ESI (Central) Rules). Not "
+    "independently verified here; confirm on esic.gov.in before it computes real pay."
 )
 
 _GPSSA_NOTE = (
@@ -78,6 +82,7 @@ _EPF_SPLIT = {
     "edli_rate": Decimal("0.500"),
     "admin_charge_rate": None,  # not seeded: unconfirmed (see the row note)
     "employee_exempt_daily_wage": None,
+    "contribution_period_starts": None,
 }
 
 RATE_ROWS: list[dict] = [
@@ -112,6 +117,7 @@ RATE_ROWS: list[dict] = [
         "edli_rate": None,
         "admin_charge_rate": None,
         "employee_exempt_daily_wage": Decimal("176.00"),
+        "contribution_period_starts": [4, 10],
         "wage_ceiling": Decimal("21000.00"),
         "effective_from": date(2019, 7, 1),
         "effective_to": None,
@@ -131,6 +137,7 @@ RATE_ROWS: list[dict] = [
         "edli_rate": None,
         "admin_charge_rate": None,
         "employee_exempt_daily_wage": None,
+        "contribution_period_starts": None,
         "wage_ceiling": Decimal("50000.00"),
         "effective_from": date(2023, 10, 31),
         "effective_to": None,
@@ -150,6 +157,7 @@ _UPDATED = (
     "edli_rate",
     "admin_charge_rate",
     "employee_exempt_daily_wage",
+    "contribution_period_starts",
     "effective_to",
     "source_url",
     "source_title",

@@ -192,6 +192,11 @@ class SalaryComponent(TenantBase):
     )
     # The name printed on the payslip; NULL prints `name`.
     payslip_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # WP45: counted towards the PF wage only while that wage is under the ceiling, and only
+    # up to it. Never together with `in_pf_wage`; earnings only.
+    pf_below_ceiling_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
 
 class EmployeeSalary(TenantBase):
@@ -277,6 +282,24 @@ class StatutoryConfig(TenantBase):
     pt_exempt_states: Mapped[list[str]] = mapped_column(
         ARRAY(String(50)), nullable=False, default=list, server_default=text("'{}'")
     )
+    # WP45: PF options. `pf_employer_in_ctc` NULL follows the country's pack (India: the
+    # employer's PF is paid out of the CTC).
+    pf_employer_in_ctc: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    pf_edli_in_ctc: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    pf_prorate_ceiling: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # WP44: the employer's statutory registration numbers (which exist, and their format,
+    # come from the country's payroll pack) and who deducts tax. Plain text: none of them is
+    # personal data.
+    tan_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    pf_establishment_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    esi_employer_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    tds_circle: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    deductor_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    deductor_designation: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # LWF — deliberately unverified this session (Spec 12, §0.3): no
     # default rate is set, and it stays disabled until a real one is.
@@ -398,6 +421,11 @@ class StatutoryRate(TimeStampedBase):
     # share (the employer still pays its own).
     employee_exempt_daily_wage: Mapped[Decimal | None] = mapped_column(
         SANumeric(14, 2), nullable=True
+    )
+    # WP45: the first month of each contribution period (India's ESI: April and October).
+    # Someone covered earlier in a period stays covered to its end. NULL: no periods.
+    contribution_period_starts: Mapped[list[int] | None] = mapped_column(
+        ARRAY(SmallInteger), nullable=True
     )
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -964,4 +992,103 @@ class SalaryRevisionProposal(TenantBase):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     salary_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employee_salaries.id"), nullable=True
+    )
+
+
+class DocumentTemplate(TenantBase):
+    """RLS: Yes. A company's look for one layout of one payroll document kind (payslip,
+    final settlement payslip, salary certificate, revision letter, bonus letter), from
+    ``app/core/document_layouts.py``. ``options`` holds only what the catalogue lists;
+    no row means the catalogue defaults apply. At most one layout per kind is the
+    company's default; with none marked, the catalogue's first layout is."""
+
+    __tablename__ = "document_templates"
+    __table_args__ = (
+        UniqueConstraint("company_id", "kind", "layout", name="uq_document_templates_kind_layout"),
+        Index(
+            "uq_document_templates_one_default",
+            "company_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("is_default"),
+        ),
+    )
+
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    layout: Mapped[str] = mapped_column(String(30), nullable=False)
+    options: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class EmployeeStatutoryIds(TenantBase):
+    """RLS: Yes. WP44: an employee's statutory numbers (India: UAN, PF member ID, ESI IP
+    number). One row per employee; which numbers exist and their format come from the
+    country's payroll pack. A number belongs to one employee of a company."""
+
+    __tablename__ = "employee_statutory_ids"
+    __table_args__ = (
+        UniqueConstraint("company_id", "employee_id", name="uq_employee_statutory_ids_employee"),
+        Index(
+            "uq_employee_statutory_ids_uan",
+            "company_id",
+            "uan",
+            unique=True,
+            postgresql_where=text("uan IS NOT NULL"),
+        ),
+        Index(
+            "uq_employee_statutory_ids_pf_member_id",
+            "company_id",
+            "pf_member_id",
+            unique=True,
+            postgresql_where=text("pf_member_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_employee_statutory_ids_esi_ip_number",
+            "company_id",
+            "esi_ip_number",
+            unique=True,
+            postgresql_where=text("esi_ip_number IS NOT NULL"),
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    uan: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    pf_member_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    esi_ip_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class EmployeePfSettings(TenantBase):
+    """RLS: Yes. WP45: an employee's own provident-fund settings, set by HR: excluded from
+    PF, and their own wage rule ("actual" or "restricted"; NULL follows the company)."""
+
+    __tablename__ = "employee_pf_settings"
+    __table_args__ = (
+        UniqueConstraint("company_id", "employee_id", name="uq_employee_pf_settings_employee"),
+        CheckConstraint(
+            "pf_wage_rule IS NULL OR pf_wage_rule IN ('actual', 'restricted')",
+            name="ck_employee_pf_settings_wage_rule",
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    pf_exempt: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    pf_wage_rule: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

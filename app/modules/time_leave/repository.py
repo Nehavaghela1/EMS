@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.pagination import PageParams, paginate
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
+from app.modules.identity.models import User
 from app.modules.time_leave.models import (
     Attendance,
     AttendancePenalty,
@@ -1394,7 +1396,15 @@ class AttendancePolicyRepository:
                     AttendancePolicy.deleted_at.is_(None),
                 )
                 .order_by(
-                    AttendancePolicy.group_id.is_(None),
+                    AttendancePolicy.employee_id.is_(None),
+                    and_(
+                        AttendancePolicy.group_id.is_(None),
+                        AttendancePolicy.department_id.is_(None),
+                        AttendancePolicy.designation_id.is_(None),
+                        AttendancePolicy.grade_id.is_(None),
+                        AttendancePolicy.location_id.is_(None),
+                        AttendancePolicy.user_role.is_(None),
+                    ),
                     AttendancePolicy.priority,
                     func.lower(AttendancePolicy.name),
                 )
@@ -1421,6 +1431,35 @@ class AttendancePolicyRepository:
         if exclude is not None:
             stmt = stmt.where(AttendancePolicy.id != exclude)
         return self.db.scalar(stmt.limit(1)) is not None
+
+    def target_taken(
+        self,
+        company_id: uuid.UUID,
+        targets: dict[str, Any],
+        exclude: uuid.UUID | None = None,
+    ) -> bool:
+        """Whether another live policy has exactly this target (all target columns
+        equal; all NULL is the everyone-policy)."""
+        stmt = select(AttendancePolicy.id).where(
+            AttendancePolicy.company_id == company_id,
+            AttendancePolicy.deleted_at.is_(None),
+            *(
+                getattr(AttendancePolicy, field).is_(None)
+                if value is None
+                else getattr(AttendancePolicy, field) == value
+                for field, value in targets.items()
+            ),
+        )
+        if exclude is not None:
+            stmt = stmt.where(AttendancePolicy.id != exclude)
+        return self.db.scalar(stmt.limit(1)) is not None
+
+    def roles_by_user(self, company_id: uuid.UUID) -> dict[uuid.UUID, str]:
+        """Each company user's system role, by user id."""
+        rows = self.db.execute(
+            select(User.id, User.role).where(User.company_id == company_id)
+        ).all()
+        return {uid: (role.value if hasattr(role, "value") else str(role)) for uid, role in rows}
 
     def add(self, row: AttendancePolicy | AttendancePenalty) -> None:
         self.db.add(row)

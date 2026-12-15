@@ -1684,22 +1684,28 @@ table.table tbody tr:hover {
 }
 
 /* ── Settings area navigation (10.1c) ─────────────────────
-   Two rows across the top: group tabs, then the group's pages as plain
-   links. No boxes, no shadows; the page below takes the full width. */
+   Two rows across the top, in one white header card: group tabs, then the
+   group's pages as pills. The page below sits on the soft background, and
+   every section inside is its own rounded card (.settings-card). */
 
 .settings-area {
-  background: var(--color-surface);
   min-height: 100%;
+  background: transparent;
 }
 
 .settings-title {
-  margin: 0 0 var(--space-3);
+  margin: 0 0 var(--space-4);
   font-size: var(--text-xl);
   background: transparent;
 }
 
 .settings-nav {
   margin-bottom: var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  padding: var(--space-2) var(--space-5) var(--space-4);
 }
 
 .settings-tabs-scroll {
@@ -1716,12 +1722,13 @@ table.table tbody tr:hover {
   display: flex;
   flex-wrap: nowrap;
   gap: var(--space-6);
+  padding: 0 var(--space-1);
 }
 
 .settings-tab {
   flex: none;
   white-space: nowrap;
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   color: var(--color-text-muted);
@@ -1744,7 +1751,7 @@ table.table tbody tr:hover {
 .settings-sublink:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: 6px;
 }
 
 .settings-subnav {
@@ -1753,23 +1760,30 @@ table.table tbody tr:hover {
   padding: var(--space-3) 0 0;
   display: flex;
   flex-wrap: wrap;
-  column-gap: var(--space-6);
-  row-gap: var(--space-2);
+  gap: var(--space-2);
 }
 
 .settings-sublink {
+  display: inline-block;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   text-decoration: none;
+  transition: background var(--transition), color var(--transition);
 }
 
 .settings-sublink:hover {
   color: var(--color-primary);
+  background: #f1f0fe;
 }
 
 .settings-sublink.is-active {
   color: var(--color-primary);
-  font-weight: 500;
+  background: #eef0ff;
+  border-color: #dcdcfb;
+  font-weight: 600;
 }
 
 .settings-outbound {
@@ -1778,7 +1792,58 @@ table.table tbody tr:hover {
 
 .settings-content {
   width: 100%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  padding: var(--space-6);
+  overflow-x: auto;
 }
+
+/* A page's own header inside Settings: no extra side padding, the content card has it. */
+.settings-content .page-header {
+  padding: 0 0 var(--space-4);
+}
+
+.settings-content .page-header + * {
+  margin-top: var(--space-2);
+}
+
+/* Pages built for the full screen (px-8 wrappers) sit inside the card already. */
+.settings-content > div > .px-8,
+.settings-content > .px-8 {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* Tables inside Settings: never let text touch the cell or card edge. */
+.settings-content table th,
+.settings-content table td {
+  padding: 10px 14px;
+  vertical-align: middle;
+}
+
+.settings-content table thead th {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* One section of a settings page: a rounded card, optionally tinted. */
+.settings-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: var(--space-5);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.settings-card--indigo { background: #f5f6ff; border-color: #e0e3fb; }
+.settings-card--sky { background: #f2f9fe; border-color: #d6ebf8; }
+.settings-card--emerald { background: #f1fbf6; border-color: #d3efe0; }
+.settings-card--amber { background: #fffaf0; border-color: #f5e6c4; }
+.settings-card--rose { background: #fff5f7; border-color: #f7dbe2; }
+.settings-card--violet { background: #f9f5ff; border-color: #e8dcfa; }
 
 /* Under 900px the tab row scrolls sideways, with faded edges, never wrapping. */
 @media (max-width: 900px) {

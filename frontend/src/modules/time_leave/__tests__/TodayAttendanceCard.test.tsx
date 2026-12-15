@@ -5,6 +5,7 @@ import { TodayAttendanceCard } from "../components/TodayAttendanceCard";
 import * as timeLeaveApi from "../api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 vi.mock("../api");
 
@@ -23,7 +24,7 @@ const mockAssignedShift: timeLeaveApi.AssignedShiftDetail = {
   effective_to: null,
 };
 
-function renderCard(userRole = "employee", hasEmployee = true) {
+function renderCard(userRole = "employee", hasEmployee = true, grantsOverride: Record<string, unknown> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
@@ -35,6 +36,7 @@ function renderCard(userRole = "employee", hasEmployee = true) {
     company_id: "cmp-1",
     email: "emp@example.com",
     role: userRole,
+    grants: { ...defaultGrants(userRole), ...grantsOverride },
     employee: hasEmployee
       ? {
           id: "emp-1",
@@ -87,6 +89,22 @@ describe("Sub-feature 4.2: Punch In/Out Frontend (TodayAttendanceCard)", () => {
       expect(screen.getByRole("button", { name: "Check in" })).toBeInTheDocument();
       expect(screen.getByText(/Assigned Shift: General Day Shift/)).toBeInTheDocument();
     });
+  });
+
+  it("Permissions: with attendance set to view only, there is no Check in button", async () => {
+    vi.mocked(timeLeaveApi.listAttendance).mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      limit: 1,
+      pages: 0,
+      has_next: false,
+    });
+    renderCard("employee", true, {
+      "time_leave.attendance": { level: "view", scope: "own", mode: "custom" },
+    });
+    expect(await screen.findByText("You haven't checked in today.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check in" })).not.toBeInTheDocument();
   });
 
   it("calls checkIn when user clicks 'Check in' button", async () => {

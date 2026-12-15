@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     ValidationInfo,
     field_validator,
@@ -72,9 +73,18 @@ class SalaryComponentCreateRequest(BaseModel):
     rounding: Literal["cent", "unit_nearest", "unit_up"] = "cent"
     hide_when_zero: bool = False
     payslip_name: _COMPONENT_NAME | None = None
+    # WP45: counted towards the PF wage only below the ceiling (earnings; not with in_pf_wage).
+    pf_below_ceiling_only: bool = False
 
     @model_validator(mode="after")
     def _value_limits(self) -> "SalaryComponentCreateRequest":
+        if self.pf_below_ceiling_only and self.in_pf_wage:
+            raise ValueError(
+                "A component counted only below the PF ceiling cannot also always count "
+                "towards the PF wage."
+            )
+        if self.pf_below_ceiling_only and self.type != SalaryComponentType.earning:
+            raise ValueError("Only an earning can count towards the PF wage.")
         if self.value is None:
             return self
         if self.calculation_type == CalculationType.percentage:
@@ -103,6 +113,7 @@ class SalaryComponentResponse(BaseModel):
     rounding: str = "cent"
     hide_when_zero: bool = False
     payslip_name: str | None = None
+    pf_below_ceiling_only: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -305,6 +316,7 @@ class StatutoryRateResponse(BaseModel):
     edli_rate: Decimal | None
     admin_charge_rate: Decimal | None
     employee_exempt_daily_wage: Decimal | None
+    contribution_period_starts: list[int] | None = None
     effective_from: date
     effective_to: date | None
     source_url: str
@@ -344,6 +356,19 @@ class StatutoryConfigResponse(BaseModel):
     scheme_labels: dict[str, str] = {}
     country_name: str | None = None
     effective_rates: list[StatutoryRateResponse] = []
+    #: WP45: PF options. `pf_employer_in_ctc` is resolved (the country's default when unset).
+    pf_employer_in_ctc: bool | None = None
+    pf_edli_in_ctc: bool = False
+    pf_prorate_ceiling: bool = False
+    #: WP44: the employer's registration numbers and the tax deductor.
+    tan_number: str | None = None
+    pf_establishment_code: str | None = None
+    esi_employer_code: str | None = None
+    tds_circle: str | None = None
+    deductor_name: str | None = None
+    deductor_designation: str | None = None
+    #: WP44: the numbers the company's country has, with their names and format hints.
+    employer_id_fields: list["StatutoryIdField"] = []
 
     # `payout_account_number` is not a column: the service fills it (masked, or the plain
     # number on an audited reveal). The blob and last4 columns are never fields here.
@@ -375,6 +400,33 @@ class StatutoryConfigUpdateRequest(BaseModel):
     payout_account_number: str | None = None
     payout_ifsc_code: str | None = None
     payout_enabled: bool | None = None
+    #: WP45: PF options.
+    pf_employer_in_ctc: bool | None = None
+    pf_edli_in_ctc: bool | None = None
+    pf_prorate_ceiling: bool | None = None
+    #: WP44: upper-cased with spaces removed; the format is the country's (checked by the
+    #: service). Empty clears.
+    tan_number: str | None = None
+    pf_establishment_code: str | None = None
+    esi_employer_code: str | None = None
+    tds_circle: str | None = Field(default=None, max_length=100)
+    deductor_name: str | None = Field(default=None, max_length=100)
+    deductor_designation: str | None = Field(default=None, max_length=100)
+
+    @field_validator("tan_number", "pf_establishment_code", "esi_employer_code")
+    @classmethod
+    def _registration_number(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = "".join(value.split()).upper()
+        return value or None
+
+    @field_validator("tds_circle", "deductor_name", "deductor_designation")
+    @classmethod
+    def _plain_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
 
     @field_validator("payout_bank_name")
     @classmethod
@@ -498,6 +550,10 @@ class StatutoryRateCreateRequest(_SourcedWrite):
     admin_charge_rate: _RATE | None = None
     # ESI only: average daily wage at or below which the employee pays no ESI share.
     employee_exempt_daily_wage: _CEILING | None = None
+    # WP45: the first month of each contribution period (ESI: [4, 10]).
+    contribution_period_starts: list[Annotated[int, Field(ge=1, le=12)]] | None = Field(
+        default=None, max_length=12
+    )
     effective_from: date
 
     _effective_from_in_range = field_validator("effective_from")(_check_effective_from)
@@ -1200,3 +1256,204 @@ class RaiseProposalOut(BaseModel):
     created_at: datetime
     decided_at: datetime | None
     salary_id: uuid.UUID | None
+
+
+# --- Payslip and payroll letter templates ---------------------------------------------
+
+_HEX_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
+_SIGNATURE_DATA_URL = re.compile(r"^data:image/(png|jpeg|jpg);base64,[A-Za-z0-9+/=\s]+$")
+#: About 256 KB of image once decoded (base64 is 4/3 of the bytes).
+SIGNATURE_DATA_URL_MAX_LENGTH = 350_000
+
+
+class DocumentTemplateOptionsIn(BaseModel):
+    """Options a company may set on one layout. Every field is optional; the service
+    refuses a field the document kind does not offer, so one model serves every kind."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    show_logo: bool | None = None
+    logo_size: int | None = Field(default=None, ge=32, le=160)
+    show_address: bool | None = None
+    accent_color: str | None = None
+    footer_text: str | None = Field(default=None, max_length=300)
+    show_signature: bool | None = None
+    signature_image: str | None = None
+    closing_salutation: str | None = Field(default=None, max_length=60)
+    signer_name: str | None = Field(default=None, max_length=100)
+    signer_title: str | None = Field(default=None, max_length=100)
+    show_designation: bool | None = None
+    show_department: bool | None = None
+    show_work_location: bool | None = None
+    show_date_of_joining: bool | None = None
+    show_pay_date: bool | None = None
+    show_tax_id: bool | None = None
+    show_bank_account: bool | None = None
+    show_statutory_ids: bool | None = None
+    show_ytd: bool | None = None
+    show_employer_contributions: bool | None = None
+    show_net_in_words: bool | None = None
+    show_reimbursements: bool | None = None
+    show_annual_column: bool | None = None
+    title: str | None = Field(default=None, max_length=120)
+    intro_text: str | None = Field(default=None, max_length=3000)
+    closing_text: str | None = Field(default=None, max_length=3000)
+
+    @field_validator("accent_color")
+    @classmethod
+    def _colour(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if not _HEX_COLOUR.match(s):
+            raise ValueError("Accent colour must be a hex colour like #2563eb.")
+        return s.lower()
+
+    @field_validator("signature_image")
+    @classmethod
+    def _signature(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            return None
+        if len(s) > SIGNATURE_DATA_URL_MAX_LENGTH:
+            raise ValueError("The signature image must be smaller than 256 KB.")
+        if not _SIGNATURE_DATA_URL.match(s):
+            raise ValueError("The signature must be a PNG or JPEG picture.")
+        return s
+
+    @field_validator(
+        "footer_text", "closing_salutation", "signer_name", "signer_title", "title", mode="after"
+    )
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v:
+            raise ValueError("The title cannot be empty.")
+        return v
+
+    @field_validator("intro_text", "closing_text")
+    @classmethod
+    def _wording(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return v.replace("\r\n", "\n").strip()
+
+
+class DocumentFieldOut(BaseModel):
+    name: str
+    description: str
+    sample: str
+
+
+class DocumentLayoutOut(BaseModel):
+    layout: str
+    label: str
+    description: str
+    is_default: bool
+    is_custom: bool
+    options: dict
+    updated_at: datetime | None = None
+
+
+class DocumentKindOut(BaseModel):
+    kind: str
+    label: str
+    group: Literal["payslip", "letter"]
+    description: str
+    default_layout: str
+    #: Letters only: whether employees may download it themselves (Employee portal setting).
+    employee_download: bool | None = None
+    #: Letters only: whether the letter is switched on at all (Settings, templates page).
+    enabled: bool | None = None
+    fields: list[DocumentFieldOut]
+    default_options: dict
+    layouts: list[DocumentLayoutOut]
+
+
+class DocumentEnabledIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class StatutoryIdField(BaseModel):
+    """WP44: one statutory number, named and checked by the country's rules."""
+
+    key: str
+    label: str
+    hint: str
+    value: str | None = None
+
+
+StatutoryConfigResponse.model_rebuild()
+
+
+class EmployeeStatutoryIdsOut(BaseModel):
+    employee_id: uuid.UUID
+    fields: list[StatutoryIdField]
+
+
+class EmployeeStatutoryIdsUpdate(BaseModel):
+    """Only the numbers sent change; null or empty clears one. Upper-cased, spaces removed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    uan: str | None = Field(default=None, max_length=40)
+    pf_member_id: str | None = Field(default=None, max_length=40)
+    esi_ip_number: str | None = Field(default=None, max_length=40)
+
+    @field_validator("uan", "pf_member_id", "esi_ip_number")
+    @classmethod
+    def _normalise(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = "".join(value.split()).upper()
+        return value or None
+
+
+class EmployeePfSettingsOut(BaseModel):
+    """WP45: an employee's own PF settings."""
+
+    employee_id: uuid.UUID
+    pf_exempt: bool = False
+    pf_wage_rule: Literal["actual", "restricted"] | None = None
+
+
+class EmployeePfSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pf_exempt: StrictBool | None = None
+    #: "actual" pays on the full PF wage, "restricted" caps it; null follows the company.
+    pf_wage_rule: Literal["actual", "restricted"] | None = None
+
+
+class PayrollPortalOut(BaseModel):
+    """What an employee's payroll pages show: the banner HR set, whom to ask, and which
+    letters they may download themselves."""
+
+    banner_message: str | None
+    contact_name: str | None
+    contact_email: str | None
+    documents: list[str]
+
+
+class BonusLetterItemOut(BaseModel):
+    id: uuid.UUID
+    label: str
+    amount: Decimal
+    month: date
+    status: str
+
+
+class SalaryRevisionItemOut(BaseModel):
+    id: uuid.UUID
+    ctc: Decimal
+    effective_from: date
+    previous_ctc: Decimal | None
+    revision_reason: str | None

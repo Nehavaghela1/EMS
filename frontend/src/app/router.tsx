@@ -47,6 +47,7 @@ import { PoliciesPage } from "../modules/settings/pages/PoliciesPage";
 import { LeaveTypesPage } from "../modules/settings/pages/LeaveTypesPage";
 import { PayrollInputsPage } from "../modules/payroll/pages/PayrollInputsPage";
 import { OvertimePage } from "../modules/settings/pages/OvertimePage";
+import { PayrollTemplatesPage } from "../modules/settings/pages/PayrollTemplatesPage";
 import { SecurityPage } from "../modules/identity/pages/SecurityPage";
 import { SettingsLayout } from "../modules/settings/layout/SettingsLayout";
 import {
@@ -59,6 +60,7 @@ import {
   DepartmentRuleSettings,
   NoticePeriodSettings,
   PayrollCheckSettings,
+  PayrollPortalSettings,
   PayrollSettings,
   ProfileChangeSettings,
   SignInPolicySettings,
@@ -603,6 +605,22 @@ export function AppRouter() {
         element={
           <Protected path="/settings/clearance-checklist">
             <SettingsLayout><ClearanceChecklistPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/payroll-templates"
+        element={
+          <Protected path="/settings/payroll-templates">
+            <SettingsLayout><PayrollTemplatesPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/payroll-portal"
+        element={
+          <Protected path="/settings/payroll-portal">
+            <SettingsLayout><PayrollPortalSettings /></SettingsLayout>
           </Protected>
         }
       />

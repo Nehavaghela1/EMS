@@ -88,12 +88,36 @@ export function ShiftRosterPage() {
       <div>
         <h2 className="text-xl font-semibold">Shift rotation and roster</h2>
         <p className="text-sm text-slate-500 mt-1">
-          A rotation is a repeating pattern of shifts and days off, for example five mornings
-          then two days off. Give it to a person, a department or a group from a start date. The
-          roster shows who works what each day; click a day to change it for one person. A
-          rotation's days off are that person's weekly offs. Shift and night allowances are paid
-          for every day worked on the shift.
+          Use this when people do not work the same shift every day, for example a factory or
+          support desk where people work five morning shifts, then get two days off, then
+          repeat.
         </p>
+        <ol className="mt-4 grid gap-3 md:grid-cols-3 text-sm">
+          <li className="settings-card settings-card--indigo">
+            <strong className="block text-slate-900">1. Make a rotation</strong>
+            <span className="text-slate-600">
+              A rotation is the repeating pattern: one entry per day, each a shift or a day
+              off. "5 on, 2 off" fills five days with your first shift and two days off; change
+              any day after. Shifts come from the Shifts tab.
+            </span>
+          </li>
+          <li className="settings-card settings-card--sky">
+            <strong className="block text-slate-900">2. Give it to people</strong>
+            <span className="text-slate-600">
+              Pick a person, a whole department or a group, and the date that counts as day 1.
+              The pattern then repeats from that date. A group is a saved list of people (for
+              example two departments together), made in Settings → Workplace → Groups.
+            </span>
+          </li>
+          <li className="settings-card settings-card--amber">
+            <strong className="block text-slate-900">3. Check the roster</strong>
+            <span className="text-slate-600">
+              The roster shows who works what each day. Click a day to change it for one person
+              only. A rotation's days off count as that person's weekly offs, and shift
+              allowances are paid for each day worked on the shift.
+            </span>
+          </li>
+        </ol>
       </div>
       {error && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -114,8 +138,9 @@ export function ShiftRosterPage() {
         onDelete={(id) => act(() => deleteRotation(id), "Rotation deleted.")}
       />
 
-      <section className="rounded-lg border border-slate-200 bg-white p-5">
-        <h3 className="font-semibold mb-3">Who works which rotation</h3>
+      <section className="settings-card">
+        <h3 className="font-semibold mb-1">Who works which rotation</h3>
+        <p className="text-sm text-slate-500 mb-4">Step 2: give a rotation to a person, a department or a group.</p>
         <AssignForm
           rotations={rotations}
           employees={(employeesQuery.data?.items ?? []).map((e) => ({
@@ -206,8 +231,16 @@ function RotationEditor({
   }
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-5">
-      <h3 className="font-semibold mb-3">Rotations</h3>
+    <section className="settings-card">
+      <h3 className="font-semibold mb-1">Rotations</h3>
+      <p className="text-sm text-slate-500 mb-4">
+        Step 1: name the pattern, then use a quick start or "Add a day" to build it day by day.
+      </p>
+      {shifts.length === 0 && (
+        <p className="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
+          There are no shifts yet. Create shifts in the Shifts tab first; a rotation is made of them.
+        </p>
+      )}
       {rotations.length > 0 && (
         <ul className="mb-4 divide-y divide-slate-100">
           {rotations.map((r) => (
@@ -311,7 +344,7 @@ function RotationEditor({
             {editing ? "Save rotation" : "Create rotation"}
           </button>
           {editing && (
-            <button type="button" className="btn" onClick={() => setEditing(null)}>
+            <button type="button" className="btn" data-esc-back onClick={() => setEditing(null)}>
               Cancel
             </button>
           )}
@@ -364,7 +397,7 @@ function AssignForm({
       <div className="field">
         <label htmlFor="assign-rotation">Rotation</label>
         <select id="assign-rotation" value={rotationId} onChange={(e) => setRotationId(e.target.value)}>
-          <option value="">Choose…</option>
+          <option value="">{rotations.length === 0 ? "None yet" : "Choose…"}</option>
           {rotations.map((r) => (
             <option key={r.id} value={r.id}>
               {r.name}
@@ -390,7 +423,7 @@ function AssignForm({
       <div className="field">
         <label htmlFor="assign-target">Who</label>
         <select id="assign-target" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
-          <option value="">Choose…</option>
+          <option value="">{choices.length === 0 ? "None yet" : "Choose…"}</option>
           {choices.map((c) => (
             <option key={c.id} value={c.id}>
               {c.label}
@@ -406,7 +439,19 @@ function AssignForm({
         <label htmlFor="assign-end">Until (optional)</label>
         <input id="assign-end" type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
       </div>
-      <div className="md:col-span-5">
+      <div className="md:col-span-5 space-y-2">
+        {rotations.length === 0 && (
+          <p className="text-sm text-amber-700">No rotations yet: create one in step 1 above first.</p>
+        )}
+        {choices.length === 0 && (
+          <p className="text-sm text-amber-700">
+            {kind === "group"
+              ? "No groups yet. Create one in Settings → Workplace → Groups (for example, two departments together)."
+              : kind === "department"
+                ? "No departments yet. Add them in Settings → People → Departments."
+                : "No active employees yet."}
+          </p>
+        )}
         <button className="btn btn-primary" type="submit" disabled={!rotationId || !targetId || !start}>
           Assign rotation
         </button>
@@ -444,16 +489,26 @@ function RosterGrid({
   const dates = Array.from({ length }, (_, i) => addDays(start, i));
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-5">
-      <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
-        <h3 className="font-semibold">Roster</h3>
-        <div className="flex flex-wrap items-end gap-2 text-sm">
+    <section className="settings-card">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <h3 className="font-semibold">Roster</h3>
+          <p className="text-sm text-slate-500">Step 3: who works what each day. Click a day to change it.</p>
+        </div>
+        <div className="roster-controls flex flex-nowrap items-center gap-2 text-sm">
           <button type="button" className="btn" onClick={() => setStart(addDays(start, -length))}>
             ‹ Earlier
           </button>
-          <input aria-label="Roster from" type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+          <input
+            aria-label="Roster from"
+            type="date"
+            style={{ width: "auto" }}
+            value={start}
+            onChange={(e) => setStart(e.target.value)}
+          />
           <select
             aria-label="Roster length"
+            style={{ width: "auto" }}
             value={length}
             onChange={(e) => setLength(Number(e.target.value) as (typeof RANGE_OPTIONS)[number])}
           >

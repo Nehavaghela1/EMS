@@ -82,7 +82,7 @@ const mockEmployees = {
   has_next: false,
 };
 
-function renderLeavePage(userRole: any = "manager", employeeId = "emp-1") {
+function renderLeavePage(userRole: any = "manager", employeeId = "emp-1", grantsOverride: Record<string, unknown> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
@@ -94,7 +94,7 @@ function renderLeavePage(userRole: any = "manager", employeeId = "emp-1") {
     company_id: "cmp-1",
     email: "manager@example.com",
     role: userRole,
-    grants: defaultGrants(userRole),
+    grants: { ...defaultGrants(userRole), ...grantsOverride },
     employee: employeeId
       ? {
           id: employeeId,
@@ -140,6 +140,19 @@ describe("Sub-features 4.5 & 4.6: Leave Balances & Requests Frontend (LeavePage)
       has_next: false,
     });
     vi.mocked(hrApi.listEmployees).mockResolvedValue(mockEmployees as any);
+  });
+
+  it("Permissions: with leave requests set to view only, there is no apply form", async () => {
+    renderLeavePage("employee", "emp-1", {
+      "time_leave.leaves": { level: "view", scope: "own", mode: "custom" },
+    });
+    expect(await screen.findByText("My balances")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Apply for leave" })).not.toBeInTheDocument();
+  });
+
+  it("Permissions: with the default grants, the employee can apply", async () => {
+    renderLeavePage("employee");
+    expect(await screen.findByRole("heading", { name: "Apply for leave" })).toBeInTheDocument();
   });
 
   it("renders leave balances grid and available days", async () => {

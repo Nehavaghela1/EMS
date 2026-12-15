@@ -126,6 +126,12 @@ class PayrollPack:
     #: WP34: the company's business identifiers, by company field: (label, pattern, hint).
     #: A field the pack does not name is refused for a company of that country.
     business_ids: Mapping[str, tuple[str, str, str]] = field(default_factory=dict)
+    #: WP44: the employer's statutory registration numbers (statutory_configs columns),
+    #: by field: (label, pattern, hint). A field the pack does not name is refused.
+    employer_ids: Mapping[str, tuple[str, str, str]] = field(default_factory=dict)
+    #: WP44: an employee's statutory numbers (employee_statutory_ids columns), in display
+    #: order, by field: (label, pattern, hint).
+    employee_ids: Mapping[str, tuple[str, str, str]] = field(default_factory=dict)
 
     def offers(self, scheme: str) -> bool:
         return scheme in self.schemes
@@ -194,6 +200,38 @@ PACKS: dict[str, PayrollPack] = {
                 "GSTIN",
                 r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$",
                 "Invalid GSTIN format. Expected 15-character GSTIN format.",
+            ),
+        },
+        # Formats as published by the Income Tax Department (TAN), EPFO (establishment code,
+        # UAN, member ID) and ESIC (employer code, IP number). Identifier formats, not rates.
+        employer_ids={
+            "tan_number": (
+                "TAN",
+                r"^[A-Z]{4}[0-9]{5}[A-Z]$",
+                "Invalid TAN. Must be 10 characters in the format AAAA99999A.",
+            ),
+            "pf_establishment_code": (
+                "PF establishment code",
+                r"^[A-Z]{5}[0-9]{10}$",
+                "Invalid PF establishment code. Must be 5 letters and 10 digits.",
+            ),
+            "esi_employer_code": (
+                "ESI employer code",
+                r"^[0-9]{17}$",
+                "Invalid ESI employer code. Must be 17 digits.",
+            ),
+        },
+        employee_ids={
+            "uan": ("UAN", r"^[0-9]{12}$", "Invalid UAN. Must be 12 digits."),
+            "pf_member_id": (
+                "PF member ID",
+                r"^[A-Z]{5}[0-9]{17}$",
+                "Invalid PF member ID. Must be 5 letters and 17 digits.",
+            ),
+            "esi_ip_number": (
+                "ESI IP number",
+                r"^[0-9]{10}$",
+                "Invalid ESI IP number. Must be 10 digits.",
             ),
         },
     ),
@@ -370,3 +408,44 @@ def tax_id_problem(country: str | None, value: str | None) -> str | None:
 
         return f"Employees in {country_name(pack.country)} have no tax identifier to record."
     return None if re.fullmatch(pack.tax_id_pattern, value) else pack.tax_id_hint
+
+
+def _id_problem(
+    country: str | None,
+    specs_of: str,
+    field_name: str,
+    value: str | None,
+    whose: str,
+) -> str | None:
+    if value is None:
+        return None
+    pack = pack_for(country)
+    if pack is None:
+        return None
+    spec = getattr(pack, specs_of).get(field_name)
+    if spec is None:
+        from app.core.regions import country_name
+
+        return f"{whose} in {country_name(pack.country)} have no such number ({field_name})."
+    _label, pattern, hint = spec
+    return None if re.fullmatch(pattern, value) else hint
+
+
+def employer_id_problem(country: str | None, field_name: str, value: str | None) -> str | None:
+    """WP44: what is wrong with an employer registration number for its country, or None."""
+    return _id_problem(country, "employer_ids", field_name, value, "Employers")
+
+
+def employee_id_problem(country: str | None, field_name: str, value: str | None) -> str | None:
+    """WP44: what is wrong with an employee statutory number for the company's country."""
+    return _id_problem(country, "employee_ids", field_name, value, "Employees")
+
+
+def employer_id_fields(country: str | None) -> Mapping[str, tuple[str, str, str]]:
+    pack = pack_for(country)
+    return pack.employer_ids if pack is not None else {}
+
+
+def employee_id_fields(country: str | None) -> Mapping[str, tuple[str, str, str]]:
+    pack = pack_for(country)
+    return pack.employee_ids if pack is not None else {}

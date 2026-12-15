@@ -89,6 +89,8 @@ export function AttendancePage() {
   // C3: company scope is "all attendance", team scope is "my team" (manager by default).
   const isHr = canGrant(user, "time_leave.attendance", "operate", "company");
   const canSeeTeam = canGrant(user, "time_leave.attendance", "operate", "team");
+  // Asking for a correction needs operate on regularization; hidden with view only.
+  const canRegularizeOwn = canGrant(user, "time_leave.regularization", "operate");
 
   async function refreshAll() {
     await Promise.all([
@@ -289,7 +291,7 @@ export function AttendancePage() {
         const isLeadership = user?.role === "owner";
         const canReview = isLeadership || (canSeeTeam && !isOwnRecord);
         const isPending = a.status === "pending_regularization" || a.active_regularization?.status === "pending";
-        const canApply = isOwnRecord && !isPending && (a.status === "absent" || a.status === "mispunch" || (!a.check_out && a.date < todayIso()));
+        const canApply = canRegularizeOwn && isOwnRecord && !isPending && (a.status === "absent" || a.status === "mispunch" || (!a.check_out && a.date < todayIso()));
 
         return (
           <div style={{ position: "relative", textAlign: "right" }}>

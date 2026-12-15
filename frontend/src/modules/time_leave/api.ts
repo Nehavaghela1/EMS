@@ -513,10 +513,19 @@ export async function updateLeaveType(id: string, input: Partial<LeaveType>): Pr
   return data;
 }
 
+export type PolicySystemRole = "owner" | "hr_admin" | "manager" | "employee";
+
 export interface AttendancePolicy {
   id: string;
   name: string;
+  /** Who it applies to: at most one of these is set; none means everyone. */
   group_id: string | null;
+  employee_id: string | null;
+  department_id: string | null;
+  designation_id: string | null;
+  grade_id: string | null;
+  location_id: string | null;
+  user_role: PolicySystemRole | null;
   priority: number;
   late_grace_minutes: number;
   late_marks_per_penalty: number;
