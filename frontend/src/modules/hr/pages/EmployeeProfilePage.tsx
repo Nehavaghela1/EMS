@@ -65,6 +65,8 @@ import { apiClient } from "../../../app/api-client";
 import { EmployeeDocumentsCard } from "../components/EmployeeDocumentsCard";
 import { ProbationHistoryCard } from "../components/ProbationHistoryCard";
 import { useMoney } from "../../../shared/hooks/useMoney";
+import { EmployeePayrollLettersCard, FinalSettlementDownloadButton } from "../../payroll/components/PayrollLetters";
+import { StatutoryIdsCard } from "../../payroll/components/StatutoryIdsCard";
 
 
 interface InviteState {
@@ -463,6 +465,10 @@ export function EmployeeProfilePage() {
     return <div className="alert alert-error">{parseApiError(employeeQuery.error).message}</div>;
   }
   const e = employeeQuery.data;
+  // The matrix decides who may edit this profile (hr.employee_edit, operate): own
+  // scope for one's own profile, team or wider for anyone else's. Hidden when off.
+  const editingSelf = !!e && user?.id === e.user_id;
+  const canEditThis = canGrant(user, "hr.employee_edit", "operate", editingSelf ? "own" : "team");
   if (!e) return null;
 
   return (
@@ -1130,12 +1136,12 @@ export function EmployeeProfilePage() {
             {/* Card 1: Basic Information */}
             <div
               className="card"
-              onDoubleClick={() => (isHr || user?.id === e.user_id) && handleOpenEditBasic()}
-              title={(isHr || user?.id === e.user_id) ? "Double-click to edit Basic Information" : undefined}
+              onDoubleClick={() => canEditThis && handleOpenEditBasic()}
+              title={canEditThis ? "Double-click to edit Basic Information" : undefined}
               style={{ padding: "1.5rem", borderRadius: "10px", background: "#ffffff", border: "1px solid #e2e8f0", transition: "box-shadow 0.2s ease" }}
             >
               <div
-                onClick={() => (isHr || user?.id === e.user_id) && handleOpenEditBasic()}
+                onClick={() => canEditThis && handleOpenEditBasic()}
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
@@ -1143,14 +1149,14 @@ export function EmployeeProfilePage() {
                   marginBottom: "1.25rem",
                   borderBottom: "1px solid #f1f5f9",
                   paddingBottom: "0.75rem",
-                  cursor: (isHr || user?.id === e.user_id) ? "pointer" : "default",
+                  cursor: canEditThis ? "pointer" : "default",
                   userSelect: "none",
                 }}
               >
                 <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>
                   Basic Information
                 </h3>
-                {(isHr || user?.id === e.user_id) && (
+                {canEditThis && (
                   <button
                     type="button"
                     onClick={(ev) => {
@@ -1331,12 +1337,12 @@ export function EmployeeProfilePage() {
             {/* Card 3: Personal Information */}
             <div
               className="card"
-              onDoubleClick={() => (isHr || user?.id === e.user_id) && handleOpenEditPersonal()}
-              title={(isHr || user?.id === e.user_id) ? "Double-click to edit Personal Information" : undefined}
+              onDoubleClick={() => canEditThis && handleOpenEditPersonal()}
+              title={canEditThis ? "Double-click to edit Personal Information" : undefined}
               style={{ padding: "1.5rem", borderRadius: "10px", background: "#ffffff", border: "1px solid #e2e8f0", transition: "box-shadow 0.2s ease" }}
             >
               <div
-                onClick={() => (isHr || user?.id === e.user_id) && handleOpenEditPersonal()}
+                onClick={() => canEditThis && handleOpenEditPersonal()}
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
@@ -1344,14 +1350,14 @@ export function EmployeeProfilePage() {
                   marginBottom: "1.25rem",
                   borderBottom: "1px solid #f1f5f9",
                   paddingBottom: "0.75rem",
-                  cursor: (isHr || user?.id === e.user_id) ? "pointer" : "default",
+                  cursor: canEditThis ? "pointer" : "default",
                   userSelect: "none",
                 }}
               >
                 <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>
                   Personal Information
                 </h3>
-                {(isHr || user?.id === e.user_id) && (
+                {canEditThis && (
                   <button
                     type="button"
                     onClick={(ev) => {
@@ -1568,7 +1574,13 @@ export function EmployeeProfilePage() {
           </div>
         )}
 
-        {activeTab === "documents" && <EmployeeDocumentsCard employeeId={e.id} canManage={isHr} />}
+        {activeTab === "documents" && (
+          <EmployeeDocumentsCard
+            employeeId={e.id}
+            canManage={isHr}
+            canUpload={canGrant(user, "hr.employee_documents", "operate", editingSelf ? "own" : "team")}
+          />
+        )}
 
         {activeTab === "probation" && (
           <ProbationHistoryCard employeeId={e.id} probationEndDate={e.probation_end_date} probationStatus={e.probation_status} />
@@ -3406,6 +3418,14 @@ function ResignationAndFnFCard({
   const isFinLead = isHr || (isManager && (userPosition.includes("fin") || userPosition.includes("account") || userPosition.includes("payroll")));
   const isHrLead = isHr || (isManager && (userPosition.includes("hr") || userPosition.includes("people")));
   const isReportingManager = isHr || (isManager && Boolean(loggedInEmp?.id && loggedInEmp.id === employee.reporting_manager_id));
+  // Raising a resignation follows the matrix (hr.resignation_submit): own scope for
+  // one's own exit, company scope to raise it for someone else. Hidden when off.
+  const canRaiseResignation = canGrant(
+    user,
+    "hr.resignation_submit",
+    "operate",
+    user?.id === employee.user_id ? "own" : "company",
+  );
 
   const noticeRequired = employee.notice_period_days || 30;
 
@@ -3688,7 +3708,7 @@ function ResignationAndFnFCard({
       </div>
 
       {/* TRACK A / ZOHO EXIT DETAILS: 2-COLUMN STRUCTURED VIEW */}
-      {status === "none" && (
+      {status === "none" && canRaiseResignation && (
         <div style={{ background: "#ffffff", borderRadius: "10px", padding: "1.75rem 2rem", border: "1px solid #e2e8f0", marginTop: "4px" }}>
           {/* Header Title */}
           <div style={{ marginBottom: "1.75rem", borderBottom: "1px solid #f1f5f9", paddingBottom: "1rem" }}>
@@ -4313,9 +4333,17 @@ function ResignationAndFnFCard({
           <div>
             <div className="row-between mb-2">
               <h4 className="mb-0">Full-and-Final (FnF) Settlement Statement</h4>
-              {employee.fnf_settled_at && (
-                <span className="badge badge-success">Settlement Released on {formatDate(employee.fnf_settled_at)}</span>
-              )}
+              <div className="row" style={{ gap: "8px", alignItems: "center" }}>
+                {employee.fnf_settled_at && (
+                  <span className="badge badge-success">Settlement Released on {formatDate(employee.fnf_settled_at)}</span>
+                )}
+                {fnfQuery.data && (
+                  <FinalSettlementDownloadButton
+                    employeeId={employee.id}
+                    employeeName={`${employee.first_name} ${employee.last_name ?? ""}`.trim()}
+                  />
+                )}
+              </div>
             </div>
 
             {fnfQuery.isLoading && (
@@ -5515,6 +5543,15 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
               </div>
             </form>
           </div>
+        </div>
+      )}
+      {isHr && canGrant(viewer, "payroll.statements", "view", "company") && (
+        <div style={{ marginTop: "24px", display: "flex", flexDirection: "column", gap: "24px" }}>
+          <StatutoryIdsCard
+            employeeId={employeeId}
+            canEdit={canGrant(viewer, "payroll.structures", "configure", "company")}
+          />
+          <EmployeePayrollLettersCard employeeId={employeeId} />
         </div>
       )}
     </div>

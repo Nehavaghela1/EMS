@@ -4,7 +4,9 @@ import {
   getMyTaxWorksheet,
   downloadMyPayslipPdf,
   downloadMyTaxWorksheetPdf,
+  getPayrollPortal,
   type PayrollItem,
+  type PayrollPortal,
   type TaxWorksheetResponse,
 } from "../api";
 import { getMyCompany, type CompanyResponse } from "../../identity/api";
@@ -13,13 +15,21 @@ import { parseApiError } from "../../../shared/api/errors";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
 import { TaxWorksheetModal } from "../components/TaxWorksheetModal";
 import { formatMonthYear, triggerBlobDownload } from "../utils";
+import { PayrollLettersList } from "../components/PayrollLetters";
 
-type DocumentFolder = "payslips" | "tax_worksheet" | "form16" | "salary_revision";
+type DocumentFolder = "payslips" | "tax_worksheet" | "form16" | "salary_revision" | "bonus_letter";
+
+/** Folders that hold a letter employees may download only where the company allows it. */
+const PORTAL_FOLDER: Partial<Record<DocumentFolder, string>> = {
+  salary_revision: "revision_letter",
+  bonus_letter: "bonus_letter",
+};
 
 export function PayrollDocumentsPage() {
   const { user } = useAuth();
   const [payslips, setPayslips] = useState<PayrollItem[]>([]);
   const [company, setCompany] = useState<CompanyResponse | null>(null);
+  const [portal, setPortal] = useState<PayrollPortal | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,12 +53,14 @@ export function PayrollDocumentsPage() {
       setLoading(true);
       setError(null);
       try {
-        const [payslipData, companyData] = await Promise.all([
+        const [payslipData, companyData, portalData] = await Promise.all([
           listMyPayslips(),
           getMyCompany().catch(() => null),
+          getPayrollPortal().catch(() => null),
         ]);
         setPayslips(payslipData);
         setCompany(companyData);
+        setPortal(portalData);
       } catch (err) {
         setError(parseApiError(err).message);
       } finally {
@@ -104,7 +116,7 @@ export function PayrollDocumentsPage() {
   }, [payslips, financialYear]);
 
   // Folders metadata
-  const folders = [
+  const allFolders = [
     {
       id: "payslips" as DocumentFolder,
       icon: (
@@ -153,9 +165,25 @@ export function PayrollDocumentsPage() {
         </svg>
       ),
       title: "Salary Revision",
-      desc: "Find documents related to your salary revision.",
+      desc: "Your salary revision letters.",
+    },
+    {
+      id: "bonus_letter" as DocumentFolder,
+      icon: (
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="20 12 20 22 4 22 4 12"></polyline>
+          <rect x="2" y="7" width="20" height="5"></rect>
+          <line x1="12" y1="22" x2="12" y2="7"></line>
+        </svg>
+      ),
+      title: "Bonus Letters",
+      desc: "Letters for bonuses paid with your salary.",
     },
   ];
+  const folders = allFolders.filter((f) => {
+    const choice = PORTAL_FOLDER[f.id];
+    return !choice || (portal?.documents ?? []).includes(choice);
+  });
 
   // -------------------------------------------------------------------------
   // Inside Folder View (Matching Screen 5 / Screenshot 87348cf4)
@@ -417,6 +445,8 @@ export function PayrollDocumentsPage() {
                 </table>
               </div>
             )
+          ) : activeFolder === "salary_revision" || activeFolder === "bonus_letter" ? (
+            <PayrollLettersList kind={activeFolder === "salary_revision" ? "revision" : "bonus"} />
           ) : activeFolder === "tax_worksheet" ? (
             /* Tax Worksheet Table (Separated from Payslip!) */
             filteredPayslips.length === 0 ? (
@@ -542,7 +572,7 @@ export function PayrollDocumentsPage() {
               </div>
             )
           ) : (
-            /* Form 16 & Salary Revision empty state */
+            /* Form 16 empty state */
             <div
               style={{
                 padding: "4rem 2rem",

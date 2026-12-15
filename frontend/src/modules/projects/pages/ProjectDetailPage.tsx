@@ -29,6 +29,10 @@ export function ProjectDetailPage() {
   const { money, mark } = useMoney();
   const { activeTimer, startTimer, stopTimer, formatTime, elapsedSeconds } = useTimer();
   const canManage = canGrant(user, "projects.projects", "operate", "team");
+  // Each action follows its own matrix key; with view only its buttons are hidden.
+  const canWorkTasks = canGrant(user, "projects.tasks", "operate");
+  const canComment = canGrant(user, "projects.task_comments", "operate");
+  const canUploadDocs = canGrant(user, "projects.documents", "operate");
   const [taskFilter, setTaskFilter] = useState<"all" | "my">("all");
 
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
@@ -47,6 +51,7 @@ export function ProjectDetailPage() {
   );
 
   const canModifyTask = (t: Task) => {
+    if (!canWorkTasks) return false;
     if (canManage || isProjectLead) return true;
     if (user?.employee?.id && t.assigned_to === user.employee.id) return true;
     return false;
@@ -1578,9 +1583,11 @@ export function ProjectDetailPage() {
                 Project specifications, requirements, architecture blueprints, contracts, and deliverables
               </p>
             </div>
-            <button className="btn btn-primary btn-sm" onClick={() => setShowDocModal(true)}>
-              📁 Upload Document
-            </button>
+            {canUploadDocs && (
+              <button className="btn btn-primary btn-sm" onClick={() => setShowDocModal(true)}>
+                📁 Upload Document
+              </button>
+            )}
           </div>
 
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
@@ -1982,6 +1989,7 @@ export function ProjectDetailPage() {
                   ))
                 )}
               </div>
+              {canComment && (
               <form onSubmit={handlePostComment} className="flex gap-2 mt-2" style={{ padding: 0 }}>
                 <input
                   type="text"
@@ -1993,6 +2001,7 @@ export function ProjectDetailPage() {
                 />
                 <button type="submit" className="btn btn-primary btn-sm">Post</button>
               </form>
+              )}
             </div>
           </div>
         </div>

@@ -45,6 +45,26 @@ describe("Package 7.4: Policies screen", () => {
     ]);
     vi.spyOn(tl, "listLeaveTypes").mockResolvedValue([LEAVE_TYPE]);
     vi.spyOn(tl, "listAttendancePolicies").mockResolvedValue([]);
+    vi.spyOn(hr, "listEmployees").mockResolvedValue({
+      items: [{ id: "e9", first_name: "Asha", last_name: "Rao", employee_code: "A-9" } as hr.Employee],
+      total: 1,
+      page: 1,
+      limit: 100,
+    } as unknown as Awaited<ReturnType<typeof hr.listEmployees>>);
+    vi.spyOn(hr, "listDepartments").mockResolvedValue({
+      items: [
+        { id: "d1", name: "Finance" } as hr.Department,
+        { id: "d2", name: "Operations" } as hr.Department,
+      ],
+      total: 2,
+      page: 1,
+      limit: 100,
+    } as unknown as Awaited<ReturnType<typeof hr.listDepartments>>);
+    vi.spyOn(hr, "listPeopleList").mockImplementation(async (kind) =>
+      kind === "grades"
+        ? [{ id: "gr1", name: "Senior", is_active: true } as hr.PeopleListItem]
+        : [{ id: "ds1", name: "Engineer", is_active: true } as hr.PeopleListItem],
+    );
     vi.spyOn(tl, "listWorkCalendars").mockResolvedValue([]);
     vi.spyOn(identity, "listLocations").mockResolvedValue([
       { id: "loc1", name: "Pune plant" } as CompanyLocation,
@@ -68,7 +88,8 @@ describe("Package 7.4: Policies screen", () => {
     });
     renderPage();
     await user.type(await screen.findByLabelText("Name"), " Factory rules ");
-    await user.selectOptions(screen.getByLabelText("Applies to"), "g1");
+    await user.selectOptions(screen.getByLabelText("Applies to"), "group");
+    await user.selectOptions(screen.getByLabelText("Group"), "g1");
     await user.clear(screen.getByLabelText("Late marks per penalty"));
     await user.type(screen.getByLabelText("Late marks per penalty"), "3");
     await user.selectOptions(screen.getByLabelText("Late penalty (days)"), "0.5");
@@ -90,6 +111,82 @@ describe("Package 7.4: Policies screen", () => {
     await user.click(screen.getByRole("button", { name: "Settle month" }));
     expect(settle).toHaveBeenCalledWith(2026, 11);
     expect(await screen.findByText(/2 penalties for 4 employees in 11\/2026: 0.5 leave days, 1 loss-of-pay days/)).toBeInTheDocument();
+  });
+
+  it("7.1b: Applies to offers people, departments, roles and levels, each with its own list", async () => {
+    const user = userEvent.setup();
+    const create = vi.spyOn(tl, "createAttendancePolicy").mockResolvedValue({ id: "p2", ...({} as tl.AttendancePolicyInput) });
+    renderPage();
+    await user.type(await screen.findByLabelText("Name"), "Finance rules");
+    const appliesTo = screen.getByLabelText("Applies to");
+    expect(within(appliesTo).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Everyone",
+      "A person",
+      "A department",
+      "A job role (designation)",
+      "A level (grade)",
+      "A location",
+      "A system role",
+      "A group",
+    ]);
+    await user.selectOptions(appliesTo, "department");
+    const save = screen.getByRole("button", { name: "Save policy" });
+    expect(save).toBeDisabled(); // a department must be chosen first
+    const dept = screen.getByLabelText("Department");
+    expect(within(dept).getByRole("option", { name: "Operations" })).toBeInTheDocument();
+    await user.selectOptions(dept, "d1");
+    await user.clear(screen.getByLabelText(/^Priority/));
+    await user.type(screen.getByLabelText(/^Priority/), "20");
+    await user.click(save);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Finance rules", department_id: "d1", group_id: null, grade_id: null, priority: 20 }),
+    );
+
+    await user.selectOptions(screen.getByLabelText("Applies to"), "grade");
+    expect(within(screen.getByLabelText("Level")).getByRole("option", { name: "Senior" })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Applies to"), "employee");
+    expect(within(screen.getByLabelText("Person")).getByRole("option", { name: "Asha Rao (A-9)" })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Priority/)).not.toBeInTheDocument(); // a person's policy always wins
+    await user.selectOptions(screen.getByLabelText("Applies to"), "user_role");
+    expect(within(screen.getByLabelText("System role")).getByRole("option", { name: "Manager" })).toBeInTheDocument();
+  });
+
+  it("7.1b: the list says what each policy applies to, and Edit reopens it on its target", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(tl, "listAttendancePolicies").mockResolvedValue([
+      {
+        id: "p3",
+        name: "Ops",
+        group_id: null,
+        employee_id: null,
+        department_id: "d2",
+        designation_id: null,
+        grade_id: null,
+        location_id: null,
+        user_role: null,
+        priority: 30,
+        late_grace_minutes: 10,
+        late_marks_per_penalty: 3,
+        late_penalty_days: "0.5",
+        short_marks_per_penalty: 0,
+        short_penalty_days: "0",
+        missed_punch_penalty_days: "0",
+        deduct_leave_type_id: null,
+      },
+    ]);
+    renderPage();
+    expect(await screen.findByText("Department: Operations")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit Ops" }));
+    expect(screen.getByLabelText("Applies to")).toHaveValue("department");
+    expect(screen.getByLabelText("Department")).toHaveValue("d2");
+  });
+
+  it("7.1b: with no groups yet, choosing a group says where to make one", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(hr, "listGroups").mockResolvedValue([]);
+    renderPage();
+    await user.selectOptions(await screen.findByLabelText("Applies to"), "group");
+    expect(screen.getByText(/No groups yet. Create one in Settings → Workplace → Groups/)).toBeInTheDocument();
   });
 
   it("calendar: weekly offs, which Saturdays, and half days are sent as chosen", async () => {

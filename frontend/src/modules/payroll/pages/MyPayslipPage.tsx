@@ -11,7 +11,9 @@ import {
   downloadMyPayslipPdf,
   downloadMyTaxWorksheetPdf,
   downloadMySalaryCertificatePdf,
+  getPayrollPortal,
   type PayrollItem,
+  type PayrollPortal,
   type BankAccountResponse,
   type TaxWorksheetResponse,
   type AnnualEarningsResponse,
@@ -29,6 +31,7 @@ import { CATEGORICAL_PALETTE } from "../../../shared/utils/palette";
 import { formatMonthYear, formatShortMonthYear, triggerBlobDownload } from "../utils";
 import { printCleanPayslip } from "../printUtils";
 import { useMoney } from "../../../shared/hooks/useMoney";
+import { PayrollPortalBanner } from "../components/PayrollLetters";
 
 type SalarySubTab = "structure" | "payslips" | "annual_earnings" | "bank_details" | "salary_certificate";
 
@@ -64,6 +67,10 @@ export function MyPayslipPage() {
   const [annualEarningsLoading, setAnnualEarningsLoading] = useState(false);
   const [isExportingAnnual, setIsExportingAnnual] = useState(false);
 
+  // Employee payroll portal (banner, contact, which letters employees may download)
+  const [portal, setPortal] = useState<PayrollPortal | null>(null);
+  const certificateAllowed = portal ? portal.documents.includes("salary_certificate") : true;
+
   // Salary Certificate state
   const [salaryCert, setSalaryCert] = useState<SalaryCertificateResponse | null>(null);
   const [salaryCertLoading, setSalaryCertLoading] = useState(false);
@@ -88,6 +95,13 @@ export function MyPayslipPage() {
   useEffect(() => {
     fetchPayslips();
     fetchCompany();
+    void (async () => {
+      try {
+        setPortal((await getPayrollPortal()) ?? null);
+      } catch {
+        setPortal(null);
+      }
+    })();
     fetchBankAccount();
     if (user?.employee?.id) {
       fetchFnF();
@@ -488,6 +502,8 @@ export function MyPayslipPage() {
         </div>
       </div>
 
+      <PayrollPortalBanner portal={portal} />
+
       {/* Main Workspace Body */}
       <main style={{ flex: 1, position: "relative" }}>
         {/* Navigation Tabs */}
@@ -580,25 +596,27 @@ export function MyPayslipPage() {
             Bank Details
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setSalarySubTab("salary_certificate");
-              setLegacyActiveTab("payslips");
-            }}
-            style={{
-              background: "none",
-              border: "none",
-              borderBottom: salarySubTab === "salary_certificate" ? "2.5px solid #0284c7" : "2.5px solid transparent",
-              color: salarySubTab === "salary_certificate" ? "#0284c7" : "#64748b",
-              fontWeight: salarySubTab === "salary_certificate" ? 600 : 500,
-              fontSize: "0.95rem",
-              paddingBottom: "10px",
-              cursor: "pointer",
-            }}
-          >
-            Salary Certificate
-          </button>
+          {certificateAllowed && (
+            <button
+              type="button"
+              onClick={() => {
+                setSalarySubTab("salary_certificate");
+                setLegacyActiveTab("payslips");
+              }}
+              style={{
+                background: "none",
+                border: "none",
+                borderBottom: salarySubTab === "salary_certificate" ? "2.5px solid #0284c7" : "2.5px solid transparent",
+                color: salarySubTab === "salary_certificate" ? "#0284c7" : "#64748b",
+                fontWeight: salarySubTab === "salary_certificate" ? 600 : 500,
+                fontSize: "0.95rem",
+                paddingBottom: "10px",
+                cursor: "pointer",
+              }}
+            >
+              Salary Certificate
+            </button>
+          )}
 
           {hasSeparationOrFnF && (
             <button
@@ -669,23 +687,25 @@ export function MyPayslipPage() {
                     <span style={{ fontSize: "1.25rem", fontWeight: 700, color: "#0f172a" }}>
                       Monthly CTC: {salaryCert?.monthly_gross ? formatINR(salaryCert.monthly_gross) : grossPay > 0 ? formatINR(grossPay) : "—"}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setSalarySubTab("salary_certificate")}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: "#0284c7",
-                        fontSize: "0.82rem",
-                        cursor: "pointer",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "4px",
-                        fontWeight: 600,
-                      }}
-                    >
-                      📥 Salary Certificate
-                    </button>
+                    {certificateAllowed && (
+                      <button
+                        type="button"
+                        onClick={() => setSalarySubTab("salary_certificate")}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "#0284c7",
+                          fontSize: "0.82rem",
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          fontWeight: 600,
+                        }}
+                      >
+                        📥 Salary Certificate
+                      </button>
+                    )}
                   </div>
                   <div style={{ color: "#64748b", fontSize: "0.85rem", marginTop: "2px" }}>
                     Yearly CTC: {salaryCert?.annual_ctc ? formatINR(salaryCert.annual_ctc) : grossPay > 0 ? formatINR(grossPay * 12) : "—"}
@@ -1774,7 +1794,7 @@ export function MyPayslipPage() {
         )}
 
         {/* Sub-tab 5: Salary Certificate */}
-        {salarySubTab === "salary_certificate" && (
+        {salarySubTab === "salary_certificate" && certificateAllowed && (
           <div
             style={{
               background: "#ffffff",

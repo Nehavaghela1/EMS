@@ -3,13 +3,14 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.pagination import PageParams, paginate
 from app.core.time import utcnow
 from app.modules.hr.models import Employee, EmploymentType
 from app.modules.payroll.models import (
+    DocumentTemplate,
     EmployeeBankAccount,
     EmployeeSalary,
     EmployeeStatutoryOverride,
@@ -371,6 +372,77 @@ class StatutoryConfigRepository:
             setattr(config, key, value)
         self.db.flush()
         return config
+
+
+class EmployeePfSettingsRepository:
+    """RLS: Yes. WP45: an employee's own PF settings."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def for_employee(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> Any:
+        from app.modules.payroll.models import EmployeePfSettings
+
+        return self.db.scalar(
+            select(EmployeePfSettings).where(
+                EmployeePfSettings.company_id == company_id,
+                EmployeePfSettings.employee_id == employee_id,
+            )
+        )
+
+    def by_employee(self, company_id: uuid.UUID) -> dict[uuid.UUID, Any]:
+        from app.modules.payroll.models import EmployeePfSettings
+
+        rows = self.db.scalars(
+            select(EmployeePfSettings).where(EmployeePfSettings.company_id == company_id)
+        )
+        return {r.employee_id: r for r in rows}
+
+    def add(self, row: Any) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def flush(self) -> None:
+        self.db.flush()
+
+
+class StatutoryIdsRepository:
+    """RLS: Yes. WP44: one row of statutory numbers per employee."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def for_employee(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> Any:
+        from app.modules.payroll.models import EmployeeStatutoryIds
+
+        return self.db.scalar(
+            select(EmployeeStatutoryIds).where(
+                EmployeeStatutoryIds.company_id == company_id,
+                EmployeeStatutoryIds.employee_id == employee_id,
+            )
+        )
+
+    def holder(
+        self, company_id: uuid.UUID, field: str, value: str, exclude_employee: uuid.UUID
+    ) -> uuid.UUID | None:
+        """Another employee of the company holding this number, or None."""
+        from app.modules.payroll.models import EmployeeStatutoryIds
+
+        column = getattr(EmployeeStatutoryIds, field)
+        return self.db.scalar(
+            select(EmployeeStatutoryIds.employee_id).where(
+                EmployeeStatutoryIds.company_id == company_id,
+                column == value,
+                EmployeeStatutoryIds.employee_id != exclude_employee,
+            )
+        )
+
+    def add(self, row: Any) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def flush(self) -> None:
+        self.db.flush()
 
 
 class PtSlabRepository:
@@ -1717,3 +1789,121 @@ class RaiseRepository:
                 PerformanceSummary.id == summary_id,
             )
         )
+
+
+class DocumentTemplateRepository:
+    """Payslip and payroll letter templates (``document_templates``). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def all(self, company_id: uuid.UUID) -> list[DocumentTemplate]:
+        return list(
+            self.db.scalars(
+                select(DocumentTemplate).where(
+                    DocumentTemplate.company_id == company_id,
+                    DocumentTemplate.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def get(self, company_id: uuid.UUID, kind: str, layout: str) -> DocumentTemplate | None:
+        return self.db.scalar(
+            select(DocumentTemplate).where(
+                DocumentTemplate.company_id == company_id,
+                DocumentTemplate.kind == kind,
+                DocumentTemplate.layout == layout,
+                DocumentTemplate.deleted_at.is_(None),
+            )
+        )
+
+    def get_default(self, company_id: uuid.UUID, kind: str) -> DocumentTemplate | None:
+        return self.db.scalar(
+            select(DocumentTemplate).where(
+                DocumentTemplate.company_id == company_id,
+                DocumentTemplate.kind == kind,
+                DocumentTemplate.is_default.is_(True),
+                DocumentTemplate.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: DocumentTemplate) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def flush(self) -> None:
+        self.db.flush()
+
+    def delete(self, row: DocumentTemplate) -> None:
+        self.db.delete(row)
+        self.db.flush()
+
+
+def year_to_date_items(
+    db: Session,
+    company_id: uuid.UUID,
+    employee_id: uuid.UUID,
+    period_start: tuple[int, int],
+    period_end: tuple[int, int],
+    include_run_id: uuid.UUID | None,
+) -> list[PayrollItem]:
+    """The employee's payroll items from runs dated between ``period_start`` and
+    ``period_end`` (year, month; both included) that are approved or paid, plus the run
+    ``include_run_id`` whatever its state (the payslip being drawn). Regular and off-cycle
+    runs both count: an off-cycle payment is still pay received this year."""
+    start_key = period_start[0] * 12 + period_start[1]
+    end_key = period_end[0] * 12 + period_end[1]
+    month_key = PayrollRun.year * 12 + PayrollRun.month
+    status_ok: ColumnElement[bool] = PayrollRun.status.in_(
+        [PayrollRunStatus.approved, PayrollRunStatus.paid]
+    )
+    if include_run_id is not None:
+        status_ok = or_(status_ok, PayrollRun.id == include_run_id)
+    return list(
+        db.scalars(
+            select(PayrollItem)
+            .join(PayrollRun, PayrollRun.id == PayrollItem.payroll_run_id)
+            .where(
+                PayrollItem.company_id == company_id,
+                PayrollItem.employee_id == employee_id,
+                PayrollRun.company_id == company_id,
+                PayrollRun.deleted_at.is_(None),
+                month_key >= start_key,
+                month_key <= end_key,
+                status_ok,
+            )
+        )
+    )
+
+
+def bonus_adjustments(
+    db: Session, company_id: uuid.UUID, employee_id: uuid.UUID
+) -> list[PayrollAdjustment]:
+    """The employee's one-off bonus lines, newest month first."""
+    return list(
+        db.scalars(
+            select(PayrollAdjustment)
+            .where(
+                PayrollAdjustment.company_id == company_id,
+                PayrollAdjustment.employee_id == employee_id,
+                PayrollAdjustment.category == "bonus",
+                PayrollAdjustment.deleted_at.is_(None),
+            )
+            .order_by(PayrollAdjustment.month.desc(), PayrollAdjustment.created_at.desc())
+        )
+    )
+
+
+def salary_rows(db: Session, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[EmployeeSalary]:
+    """Every salary row of the employee, oldest first (each revision appends one)."""
+    return list(
+        db.scalars(
+            select(EmployeeSalary)
+            .where(
+                EmployeeSalary.company_id == company_id,
+                EmployeeSalary.employee_id == employee_id,
+                EmployeeSalary.deleted_at.is_(None),
+            )
+            .order_by(EmployeeSalary.effective_from, EmployeeSalary.created_at)
+        )
+    )

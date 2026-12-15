@@ -46,6 +46,7 @@ export const FEATURE_NAMES: Record<string, string> = {
   "payroll.statutory_config": "Statutory configuration",
   "payroll.statutory_overrides": "Statutory overrides",
   "payroll.structures": "Salary structures",
+  "payroll.documents": "Payslip and letter templates",
   "performance.cycles": "Appraisal cycles",
   "performance.goals": "Goals",
   "performance.pips": "Improvement plans",

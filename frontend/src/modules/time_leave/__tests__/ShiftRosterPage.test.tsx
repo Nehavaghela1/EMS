@@ -56,6 +56,19 @@ describe("ShiftRosterPage (WP37)", () => {
     vi.mocked(hrApi.listGroups).mockResolvedValue([]);
   });
 
+  it("explains the three steps, and says what is missing when there is nothing to choose", async () => {
+    const user = userEvent.setup();
+    vi.mocked(timeLeaveApi.listRotations).mockResolvedValue([]);
+    renderPage();
+    expect(await screen.findByText("1. Make a rotation")).toBeInTheDocument();
+    expect(screen.getByText("2. Give it to people")).toBeInTheDocument();
+    expect(screen.getByText("3. Check the roster")).toBeInTheDocument();
+    expect(await screen.findByText("No rotations yet: create one in step 1 above first.")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("For"), "group");
+    expect(screen.getByText(/No groups yet. Create one in Settings → Workplace → Groups/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assign rotation" })).toBeDisabled();
+  });
+
   it("shows each rotation's pattern by shift name and who it is assigned to", async () => {
     renderPage();
     expect(await screen.findByText("Night · Night · Off")).toBeInTheDocument();

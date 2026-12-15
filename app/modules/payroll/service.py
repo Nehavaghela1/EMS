@@ -45,6 +45,10 @@ from app.core.payroll_packs import (
     basic_or_fallback,
     contribution_on,
     contributions,
+    employee_id_fields,
+    employee_id_problem,
+    employer_id_fields,
+    employer_id_problem,
     excluded,
     fiscal_year_label,
     fiscal_year_start_month,
@@ -85,7 +89,7 @@ from app.modules.identity.repository import (
     CompanySettingsRepository,
     UserRepository,
 )
-from app.modules.identity.service import CompanySettingsReader
+from app.modules.identity.service import CompanySettingsReader, SettingsService
 from app.modules.payroll.models import (
     CalculationType,
     EmployeeBankAccount,
@@ -128,6 +132,7 @@ from app.modules.payroll.payslip_engine import (
 )
 from app.modules.payroll.repository import (
     EmployeeBankAccountRepository,
+    EmployeePfSettingsRepository,
     EmployeeSalaryRepository,
     PayrollItemRepository,
     PayrollRunPaymentRepository,
@@ -137,6 +142,7 @@ from app.modules.payroll.repository import (
     SalaryComponentRepository,
     SalaryStructureRepository,
     StatutoryConfigRepository,
+    StatutoryIdsRepository,
     StatutoryRateRepository,
     TaxSlabRepository,
 )
@@ -147,6 +153,10 @@ from app.modules.payroll.schemas import (
     AnnualEarningsRowItem,
     BankAccountRequest,
     BankAccountResponse,
+    EmployeePfSettingsOut,
+    EmployeePfSettingsUpdate,
+    EmployeeStatutoryIdsOut,
+    EmployeeStatutoryIdsUpdate,
     PayrollPaymentRecordRequest,
     PayrollReadiness,
     PayrollRunAttendanceRelockRequest,
@@ -170,6 +180,7 @@ from app.modules.payroll.schemas import (
     SendPayslipsResponse,
     StatutoryConfigResponse,
     StatutoryConfigUpdateRequest,
+    StatutoryIdField,
     StatutoryRateCreateRequest,
     StatutoryRateResponse,
     TaxSlabPostRequest,
@@ -305,6 +316,7 @@ class SalaryStructureService:
                 rounding=c.rounding,
                 hide_when_zero=c.hide_when_zero,
                 payslip_name=c.payslip_name,
+                pf_below_ceiling_only=c.pf_below_ceiling_only,
             )
 
     def _scope_fields(
@@ -1058,6 +1070,22 @@ def eosb_amount(rule: Any, monthly_basic: Decimal, hire_date: date, last_day: da
     return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def pf_employer_in_ctc(config: StatutoryConfig, country: str | None) -> bool:
+    """WP45: is the employer's PF paid out of the CTC? The company's choice, else the
+    country's convention (its pack)."""
+    if config.pf_employer_in_ctc is not None:
+        return bool(config.pf_employer_in_ctc)
+    pack = pack_for(country)
+    return pack is not None and any(
+        r.shape == "provident_fund" and k in pack.ctc_includes_employer_share
+        for k, r in pack.rated_schemes.items()
+    )
+
+
+#: WP44: the employer's registration numbers on statutory_configs, checked per country.
+EMPLOYER_ID_COLUMNS = ("tan_number", "pf_establishment_code", "esi_employer_code")
+
+
 class StatutoryConfigService:
     """Routes 85-86 (Spec 10.6)."""
 
@@ -1155,6 +1183,14 @@ class StatutoryConfigService:
                     **{scheme: bool(on) for scheme, on in wanted.items()},
                 }
         self._check_professional_tax(config, changes, country)
+        # WP45: these two are plain switches; a null is "not sent".
+        for field in ("pf_edli_in_ctc", "pf_prorate_ceiling"):
+            if field in changes and changes[field] is None:
+                changes.pop(field)
+        for field in EMPLOYER_ID_COLUMNS:
+            problem = employer_id_problem(country, field, changes.get(field))
+            if problem:
+                raise ValidationError(f"{field}: {problem}", details={"field": field})
 
         if payout_touched:
             # WP34: the payout account follows the country's rule, as employee accounts do.
@@ -1256,6 +1292,11 @@ class StatutoryConfigService:
                     for scheme, rule in contributions(country).items()
                 },
                 **{switch: scheme_on(config, switch, country) for switch in SWITCH_SCHEMES},
+                "pf_employer_in_ctc": pf_employer_in_ctc(config, country),
+                "employer_id_fields": [
+                    StatutoryIdField(key=key, label=label, hint=hint)
+                    for key, (label, _pattern, hint) in employer_id_fields(country).items()
+                ],
                 "effective_rates": [
                     StatutoryRateResponse.model_validate(rate)
                     for rate in self.rate_repo.list_in_force(
@@ -1540,6 +1581,12 @@ class StatutoryRateService:
                 edli_rate=data.edli_rate,
                 admin_charge_rate=data.admin_charge_rate,
                 employee_exempt_daily_wage=data.employee_exempt_daily_wage,
+                # WP45: a new row keeps the open row's contribution periods unless given.
+                contribution_period_starts=(
+                    data.contribution_period_starts
+                    if data.contribution_period_starts is not None
+                    else (open_row.contribution_period_starts if open_row is not None else None)
+                ),
                 effective_from=start,
                 effective_to=None,
                 source_url=data.source_url,
@@ -1864,6 +1911,18 @@ class MonthRates:
     contributions: dict[str, ContributionSpec] = dataclasses.field(default_factory=dict)
     #: WP33: the first month of the country's income-tax year (None: no income tax).
     fiscal_year_start_month: int | None = None
+    #: WP45: the state-insurance row's contribution periods (first months), or empty.
+    esi_period_starts: tuple[int, ...] = ()
+
+
+def _wage_rule_override(settings: Any) -> bool | None:
+    """WP45: an employee's own PF wage rule as the engine's override (None: the company's)."""
+    rule = getattr(settings, "pf_wage_rule", None)
+    if rule == "restricted":
+        return True
+    if rule == "actual":
+        return False
+    return None
 
 
 class PayrollReadinessService:
@@ -2112,6 +2171,7 @@ class PayrollRunService:
                 rounding=c.rounding,
                 hide_when_zero=c.hide_when_zero,
                 payslip_name=c.payslip_name,
+                pf_below_ceiling_only=c.pf_below_ceiling_only,
             )
             for c in structure.components
         ]
@@ -2173,6 +2233,7 @@ class PayrollRunService:
         # up by the pack's own key in the company's own country; no scheme is named here.
         pf_spec: PfRateSpec | None = None
         esi_spec: EsiRateSpec | None = None
+        esi_periods: tuple[int, ...] = ()
         for scheme, rated in rated_schemes(country).items():
             if not bool(getattr(statutory_config, rated.switch)):
                 continue
@@ -2181,6 +2242,9 @@ class PayrollRunService:
                 raise MissingRateError(f"No {rated.label} rate is in force on {when}.")
             in_ctc = pack is not None and scheme in pack.ctc_includes_employer_share
             if rated.shape == "provident_fund":
+                # WP45: the company's own choice beats the country's convention.
+                if statutory_config.pf_employer_in_ctc is not None:
+                    in_ctc = bool(statutory_config.pf_employer_in_ctc)
                 pf_spec = PfRateSpec(
                     row.employee_rate,
                     row.employer_rate,
@@ -2188,8 +2252,10 @@ class PayrollRunService:
                     code=scheme.upper(),
                     line_label=rated.line_label,
                     employer_share_in_ctc=in_ctc,
+                    edli_rate=row.edli_rate,
                 )
             else:
+                esi_periods = tuple(row.contribution_period_starts or ())
                 esi_spec = EsiRateSpec(
                     row.employee_rate,
                     row.employer_rate,
@@ -2258,8 +2324,44 @@ class PayrollRunService:
                 and scheme in pack.ctc_includes_employer_share,
             )
         return MonthRates(
-            pf_spec, esi_spec, pt_rows, tax_rows, fy_str, contribution_rates, start_month
+            pf_spec,
+            esi_spec,
+            pt_rows,
+            tax_rows,
+            fy_str,
+            contribution_rates,
+            start_month,
+            esi_period_starts=esi_periods,
         )
+
+    def _esi_continuing(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        year: int,
+        month: int,
+        month_rates: "MonthRates",
+    ) -> bool:
+        """WP45: was the employee covered by state insurance earlier in the current
+        contribution period (an approved or paid run of a month of it carries their
+        employee share)? Then it continues to the period's end even over the ceiling."""
+        esi = month_rates.esi
+        starts = sorted(month_rates.esi_period_starts)
+        if esi is None or not starts:
+            return False
+        earlier = [s for s in starts if s <= month]
+        start_year, start_month = (year, earlier[-1]) if earlier else (year - 1, starts[-1])
+        if (start_year, start_month) == (year, month):
+            return False
+        code = f"{esi.code}_EE"
+        for y, m, item in self.item_repo.released_items_from(
+            employee_id, company_id, start_year, start_month
+        ):
+            if (y, m) >= (year, month):
+                break
+            if any(line.get("code") == code for line in (item.deductions_json or [])):
+                return True
+        return False
 
     @staticmethod
     def _covered_contributions(
@@ -2299,6 +2401,8 @@ class PayrollRunService:
             # when the month's rates found the country's scheme switched on.
             pf_enabled=month_rates.pf is not None,
             pf_restrict_to_ceiling=statutory_config.pf_restrict_to_ceiling,
+            pf_prorate_ceiling=statutory_config.pf_prorate_ceiling,
+            pf_edli_in_ctc=statutory_config.pf_edli_in_ctc,
             esi_enabled=month_rates.esi is not None,
             pt_enabled=scheme_on(statutory_config, "pt_enabled", country),
             pt_state=statutory_config.pt_state,
@@ -2346,6 +2450,7 @@ class PayrollRunService:
 
         skipped: list[dict[str, str]] = []
         employees = self._select_employees(company_id, data, skipped)
+        pf_settings = EmployeePfSettingsRepository(self.db).by_employee(company_id)
 
         total_gross = Decimal("0.00")
         total_deductions = Decimal("0.00")
@@ -2606,6 +2711,11 @@ class PayrollRunService:
                     month_rates, country, emp, missing_nationality
                 ),
                 fiscal_year_start_month=month_rates.fiscal_year_start_month,
+                pf_exempt=bool(pf_settings[emp.id].pf_exempt) if emp.id in pf_settings else False,
+                pf_restrict_override=_wage_rule_override(pf_settings.get(emp.id)),
+                esi_continuing=self._esi_continuing(
+                    company_id, emp.id, data.year, data.month, month_rates
+                ),
             )
 
             payslip_out = calculate_payslip(payslip_in)
@@ -3073,6 +3183,7 @@ class PayrollRunService:
                 statutory=StatutoryConfigSpec(
                     pf_enabled=rates.pf is not None,
                     pf_restrict_to_ceiling=config.pf_restrict_to_ceiling,
+                    pf_edli_in_ctc=config.pf_edli_in_ctc,
                     esi_enabled=rates.esi is not None,
                     pt_enabled=False,
                     tds_enabled=False,
@@ -4159,8 +4270,12 @@ class PayslipService:
     def export_payslip_pdf(
         self, actor: User, payroll_item_id: uuid.UUID, employee_id: uuid.UUID | None = None
     ) -> tuple[bytes, str]:
+        """The payslip PDF in the company's default payslip template. The tax number and
+        bank account are only ever printed masked; YTD sums this fiscal year's approved
+        and paid runs up to and including this one."""
         name_of = company_name_formatter(self.db, actor.company_id)
         from app.modules.payroll.pdf_export import generate_payslip_pdf
+        from app.modules.payroll.repository import year_to_date_items
 
         company_id = actor.company_id
         item = self.item_repo.get_by_id(payroll_item_id, company_id)
@@ -4183,101 +4298,144 @@ class PayslipService:
                 raise NotFoundError("Employee payslip not found.")
             employee = target_emp
 
-        self._attach_accounts(company_id, [item], mask=False)
+        self._attach_accounts(company_id, [item], mask=True)
+        layout, options = DocumentTemplateService(self.db).resolve(company_id, "payslip")
 
         company = self.company_repo.get_by_id(company_id)
-        co_name = company.name if company else "Company"
-        addr_line = company.address or "" if company else ""
-        city_pin = f"{company.city or ''} {company.pincode or ''}".strip() if company else ""
-
-        month = getattr(item, "month", None) or 1
-        year = getattr(item, "year", None) or 2026
-        month_names = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ]
-        m_name = month_names[month - 1] if 1 <= month <= 12 else f"Month {month}"
+        co_name, address_lines = _company_letterhead(company)
+        run = item.payroll_run
+        month = run.month if run is not None else getattr(item, "month", 1)
+        year = run.year if run is not None else getattr(item, "year", None)
+        if year is None:
+            raise NotFoundError("Payslip not found.")
+        m_name = _MONTH_NAMES[month - 1] if 1 <= month <= 12 else f"Month {month}"
         period_title = f"{m_name} {year}"
 
-        pan_val = "—"
-        if employee.tax_id_enc:
-            try:
-                pan_val = decrypt_field(
-                    employee.tax_id_enc, company_id=company_id, column=TAX_ID_AAD_COLUMN
-                )
-            except Exception:
-                pan_val = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else "—"
-        elif employee.tax_id_last3:
-            pan_val = f"•••••••{employee.tax_id_last3}"
-
+        fmt_date = company_date_formatter(self.db, company_id)
         emp_name = name_of(employee)
-        doj = company_date_formatter(self.db, company_id)(employee.hire_date) or "—"
-
-        dept_name = "—"
+        dept_name = None
         if employee.department_id:
             dept = self.department_repo.get_by_id(employee.department_id, company_id)
-            if dept:
-                dept_name = dept.name
+            dept_name = dept.name if dept else None
+        location_name = None
+        if employee.location_id:
+            from app.modules.identity.models import CompanyLocation
+
+            loc = self.db.get(CompanyLocation, employee.location_id)
+            if loc is not None and loc.company_id == company_id:
+                location_name = loc.name
 
         # WP27: the company's country decides the currency, the tax identifier row and how
-        # the net pay is worded; the work location is the company's city, never a literal.
-        pack = pack_for(company.country if company else None) or pack_for(DEFAULT_COUNTRY)
+        # the net pay is worded.
+        country = company.country if company else None
+        pack = pack_for(country) or pack_for(DEFAULT_COUNTRY)
         assert pack is not None
         sym = pack.currency_symbol
-        emp_details = [
-            ("Employee Name", emp_name),
-            ("Employee ID", employee.employee_code or "—"),
-            ("Designation", employee.position or "—"),
-            ("Department", dept_name),
-            ("Date of Joining", doj),
-            *([(pack.tax_id_label, pan_val)] if pack.tax_id_label else []),
-            ("Pay Period", period_title),
-            ("Work Location", (company.city if company else None) or "—"),
+        tax_masked = f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None
+        emp_details = _payslip_details(
+            options,
+            name=emp_name,
+            code=employee.employee_code,
+            designation=employee.position,
+            department=dept_name,
+            location=location_name or (company.city if company else None),
+            joined=fmt_date(employee.hire_date),
+            pay_date=fmt_date(run.pay_date) if run is not None and run.pay_date else None,
+            tax_label=pack.tax_id_label,
+            tax_masked=tax_masked,
+            bank_masked=getattr(item, "payout_account_number", None),
+            period=period_title,
+            statutory_ids=StatutoryIdsService(self.db).values(company_id, employee.id),
+        )
+
+        def money(value: Decimal) -> str:
+            return f"{sym}{value:,.2f}"
+
+        earning_rows = list(item.earnings_json or [])
+        deduction_rows = list(item.deductions_json or [])
+        earnings_list = [
+            (
+                e.get("name") or e.get("code") or "Earning",
+                money(Decimal(str(e.get("amount") or "0"))),
+            )
+            for e in earning_rows
+        ]
+        deductions_list = [
+            (
+                d.get("name") or d.get("code") or "Deduction",
+                money(Decimal(str(d.get("amount") or "0"))),
+            )
+            for d in deduction_rows
         ]
 
-        # Earnings & Deductions
-        earnings_list: list[tuple[str, str]] = []
-        for e in item.earnings_json or []:
-            name = e.get("name") or e.get("code") or "Earning"
-            amt = e.get("amount", "0.00")
-            earnings_list.append((name, f"{sym}{Decimal(str(amt)):,.2f}"))
+        ytd_kwargs: dict[str, Any] = {}
+        start_month = fiscal_year_start_month(country) or 1
+        if options.get("show_ytd"):
+            start_year = fiscal_year_start_year(start_month, year, month)
+            items = year_to_date_items(
+                self.db,
+                company_id,
+                employee.id,
+                (start_year, start_month),
+                (year, month),
+                item.payroll_run_id,
+            )
+            e_sum: dict[str, Decimal] = {}
+            d_sum: dict[str, Decimal] = {}
+            for it in items:
+                for r in it.earnings_json or []:
+                    e_sum[_line_key(r)] = e_sum.get(_line_key(r), Decimal("0")) + Decimal(
+                        str(r.get("amount") or "0")
+                    )
+                for r in it.deductions_json or []:
+                    d_sum[_line_key(r)] = d_sum.get(_line_key(r), Decimal("0")) + Decimal(
+                        str(r.get("amount") or "0")
+                    )
+            ytd_kwargs = {
+                "earnings_ytd": [
+                    money(e_sum.get(_line_key(r), Decimal("0"))) for r in earning_rows
+                ],
+                "deductions_ytd": [
+                    money(d_sum.get(_line_key(r), Decimal("0"))) for r in deduction_rows
+                ],
+                "gross_ytd": money(sum((it.gross_salary for it in items), Decimal("0.00"))),
+                "deductions_ytd_total": money(
+                    sum((it.total_deductions for it in items), Decimal("0.00"))
+                ),
+            }
 
-        deductions_list: list[tuple[str, str]] = []
-        for d in item.deductions_json or []:
-            name = d.get("name") or d.get("code") or "Deduction"
-            amt = d.get("amount", "0.00")
-            deductions_list.append((name, f"{sym}{Decimal(str(amt)):,.2f}"))
-
-        net_val = f"{sym}{item.net_salary:,.2f}"
-        reimb_val = f"{sym}{item.reimbursement_amount:,.2f}"
-
-        # WP34: the net pay in words, the country's way (one shared formatter).
-        words = amount_in_words(item.net_salary, company.country if company else None)
+        contributions = [
+            (
+                c.get("name") or c.get("code") or "Contribution",
+                money(Decimal(str(c.get("amount") or "0"))),
+            )
+            for c in item.employer_contributions_json or []
+            if Decimal(str(c.get("amount") or "0")) != 0
+        ]
 
         pdf_bytes = generate_payslip_pdf(
             company_name=co_name,
-            company_address=addr_line,
-            company_city_pin=city_pin,
+            company_address=address_lines[0] if address_lines else "",
+            company_city_pin=address_lines[1] if len(address_lines) > 1 else "",
             period_title=period_title,
             employee_details=emp_details,
-            net_payable=net_val,
+            net_payable=money(item.net_salary),
             paid_days=str(item.present_days + item.paid_leave_days),
             lop_days=str(item.lop_days),
             earnings=earnings_list,
             deductions=deductions_list,
-            reimbursements=reimb_val,
+            reimbursements=money(item.reimbursement_amount),
             currency_symbol=sym,
-            net_pay_words=words,
+            # WP34: the net pay in words, the country's way (one shared formatter).
+            net_pay_words=amount_in_words(item.net_salary, country),
+            layout=layout,
+            options=options,
+            logo=_company_logo(company),
+            gross_total=money(item.gross_salary),
+            deductions_total=money(item.total_deductions),
+            employer_contributions=contributions,
+            has_reimbursements=item.reimbursement_amount > 0,
+            **ytd_kwargs,
         )
 
         clean_emp = emp_name.replace(" ", "_")
@@ -5847,36 +6005,51 @@ class SalaryCertificateService:
     def export_certificate_pdf(
         self, actor: User, employee_id: uuid.UUID | None
     ) -> tuple[bytes, str]:
-        from app.modules.payroll.pdf_export import generate_salary_certificate_pdf
-
+        """The salary certificate in the company's salary certificate template. An
+        employee downloads their own only when the company allows it (their salary
+        break-up itself stays visible to them on the payslips page)."""
+        if employee_id is None:
+            PayrollLetterService(self.db).require_portal_document(
+                actor.company_id, "salary_certificate"
+            )
         cert = self.get_certificate(actor, employee_id)
         company = self.company_repo.get_by_id(actor.company_id)
-        addr_line = company.address or "" if company else ""
-        city_pin = f"{company.city or ''} {company.pincode or ''}".strip() if company else ""
+        country = company.country if company else None
+        currency = company.currency if company else None
 
-        comps = [(c.name, c.monthly_amount, c.annual_amount) for c in cert.components]
+        def money(value: str) -> str:
+            return format_money(Decimal(value), country, currency)
 
-        pdf_bytes = generate_salary_certificate_pdf(
-            company_name=cert.company_name,
-            company_address=addr_line,
-            company_city_pin=city_pin,
-            issued_date=cert.issued_date,
-            employee_name=cert.employee_name,
-            employee_code=cert.employee_code or "—",
-            designation=cert.designation or "—",
-            date_of_joining=cert.date_of_joining or "—",
-            residential_address=cert.residential_address or "—",
-            annual_ctc=cert.annual_ctc,
-            monthly_gross=cert.monthly_gross,
-            components=comps,
-            signatory_name=cert.signatory_name,
-            signatory_title=cert.signatory_title,
-            currency_symbol=currency_symbol(company.country if company else None),
+        values = {
+            "salary.annual_ctc": money(cert.annual_ctc),
+            "salary.monthly_gross": money(cert.monthly_gross),
+        }
+        rows = [(c.name, money(c.monthly_amount), money(c.annual_amount)) for c in cert.components]
+        total = (
+            "Total",
+            money(cert.monthly_gross),
+            money(
+                str(
+                    sum(
+                        (Decimal(c.annual_amount) for c in cert.components),
+                        Decimal("0.00"),
+                    )
+                )
+            ),
         )
-
+        employee = self._resolve_target_employee(actor, employee_id)
+        pdf_bytes = PayrollLetterService(self.db).render_breakup_letter(
+            actor.company_id,
+            "salary_certificate",
+            employee,
+            values,
+            rows,
+            total,
+            cert.signatory_name,
+            cert.signatory_title,
+        )
         clean_emp = cert.employee_name.replace(" ", "_")
-        filename = f"Salary_Certificate_{clean_emp}.pdf"
-        return pdf_bytes, filename
+        return pdf_bytes, f"Salary_Certificate_{clean_emp}.pdf"
 
 
 # --- One-off pay lines (phase 8, package 8.3) ---
@@ -6612,3 +6785,1084 @@ class RaiseService:
                     source_item_id=item.id,
                 )
             )
+
+
+# --- Payslip and payroll letter templates ----------------------------------------------
+
+_MONTH_NAMES = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+
+
+def _company_letterhead(company: Any) -> tuple[str, list[str]]:
+    """The company's name and its address as printed lines (no country code noise)."""
+    if company is None:
+        return "Company", []
+    city_line = " ".join(p for p in (company.city, company.state, company.pincode) if p)
+    lines = [line for line in (company.address, city_line) if line]
+    return company.name, lines
+
+
+def _company_logo(company: Any) -> bytes | None:
+    """The company logo's bytes when it is stored as an image (Settings, Company profile).
+    A logo given as a web address is never fetched: it is left off the PDF."""
+    from app.modules.payroll.document_render import decode_image
+
+    return decode_image(getattr(company, "logo_url", None)) if company is not None else None
+
+
+def _sum_lines(rows: list[dict] | None) -> Decimal:
+    return sum((Decimal(str(r.get("amount") or "0")) for r in rows or []), Decimal("0.00"))
+
+
+def _line_key(row: dict) -> str:
+    return str(row.get("code") or row.get("name") or "")
+
+
+class DocumentTemplateService:
+    """The Payslip and letter templates screen: each document kind's layouts, the
+    company's options for each, which layout is the default, and a preview that draws the
+    real PDF from unsaved options so what HR sees is exactly what employees download."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import DocumentTemplateRepository
+
+        self.db = db
+        self.repo = DocumentTemplateRepository(db)
+        self.company_repo = CompanyRepository(db)
+        self.audit = AuditService(db)
+
+    # -- catalogue lookups ------------------------------------------------------------
+
+    @staticmethod
+    def _kind(kind: str) -> Any:
+        from app.core.document_layouts import DOCUMENT_KINDS
+
+        spec = DOCUMENT_KINDS.get(kind)
+        if spec is None:
+            raise NotFoundError("Document template not found.")
+        return spec
+
+    def _spec(self, kind: str, layout: str) -> Any:
+        from app.core.document_layouts import layout_keys
+
+        spec = self._kind(kind)
+        if layout not in layout_keys(spec):
+            raise NotFoundError("Document template not found.")
+        return spec
+
+    # -- reading ----------------------------------------------------------------------
+
+    def _kind_out(self, company_id: uuid.UUID, spec: Any, rows: list[Any]) -> Any:
+        from app.core.document_layouts import default_options, merged_options
+        from app.modules.payroll.schemas import (
+            DocumentFieldOut,
+            DocumentKindOut,
+            DocumentLayoutOut,
+        )
+
+        by_layout = {r.layout: r for r in rows if r.kind == spec.key}
+        default_layout = next(
+            (r.layout for r in by_layout.values() if r.is_default), spec.default_layout
+        )
+        employee_download = None
+        enabled = None
+        if spec.portal_setting_choice:
+            settings = SettingsService(self.db)
+            allowed = settings.value(company_id, "payroll.portal_documents")
+            employee_download = spec.portal_setting_choice in (allowed or [])
+            switched_on = settings.value(company_id, "payroll.enabled_letters")
+            enabled = spec.portal_setting_choice in (switched_on or [])
+        samples = self._letter_samples(company_id, spec)
+        return DocumentKindOut(
+            kind=spec.key,
+            label=spec.label,
+            group=spec.group,
+            description=spec.description,
+            default_layout=default_layout,
+            employee_download=employee_download,
+            enabled=enabled,
+            fields=[
+                DocumentFieldOut(name=f.name, description=f.description, sample=samples[f.name])
+                for f in spec.fields
+            ],
+            default_options=default_options(spec),
+            layouts=[
+                DocumentLayoutOut(
+                    layout=layout.key,
+                    label=layout.label,
+                    description=layout.description,
+                    is_default=layout.key == default_layout,
+                    is_custom=bool(by_layout.get(layout.key) and by_layout[layout.key].options),
+                    options=merged_options(
+                        spec, by_layout[layout.key].options if layout.key in by_layout else None
+                    ),
+                    updated_at=by_layout[layout.key].updated_at
+                    if layout.key in by_layout
+                    else None,
+                )
+                for layout in spec.layouts
+            ],
+        )
+
+    def list_kinds(self, company_id: uuid.UUID) -> list[Any]:
+        from app.core.document_layouts import DOCUMENT_KINDS
+
+        rows = self.repo.all(company_id)
+        return [self._kind_out(company_id, spec, rows) for spec in DOCUMENT_KINDS.values()]
+
+    def get_kind(self, company_id: uuid.UUID, kind: str) -> Any:
+        spec = self._kind(kind)
+        return self._kind_out(company_id, spec, self.repo.all(company_id))
+
+    def resolve(self, company_id: uuid.UUID, kind: str) -> tuple[str, dict[str, Any]]:
+        """The layout and full options a real document of ``kind`` is drawn with."""
+        from app.core.document_layouts import layout_keys, merged_options
+
+        spec = self._kind(kind)
+        row = self.repo.get_default(company_id, kind)
+        layout = row.layout if row is not None else spec.default_layout
+        if layout not in layout_keys(spec):  # a layout retired from the catalogue
+            layout = spec.default_layout
+            row = None
+        if row is None:
+            row = self.repo.get(company_id, kind, layout)
+        return layout, merged_options(spec, row.options if row is not None else None)
+
+    # -- changing ---------------------------------------------------------------------
+
+    def _changes(self, spec: Any, data: Any) -> dict[str, Any]:
+        from app.core.document_layouts import default_options, unknown_letter_fields
+
+        changes = data.model_dump(exclude_unset=True)
+        allowed = set(default_options(spec))
+        refused = sorted(set(changes) - allowed)
+        if refused:
+            raise ValidationError(
+                f"{spec.label} has no option: " + ", ".join(refused) + ".",
+                details={"fields": refused},
+            )
+        for key, value in changes.items():
+            if value is None and key != "signature_image":
+                raise ValidationError(f"{key} cannot be empty.", details={"fields": [key]})
+        texts = [str(changes.get(k) or "") for k in ("title", "intro_text", "closing_text")]
+        unknown = unknown_letter_fields(spec, *texts)
+        if unknown:
+            raise ValidationError(
+                "These merge fields do not exist for this letter: " + ", ".join(unknown) + ".",
+                details={"fields": unknown},
+            )
+        return changes
+
+    def save(self, actor: User, kind: str, layout: str, data: Any) -> Any:
+        from app.modules.payroll.models import DocumentTemplate
+
+        spec = self._spec(kind, layout)
+        changes = self._changes(spec, data)
+        row = self.repo.get(actor.company_id, kind, layout)
+        if row is None:
+            row = DocumentTemplate(
+                company_id=actor.company_id,
+                kind=kind,
+                layout=layout,
+                options={},
+                is_default=False,
+                updated_by=actor.id,
+            )
+            self.repo.add(row)
+        row.options = {**(row.options or {}), **changes}
+        row.updated_by = actor.id
+        self.repo.flush()
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="DOCUMENT_TEMPLATE_SAVED",
+            entity_type="document_template",
+            entity_id=row.id,
+            details={"kind": kind, "layout": layout, "fields": sorted(changes)},
+        )
+        self.db.commit()
+        return self.get_kind(actor.company_id, kind)
+
+    def set_default(self, actor: User, kind: str, layout: str) -> Any:
+        from app.modules.payroll.models import DocumentTemplate
+
+        self._spec(kind, layout)
+        current = self.repo.get_default(actor.company_id, kind)
+        if current is not None and current.layout == layout:
+            return self.get_kind(actor.company_id, kind)
+        if current is not None:
+            current.is_default = False
+            self.repo.flush()  # the one-default index is checked row by row
+        row = self.repo.get(actor.company_id, kind, layout)
+        if row is None:
+            row = DocumentTemplate(
+                company_id=actor.company_id,
+                kind=kind,
+                layout=layout,
+                options={},
+                is_default=True,
+                updated_by=actor.id,
+            )
+            self.repo.add(row)
+        else:
+            row.is_default = True
+            row.updated_by = actor.id
+        self.repo.flush()
+        self.audit.record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="DOCUMENT_TEMPLATE_DEFAULT_SET",
+            entity_type="document_template",
+            entity_id=row.id,
+            details={"kind": kind, "layout": layout},
+        )
+        self.db.commit()
+        return self.get_kind(actor.company_id, kind)
+
+    def set_enabled(self, actor: User, kind: str, enabled: bool) -> Any:
+        """Switch a letter on or off for the whole company (the Zoho "Enable now").
+        Payslips are always on, so asking for one is a 404 like an unknown kind."""
+        spec = self._kind(kind)
+        choice = spec.portal_setting_choice
+        if not choice:
+            raise NotFoundError("Document template not found.")
+        settings = SettingsService(self.db)
+        current = list(settings.value(actor.company_id, "payroll.enabled_letters") or [])
+        if enabled and choice not in current:
+            current.append(choice)
+        elif not enabled and choice in current:
+            current.remove(choice)
+        changes = settings.store(actor.company_id, {"payroll.enabled_letters": current})
+        if changes:
+            self.audit.record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="DOCUMENT_TEMPLATE_ENABLED" if enabled else "DOCUMENT_TEMPLATE_DISABLED",
+                entity_type="document_template",
+                entity_id=None,
+                details={"kind": kind},
+            )
+        self.db.commit()
+        return self.get_kind(actor.company_id, kind)
+
+    def reset(self, actor: User, kind: str, layout: str) -> Any:
+        """Back to the catalogue's options. The layout stays the default if it was."""
+        self._spec(kind, layout)
+        row = self.repo.get(actor.company_id, kind, layout)
+        if row is not None and row.options:
+            if row.is_default:
+                row.options = {}
+                row.updated_by = actor.id
+                self.repo.flush()
+            else:
+                self.repo.delete(row)
+            self.audit.record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="DOCUMENT_TEMPLATE_RESET",
+                entity_type="document_template",
+                entity_id=None,
+                details={"kind": kind, "layout": layout},
+            )
+            self.db.commit()
+        return self.get_kind(actor.company_id, kind)
+
+    # -- preview ----------------------------------------------------------------------
+
+    def _letter_samples(self, company_id: uuid.UUID, spec: Any) -> dict[str, str]:
+        """The sample values, written the company's way (its name, currency, dates)."""
+        from app.core.document_layouts import sample_letter_values
+
+        values = sample_letter_values(spec)
+        if not values:
+            return values
+        company = self.company_repo.get_by_id(company_id)
+        country = company.country if company else None
+        currency = company.currency if company else None
+        fmt_date = company_date_formatter(self.db, company_id)
+
+        def money(amount: str) -> str:
+            return format_money(Decimal(amount), country, currency)
+
+        overrides = {
+            "company.name": company.name if company else values.get("company.name", ""),
+            "employee.hire_date": fmt_date(date(2022, 4, 1)),
+            "letter.date": fmt_date(company_today(self.db, company_id)),
+            "salary.annual_ctc": money("1440000"),
+            "salary.monthly_gross": money("120000"),
+            "salary.previous_ctc": money("1200000"),
+            "salary.effective_from": fmt_date(date(2027, 1, 1)),
+            "bonus.amount": money("100000"),
+        }
+        return {k: overrides.get(k, v) for k, v in values.items()}
+
+    def preview(self, actor: User, kind: str, layout: str, data: Any) -> bytes:
+        """The PDF ``kind`` would print with the saved options plus ``data`` (unsaved), for
+        a made-up employee. Saves nothing."""
+        from app.core.document_layouts import merged_options
+
+        spec = self._spec(kind, layout)
+        changes = self._changes(spec, data)
+        row = self.repo.get(actor.company_id, kind, layout)
+        options = merged_options(spec, {**((row.options if row else None) or {}), **changes})
+        company = self.company_repo.get_by_id(actor.company_id)
+        if spec.group == "payslip":
+            return self._preview_payslip(actor.company_id, company, spec, layout, options)
+        return self._preview_letter(actor.company_id, company, spec, layout, options)
+
+    def _preview_payslip(
+        self, company_id: uuid.UUID, company: Any, spec: Any, layout: str, options: dict
+    ) -> bytes:
+        from app.modules.payroll.document_render import Line, PayslipDoc, render_payslip
+
+        country = company.country if company else None
+        currency = company.currency if company else None
+        pack = pack_for(country) or pack_for(DEFAULT_COUNTRY)
+        fmt_date = company_date_formatter(self.db, company_id)
+
+        def money(amount: str) -> str:
+            return format_money(Decimal(amount), country, currency)
+
+        name, address = _company_letterhead(company)
+        today = company_today(self.db, company_id)
+        fnf = spec.key == "fnf_payslip"
+        details = _payslip_details(
+            options,
+            name="Asha Rao",
+            code="ACME-0042",
+            designation="Senior Accountant",
+            department="Finance",
+            location=(company.city if company else None) or "Head office",
+            joined=fmt_date(date(2022, 4, 1)),
+            pay_date=fmt_date(today),
+            tax_label=pack.tax_id_label if pack else None,
+            tax_masked="•••••••34F",
+            bank_masked="XXXXXX0101",
+            period=f"{_MONTH_NAMES[today.month - 1]} {today.year}",
+            last_day=fmt_date(today) if fnf else None,
+            statutory_ids=[
+                (label, "Sample number")
+                for label, _pattern, _hint in employee_id_fields(country).values()
+            ],
+        )
+        ytd = bool(options.get("show_ytd")) and not fnf
+        earnings = [
+            Line("Basic", money("60000"), money("540000") if ytd else None),
+            Line("House Rent Allowance", money("30000"), money("270000") if ytd else None),
+            Line("Special Allowance", money("30000"), money("270000") if ytd else None),
+        ]
+        deductions = [
+            Line("Provident Fund", money("1800"), money("16200") if ytd else None),
+            Line("Professional Tax", money("200"), money("1800") if ytd else None),
+            Line("Income Tax", money("20130"), money("181170") if ytd else None),
+        ]
+        summary: list[tuple[str, str]] = []
+        if fnf:
+            earnings = [
+                Line("Salary for unpaid days (12 days)", money("46451.61")),
+                Line("Leave encashment (8 days)", money("30967.74")),
+                Line("Gratuity", money("173076.92")),
+            ]
+            deductions = [Line("Notice period recovery (5 days)", money("19354.84"))]
+        doc = PayslipDoc(
+            company_name=name,
+            address_lines=address,
+            title=(
+                "Full and final settlement statement"
+                if fnf
+                else f"Payslip for the month of {_MONTH_NAMES[today.month - 1]} {today.year}"
+            ),
+            details=details,
+            net_pay=money("231141.43") if fnf else money("97870"),
+            net_label="Net Settlement" if fnf else "Total Net Pay",
+            days_line=None if fnf else "Paid days: 28 | LOP days: 3",
+            earnings=earnings,
+            deductions=deductions,
+            gross_total=money("250496.27") if fnf else money("120000"),
+            deductions_total=money("19354.84") if fnf else money("22130"),
+            gross_ytd=money("1080000") if ytd else None,
+            deductions_ytd=money("199170") if ytd else None,
+            employer_contributions=[
+                Line("Employer Provident Fund", money("1800")),
+                Line("EDLI and admin charges", money("165")),
+            ],
+            reimbursements=None if fnf else money("2000"),
+            net_words=amount_in_words(Decimal("231141.43") if fnf else Decimal("97870"), country),
+            net_formula=(
+                "Total Earnings - Total Recoveries" if fnf else "Gross Earnings - Total Deductions"
+            ),
+            summary_rows=summary,
+        )
+        return render_payslip(doc, layout, options, _company_logo(company))
+
+    def _preview_letter(
+        self, company_id: uuid.UUID, company: Any, spec: Any, layout: str, options: dict
+    ) -> bytes:
+        from app.core.template_catalogue import render_text
+        from app.modules.payroll.document_render import BreakupRow, LetterDoc, render_letter
+
+        country = company.country if company else None
+        currency = company.currency if company else None
+
+        def money(amount: str) -> str:
+            return format_money(Decimal(amount), country, currency)
+
+        values = self._letter_samples(company_id, spec)
+        name, address = _company_letterhead(company)
+        doc = LetterDoc(
+            company_name=name,
+            address_lines=address,
+            title=render_text(options["title"], values),
+            date_text=values.get("letter.date", ""),
+            intro=render_text(options["intro_text"], values),
+            closing=render_text(options["closing_text"], values),
+            default_signer_name="Priya Shah",
+            default_signer_title="HR Manager",
+        )
+        if spec.key == "bonus_letter":
+            doc.facts = [
+                ("Bonus", values["bonus.label"]),
+                ("Amount", values["bonus.amount"]),
+                ("Paid with salary for", values["bonus.period"]),
+            ]
+        else:
+            doc.earnings = [
+                BreakupRow("Basic", money("60000"), money("720000")),
+                BreakupRow("House Rent Allowance", money("30000"), money("360000")),
+                BreakupRow("Special Allowance", money("30000"), money("360000")),
+            ]
+            doc.total = BreakupRow("Total", money("120000"), money("1440000"))
+        return render_letter(doc, layout, options, _company_logo(company))
+
+
+def _payslip_details(
+    options: dict,
+    *,
+    name: str,
+    code: str,
+    designation: str | None,
+    department: str | None,
+    location: str | None,
+    joined: str | None,
+    pay_date: str | None,
+    tax_label: str | None,
+    tax_masked: str | None,
+    bank_masked: str | None,
+    period: str,
+    last_day: str | None = None,
+    statutory_ids: list[tuple[str, str]] | None = None,
+) -> list[tuple[str, str]]:
+    """The employee details block of a payslip, in order, honouring the template's
+    show/hide options. Tax number and bank account are only ever printed masked."""
+    rows: list[tuple[str, str]] = [("Employee Name", name), ("Employee ID", code or "—")]
+    if options.get("show_designation", True):
+        rows.append(("Designation", designation or "—"))
+    if options.get("show_department", True):
+        rows.append(("Department", department or "—"))
+    if options.get("show_work_location"):
+        rows.append(("Work Location", location or "—"))
+    if options.get("show_date_of_joining", True):
+        rows.append(("Date of Joining", joined or "—"))
+    if last_day:
+        rows.append(("Last Working Day", last_day))
+    else:
+        rows.append(("Pay Period", period))
+    if options.get("show_pay_date", True) and pay_date:
+        rows.append(("Pay Date", pay_date))
+    if options.get("show_tax_id") and tax_label:
+        rows.append((tax_label, tax_masked or "—"))
+    if options.get("show_bank_account", True) and bank_masked:
+        rows.append(("Bank Account", bank_masked))
+    # WP44: the employee's statutory numbers (UAN, PF member ID, ESI IP number), each only
+    # when recorded.
+    if options.get("show_statutory_ids", True):
+        rows.extend(statutory_ids or [])
+    return rows
+
+
+class PayrollLetterService:
+    """Salary revision letters, bonus letters and final settlement statements, drawn in the
+    company's templates. HR-level may produce any of them for anyone in the company; an
+    employee may download their own letters only when the company allows that kind on
+    the Employee portal setting."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.company_repo = CompanyRepository(db)
+        self.employee_repo = EmployeeRepository(db)
+        self.department_repo = DepartmentRepository(db)
+        self.section_repo = EmployeeSectionRepository(db)
+        self.structure_repo = SalaryStructureRepository(db)
+        self.user_repo = UserRepository(db)
+        self.templates = DocumentTemplateService(db)
+
+    # -- who and what -----------------------------------------------------------------
+
+    def require_enabled(self, company_id: uuid.UUID, choice: str) -> None:
+        """A letter switched off on its template page is refused for everyone (409)."""
+        enabled = SettingsService(self.db).value(company_id, "payroll.enabled_letters") or []
+        if choice not in enabled:
+            raise ConflictError(
+                "This letter is switched off. Enable it in Settings, Payroll, Payslip and "
+                "letter templates first."
+            )
+
+    def require_portal_document(self, company_id: uuid.UUID, choice: str) -> None:
+        self.require_enabled(company_id, choice)
+        allowed = SettingsService(self.db).value(company_id, "payroll.portal_documents") or []
+        if choice not in allowed:
+            raise ForbiddenError(
+                "Your company has not made this letter available for download. Ask HR."
+            )
+
+    def _own_employee(self, actor: User) -> Employee:
+        emp = self.employee_repo.get_by_user_id(actor.company_id, actor.id)
+        if emp is None:
+            raise NotFoundError("Employee profile not found.")
+        return emp
+
+    def _employee(self, actor: User, employee_id: uuid.UUID) -> Employee:
+        emp = self.employee_repo.get_by_id(employee_id, actor.company_id)
+        if emp is None:
+            raise NotFoundError("Employee not found.")
+        return emp
+
+    def _signer(self, actor: User) -> tuple[str, str]:
+        """Who signs when the template names nobody: the HR person issuing it, else the
+        company's owner."""
+        name_of = company_name_formatter(self.db, actor.company_id)
+        if actor.role == UserRole.hr_admin:
+            emp = self.employee_repo.get_by_user_id(actor.company_id, actor.id)
+            if emp is not None:
+                return name_of(emp), emp.position or "HR Manager"
+            return actor.username or "HR Manager", "HR Manager"
+        owners = self.user_repo.list_active_owners(actor.company_id)
+        if owners:
+            emp = self.employee_repo.get_by_user_id(actor.company_id, owners[0].id)
+            return (name_of(emp) if emp else owners[0].username or "Authorised Signatory"), (
+                emp.position if emp and emp.position else "Director"
+            )
+        return "Authorised Signatory", ""
+
+    def _employee_values(self, company_id: uuid.UUID, employee: Employee) -> dict[str, str]:
+        company = self.company_repo.get_by_id(company_id)
+        fmt_date = company_date_formatter(self.db, company_id)
+        name_of = company_name_formatter(self.db, company_id)
+        dept = (
+            self.department_repo.get_by_id(employee.department_id, company_id)
+            if employee.department_id
+            else None
+        )
+        addr = self.section_repo.find_address_by_kind(employee.id, company_id, "current")
+        if addr is None:
+            addr = self.section_repo.find_address_by_kind(employee.id, company_id, "permanent")
+        address = (
+            ", ".join(
+                p
+                for p in (
+                    addr.line1,
+                    addr.line2,
+                    addr.city,
+                    addr.state,
+                    addr.postal_code,
+                )
+                if p
+            )
+            if addr is not None
+            else ""
+        )
+        return {
+            "company.name": company.name if company else "",
+            "employee.full_name": name_of(employee),
+            "employee.code": employee.employee_code or "",
+            "employee.position": employee.position or "",
+            "employee.department": dept.name if dept else "",
+            "employee.hire_date": fmt_date(employee.hire_date),
+            "employee.address": address or "—",
+            "letter.date": fmt_date(company_today(self.db, company_id)),
+        }
+
+    # -- drawing ----------------------------------------------------------------------
+
+    def _letter(
+        self,
+        company_id: uuid.UUID,
+        kind: str,
+        values: dict[str, str],
+        signer: tuple[str, str],
+        *,
+        breakup: list[tuple[str, str, str]] | None = None,
+        total: tuple[str, str, str] | None = None,
+        facts: list[tuple[str, str]] | None = None,
+    ) -> bytes:
+        from app.core.document_layouts import DOCUMENT_KINDS
+        from app.core.template_catalogue import render_text
+        from app.modules.payroll.document_render import BreakupRow, LetterDoc, render_letter
+
+        spec = DOCUMENT_KINDS[kind]
+        if spec.portal_setting_choice:
+            self.require_enabled(company_id, spec.portal_setting_choice)
+        layout, options = self.templates.resolve(company_id, kind)
+        company = self.company_repo.get_by_id(company_id)
+        name, address = _company_letterhead(company)
+        doc = LetterDoc(
+            company_name=name,
+            address_lines=address,
+            title=render_text(options["title"], values),
+            date_text=values.get("letter.date", ""),
+            intro=render_text(options["intro_text"], values),
+            closing=render_text(options["closing_text"], values),
+            earnings=[BreakupRow(*r) for r in breakup or []],
+            total=BreakupRow(*total) if total else None,
+            facts=facts or [],
+            default_signer_name=signer[0],
+            default_signer_title=signer[1],
+        )
+        return render_letter(doc, layout, options, _company_logo(company))
+
+    def render_breakup_letter(
+        self,
+        company_id: uuid.UUID,
+        kind: str,
+        employee: Employee,
+        values: dict[str, str],
+        rows: list[tuple[str, str, str]],
+        total: tuple[str, str, str],
+        signer_name: str,
+        signer_title: str,
+    ) -> bytes:
+        merged = {**self._employee_values(company_id, employee), **values}
+        return self._letter(
+            company_id, kind, merged, (signer_name, signer_title), breakup=rows, total=total
+        )
+
+    # -- salary revision letters ------------------------------------------------------
+
+    def list_revisions(self, company_id: uuid.UUID, employee: Employee) -> list[Any]:
+        """Every salary change after the first salary, newest first."""
+        from app.modules.payroll.repository import salary_rows
+        from app.modules.payroll.schemas import SalaryRevisionItemOut
+
+        rows = salary_rows(self.db, company_id, employee.id)
+        out = [
+            SalaryRevisionItemOut(
+                id=row.id,
+                ctc=row.ctc,
+                effective_from=row.effective_from,
+                previous_ctc=rows[i - 1].ctc,
+                revision_reason=row.revision_reason,
+            )
+            for i, row in enumerate(rows)
+            if i > 0
+        ]
+        return list(reversed(out))
+
+    def revision_letter(
+        self, actor: User, salary_id: uuid.UUID, employee_id: uuid.UUID | None
+    ) -> tuple[bytes, str]:
+        from app.modules.payroll.repository import salary_rows
+
+        company_id = actor.company_id
+        if employee_id is None:
+            employee = self._own_employee(actor)
+            self.require_portal_document(company_id, "revision_letter")
+        else:
+            employee = self._employee(actor, employee_id)
+        rows = salary_rows(self.db, company_id, employee.id)
+        index = next((i for i, r in enumerate(rows) if r.id == salary_id), None)
+        if index is None:
+            raise NotFoundError("Salary revision not found.")
+        if index == 0:
+            raise ValidationError(
+                "This is the employee's first salary, not a revision; there is no revision "
+                "letter for it."
+            )
+        salary, previous = rows[index], rows[index - 1]
+        structure = self.structure_repo.get_by_id_including_deleted(salary.structure_id, company_id)
+        if structure is None:
+            raise NotFoundError("Salary structure not found.")
+        company = self.company_repo.get_by_id(company_id)
+        country = company.country if company else None
+        currency = company.currency if company else None
+
+        def money(value: Decimal) -> str:
+            return format_money(value, country, currency)
+
+        monthly, _, monthly_gross = resolve_monthly_earning_breakdown(
+            structure.components, salary.ctc
+        )
+        annual, _, _ = resolve_earning_breakdown(structure.components, salary.ctc)
+        annual_map = {a.code: a.amount or Decimal("0.00") for a in annual}
+        breakup = [
+            (
+                m.name,
+                money(m.amount or Decimal("0.00")),
+                money(annual_map.get(m.code, Decimal("0"))),
+            )
+            for m in monthly
+            if m.amount is not None
+        ]
+        annual_total = sum((annual_map.get(m.code, Decimal("0")) for m in monthly), Decimal("0"))
+        change = (
+            ((salary.ctc - previous.ctc) / previous.ctc * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if previous.ctc
+            else Decimal("0.00")
+        )
+        fmt_date = company_date_formatter(self.db, company_id)
+        values = {
+            **self._employee_values(company_id, employee),
+            "salary.annual_ctc": money(salary.ctc),
+            "salary.monthly_gross": money(monthly_gross),
+            "salary.effective_from": fmt_date(salary.effective_from),
+            "salary.previous_ctc": money(previous.ctc),
+            "salary.change_percent": f"{change}%",
+        }
+        pdf = self._letter(
+            company_id,
+            "revision_letter",
+            values,
+            self._signer(actor),
+            breakup=breakup,
+            total=("Total", money(monthly_gross), money(annual_total)),
+        )
+        name = values["employee.full_name"].replace(" ", "_")
+        return pdf, f"Salary_Revision_Letter_{name}_{salary.effective_from.isoformat()}.pdf"
+
+    # -- bonus letters ----------------------------------------------------------------
+
+    def list_bonuses(self, company_id: uuid.UUID, employee: Employee, *, own: bool) -> list[Any]:
+        """The employee's bonus lines. An employee sees only those already paid with an
+        approved or paid run; HR sees every one."""
+        from app.modules.payroll.repository import bonus_adjustments
+        from app.modules.payroll.schemas import BonusLetterItemOut
+
+        rows = bonus_adjustments(self.db, company_id, employee.id)
+        if own:
+            rows = [r for r in rows if self._bonus_paid(r)]
+        return [
+            BonusLetterItemOut(
+                id=r.id, label=r.label, amount=r.amount, month=r.month, status=r.status
+            )
+            for r in rows
+        ]
+
+    def _bonus_paid(self, row: Any) -> bool:
+        if row.payroll_run_id is None:
+            return False
+        run = self.db.get(PayrollRun, row.payroll_run_id)
+        return run is not None and run.status in (PayrollRunStatus.approved, PayrollRunStatus.paid)
+
+    def bonus_letter(
+        self, actor: User, adjustment_id: uuid.UUID, employee_id: uuid.UUID | None
+    ) -> tuple[bytes, str]:
+        from app.modules.payroll.repository import PayrollAdjustmentRepository
+
+        company_id = actor.company_id
+        if employee_id is None:
+            employee = self._own_employee(actor)
+            self.require_portal_document(company_id, "bonus_letter")
+        else:
+            employee = self._employee(actor, employee_id)
+        row = PayrollAdjustmentRepository(self.db).get(company_id, adjustment_id)
+        if row is None or row.employee_id != employee.id or row.category != "bonus":
+            raise NotFoundError("Bonus not found.")
+        if employee_id is None and not self._bonus_paid(row):
+            raise NotFoundError("Bonus not found.")
+        company = self.company_repo.get_by_id(company_id)
+        amount = format_money(
+            row.amount, company.country if company else None, company.currency if company else None
+        )
+        period = f"{_MONTH_NAMES[row.month.month - 1]} {row.month.year}"
+        values = {
+            **self._employee_values(company_id, employee),
+            "bonus.label": row.label,
+            "bonus.amount": amount,
+            "bonus.period": period,
+        }
+        pdf = self._letter(
+            company_id,
+            "bonus_letter",
+            values,
+            self._signer(actor),
+            facts=[("Bonus", row.label), ("Amount", amount), ("Paid with salary for", period)],
+        )
+        name = values["employee.full_name"].replace(" ", "_")
+        return pdf, f"Bonus_Letter_{name}_{row.month.strftime('%Y_%m')}.pdf"
+
+    # -- final settlement statement ---------------------------------------------------
+
+    def fnf_statement(self, actor: User, employee_id: uuid.UUID) -> tuple[bytes, str]:
+        """The full and final settlement as a statement in the final settlement payslip
+        template. HR-level only (the settlement itself is)."""
+        from app.modules.hr.service import EmployeeService
+        from app.modules.payroll.document_render import Line, PayslipDoc, render_payslip
+
+        company_id = actor.company_id
+        employee = self._employee(actor, employee_id)
+        fnf = EmployeeService(self.db).calculate_fnf(company_id, employee_id, actor)
+        layout, options = self.templates.resolve(company_id, "fnf_payslip")
+        company = self.company_repo.get_by_id(company_id)
+        country = company.country if company else None
+        currency = company.currency if company else None
+        pack = pack_for(country) or pack_for(DEFAULT_COUNTRY)
+
+        def money(value: Decimal) -> str:
+            return format_money(value, country, currency)
+
+        values = self._employee_values(company_id, employee)
+        dept = values["employee.department"] or None
+        details = _payslip_details(
+            options,
+            name=values["employee.full_name"],
+            code=employee.employee_code,
+            designation=employee.position,
+            department=dept,
+            location=company.city if company else None,
+            joined=values["employee.hire_date"],
+            pay_date=None,
+            tax_label=pack.tax_id_label if pack else None,
+            tax_masked=f"•••••••{employee.tax_id_last3}" if employee.tax_id_last3 else None,
+            bank_masked=None,
+            period="",
+            last_day=company_date_formatter(self.db, company_id)(fnf.last_working_date),
+            statutory_ids=StatutoryIdsService(self.db).values(company_id, employee.id),
+        )
+        zero = Decimal("0.00")
+        earning_items = [
+            (f"Salary for unpaid days ({fnf.unpaid_salary_days} days)", fnf.unpaid_salary_amount),
+            (
+                f"Leave encashment ({fnf.encashable_leave_days} days)",
+                fnf.leave_encashment_amount,
+            ),
+            ("Gratuity and bonus", fnf.gratuity_bonus),
+            ("End of service gratuity", fnf.end_of_service_gratuity),
+            ("Severance pay", fnf.severance_pay),
+            ("Pending reimbursements", fnf.pending_reimbursements),
+        ]
+        deduction_items = [
+            (
+                f"Notice period recovery ({fnf.notice_recovery_days} days)",
+                fnf.notice_recovery_amount,
+            ),
+            ("Asset recoveries", fnf.asset_deductions),
+        ]
+        earnings = [Line(n, money(a)) for n, a in earning_items if a and a != zero]
+        deductions = [Line(n, money(a)) for n, a in deduction_items if a and a != zero]
+        gross = sum((a for _, a in earning_items if a), zero)
+        recoveries = sum((a for _, a in deduction_items if a), zero)
+        net = fnf.total_settlement_amount
+        name, address = _company_letterhead(company)
+        doc = PayslipDoc(
+            company_name=name,
+            address_lines=address,
+            title="Full and final settlement statement",
+            details=details,
+            net_pay=money(net),
+            net_label="Net Settlement",
+            days_line=None,
+            earnings=earnings,
+            deductions=deductions,
+            gross_total=money(gross),
+            deductions_total=money(recoveries),
+            net_words=amount_in_words(net, country),
+            net_formula="Total Earnings - Total Recoveries",
+        )
+        pdf = render_payslip(doc, layout, options, _company_logo(company))
+        file_name = values["employee.full_name"].replace(" ", "_")
+        return pdf, f"Final_Settlement_{file_name}.pdf"
+
+    # -- employee portal --------------------------------------------------------------
+
+    def portal(self, company_id: uuid.UUID) -> Any:
+        from app.modules.payroll.schemas import PayrollPortalOut
+
+        settings_service = SettingsService(self.db)
+        message = (
+            settings_service.value(company_id, "payroll.portal_banner_message") or ""
+        ).strip()
+        until = settings_service.value(company_id, "payroll.portal_banner_until") or ""
+        if message and until:
+            try:
+                if company_today(self.db, company_id) > date.fromisoformat(until):
+                    message = ""
+            except ValueError:
+                message = ""
+        return PayrollPortalOut(
+            banner_message=message or None,
+            contact_name=settings_service.value(company_id, "payroll.portal_contact_name") or None,
+            contact_email=settings_service.value(company_id, "payroll.portal_contact_email")
+            or None,
+            documents=[
+                d
+                for d in settings_service.value(company_id, "payroll.portal_documents") or []
+                if d in (settings_service.value(company_id, "payroll.enabled_letters") or [])
+            ],
+        )
+
+
+class StatutoryIdsService:
+    """WP44: an employee's statutory numbers (India: UAN, PF member ID, ESI IP number).
+    The country's payroll pack says which numbers exist and their format; a number
+    belongs to one employee of a company. Audits name fields, never values."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = StatutoryIdsRepository(db)
+        self.employee_repo = EmployeeRepository(db)
+        self.config = StatutoryConfigService(db)
+        self.audit = AuditService(db)
+
+    def _out(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> EmployeeStatutoryIdsOut:
+        row = self.repo.for_employee(company_id, employee_id)
+        country = self.config.company_country(company_id)
+        return EmployeeStatutoryIdsOut(
+            employee_id=employee_id,
+            fields=[
+                StatutoryIdField(
+                    key=key,
+                    label=label,
+                    hint=hint,
+                    value=getattr(row, key, None) if row is not None else None,
+                )
+                for key, (label, _pattern, hint) in employee_id_fields(country).items()
+            ],
+        )
+
+    def values(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> list[tuple[str, str]]:
+        """(label, number) for each number the employee has, in the country's order."""
+        return [(f.label, f.value) for f in self._out(company_id, employee_id).fields if f.value]
+
+    def mine(self, actor: User) -> EmployeeStatutoryIdsOut:
+        emp = self.employee_repo.get_by_user_id(actor.company_id, actor.id)
+        if emp is None:
+            raise NotFoundError("Employee profile not found.")
+        return self._out(actor.company_id, emp.id)
+
+    def _employee(self, actor: User, employee_id: uuid.UUID) -> Employee:
+        emp = self.employee_repo.get_by_id(employee_id, actor.company_id)
+        if emp is None:
+            raise NotFoundError("Employee not found.")
+        return emp
+
+    def get(self, actor: User, employee_id: uuid.UUID) -> EmployeeStatutoryIdsOut:
+        emp = self._employee(actor, employee_id)
+        return self._out(actor.company_id, emp.id)
+
+    def update(
+        self, actor: User, employee_id: uuid.UUID, data: EmployeeStatutoryIdsUpdate
+    ) -> EmployeeStatutoryIdsOut:
+        from app.modules.payroll.models import EmployeeStatutoryIds
+
+        emp = self._employee(actor, employee_id)
+        country = self.config.company_country(actor.company_id)
+        changes = data.model_dump(exclude_unset=True)
+        offered = employee_id_fields(country)
+        for field, value in changes.items():
+            if field not in offered:
+                raise ValidationError(
+                    f"{field}: employees in {country_name(country)} have no such number.",
+                    details={"field": field},
+                )
+            problem = employee_id_problem(country, field, value)
+            if problem:
+                raise ValidationError(f"{field}: {problem}", details={"field": field})
+        for field, value in changes.items():
+            if value is not None and self.repo.holder(actor.company_id, field, value, emp.id):
+                # Never echo the number: only its name.
+                raise ConflictError(f"Another employee already has this {offered[field][0]}.")
+
+        row = self.repo.for_employee(actor.company_id, emp.id)
+        if row is None:
+            row = EmployeeStatutoryIds(company_id=actor.company_id, employee_id=emp.id)
+            self.repo.add(row)
+        changed = sorted(f for f, v in changes.items() if getattr(row, f) != v)
+        if changed:
+            for field in changed:
+                setattr(row, field, changes[field])
+            row.updated_by = actor.id
+            self.repo.flush()
+            self.audit.record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="EMPLOYEE_STATUTORY_IDS_UPDATED",
+                entity_type="employee",
+                entity_id=emp.id,
+                details={"fields": changed},
+            )
+        self.db.commit()
+        return self._out(actor.company_id, emp.id)
+
+
+class EmployeePfSettingsService:
+    """WP45: an employee's own provident-fund settings, HR only, audited by field name."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = EmployeePfSettingsRepository(db)
+        self.employee_repo = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def _employee(self, actor: User, employee_id: uuid.UUID) -> Employee:
+        emp = self.employee_repo.get_by_id(employee_id, actor.company_id)
+        if emp is None:
+            raise NotFoundError("Employee not found.")
+        return emp
+
+    def _out(self, employee_id: uuid.UUID, row: Any) -> EmployeePfSettingsOut:
+        return EmployeePfSettingsOut(
+            employee_id=employee_id,
+            pf_exempt=bool(row.pf_exempt) if row is not None else False,
+            pf_wage_rule=row.pf_wage_rule if row is not None else None,
+        )
+
+    def get(self, actor: User, employee_id: uuid.UUID) -> EmployeePfSettingsOut:
+        emp = self._employee(actor, employee_id)
+        return self._out(emp.id, self.repo.for_employee(actor.company_id, emp.id))
+
+    def update(
+        self, actor: User, employee_id: uuid.UUID, data: EmployeePfSettingsUpdate
+    ) -> EmployeePfSettingsOut:
+        from app.modules.payroll.models import EmployeePfSettings
+
+        emp = self._employee(actor, employee_id)
+        changes = data.model_dump(exclude_unset=True)
+        if changes.get("pf_exempt", False) is None:
+            changes.pop("pf_exempt")
+        row = self.repo.for_employee(actor.company_id, emp.id)
+        if row is None:
+            if not changes:
+                return self._out(emp.id, None)
+            row = EmployeePfSettings(
+                company_id=actor.company_id, employee_id=emp.id, pf_exempt=False
+            )
+            self.repo.add(row)
+        changed = sorted(f for f, v in changes.items() if getattr(row, f) != v)
+        if changed:
+            for field in changed:
+                setattr(row, field, changes[field])
+            row.updated_by = actor.id
+            self.repo.flush()
+            self.audit.record(
+                company_id=actor.company_id,
+                actor=actor,
+                action="EMPLOYEE_PF_SETTINGS_UPDATED",
+                entity_type="employee",
+                entity_id=emp.id,
+                details={"fields": changed},
+            )
+        self.db.commit()
+        return self._out(emp.id, row)

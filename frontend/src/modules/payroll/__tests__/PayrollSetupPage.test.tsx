@@ -483,8 +483,39 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
         "pt_state_source",
         "pt_exempt_states",
         "tds_enabled",
+        // WP44: the tax deductor, where the country has income tax.
+        "tds_circle",
+        "deductor_name",
+        "deductor_designation",
       ].sort(),
     );
+  });
+
+  it("WP44: the company's registration numbers are the country's, and an empty one clears", async () => {
+    const user = userEvent.setup();
+    vi.mocked(payrollApi.getStatutoryConfig).mockResolvedValue({
+      ...mockStatutoryConfig,
+      country: "IN",
+      offered_schemes: ["epf", "esi", "income_tax", "lwf", "professional_tax"],
+      tan_number: null,
+      esi_employer_code: "31000123450001001",
+      employer_id_fields: [
+        { key: "tan_number", label: "TAN", hint: "ABCD12345E", value: null },
+        { key: "esi_employer_code", label: "ESI employer code", hint: "17 digits", value: "31000123450001001" },
+      ],
+    });
+    vi.mocked(payrollApi.updateStatutoryConfig).mockResolvedValue(mockStatutoryConfig);
+    renderSetupPage("/payroll/setup?tab=statutory");
+    await user.type(await screen.findByLabelText("TAN"), "pnea12345b");
+    await user.clear(screen.getByLabelText("ESI employer code"));
+    await user.type(screen.getByLabelText("Tax deductor's name"), "Priya Shah");
+    await user.click(screen.getByRole("button", { name: /Save Statutory Config/i }));
+    await waitFor(() => expect(payrollApi.updateStatutoryConfig).toHaveBeenCalled());
+    const sent = vi.mocked(payrollApi.updateStatutoryConfig).mock.calls[0][0] as unknown as Record<string, unknown>;
+    expect(sent.tan_number).toBe("PNEA12345B");
+    expect(sent.esi_employer_code).toBeNull();
+    expect(sent.deductor_name).toBe("Priya Shah");
+    expect(sent).not.toHaveProperty("pf_establishment_code");
   });
 
   it("WP32: a UAE company switches GPSSA on from the server's list and nothing Indian is sent", async () => {

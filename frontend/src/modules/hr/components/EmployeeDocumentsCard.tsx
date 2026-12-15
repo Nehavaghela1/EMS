@@ -16,7 +16,16 @@ import {
  * download, and (HR) delete. The server decides who may do what; a refusal shows its
  * message. Wrong file type (422) and too large (413) show the server's message too.
  */
-export function EmployeeDocumentsCard({ employeeId, canManage }: { employeeId: string; canManage: boolean }) {
+export function EmployeeDocumentsCard({
+  employeeId,
+  canManage,
+  canUpload = true,
+}: {
+  employeeId: string;
+  canManage: boolean;
+  /** Hidden when the matrix gives no operate access to hr.employee_documents. */
+  canUpload?: boolean;
+}) {
   const [docs, setDocs] = useState<EmployeeDocument[] | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [docType, setDocType] = useState("id_proof");
@@ -73,6 +82,7 @@ export function EmployeeDocumentsCard({ employeeId, canManage }: { employeeId: s
       <h3>Documents</h3>
       {error && <div className="alert alert-error">{error}</div>}
 
+      {canUpload && (
       <form className="row" style={{ gap: 12, flexWrap: "wrap", alignItems: "flex-end" }} onSubmit={upload}>
         <div className="field">
           <label htmlFor="doc_file">File</label>
@@ -103,6 +113,7 @@ export function EmployeeDocumentsCard({ employeeId, canManage }: { employeeId: s
           {busy ? "Uploading…" : "Upload"}
         </button>
       </form>
+      )}
 
       {docs && docs.length === 0 && <p>No documents yet.</p>}
       {docs && docs.length > 0 && (

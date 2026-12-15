@@ -512,6 +512,16 @@ export function PayrollSetupPage() {
         ]),
       ) as Partial<StatutoryConfig>;
       if (schemeKeys.length > 0) editable.scheme_switches = schemeSwitches;
+      // WP44: the registration numbers the country has, and the tax deductor where there is
+      // income tax. An empty box clears the number.
+      for (const f of statConfig.employer_id_fields ?? []) {
+        (editable as Record<string, unknown>)[f.key] = (statConfig as unknown as Record<string, string | null>)[f.key] || null;
+      }
+      if (has("income_tax")) {
+        for (const key of ["tds_circle", "deductor_name", "deductor_designation"] as const) {
+          editable[key] = statConfig[key] || null;
+        }
+      }
       // An empty state means none (by work location the company state is only a fallback).
       if ("pt_state" in editable) {
         (editable as Record<string, unknown>).pt_state = statConfig.pt_state || null;
@@ -613,6 +623,7 @@ export function PayrollSetupPage() {
             <button
               type="button"
               className="btn btn-ghost"
+              data-esc-back
               onClick={() => {
                 setShowStructureModal(false);
                 setEditingStructureId(null);
@@ -1498,6 +1509,66 @@ export function PayrollSetupPage() {
                 )}
               </div>
               </>)}
+
+              {((statConfig.employer_id_fields ?? []).length > 0 || has("income_tax")) && (
+                <fieldset style={{ border: "1px solid #e2e8f0", borderRadius: "8px", padding: "12px 16px", margin: "1rem 0 0" }}>
+                  <legend style={{ fontSize: "0.95rem", fontWeight: 600, color: "#0f172a", padding: "0 6px" }}>
+                    Registration numbers
+                  </legend>
+                  <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: "#64748b" }}>
+                    Printed on statutory filings and tax certificates. Leave a box empty if the company is not registered.
+                  </p>
+                  <div className="grid grid-2 gap-4">
+                    {(statConfig.employer_id_fields ?? []).map((f) => (
+                      <label key={f.key} style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "flex", flexDirection: "column", gap: "4px" }}>
+                        {f.label}
+                        <input
+                          type="text"
+                          value={(statConfig as unknown as Record<string, string | null>)[f.key] ?? ""}
+                          onChange={(e) => setStatConfig({ ...statConfig, [f.key]: e.target.value.toUpperCase() })}
+                          title={f.hint}
+                          autoComplete="off"
+                          style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", background: "#f8fafc", textTransform: "uppercase" }}
+                        />
+                      </label>
+                    ))}
+                    {has("income_tax") && (
+                      <>
+                        <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "flex", flexDirection: "column", gap: "4px" }}>
+                          TDS circle / AO code
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={statConfig.tds_circle ?? ""}
+                            onChange={(e) => setStatConfig({ ...statConfig, tds_circle: e.target.value })}
+                            style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", background: "#f8fafc" }}
+                          />
+                        </label>
+                        <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "flex", flexDirection: "column", gap: "4px" }}>
+                          Tax deductor&apos;s name
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={statConfig.deductor_name ?? ""}
+                            onChange={(e) => setStatConfig({ ...statConfig, deductor_name: e.target.value })}
+                            style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", background: "#f8fafc" }}
+                          />
+                        </label>
+                        <label style={{ fontSize: "0.82rem", fontWeight: 600, color: "#334155", display: "flex", flexDirection: "column", gap: "4px" }}>
+                          Tax deductor&apos;s designation
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={statConfig.deductor_designation ?? ""}
+                            onChange={(e) => setStatConfig({ ...statConfig, deductor_designation: e.target.value })}
+                            style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.86rem", background: "#f8fafc" }}
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                </fieldset>
+              )}
 
               <div style={{ marginTop: "1rem" }}>
                 <button

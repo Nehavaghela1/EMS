@@ -31,6 +31,15 @@ const KIND_LABELS: Record<ApprovalLevelKind, string> = {
   role: "Anyone with a role",
   employee: "A named person",
 };
+/** Light tints so each form reads as its own card. */
+const CARD_TINTS = [
+  "settings-card--indigo",
+  "settings-card--sky",
+  "settings-card--emerald",
+  "settings-card--amber",
+  "settings-card--rose",
+  "settings-card--violet",
+];
 const ROLE_LABELS: Record<string, string> = { hr_admin: "HR admin", owner: "Owner", manager: "Manager" };
 
 type LevelDraft = { kind: ApprovalLevelKind; role: string | null; employee_id: string | null };
@@ -177,6 +186,7 @@ export function ApprovalsPage() {
               <div className="flex gap-2">
                 <button
                   type="button"
+                  data-esc-back
                   onClick={() => setDraft(null)}
                   className="px-4 py-2 border border-slate-300 text-sm rounded-md"
                 >
@@ -195,7 +205,7 @@ export function ApprovalsPage() {
           }
         />
       </div>
-      <div className="px-8 py-6 flex-1 overflow-auto max-w-4xl">
+      <div className={`px-8 py-6 flex-1 overflow-auto ${draft ? "max-w-4xl" : ""}`}>
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
@@ -210,60 +220,72 @@ export function ApprovalsPage() {
         {!draft &&
           (forms === null
             ? !error && <p className="text-slate-400">Loading approvals…</p>
-            : forms.map((form) => (
-                <section key={form.key} aria-labelledby={`form-${form.key}`} className="mb-8">
-                  <h2 id={`form-${form.key}`} className="text-base font-semibold text-slate-900">
-                    {form.label}
-                  </h2>
-                  <p className="text-sm text-slate-500 mb-3">{form.description}</p>
-                  <table className="w-full text-left text-sm border-t border-slate-200">
-                    <thead className="text-slate-500">
-                      <tr className="border-b border-slate-200">
-                        <th className="py-2 pr-4 font-medium">Flow</th>
-                        <th className="py-2 pr-4 font-medium">Applies to</th>
-                        <th className="py-2 pr-4 font-medium">Approvers, in order</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {form.flows.map((flow) => (
-                        <tr key={flow.id} className="border-b border-slate-200">
-                          <td className="py-2 pr-4">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setStatus(null);
-                                setDraft(toDraft(form.key, flow));
-                              }}
-                              className="text-indigo-700 hover:underline"
-                            >
-                              {flow.name}
-                            </button>
-                          </td>
-                          <td className="py-2 pr-4">{flow.group_name ?? "Everyone"}</td>
-                          <td className="py-2 pr-4">{flow.levels.map((l) => describe(l, people)).join(" → ")}</td>
-                        </tr>
-                      ))}
-                      <tr className="border-b border-slate-200 text-slate-400">
-                        <td className="py-2 pr-4">Default</td>
-                        <td className="py-2 pr-4">Everyone else</td>
-                        <td className="py-2 pr-4">
-                          {form.default_levels.map((l) => describe(l, people)).join(" → ")}; HR can always decide
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStatus(null);
-                      setDraft(toDraft(form.key));
-                    }}
-                    className="mt-2 text-sm text-indigo-700 hover:underline"
-                  >
-                    Add flow to {form.label}
-                  </button>
-                </section>
-              )))}
+            : (
+                <div className="grid gap-5 lg:grid-cols-2">
+                  {forms.map((form, index) => (
+                    <section
+                      key={form.key}
+                      aria-labelledby={`form-${form.key}`}
+                      className={`settings-card ${CARD_TINTS[index % CARD_TINTS.length]} flex flex-col`}
+                    >
+                      <h2 id={`form-${form.key}`} className="text-base font-semibold text-slate-900">
+                        {form.label}
+                      </h2>
+                      <p className="text-sm text-slate-600 mt-1 mb-4">{form.description}</p>
+                      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                        <table className="w-full text-left text-sm">
+                          <thead className="bg-slate-50 text-slate-500">
+                            <tr>
+                              <th className="font-medium">Flow</th>
+                              <th className="font-medium">Applies to</th>
+                              <th className="font-medium">Approvers, in order</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {form.flows.map((flow) => (
+                              <tr key={flow.id} className="border-t border-slate-200">
+                                <td>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStatus(null);
+                                      setDraft(toDraft(form.key, flow));
+                                    }}
+                                    className="text-indigo-700 hover:underline"
+                                  >
+                                    {flow.name}
+                                  </button>
+                                </td>
+                                <td>{flow.group_name ?? "Everyone"}</td>
+                                <td>{flow.levels.map((l) => describe(l, people)).join(" → ")}</td>
+                              </tr>
+                            ))}
+                            <tr className="border-t border-slate-200 text-slate-500">
+                              <td>Default</td>
+                              <td>Everyone else</td>
+                              <td>
+                                {form.default_levels.map((l) => describe(l, people)).join(" → ")}; HR can always decide
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="mt-auto pt-4">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatus(null);
+                            setDraft(toDraft(form.key));
+                          }}
+                          className="px-3 py-1.5 text-sm font-medium rounded-lg bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                        >
+                          <span aria-hidden="true">+ </span>Add flow to {form.label}
+                        </button>
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              ))}
 
         {draft && (
           <>

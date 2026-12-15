@@ -198,4 +198,35 @@ describe("Package 2.3: CompanyLocalePage", () => {
     await user.click(screen.getByRole("button", { name: "Save 1 change" }));
     expect(update).toHaveBeenCalledWith({ "security.mfa_policy": "required" });
   });
+
+  it("Employee payroll portal: picks the letters employees may download and sets the notice's end date", async () => {
+    vi.spyOn(apiModule, "getMyCompany").mockResolvedValueOnce(COMPANY);
+    vi.spyOn(apiModule, "getCompanySettings").mockResolvedValueOnce([
+      setting({
+        key: "payroll.portal_documents",
+        label: "Letters employees can download",
+        type: "choices",
+        choices: ["salary_certificate", "revision_letter", "bonus_letter"],
+        value: ["salary_certificate"],
+        section: "payroll_portal",
+      }),
+      setting({ key: "payroll.portal_banner_until", label: "Show the notice until", type: "date", value: "", section: "payroll_portal" }),
+    ]);
+    const update = vi.spyOn(apiModule, "updateCompanySettings").mockResolvedValueOnce(settings(true));
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/settings/payroll-portal"]}>
+        <CompanyLocalePage title="Employee payroll portal" sections={["payroll_portal"]} showProfile={false} />
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByRole("checkbox", { name: "Bonus letters" }));
+    const until = screen.getByLabelText("Show the notice until");
+    expect(until).toHaveAttribute("type", "date");
+    await user.type(until, "2026-12-31");
+    await user.click(screen.getByRole("button", { name: "Save 2 changes" }));
+    expect(update).toHaveBeenCalledWith({
+      "payroll.portal_documents": ["salary_certificate", "bonus_letter"],
+      "payroll.portal_banner_until": "2026-12-31",
+    });
+  });
 });

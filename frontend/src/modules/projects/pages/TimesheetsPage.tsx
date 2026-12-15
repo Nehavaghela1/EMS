@@ -47,6 +47,8 @@ export function TimesheetsPage() {
   const { notify } = useToast();
   const { activeTimer, startTimer, stopTimer, formatTime, elapsedSeconds } = useTimer();
   const isManagerOrAdmin = canGrant(user, "projects.time_entries", "operate", "team");
+  // Logging time needs operate on time entries; with view only the buttons are hidden.
+  const canLog = canGrant(user, "projects.time_entries", "operate");
 
   const employeeMap = useMemo(() => {
     const map = new Map<string, Employee>();
@@ -304,6 +306,7 @@ export function TimesheetsPage() {
           breadcrumb="Projects & Work"
         />
         <div style={{ display: "flex", gap: "10px" }}>
+{canLog && (
           <button
             type="button"
             className="btn btn-primary"
@@ -313,6 +316,7 @@ export function TimesheetsPage() {
             <span>+</span>
             <span>Log Time Worked</span>
           </button>
+          )}
         </div>
       </div>
 
@@ -424,6 +428,7 @@ export function TimesheetsPage() {
               </div>
               <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
                 <span className="badge badge-muted">{myEntries.length} entries</span>
+{canLog && (
                 <button
                   type="button"
                   className="btn btn-sm btn-outline"
@@ -432,6 +437,7 @@ export function TimesheetsPage() {
                 >
                   + Log Time
                 </button>
+                )}
               </div>
             </div>
 
@@ -441,9 +447,11 @@ export function TimesheetsPage() {
               ) : myEntries.length === 0 ? (
                 <div className="empty-state">
                   <p>No time entries recorded yet.</p>
+{canLog && (
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowLogModal(true)}>
                     Log your first time entry
                   </button>
+                  )}
                 </div>
               ) : (
                 <table className="data-table" style={{ width: "100%" }}>

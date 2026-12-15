@@ -90,6 +90,7 @@ export function TemplatesPage() {
               <div className="flex gap-2">
                 <button
                   type="button"
+                  data-esc-back
                   onClick={() => setParams({})}
                   className="px-4 py-2 border border-slate-300 text-sm rounded-md"
                 >

@@ -48,6 +48,8 @@ export function ReimbursementsPage() {
   const [openingReceipt, setOpeningReceipt] = useState(false);
 
   const isHR = canGrant(user, "payroll.reimbursements", "operate", "company");
+  // Submitting a claim needs operate; with view only the button is hidden.
+  const canClaim = canGrant(user, "payroll.reimbursements", "operate");
   // Left on role: no reimbursement key carries team scope; the server lets a manager
   // review direct reports by role (payroll/service.py list_claims / review_claim).
   const isManager = user?.role === "manager";
@@ -214,9 +216,11 @@ export function ReimbursementsPage() {
           <h1>Reimbursements</h1>
           <p className="text-muted">Submit official business expense claims and track payroll payout approvals</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowSubmitModal(true)}>
-          + Submit Claim
-        </button>
+        {canClaim && (
+          <button className="btn btn-primary" onClick={() => setShowSubmitModal(true)}>
+            + Submit Claim
+          </button>
+        )}
       </div>
 
       {/* Zoho Expense KPI Summary Cards - All 6 cards in a single row */}

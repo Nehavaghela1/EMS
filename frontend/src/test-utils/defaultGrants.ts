@@ -402,6 +402,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "payroll.documents": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "payroll.holds": {
       "level": "operate",
       "mode": "default",
@@ -1068,6 +1073,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "payroll.bank_accounts": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "payroll.documents": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },

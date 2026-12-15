@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
+import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { checkIn, checkOut, getAssignedShift, listAttendance, submitRegularizationRequest } from "../api";
 import { RegularizeAttendanceModal } from "./RegularizeAttendanceModal";
@@ -52,6 +53,9 @@ export function TodayAttendanceCard({
   collapsedPunchTrail?: boolean;
 }) {
   const { user } = useAuth();
+  // Punching and regularizing follow the matrix; with view only the buttons are hidden.
+  const canPunch = canGrant(user, "time_leave.attendance", "operate");
+  const canRegularize = canGrant(user, "time_leave.regularization", "operate");
   const { notify } = useToast();
   const queryClient = useQueryClient();
   const today = todayIso();
@@ -249,6 +253,7 @@ export function TodayAttendanceCard({
             </div>
           </div>
           <div className="check-out-alert-actions" style={{ display: "flex", alignItems: "center", gap: "10px", flexShrink: 0 }}>
+            {canRegularize && (
             <button
               type="button"
               onClick={() => setShowRegularizeModal(true)}
@@ -270,6 +275,7 @@ export function TodayAttendanceCard({
             >
               Regularize Now
             </button>
+            )}
             <button
               type="button"
               onClick={() => setDismissedPastWarning(true)}
@@ -382,9 +388,11 @@ export function TodayAttendanceCard({
                   <div style={{ fontWeight: 600, color: "#1e293b" }}>Not Clocked In</div>
                   <div className="text-muted text-xs">You haven't checked in today.</div>
                 </div>
+                {canPunch && (
                 <button className="btn btn-primary" onClick={handleCheckIn} disabled={checkBusy}>
                   {checkBusy ? "Checking in…" : "Check in"}
                 </button>
+                )}
               </div>
             )}
 
@@ -402,6 +410,7 @@ export function TodayAttendanceCard({
                   </div>
                   <div className="text-muted text-xs">Still clocked in · Active session</div>
                 </div>
+                {canPunch && (
                 <button
                   className="btn btn-primary"
                   onClick={handleCheckOut}
@@ -410,6 +419,7 @@ export function TodayAttendanceCard({
                 >
                   {checkBusy ? "Checking out…" : "Check out"}
                 </button>
+                )}
               </div>
             )}
 
@@ -422,9 +432,11 @@ export function TodayAttendanceCard({
                   </div>
                   <div className="text-muted text-xs">Day open · You can clock back in</div>
                 </div>
+                {canPunch && (
                 <button className="btn btn-primary" onClick={handleCheckIn} disabled={checkBusy}>
                   {checkBusy ? "Checking in…" : "Check in again"}
                 </button>
+                )}
               </div>
             )}
 

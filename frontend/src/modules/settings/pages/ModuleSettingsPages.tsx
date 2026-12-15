@@ -37,3 +37,6 @@ export const PayrollCheckSettings = () => (
 export const SignInPolicySettings = () => (
   <CompanyLocalePage title="Company sign-in policy" sections={["security"]} showProfile={false} />
 );
+export const PayrollPortalSettings = () => (
+  <CompanyLocalePage title="Employee payroll portal" sections={["payroll_portal"]} showProfile={false} />
+);

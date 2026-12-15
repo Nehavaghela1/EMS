@@ -531,6 +531,42 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/payroll/annual-earnings/{employee_id}"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    # Payslip and letter templates (Settings, Payroll): HR-level only.
+    ("GET", "/api/v1/payroll/document-templates"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/document-templates/{kind}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/payroll/document-templates/{kind}/{layout}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/payroll/document-templates/{kind}/{layout}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/default"): ROLES(
+        UserRole.hr_admin
+    ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview"): ROLES(
+        UserRole.hr_admin
+    ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/enabled"): ROLES(UserRole.hr_admin),
+    # WP44: an employee's statutory numbers: their own, or HR for anyone.
+    ("GET", "/api/v1/payroll/employees/{employee_id}/pf-settings"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/payroll/employees/{employee_id}/pf-settings"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/statutory-ids/me"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/statutory-ids/{employee_id}"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/payroll/statutory-ids/{employee_id}"): ROLES(UserRole.hr_admin),
+    # Payroll letters: an employee's own (when the company allows the kind), and HR for anyone.
+    ("GET", "/api/v1/payroll/letters/portal"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/letters/me/revisions"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/letters/me/revisions/{salary_id}/pdf"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/letters/me/bonuses"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/letters/me/bonuses/{adjustment_id}/pdf"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/letters/employees/{employee_id}/revisions"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/letters/employees/{employee_id}/revisions/{salary_id}/pdf"): ROLES(
+        UserRole.hr_admin
+    ),
+    ("GET", "/api/v1/payroll/letters/employees/{employee_id}/bonuses"): ROLES(UserRole.hr_admin),
+    (
+        "GET",
+        "/api/v1/payroll/letters/employees/{employee_id}/bonuses/{adjustment_id}/pdf",
+    ): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/letters/employees/{employee_id}/final-settlement/pdf"): ROLES(
+        UserRole.hr_admin
+    ),
     ("GET", "/api/v1/payroll/salary-certificate/me"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/salary-certificate/me/pdf"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/salary-certificate/{employee_id}"): ROLES(

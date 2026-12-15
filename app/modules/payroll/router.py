@@ -33,7 +33,15 @@ from app.modules.payroll.schemas import (
     AnnualEarningsResponse,
     BankAccountRequest,
     BankAccountResponse,
+    BonusLetterItemOut,
+    DocumentEnabledIn,
+    DocumentKindOut,
+    DocumentTemplateOptionsIn,
+    EmployeePfSettingsOut,
+    EmployeePfSettingsUpdate,
     EmployeeSalaryResponse,
+    EmployeeStatutoryIdsOut,
+    EmployeeStatutoryIdsUpdate,
     HoldCreate,
     HoldOut,
     OvertimePolicyOut,
@@ -42,6 +50,7 @@ from app.modules.payroll.schemas import (
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
     PayrollPaymentRecordResponse,
+    PayrollPortalOut,
     PayrollReadiness,
     PayrollRunAttendanceRelockRequest,
     PayrollRunAttendanceUnlockRequest,
@@ -58,6 +67,7 @@ from app.modules.payroll.schemas import (
     SalaryAssignRequest,
     SalaryCertificateResponse,
     SalaryHistoryItem,
+    SalaryRevisionItemOut,
     SalaryStructureCreateRequest,
     SalaryStructureListItem,
     SalaryStructureResponse,
@@ -78,12 +88,15 @@ from app.modules.payroll.schemas import (
 )
 from app.modules.payroll.service import (
     AnnualEarningsService,
+    DocumentTemplateService,
     EmployeeBankAccountService,
+    EmployeePfSettingsService,
     EmployeeSalaryService,
     OvertimePolicyService,
     PaymentFileService,
     PayrollAdjustmentService,
     PayrollHoldService,
+    PayrollLetterService,
     PayrollReadinessService,
     PayrollRunService,
     PayslipService,
@@ -93,6 +106,7 @@ from app.modules.payroll.service import (
     SalaryCertificateService,
     SalaryStructureService,
     StatutoryConfigService,
+    StatutoryIdsService,
     StatutoryOverrideService,
     StatutoryRateService,
     TaxSlabService,
@@ -1512,3 +1526,325 @@ def cancel_raise(
     ),
 ):
     return RaiseService(db).cancel(user, proposal_id)
+
+
+# --- Payslip and letter templates (Settings, Payroll) ------------------------------------
+
+document_templates_router = APIRouter(
+    prefix="/payroll/document-templates", tags=["Payroll — Payslip and letter templates"]
+)
+
+
+def _documents_guard(level: PermissionLevel):
+    return require_permission("payroll.documents", level, PermissionScope.company)
+
+
+def _pdf(content: bytes, filename: str, *, inline: bool = False) -> Response:
+    disposition = "inline" if inline else "attachment"
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@document_templates_router.get("", response_model=list[DocumentKindOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_document_templates(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.view)),
+):
+    return DocumentTemplateService(db).list_kinds(user.company_id)
+
+
+@document_templates_router.get("/{kind}", response_model=DocumentKindOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_document_template(
+    request: Request,
+    kind: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.view)),
+):
+    return DocumentTemplateService(db).get_kind(user.company_id, kind)
+
+
+@document_templates_router.put("/{kind}/{layout}", response_model=DocumentKindOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def save_document_template(
+    request: Request,
+    kind: str,
+    layout: str,
+    data: DocumentTemplateOptionsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.configure)),
+):
+    return DocumentTemplateService(db).save(user, kind, layout, data)
+
+
+@document_templates_router.post("/{kind}/{layout}/default", response_model=DocumentKindOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def set_default_document_template(
+    request: Request,
+    kind: str,
+    layout: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.configure)),
+):
+    return DocumentTemplateService(db).set_default(user, kind, layout)
+
+
+@document_templates_router.post("/{kind}/enabled", response_model=DocumentKindOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def set_document_enabled(
+    request: Request,
+    kind: str,
+    data: DocumentEnabledIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.configure)),
+):
+    return DocumentTemplateService(db).set_enabled(user, kind, data.enabled)
+
+
+@document_templates_router.delete("/{kind}/{layout}", response_model=DocumentKindOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reset_document_template(
+    request: Request,
+    kind: str,
+    layout: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.configure)),
+):
+    return DocumentTemplateService(db).reset(user, kind, layout)
+
+
+@document_templates_router.post("/{kind}/{layout}/preview")
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def preview_document_template(
+    request: Request,
+    kind: str,
+    layout: str,
+    data: DocumentTemplateOptionsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.view)),
+):
+    content = DocumentTemplateService(db).preview(user, kind, layout, data)
+    return _pdf(content, f"Preview_{kind}_{layout}.pdf", inline=True)
+
+
+# --- Payroll letters and the employee portal ---------------------------------------------
+
+payroll_letters_router = APIRouter(prefix="/payroll/letters", tags=["Payroll — Letters"])
+
+
+@payroll_letters_router.get("/portal", response_model=PayrollPortalOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def payroll_portal(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("payroll.payslips", PermissionLevel.view)),
+):
+    return PayrollLetterService(db).portal(user.company_id)
+
+
+@payroll_letters_router.get("/me/revisions", response_model=list[SalaryRevisionItemOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def my_salary_revisions(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    svc = PayrollLetterService(db)
+    svc.require_portal_document(user.company_id, "revision_letter")
+    return svc.list_revisions(user.company_id, svc._own_employee(user))
+
+
+@payroll_letters_router.get("/me/revisions/{salary_id}/pdf")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def my_revision_letter(
+    request: Request,
+    salary_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
+):
+    return _pdf(*PayrollLetterService(db).revision_letter(user, salary_id, None))
+
+
+@payroll_letters_router.get("/me/bonuses", response_model=list[BonusLetterItemOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def my_bonuses(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    svc = PayrollLetterService(db)
+    svc.require_portal_document(user.company_id, "bonus_letter")
+    return svc.list_bonuses(user.company_id, svc._own_employee(user), own=True)
+
+
+@payroll_letters_router.get("/me/bonuses/{adjustment_id}/pdf")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def my_bonus_letter(
+    request: Request,
+    adjustment_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("payroll.statements", PermissionLevel.view)),
+):
+    return _pdf(*PayrollLetterService(db).bonus_letter(user, adjustment_id, None))
+
+
+def _hr_statements():
+    return require_permission("payroll.statements", PermissionLevel.view, PermissionScope.company)
+
+
+@payroll_letters_router.get(
+    "/employees/{employee_id}/revisions", response_model=list[SalaryRevisionItemOut]
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def employee_salary_revisions(
+    request: Request,
+    response: Response,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_hr_statements()),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    svc = PayrollLetterService(db)
+    return svc.list_revisions(user.company_id, svc._employee(user, employee_id))
+
+
+@payroll_letters_router.get("/employees/{employee_id}/revisions/{salary_id}/pdf")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def employee_revision_letter(
+    request: Request,
+    employee_id: uuid.UUID,
+    salary_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_hr_statements()),
+):
+    return _pdf(*PayrollLetterService(db).revision_letter(user, salary_id, employee_id))
+
+
+@payroll_letters_router.get(
+    "/employees/{employee_id}/bonuses", response_model=list[BonusLetterItemOut]
+)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def employee_bonuses(
+    request: Request,
+    response: Response,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_hr_statements()),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    svc = PayrollLetterService(db)
+    return svc.list_bonuses(user.company_id, svc._employee(user, employee_id), own=False)
+
+
+@payroll_letters_router.get("/employees/{employee_id}/bonuses/{adjustment_id}/pdf")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def employee_bonus_letter(
+    request: Request,
+    employee_id: uuid.UUID,
+    adjustment_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_hr_statements()),
+):
+    return _pdf(*PayrollLetterService(db).bonus_letter(user, adjustment_id, employee_id))
+
+
+@payroll_letters_router.get("/employees/{employee_id}/final-settlement/pdf")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def employee_final_settlement_statement(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_hr_statements()),
+):
+    return _pdf(*PayrollLetterService(db).fnf_statement(user, employee_id))
+
+
+# --- WP44: an employee's statutory numbers ----------------------------------------------
+
+statutory_ids_router = APIRouter(
+    prefix="/payroll/statutory-ids", tags=["Payroll — Statutory numbers"]
+)
+
+
+@statutory_ids_router.get("/me", response_model=EmployeeStatutoryIdsOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def my_statutory_ids(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.statements", PermissionLevel.view, PermissionScope.own)
+    ),
+):
+    return StatutoryIdsService(db).mine(user)
+
+
+@statutory_ids_router.get("/{employee_id}", response_model=EmployeeStatutoryIdsOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def employee_statutory_ids(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.statements", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return StatutoryIdsService(db).get(user, employee_id)
+
+
+@statutory_ids_router.put("/{employee_id}", response_model=EmployeeStatutoryIdsOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_employee_statutory_ids(
+    request: Request,
+    employee_id: uuid.UUID,
+    data: EmployeeStatutoryIdsUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.salary", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return StatutoryIdsService(db).update(user, employee_id, data)
+
+
+# --- WP45: an employee's own PF settings --------------------------------------------------
+
+pf_settings_router = APIRouter(prefix="/payroll/employees", tags=["Payroll — PF settings"])
+
+
+@pf_settings_router.get("/{employee_id}/pf-settings", response_model=EmployeePfSettingsOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def employee_pf_settings(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.salary", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return EmployeePfSettingsService(db).get(user, employee_id)
+
+
+@pf_settings_router.put("/{employee_id}/pf-settings", response_model=EmployeePfSettingsOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_employee_pf_settings(
+    request: Request,
+    employee_id: uuid.UUID,
+    data: EmployeePfSettingsUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.salary", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    return EmployeePfSettingsService(db).update(user, employee_id, data)

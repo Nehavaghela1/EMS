@@ -33,17 +33,21 @@ from app.modules.payroll.router import (
     adjustments_router,
     annual_earnings_router,
     bank_accounts_router,
+    document_templates_router,
     employee_salary_router,
     holds_router,
     overrides_router,
     overtime_router,
+    payroll_letters_router,
     payroll_runs_router,
     payslips_router,
+    pf_settings_router,
     pt_slabs_router,
     raises_router,
     reimbursements_router,
     salary_certificate_router,
     statutory_config_router,
+    statutory_ids_router,
     statutory_rates_router,
     structures_router,
     tax_slabs_router,
@@ -165,6 +169,10 @@ app.include_router(annual_earnings_router, prefix=settings.API_V1_PREFIX)
 app.include_router(salary_certificate_router, prefix=settings.API_V1_PREFIX)
 app.include_router(bank_accounts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payroll_runs_router, prefix=settings.API_V1_PREFIX)
+app.include_router(document_templates_router, prefix=settings.API_V1_PREFIX)
+app.include_router(statutory_ids_router, prefix=settings.API_V1_PREFIX)
+app.include_router(pf_settings_router, prefix=settings.API_V1_PREFIX)
+app.include_router(payroll_letters_router, prefix=settings.API_V1_PREFIX)
 app.include_router(adjustments_router, prefix=settings.API_V1_PREFIX)
 app.include_router(holds_router, prefix=settings.API_V1_PREFIX)
 app.include_router(overrides_router, prefix=settings.API_V1_PREFIX)

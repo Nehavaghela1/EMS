@@ -153,6 +153,23 @@ export interface StatutoryConfig {
   scheme_switches?: Record<string, boolean>;
   scheme_labels?: Record<string, string>;
   country_name?: string | null;
+  /** WP44: the employer's registration numbers (which exist depends on the country) and
+   * the person who deducts tax. */
+  tan_number?: string | null;
+  pf_establishment_code?: string | null;
+  esi_employer_code?: string | null;
+  tds_circle?: string | null;
+  deductor_name?: string | null;
+  deductor_designation?: string | null;
+  employer_id_fields?: StatutoryIdField[];
+}
+
+/** WP44: one statutory number, named and checked by the country's rules. */
+export interface StatutoryIdField {
+  key: string;
+  label: string;
+  hint: string;
+  value: string | null;
 }
 
 export interface PtSlab {
@@ -1131,4 +1148,207 @@ export async function proposeRaise(input: RaiseProposalInput): Promise<RaiseProp
 export async function cancelRaise(id: string): Promise<RaiseProposal> {
   const { data } = await apiClient.post<RaiseProposal>(`/payroll/raises/${id}/cancel`);
   return data;
+}
+
+// ── Payslip and letter templates (Settings → Payroll) ────────────────────────────
+
+/** Every option a template can carry. A kind only accepts the keys its
+ * `default_options` lists; the server refuses any other with 422. */
+export type DocumentOptions = Record<string, string | number | boolean | null>;
+
+export interface DocumentField {
+  name: string;
+  description: string;
+  sample: string;
+}
+
+export interface DocumentLayout {
+  layout: string;
+  label: string;
+  description: string;
+  is_default: boolean;
+  is_custom: boolean;
+  options: DocumentOptions;
+  updated_at: string | null;
+}
+
+export interface DocumentKind {
+  kind: string;
+  label: string;
+  group: "payslip" | "letter";
+  description: string;
+  default_layout: string;
+  /** Letters only: whether employees may download it themselves (portal setting). */
+  employee_download: boolean | null;
+  /** Letters only: whether the letter is switched on at all; null for payslips. */
+  enabled?: boolean | null;
+  fields: DocumentField[];
+  default_options: DocumentOptions;
+  layouts: DocumentLayout[];
+}
+
+/** A refusal that came back as a Blob is read back into JSON so parseApiError can
+ * show the server's own message. */
+async function blobErrorToJson(err: unknown): Promise<never> {
+  const resp = (err as { response?: { data?: unknown } }).response;
+  if (resp && resp.data instanceof Blob) {
+    try {
+      resp.data = JSON.parse(await resp.data.text());
+    } catch {
+      // keep the original error
+    }
+  }
+  throw err;
+}
+
+async function getPdf(url: string, data?: DocumentOptions): Promise<Blob> {
+  try {
+    const res = data
+      ? await apiClient.post<Blob>(url, data, { responseType: "blob" })
+      : await apiClient.get<Blob>(url, { responseType: "blob" });
+    return res.data;
+  } catch (err) {
+    return blobErrorToJson(err);
+  }
+}
+
+export async function listDocumentTemplates(): Promise<DocumentKind[]> {
+  const res = await apiClient.get<DocumentKind[]>("/payroll/document-templates");
+  return res.data;
+}
+
+export async function getDocumentTemplate(kind: string): Promise<DocumentKind> {
+  const res = await apiClient.get<DocumentKind>(`/payroll/document-templates/${kind}`);
+  return res.data;
+}
+
+export async function saveDocumentTemplate(
+  kind: string,
+  layout: string,
+  options: DocumentOptions,
+): Promise<DocumentKind> {
+  const res = await apiClient.put<DocumentKind>(`/payroll/document-templates/${kind}/${layout}`, options);
+  return res.data;
+}
+
+export async function setDocumentEnabled(kind: string, enabled: boolean): Promise<DocumentKind> {
+  const res = await apiClient.post<DocumentKind>(`/payroll/document-templates/${kind}/enabled`, { enabled });
+  return res.data;
+}
+
+export async function setDefaultDocumentTemplate(kind: string, layout: string): Promise<DocumentKind> {
+  const res = await apiClient.post<DocumentKind>(`/payroll/document-templates/${kind}/${layout}/default`);
+  return res.data;
+}
+
+export async function resetDocumentTemplate(kind: string, layout: string): Promise<DocumentKind> {
+  const res = await apiClient.delete<DocumentKind>(`/payroll/document-templates/${kind}/${layout}`);
+  return res.data;
+}
+
+/** The PDF this layout prints with the saved options plus `options` (unsaved), for a
+ * made-up employee. Saves nothing. */
+export async function previewDocumentTemplate(
+  kind: string,
+  layout: string,
+  options: DocumentOptions,
+): Promise<Blob> {
+  return getPdf(`/payroll/document-templates/${kind}/${layout}/preview`, options);
+}
+
+// ── Payroll letters and the employee portal ──────────────────────────────────────
+
+export interface PayrollPortal {
+  banner_message: string | null;
+  contact_name: string | null;
+  contact_email: string | null;
+  /** Which letters employees may download: salary_certificate, revision_letter, bonus_letter. */
+  documents: string[];
+}
+
+export interface SalaryRevisionItem {
+  id: string;
+  ctc: string;
+  effective_from: string;
+  previous_ctc: string | null;
+  revision_reason: string | null;
+}
+
+export interface BonusLetterItem {
+  id: string;
+  label: string;
+  amount: string;
+  month: string;
+  status: string;
+}
+
+export async function getPayrollPortal(): Promise<PayrollPortal> {
+  const res = await apiClient.get<PayrollPortal>("/payroll/letters/portal");
+  return res.data;
+}
+
+export async function listMyRevisions(): Promise<SalaryRevisionItem[]> {
+  const res = await apiClient.get<SalaryRevisionItem[]>("/payroll/letters/me/revisions");
+  return res.data;
+}
+
+export async function listMyBonuses(): Promise<BonusLetterItem[]> {
+  const res = await apiClient.get<BonusLetterItem[]>("/payroll/letters/me/bonuses");
+  return res.data;
+}
+
+export async function downloadMyRevisionLetter(salaryId: string): Promise<Blob> {
+  return getPdf(`/payroll/letters/me/revisions/${salaryId}/pdf`);
+}
+
+export async function downloadMyBonusLetter(adjustmentId: string): Promise<Blob> {
+  return getPdf(`/payroll/letters/me/bonuses/${adjustmentId}/pdf`);
+}
+
+export async function listEmployeeRevisions(employeeId: string): Promise<SalaryRevisionItem[]> {
+  const res = await apiClient.get<SalaryRevisionItem[]>(`/payroll/letters/employees/${employeeId}/revisions`);
+  return res.data;
+}
+
+export async function listEmployeeBonuses(employeeId: string): Promise<BonusLetterItem[]> {
+  const res = await apiClient.get<BonusLetterItem[]>(`/payroll/letters/employees/${employeeId}/bonuses`);
+  return res.data;
+}
+
+export async function downloadEmployeeRevisionLetter(employeeId: string, salaryId: string): Promise<Blob> {
+  return getPdf(`/payroll/letters/employees/${employeeId}/revisions/${salaryId}/pdf`);
+}
+
+export async function downloadEmployeeBonusLetter(employeeId: string, adjustmentId: string): Promise<Blob> {
+  return getPdf(`/payroll/letters/employees/${employeeId}/bonuses/${adjustmentId}/pdf`);
+}
+
+export async function downloadFinalSettlementStatement(employeeId: string): Promise<Blob> {
+  return getPdf(`/payroll/letters/employees/${employeeId}/final-settlement/pdf`);
+}
+
+// ── WP44: an employee's statutory numbers ───────────────────────────────────────
+
+export interface EmployeeStatutoryIds {
+  employee_id: string;
+  fields: StatutoryIdField[];
+}
+
+export async function getMyStatutoryIds(): Promise<EmployeeStatutoryIds> {
+  const res = await apiClient.get<EmployeeStatutoryIds>("/payroll/statutory-ids/me");
+  return res.data;
+}
+
+export async function getEmployeeStatutoryIds(employeeId: string): Promise<EmployeeStatutoryIds> {
+  const res = await apiClient.get<EmployeeStatutoryIds>(`/payroll/statutory-ids/${employeeId}`);
+  return res.data;
+}
+
+/** Only the numbers sent change; null clears one. */
+export async function updateEmployeeStatutoryIds(
+  employeeId: string,
+  values: Record<string, string | null>,
+): Promise<EmployeeStatutoryIds> {
+  const res = await apiClient.put<EmployeeStatutoryIds>(`/payroll/statutory-ids/${employeeId}`, values);
+  return res.data;
 }

@@ -535,9 +535,12 @@ class AttendanceRegularizationRequest(TenantBase):
 
 
 class AttendancePolicy(TenantBase):
-    """RLS: Yes. A named attendance rule set (phase 7, package 7.1), attached to a group
-    (``group_id``) or to everyone (``group_id`` NULL). An employee gets the first policy,
-    by ``priority``, whose group they are in; the everyone-policy comes last.
+    """RLS: Yes. A named attendance rule set (phase 7, package 7.1). It applies to at most
+    one target: a person (``employee_id``), a department, a designation (job role), a
+    grade (level), a location, a system role (``user_role``) or a group; with none set it
+    applies to everyone. Each employee resolves to exactly one policy: a policy naming
+    the person wins; otherwise the matching policy with the lowest ``priority`` number;
+    the everyone-policy comes last. At most one live policy per exact target.
 
     Rules, each off at 0:
     - late arrival: a check-in more than ``late_grace_minutes`` after the shift start is a
@@ -551,6 +554,43 @@ class AttendancePolicy(TenantBase):
 
     __tablename__ = "attendance_policies"
     __table_args__ = (
+        CheckConstraint(
+            " + ".join(
+                f"({c} IS NOT NULL)::int"
+                for c in (
+                    "employee_id",
+                    "department_id",
+                    "designation_id",
+                    "grade_id",
+                    "location_id",
+                    "user_role",
+                    "group_id",
+                )
+            )
+            + " <= 1",
+            name="ck_attendance_policies_one_target",
+        ),
+        CheckConstraint(
+            "user_role IS NULL OR user_role IN ('owner', 'hr_admin', 'manager', 'employee')",
+            name="ck_attendance_policies_user_role",
+        ),
+        *(
+            Index(
+                f"uq_attendance_policies_{c}",
+                "company_id",
+                c,
+                unique=True,
+                postgresql_where=text(f"deleted_at IS NULL AND {c} IS NOT NULL"),
+            )
+            for c in (
+                "employee_id",
+                "department_id",
+                "designation_id",
+                "grade_id",
+                "location_id",
+                "user_role",
+            )
+        ),
         Index(
             "uq_attendance_policies_company_lower_name",
             "company_id",
@@ -564,6 +604,22 @@ class AttendancePolicy(TenantBase):
     group_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employee_groups.id"), nullable=True
     )
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=True
+    )
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id"), nullable=True
+    )
+    designation_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("designations.id"), nullable=True
+    )
+    grade_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("grades.id"), nullable=True
+    )
+    location_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("company_locations.id"), nullable=True
+    )
+    user_role: Mapped[str | None] = mapped_column(String(20), nullable=True)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     late_grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     late_marks_per_penalty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

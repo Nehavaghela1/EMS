@@ -49,6 +49,8 @@ export function LeavePage() {
   const canDecide = canGrant(user, "time_leave.leaves", "operate", "team");
   const canPickEmployee = canDecide;
   const canDecideAll = canGrant(user, "time_leave.leaves", "operate", "company");
+  // Applying needs operate on leave requests; with view only, the form is hidden.
+  const canApply = canGrant(user, "time_leave.leaves", "operate");
 
   const leaveTypesQuery = useQuery({ queryKey: ["leave-types"], queryFn: listLeaveTypes });
   const employeesQuery = useQuery({
@@ -322,9 +324,9 @@ export function LeavePage() {
                   <div
                     className="card leave-balance-card"
                     key={b.leave_type_id}
-                    onClick={() => handleSelectLeaveType(b.leave_type_id)}
+                    onClick={() => canApply && handleSelectLeaveType(b.leave_type_id)}
                     style={{
-                      cursor: "pointer",
+                      cursor: canApply ? "pointer" : "default",
                       borderColor: isSelected ? "var(--color-primary, #2563eb)" : undefined,
                       boxShadow: isSelected ? "0 0 0 2px rgba(37, 99, 235, 0.2)" : undefined,
                       backgroundColor: isSelected ? "#f0f7ff" : undefined,
@@ -337,7 +339,7 @@ export function LeavePage() {
                         {b.leave_type_name}
                       </div>
                       <span style={{ fontSize: "0.75rem", color: isSelected ? "var(--color-primary, #2563eb)" : "#94a3b8", fontWeight: 600 }}>
-                        {isSelected ? "✓ Selected" : "Apply →"}
+                        {canApply ? (isSelected ? "✓ Selected" : "Apply →") : ""}
                       </span>
                     </div>
                     <div className="stat-value">{b.available}</div>
@@ -359,6 +361,7 @@ export function LeavePage() {
         </div>
       )}
 
+      {canApply && (
       <ApplyLeaveForm
         canPickEmployee={canPickEmployee}
         employees={employeesQuery.data?.items ?? []}
@@ -368,6 +371,7 @@ export function LeavePage() {
         onLeaveTypeChange={setSelectedLeaveTypeId}
         onApplied={refreshAll}
       />
+      )}
 
       <div
         style={{

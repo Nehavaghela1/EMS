@@ -17,12 +17,15 @@ import {
   type GoalStatus,
 } from "../api";
 import { useAuth } from "../../../app/auth-context";
+import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { formatDate } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
 
 export function MyGoalsPage() {
   const { user } = useAuth();
+  // Adding goals needs operate on performance.goals; with view only it is hidden.
+  const canSetGoals = canGrant(user, "performance.goals", "operate");
   const { notify } = useToast();
 
   const [activeCycle, setActiveCycle] = useState<PerformanceCycle | null>(null);
@@ -286,7 +289,7 @@ export function MyGoalsPage() {
             Your goals for this appraisal cycle. Weightages must total 100% before you can submit your self-review, which then goes to your reporting manager.
           </p>
         </div>
-        {activeCycle && user?.employee?.id && (
+        {activeCycle && user?.employee?.id && canSetGoals && (
           <span
             title={
               totalWeightage >= 100

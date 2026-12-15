@@ -74,7 +74,14 @@ describe("10.1 Settings area", () => {
     const nav = open("/settings/overtime");
     expect(nav.selected).toEqual(["Payroll"]);
     expect(nav.current).toEqual(["Overtime"]);
-    expect(nav.items).toEqual(["Pay basis and raises", "Run checks", "Structures and statutory", "Overtime"]);
+    expect(nav.items).toEqual([
+      "Pay basis and raises",
+      "Run checks",
+      "Structures and statutory",
+      "Overtime",
+      "Payslip and letter templates",
+      "Employee payroll portal",
+    ]);
   });
 
   it("a page below an item keeps that item active", () => {

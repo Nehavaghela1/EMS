@@ -123,6 +123,19 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     ],
   },
   {
+    id: "payroll_portal",
+    title: "Employee payroll portal",
+    description:
+      "What employees see on their payslips page: a notice banner, who to contact about pay, and which letters they can download themselves.",
+    keys: [
+      "payroll.portal_documents",
+      "payroll.portal_banner_message",
+      "payroll.portal_banner_until",
+      "payroll.portal_contact_name",
+      "payroll.portal_contact_email",
+    ],
+  },
+  {
     id: "exit",
     title: "Exit reasons",
     description: "The reasons offered when someone resigns or is terminated, for attrition reports.",
@@ -182,6 +195,9 @@ const CHOICE_LABELS: Record<string, string> = {
   contract_end: "End of contract",
   absconding: "Absconding",
   other_involuntary: "Other (termination)",
+  salary_certificate: "Salary certificate",
+  revision_letter: "Salary revision letters",
+  bonus_letter: "Bonus letters",
   block: "Block the run",
   warn: "Warn only",
   off: "Do not check",
@@ -444,6 +460,17 @@ export function CompanyLocalePage({
             </option>
           ))}
         </select>
+      );
+    }
+    if (setting.type === "date") {
+      return (
+        <input
+          id={id}
+          type="date"
+          value={String(value)}
+          onChange={(e) => setValue(setting, e.target.value)}
+          className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
+        />
       );
     }
     if (setting.type === "choice") {

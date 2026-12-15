@@ -3908,6 +3908,12 @@ class LeaveService:
 _POLICY_FIELDS = (
     "name",
     "group_id",
+    "employee_id",
+    "department_id",
+    "designation_id",
+    "grade_id",
+    "location_id",
+    "user_role",
     "priority",
     "late_grace_minutes",
     "late_marks_per_penalty",
@@ -3916,6 +3922,15 @@ _POLICY_FIELDS = (
     "short_penalty_days",
     "missed_punch_penalty_days",
     "deduct_leave_type_id",
+)
+_POLICY_TARGETS = (
+    "employee_id",
+    "department_id",
+    "designation_id",
+    "grade_id",
+    "location_id",
+    "user_role",
+    "group_id",
 )
 
 
@@ -3941,15 +3956,39 @@ class AttendancePolicyService:
         return self.repo.list_policies(company_id)
 
     def _check(self, company_id: uuid.UUID, data: Any, exclude: uuid.UUID | None) -> None:
-        from app.modules.hr.repository import GroupRepository
+        from app.modules.hr.models import Designation, Grade
+        from app.modules.hr.repository import (
+            DepartmentRepository,
+            EmployeeRepository,
+            GroupRepository,
+            PeopleListRepository,
+        )
+        from app.modules.identity.repository import CompanyLocationRepository
 
         if self.repo.name_taken(company_id, data.name, exclude):
             raise ConflictError("A policy with this name already exists.")
-        if (
-            data.group_id is not None
-            and GroupRepository(self.db).get(company_id, data.group_id) is None
-        ):
-            raise ValidationError("No such group.", details={"field": "group_id"})
+        lists = PeopleListRepository(self.db)
+        lookups: dict[str, tuple[str, Any]] = {
+            "group_id": ("group", lambda i: GroupRepository(self.db).get(company_id, i)),
+            "employee_id": (
+                "employee",
+                lambda i: EmployeeRepository(self.db).get_by_id(i, company_id),
+            ),
+            "department_id": (
+                "department",
+                lambda i: DepartmentRepository(self.db).get_by_id(i, company_id),
+            ),
+            "designation_id": ("designation", lambda i: lists.get(Designation, company_id, i)),
+            "grade_id": ("level", lambda i: lists.get(Grade, company_id, i)),
+            "location_id": (
+                "location",
+                lambda i: CompanyLocationRepository(self.db).get_by_id(i, company_id),
+            ),
+        }
+        for field, (label, find) in lookups.items():
+            value = getattr(data, field)
+            if value is not None and find(value) is None:
+                raise ValidationError(f"No such {label}.", details={"field": field})
         if data.deduct_leave_type_id is not None:
             leave_type = LeaveTypeRepository(self.db).get_by_id(
                 data.deduct_leave_type_id, company_id
@@ -3958,6 +3997,13 @@ class AttendancePolicyService:
                 raise ValidationError(
                     "No such leave type.", details={"field": "deduct_leave_type_id"}
                 )
+        targets = {field: getattr(data, field) for field in _POLICY_TARGETS}
+        if self.repo.target_taken(company_id, targets, exclude):
+            raise ConflictError(
+                "Another policy already applies to exactly this. Each one can have only one "
+                "policy: edit that policy instead.",
+                details={"field": next((f for f, v in targets.items() if v is not None), None)},
+            )
 
     def create(self, actor: User, data: Any) -> AttendancePolicy:
         self._check(actor.company_id, data, None)
@@ -4012,22 +4058,45 @@ class AttendancePolicyService:
     def policy_for(
         self,
         company_id: uuid.UUID,
-        employee_id: uuid.UUID,
+        employee: Employee,
         policies: list[AttendancePolicy],
         members: dict[uuid.UUID, set[uuid.UUID]],
+        roles: dict[uuid.UUID, str],
     ) -> AttendancePolicy | None:
-        """The first policy, by priority, whose group the employee is in; the
-        everyone-policy (no group) last."""
+        """Exactly one policy per employee. ``policies`` come ordered by
+        :meth:`AttendancePolicyRepository.list_policies`: a policy naming the person
+        first, then targeted policies by priority, the everyone-policy last. The first
+        one that matches the employee wins."""
         from app.modules.hr.service import GroupService
 
+        role = roles.get(employee.user_id) if employee.user_id is not None else None
         for policy in policies:
-            if policy.group_id is None:
-                return policy
-            if policy.group_id not in members:
-                members[policy.group_id] = GroupService(self.db).member_ids(
-                    company_id, policy.group_id
-                )
-            if employee_id in members[policy.group_id]:
+            if policy.employee_id is not None:
+                if policy.employee_id == employee.id:
+                    return policy
+            elif policy.department_id is not None:
+                if policy.department_id == employee.department_id:
+                    return policy
+            elif policy.designation_id is not None:
+                if policy.designation_id == employee.designation_id:
+                    return policy
+            elif policy.grade_id is not None:
+                if policy.grade_id == employee.grade_id:
+                    return policy
+            elif policy.location_id is not None:
+                if policy.location_id == employee.location_id:
+                    return policy
+            elif policy.user_role is not None:
+                if policy.user_role == role:
+                    return policy
+            elif policy.group_id is not None:
+                if policy.group_id not in members:
+                    members[policy.group_id] = GroupService(self.db).member_ids(
+                        company_id, policy.group_id
+                    )
+                if employee.id in members[policy.group_id]:
+                    return policy
+            else:
                 return policy
         return None
 
@@ -4114,8 +4183,9 @@ class AttendancePolicyService:
         leave_types = LeaveTypeRepository(self.db)
         created: list[AttendancePenalty] = []
         employees = self.repo.active_employees(company_id) if policies else []
+        roles = self.repo.roles_by_user(company_id) if policies else {}
         for employee in employees:
-            policy = self.policy_for(company_id, employee.id, policies, members)
+            policy = self.policy_for(company_id, employee, policies, members, roles)
             if policy is None:
                 continue
             emp_full_day = Decimal(

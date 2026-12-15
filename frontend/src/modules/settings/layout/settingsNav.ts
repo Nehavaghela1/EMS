@@ -77,6 +77,8 @@ export const SETTINGS_NAV: SettingsGroup[] = [
       { label: "Run checks", to: "/settings/payroll-checks", key: "payroll.runs", min: "operate" },
       { label: "Structures and statutory", to: "/settings/payroll-setup", key: "payroll.structures", min: "configure" },
       { label: "Overtime", to: "/settings/overtime", key: "payroll.overtime", min: "configure" },
+      { label: "Payslip and letter templates", to: "/settings/payroll-templates", key: "payroll.documents", min: "configure" },
+      { label: "Employee payroll portal", to: "/settings/payroll-portal", key: "payroll.documents", min: "configure" },
     ],
   },
   {

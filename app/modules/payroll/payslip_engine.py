@@ -95,6 +95,9 @@ class ComponentSpec:
     rounding: str = ROUNDING_CENT
     hide_when_zero: bool = False
     payslip_name: str | None = None
+    # WP45: counted towards the PF wage only while that wage is under the ceiling, and only
+    # up to the ceiling (never with `in_pf_wage`).
+    pf_below_ceiling_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,10 @@ class StatutoryConfigSpec:
 
     pf_enabled: bool = False
     pf_restrict_to_ceiling: bool = True
+    # WP45: with unpaid days, the restricted ceiling shrinks by the paid-days ratio.
+    pf_prorate_ceiling: bool = False
+    # WP45: the employer's EDLI is paid out of the CTC, as an employer line.
+    pf_edli_in_ctc: bool = False
     esi_enabled: bool = False
     pt_enabled: bool = False
     pt_state: str | None = None
@@ -133,6 +140,8 @@ class PfRateSpec:
     code: str = field(kw_only=True)
     line_label: str = field(kw_only=True)
     employer_share_in_ctc: bool = field(default=False, kw_only=True)
+    #: WP45: the row's EDLI percentage (of the PF wage capped at the ceiling), or None.
+    edli_rate: Decimal | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -261,6 +270,13 @@ class PayslipInput:
     # Work prompt 33: the first month of the country's income-tax year (from its pack).
     # None: the country has no fiscal year for tax purposes; income tax cannot be on.
     fiscal_year_start_month: int | None = None
+    # WP45: the employee's own PF settings: excluded from PF, and their own wage rule
+    # (True: capped at the ceiling; False: the actual wage; None: the company's rule).
+    pf_exempt: bool = False
+    pf_restrict_override: bool | None = None
+    # WP45: covered by state insurance earlier in the current contribution period, so it
+    # continues to the period's end even over the ceiling.
+    esi_continuing: bool = False
 
 
 @dataclass(frozen=True)
@@ -307,6 +323,29 @@ def _is_basic(c: ComponentSpec) -> bool:
     return c.code.upper() in ("BASIC", "BASIC_PAY", "BASIC_SALARY") or "BASIC" in c.name.upper()
 
 
+def pf_base_wage(
+    amounts: dict[str, Decimal], specs: Sequence[ComponentSpec], ceiling: Decimal
+) -> Decimal | None:
+    """WP45: the PF wage before any cap: `pf_wage_of`, topped up by the components counted
+    only below the ceiling, up to the ceiling and never past it."""
+    base = pf_wage_of(amounts, specs)
+    top_up = sum(
+        (
+            amounts.get(c.code, Decimal("0"))
+            for c in specs
+            if c.type == "earning" and c.pf_below_ceiling_only
+        ),
+        Decimal("0.00"),
+    )
+    if top_up > 0 and (base or Decimal("0")) < ceiling:
+        base = min((base or Decimal("0.00")) + top_up, ceiling)
+    return base
+
+
+def pf_capped_wage(base: Decimal, ceiling: Decimal, restrict: bool) -> Decimal:
+    return min(base, ceiling) if restrict else base
+
+
 def pf_wage_of(amounts: dict[str, Decimal], specs: Sequence[ComponentSpec]) -> Decimal | None:
     """WP40: the provident-fund wage out of per-component amounts: the components marked
     `in_pf_wage`; with none marked, the basic (None when there is no basic either)."""
@@ -330,6 +369,9 @@ def _segment_amounts(
     segment_days: Decimal,
     lop_days: Decimal,
     contributions: Sequence[ContributionSpec] = (),
+    *,
+    pf_exempt: bool = False,
+    pf_restrict: bool | None = None,
 ) -> _SegmentAmounts:
     """One salary's earnings for its days of the month: the full-month amounts of every
     component, scaled by (segment days - loss-of-pay days) / days of the month, each line rounded
@@ -368,20 +410,20 @@ def _segment_amounts(
     # The employer shares the country's CTC convention puts inside the CTC (work prompt 33;
     # India: the employer's PF), for a full month, taken out of the balance component.
     employer_in_ctc = Decimal("0")
+    restrict = statutory.pf_restrict_to_ceiling if pf_restrict is None else pf_restrict
     pf_full = (
-        pf_wage_of(full_earnings, earning_specs_sorted)
-        if any(c.in_pf_wage for c in earning_specs_sorted)
-        else basic_full
+        pf_base_wage(full_earnings, earning_specs_sorted, pf.wage_ceiling)
+        if pf is not None
+        else None
     )
-    if (
-        pf is not None
-        and pf.employer_share_in_ctc
-        and statutory.pf_enabled
-        and pf_full is not None
-        and pf_full > 0
-    ):
-        pf_wage = min(pf_full, pf.wage_ceiling) if statutory.pf_restrict_to_ceiling else pf_full
-        employer_in_ctc += _round(pf_wage * pf.employer_rate / Decimal("100"))
+    if pf is not None and statutory.pf_enabled and not pf_exempt and pf_full and pf_full > 0:
+        if pf.employer_share_in_ctc:
+            pf_wage = pf_capped_wage(pf_full, pf.wage_ceiling, restrict)
+            employer_in_ctc += _round(pf_wage * pf.employer_rate / Decimal("100"))
+        if statutory.pf_edli_in_ctc and pf.edli_rate is not None:
+            # WP45: EDLI is always on the wage capped at the ceiling.
+            edli_wage = min(pf_full, pf.wage_ceiling)
+            employer_in_ctc += _round(edli_wage * pf.edli_rate / Decimal("100"))
     for scheme in contributions:
         if scheme.employer_share_in_ctc and scheme.wage_base == "basic" and basic_full:
             wage = min(basic_full, scheme.wage_ceiling)
@@ -451,6 +493,16 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
             f"No provident-fund rate is on file for {data.year}-{data.month:02d}, but it is "
             "switched on."
         )
+    if (
+        data.statutory.pf_enabled
+        and data.statutory.pf_edli_in_ctc
+        and pf is not None
+        and pf.edli_rate is None
+    ):
+        raise MissingRateError(
+            f"EDLI is paid out of the CTC, but no EDLI rate is on file for "
+            f"{data.year}-{data.month:02d}."
+        )
     if data.statutory.esi_enabled and esi is None:
         raise MissingRateError(
             f"No state-insurance rate is on file for {data.year}-{data.month:02d}, but it is "
@@ -496,6 +548,8 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
             data.working_days if not data.segments else Decimal(segment.days),
             segment.lop_days,
             data.contributions,
+            pf_exempt=data.pf_exempt,
+            pf_restrict=data.pf_restrict_override,
         )
         for code, value in amounts.earned.items():
             earned_earnings[code] = earned_earnings.get(code, Decimal("0")) + value
@@ -553,16 +607,28 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         earned_basic = Decimal("0.00")
     # WP40: the provident-fund wage is the earned amounts of the components marked for it,
     # or the earned basic when none is marked.
-    earned_pf_wage = pf_wage_of(earned_earnings, earning_specs_sorted) or Decimal("0.00")
+    # WP45: topped up by the components counted only below the ceiling.
+    earned_pf_wage = (
+        pf_base_wage(earned_earnings, earning_specs_sorted, pf.wage_ceiling)
+        if pf is not None
+        else None
+    ) or Decimal("0.00")
 
     # Provident fund: the row's percentages of the earned PF wage, capped at the row's wage
-    # ceiling when the company restricts it. Line codes and names come from the scheme.
-    if pf is not None and data.statutory.pf_enabled and earned_pf_wage > 0:
-        pf_wage = (
-            min(earned_pf_wage, pf.wage_ceiling)
-            if data.statutory.pf_restrict_to_ceiling
-            else earned_pf_wage
-        )
+    # ceiling when the company (or the employee's own rule, WP45) restricts it. Line codes
+    # and names come from the scheme. An employee excluded from PF gets no PF line.
+    restrict = (
+        data.statutory.pf_restrict_to_ceiling
+        if data.pf_restrict_override is None
+        else data.pf_restrict_override
+    )
+    if pf is not None and data.statutory.pf_enabled and not data.pf_exempt and earned_pf_wage > 0:
+        ceiling = pf.wage_ceiling
+        if restrict and data.statutory.pf_prorate_ceiling and data.working_days > 0:
+            paid = data.working_days - data.lop_days
+            if paid < data.working_days:
+                ceiling = _round(ceiling * max(paid, Decimal("0")) / data.working_days)
+        pf_wage = pf_capped_wage(earned_pf_wage, ceiling, restrict)
         epf_ee = _round(pf_wage * pf.employee_rate / Decimal("100"))
         epf_er = _round(pf_wage * pf.employer_rate / Decimal("100"))
 
@@ -572,12 +638,17 @@ def calculate_payslip(data: PayslipInput) -> PayslipOutput:
         employer_lines.append(
             LineItem(code=f"{pf.code}_ER", name=f"Employer {pf.line_label}", amount=epf_er)
         )
+        if data.statutory.pf_edli_in_ctc and pf.edli_rate is not None:
+            edli = _round(min(earned_pf_wage, pf.wage_ceiling) * pf.edli_rate / Decimal("100"))
+            employer_lines.append(
+                LineItem(code=f"{pf.code}_EDLI", name="Employer EDLI", amount=edli)
+            )
 
     # State insurance (tested on FULL-MONTH gross; rate applied to earned gross; India: ESI)
     if (
         esi is not None
         and data.statutory.esi_enabled
-        and esi_full <= esi.wage_ceiling
+        and (esi_full <= esi.wage_ceiling or data.esi_continuing)
         and esi_earned > 0
     ):
         exempt_limit = esi.employee_exempt_daily_wage
