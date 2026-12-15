@@ -908,7 +908,7 @@ def test_R9_components_come_back_in_display_order_with_every_model_field(
             "id", "name", "code", "type", "calculation_type", "value", "percentage_of",
             "is_taxable", "is_statutory", "display_order",
             "rounding", "in_pf_wage", "in_esi_wage", "is_prorated",
-            "hide_when_zero", "payslip_name",
+            "hide_when_zero", "payslip_name", "pf_below_ceiling_only",
         }, f"R9: component fields: {sorted(first)}"  # fmt: skip
         assert first["is_taxable"] is False and first["percentage_of"] == "ctc"
         assert set(body) >= {"id", "name", "country", "level", "is_active", "created_at"}
