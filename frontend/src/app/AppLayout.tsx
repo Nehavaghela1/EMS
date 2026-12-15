@@ -84,12 +84,10 @@ const NAV_SECTIONS: NavSection[] = [
     ),
   },
   {
-    id: "time_attendance",
-    label: "Leave & Attendance",
+    id: "leave",
+    label: "Leave",
     children: [
-      { to: "/attendance", label: "Attendance" },
       { to: "/leaves", label: "Leave Requests" },
-      { to: "/shifts", label: "Shift Schedule" },
       {
         to: "/holidays",
         label: "Holidays",
@@ -98,8 +96,21 @@ const NAV_SECTIONS: NavSection[] = [
       },
     ],
     icon: (active) => (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M22 12a10 10 0 1 0-20 0Z"/><path d="M12 12v8a2 2 0 0 0 4 0"/><path d="M12 2v2"/>
+      </svg>
+    ),
+  },
+  {
+    id: "attendance",
+    label: "Attendance",
+    children: [
+      { to: "/attendance", label: "Attendance" },
+      { to: "/shifts", label: "Shift Schedule" },
+    ],
+    icon: (active) => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/><path d="m9 16 2 2 4-4"/>
       </svg>
     ),
   },
@@ -139,14 +150,21 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     id: "projects",
-    label: "Projects & Timesheet",
-    children: [
-      { to: "/projects", label: "Projects" },
-      { to: "/timesheets", label: "Timesheets" },
-    ],
+    label: "Projects",
+    to: "/projects",
     icon: (active) => (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+      </svg>
+    ),
+  },
+  {
+    id: "timesheets",
+    label: "Timesheet",
+    to: "/timesheets",
+    icon: (active) => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
       </svg>
     ),
   },
@@ -440,24 +458,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
     .filter((sec) => sec.to || (sec.children && sec.children.length > 0));
 
 
-  // Keep section open if current pathname matches any of its children
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {
-      payroll: true,
-      time_attendance: true,
-      employees: true,
-    };
-    for (const sec of visibleSections) {
-      if (sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to))) {
-        initial[sec.id] = true;
-      }
-    }
-    return initial;
+  // Determine the currently active top-level section for the top module sub-navbar
+  const activeSection = visibleSections.find((sec) => {
+    if (sec.to && location.pathname === sec.to) return true;
+    if (sec.to && sec.to !== "/" && location.pathname.startsWith(sec.to + "/")) return true;
+    return sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
   });
-
-  function toggleSection(id: string) {
-    setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
-  }
 
 
 
@@ -496,18 +502,18 @@ export function AppLayout({ children }: { children: ReactNode }) {
         />
       )}
 
-      {/* Zoho HRMS Style Dark Sidebar */}
+      {/* Compact Icon Rail */}
       <aside
         className={`sidebar ${isMobileMenuOpen ? "mobile-open" : ""}`}
         style={{
-          width: "235px",
+          width: "82px",
           height: "100%",
-          background: "#1e293b",
+          background: "#1b2441",
           color: "#f8fafc",
           display: "flex",
           flexDirection: "column",
           flexShrink: 0,
-          borderRight: "1px solid #334155",
+          borderRight: "1px solid rgba(255, 255, 255, 0.08)",
           padding: 0,
         }}
       >
@@ -905,125 +911,67 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        {/* Navigation items */}
-        <nav style={{ flex: 1, overflowY: "auto", padding: "0.5rem 0.6rem" }}>
+        {/* Compact Icon Rail Navigation */}
+        <nav style={{ flex: 1, overflowY: "auto", padding: "0.5rem 0.35rem", display: "flex", flexDirection: "column", gap: "4px" }}>
           {visibleSections.map((sec) => {
             const hasChildren = Boolean(sec.children && sec.children.length > 0);
-            const isOpen = Boolean(openSections[sec.id]);
             const isChildActive = sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
-            const isSelfActive = sec.to ? location.pathname === sec.to : false;
+            const isSelfActive = sec.to ? (location.pathname === sec.to || (sec.to !== "/" && location.pathname.startsWith(sec.to + "/"))) : false;
             const isSectionActive = Boolean(isSelfActive || isChildActive);
+            const targetTo = sec.to || sec.children?.[0]?.to || "/dashboard";
 
-            // Direct link item (like Dashboard or Settings)
-            if (!hasChildren && sec.to) {
-              return (
-                <NavLink
-                  key={sec.id}
-                  to={sec.to}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.65rem",
-                    padding: "0.48rem 0.75rem",
-                    borderRadius: "6px",
-                    color: isSelfActive ? "#ffffff" : "#94a3b8",
-                    background: isSelfActive ? "var(--color-primary, #2563eb)" : "transparent",
-                    textDecoration: "none",
-                    fontSize: "0.84rem",
-                    fontWeight: isSelfActive ? 600 : 500,
-                    marginBottom: "3px",
-                    transition: "all 0.15s ease",
-                  }}
-                >
-                  {sec.icon(isSelfActive)}
-                  <span>{sec.label}</span>
-                </NavLink>
-              );
-            }
-
-            // Group / Parent item with sub-pages hidden inside
             return (
-              <div key={sec.id} style={{ marginBottom: "3px" }}>
-                <button
-                  type="button"
-                  onClick={() => toggleSection(sec.id)}
+              <NavLink
+                key={sec.id}
+                to={targetTo}
+                title={sec.label}
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                }}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "4px",
+                  padding: "0.45rem 0.25rem",
+                  borderRadius: "8px",
+                  color: isSectionActive ? "#ffffff" : "#cbd5e1",
+                  textDecoration: "none",
+                  textAlign: "center",
+                  transition: "all 0.15s ease",
+                }}
+              >
+                <span
                   style={{
-                    width: "100%",
+                    width: "36px",
+                    height: "36px",
+                    borderRadius: "10px",
                     display: "flex",
                     alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "0.48rem 0.75rem",
-                    borderRadius: "6px",
-                    color: isSectionActive ? "#ffffff" : "#94a3b8",
-                    background: "transparent",
-                    border: "none",
-                    fontSize: "0.84rem",
-                    fontWeight: isSectionActive ? 600 : 500,
-                    cursor: "pointer",
-                    textAlign: "left",
-                    transition: "all 0.15s ease",
+                    justifyContent: "center",
+                    background: isSectionActive ? "#0284c7" : "rgba(255, 255, 255, 0.08)",
+                    color: "#ffffff",
+                    transition: "background 0.15s ease",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-                    {sec.icon(isSectionActive)}
-                    <span>{sec.label}</span>
-                  </div>
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    style={{
-                      transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
-                      transition: "transform 0.2s ease",
-                      color: "#64748b",
-                    }}
-                  >
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-
-                {/* Sub-items (hidden until expanded) */}
-                {isOpen && sec.children && (
-                  <div
-                    style={{
-                      paddingLeft: "1.85rem",
-                      paddingTop: "2px",
-                      paddingBottom: "4px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "2px",
-                    }}
-                  >
-                    {sec.children.map((child) => {
-                      const isActive = isChildRouteActive(sec.id, child.label, child.to);
-                      return (
-                        <NavLink
-                          key={child.to}
-                          to={child.to}
-                          style={{
-                            display: "block",
-                            padding: "0.38rem 0.65rem",
-                            borderRadius: "5px",
-                            fontSize: "0.8rem",
-                            color: isActive ? "#ffffff" : "#94a3b8",
-                            background: isActive ? "var(--color-primary, #2563eb)" : "transparent",
-                            textDecoration: "none",
-                            fontWeight: isActive ? 600 : 400,
-                            transition: "background 0.15s ease",
-                          }}
-                        >
-                          {child.label}
-                        </NavLink>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                  {sec.icon(isSectionActive)}
+                </span>
+                <span
+                  style={{
+                    fontSize: "10.5px",
+                    fontWeight: isSectionActive ? 600 : 500,
+                    lineHeight: 1.15,
+                    letterSpacing: "-0.01em",
+                    maxWidth: "74px",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {sec.label}
+                </span>
+              </NavLink>
             );
           })}
         </nav>
@@ -1939,6 +1887,44 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 ⏹ Stop & Log
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Top Module Sub-Navbar (shown when active module has sub-pages, except Settings which has its own) */}
+        {activeSection && activeSection.id !== "settings" && activeSection.children && activeSection.children.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.35rem",
+              padding: "0 2rem",
+              background: "#ffffff",
+              borderBottom: "1px solid #e2e8f0",
+              overflowX: "auto",
+              flexShrink: 0,
+            }}
+          >
+            {activeSection.children.map((child) => {
+              const isActive = isChildRouteActive(activeSection.id, child.label, child.to);
+              return (
+                <NavLink
+                  key={child.to}
+                  to={child.to}
+                  style={{
+                    padding: "0.7rem 0.9rem",
+                    fontSize: "0.85rem",
+                    fontWeight: isActive ? 600 : 500,
+                    color: isActive ? "#2563eb" : "#64748b",
+                    borderBottom: isActive ? "2px solid #2563eb" : "2px solid transparent",
+                    textDecoration: "none",
+                    whiteSpace: "nowrap",
+                    transition: "color 0.15s ease, border-color 0.15s ease",
+                  }}
+                >
+                  {child.label}
+                </NavLink>
+              );
+            })}
           </div>
         )}
 

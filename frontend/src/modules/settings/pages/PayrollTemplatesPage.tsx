@@ -210,7 +210,7 @@ export function PayrollTemplatesPage() {
               {groups.map((g) => (
                 <div key={g.group} className="mb-3 last:mb-0">
                   <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{g.title}</p>
-                  <ul>
+                  <ul className="list-none p-0 m-0 space-y-1">
                     {kinds
                       .filter((k) => k.group === g.group)
                       .map((k) => (
@@ -590,7 +590,7 @@ function TemplateEditor({ kind, layout, onSaved, onClose }: EditorProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="template-editor-title"
-      className="fixed inset-0 z-50 flex flex-col bg-slate-100"
+      className="fixed inset-0 z-[100] w-screen h-screen flex flex-col bg-slate-100"
     >
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
         <div>
