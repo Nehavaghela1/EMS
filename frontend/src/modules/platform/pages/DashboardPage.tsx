@@ -74,54 +74,198 @@ export function DashboardPage() {
 
   const isOwnerOrHr = data?.role === "owner" || data?.role === "hr_admin";
   const isEmployee = data?.role === "employee";
-  const [homeTab, setHomeTab] = useState<"overview" | "dashboard">("overview");
+  const [spaceTab, setSpaceTab] = useState<"my_space" | "team" | "organization">("my_space");
+  const [homeTab, setHomeTab] = useState<"overview" | "dashboard" | "calendar">("overview");
+  const [coverPreset, setCoverPreset] = useState<string>(() => {
+    try {
+      return localStorage.getItem("ems_home_cover_v1") || "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)";
+    } catch {
+      return "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)";
+    }
+  });
+  const [coverMenuOpen, setCoverMenuOpen] = useState(false);
+
+  const selectCover = (bg: string) => {
+    setCoverPreset(bg);
+    setCoverMenuOpen(false);
+    try {
+      localStorage.setItem("ems_home_cover_v1", bg);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div>
+      {/* Top Space Bar: My Space | Team | Organization */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.25rem",
+          background: "#1e293b",
+          padding: "0 1rem",
+          borderRadius: "8px 8px 0 0",
+        }}
+      >
+        {(
+          [
+            { id: "my_space", label: "My Space" },
+            { id: "team", label: "Team" },
+            { id: "organization", label: "Organization" },
+          ] as const
+        ).map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => setSpaceTab(s.id)}
+            style={{
+              padding: "0.6rem 1rem",
+              fontSize: "0.84rem",
+              fontWeight: spaceTab === s.id ? 600 : 500,
+              color: spaceTab === s.id ? "#ffffff" : "#cbd5e1",
+              background: spaceTab === s.id ? "rgba(255,255,255,0.12)" : "transparent",
+              border: "none",
+              borderBottom: spaceTab === s.id ? "2px solid #38bdf8" : "2px solid transparent",
+              cursor: "pointer",
+            }}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Sub-tabs: Overview | Dashboard | Calendar */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           gap: "0.5rem",
           borderBottom: "1px solid #e2e8f0",
-          marginBottom: "1.25rem",
+          marginBottom: "1rem",
+          background: "#ffffff",
+          padding: "0 1rem",
         }}
       >
-        <button
-          type="button"
-          onClick={() => setHomeTab("overview")}
-          style={{
-            padding: "0.55rem 0.9rem",
-            fontSize: "0.86rem",
-            fontWeight: homeTab === "overview" ? 600 : 500,
-            color: homeTab === "overview" ? "#2563eb" : "#64748b",
-            background: "transparent",
-            border: "none",
-            borderBottom: homeTab === "overview" ? "2px solid #2563eb" : "2px solid transparent",
-            cursor: "pointer",
-          }}
-        >
-          Overview
-        </button>
-        <button
-          type="button"
-          onClick={() => setHomeTab("dashboard")}
-          style={{
-            padding: "0.55rem 0.9rem",
-            fontSize: "0.86rem",
-            fontWeight: homeTab === "dashboard" ? 600 : 500,
-            color: homeTab === "dashboard" ? "#2563eb" : "#64748b",
-            background: "transparent",
-            border: "none",
-            borderBottom: homeTab === "dashboard" ? "2px solid #2563eb" : "2px solid transparent",
-            cursor: "pointer",
-          }}
-        >
-          Dashboard
-        </button>
+        {(
+          [
+            { id: "overview", label: "Overview" },
+            { id: "dashboard", label: "Dashboard" },
+            { id: "calendar", label: "Calendar" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setHomeTab(t.id)}
+            style={{
+              padding: "0.55rem 0.9rem",
+              fontSize: "0.86rem",
+              fontWeight: homeTab === t.id ? 600 : 500,
+              color: homeTab === t.id ? "#2563eb" : "#64748b",
+              background: "transparent",
+              border: "none",
+              borderBottom: homeTab === t.id ? "2px solid #2563eb" : "2px solid transparent",
+              cursor: "pointer",
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      {homeTab === "dashboard" ? (
+      {homeTab === "overview" && (
+        <div
+          style={{
+            position: "relative",
+            height: "110px",
+            borderRadius: "10px",
+            background: coverPreset,
+            marginBottom: "1rem",
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "flex-end",
+            padding: "0.75rem",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setCoverMenuOpen((prev) => !prev)}
+            title="Space options"
+            style={{
+              background: "#ffffff",
+              border: "1px solid #e2e8f0",
+              borderRadius: "6px",
+              padding: "0.25rem 0.55rem",
+              fontSize: "0.85rem",
+              fontWeight: 700,
+              color: "#334155",
+              cursor: "pointer",
+            }}
+          >
+            •••
+          </button>
+          {coverMenuOpen && (
+            <div
+              style={{
+                position: "absolute",
+                top: "44px",
+                right: "12px",
+                width: "210px",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "8px",
+                boxShadow: "0 10px 25px rgba(15, 23, 42, 0.15)",
+                zIndex: 50,
+                padding: "0.5rem",
+                display: "flex",
+                flexDirection: "column",
+                gap: "4px",
+              }}
+            >
+              <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b", padding: "2px 6px" }}>Cover Theme</div>
+              {[
+                { label: "Forest Green", bg: "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)" },
+                { label: "Ocean Blue", bg: "linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #0284c7 100%)" },
+                { label: "Sunset", bg: "linear-gradient(135deg, #7c2d12 0%, #c2410c 50%, #db2777 100%)" },
+                { label: "Slate", bg: "linear-gradient(135deg, #0f172a 0%, #334155 100%)" },
+              ].map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => selectCover(c.bg)}
+                  style={{
+                    textAlign: "left",
+                    padding: "0.35rem 0.6rem",
+                    borderRadius: "6px",
+                    background: "transparent",
+                    border: "none",
+                    fontSize: "0.8rem",
+                    color: "#1e293b",
+                    cursor: "pointer",
+                  }}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {homeTab === "calendar" ? (
+        <div className="card" style={{ padding: "1.5rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+          <h3 style={{ margin: "0 0 0.5rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Calendar</h3>
+          <p style={{ margin: "0 0 1rem", fontSize: "0.85rem", color: "#64748b" }}>
+            View holidays, leaves, and shifts in one place.
+          </p>
+          <div style={{ display: "flex", gap: "0.75rem" }}>
+            <Link to="/holidays" className="btn btn-primary btn-sm">Holidays</Link>
+            <Link to="/leaves" className="btn btn-secondary btn-sm">Leave Requests</Link>
+            <Link to="/shifts" className="btn btn-secondary btn-sm">Shift Schedule</Link>
+          </div>
+        </div>
+      ) : homeTab === "dashboard" ? (
         <CustomizableDashboard
           announcements={announcementsQuery.data ?? []}
           leaveBalances={
