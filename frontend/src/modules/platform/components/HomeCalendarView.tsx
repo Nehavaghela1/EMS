@@ -125,9 +125,12 @@ export function HomeCalendarView() {
           }
 
           const cellDate = new Date(cell.dateStr);
+          const todayStr = today.toISOString().slice(0, 10);
+          const isFuture = cell.dateStr > todayStr;
           const beforeJoining = hireDate ? cellDate < hireDate : false;
           const holidayName = holidayMap.get(cell.dateStr);
           const status = attendanceMap.get(cell.dateStr);
+          const isExempt = Boolean(user?.employee?.is_attendance_exempt);
 
           let bg = "#ffffff";
           let border = "#e2e8f0";
@@ -136,7 +139,7 @@ export function HomeCalendarView() {
 
           if (beforeJoining) {
             bg = "#f8fafc";
-            badgeText = "—";
+            badgeText = "";
           } else if (holidayName) {
             bg = "#eff6ff";
             border = "#93c5fd";
@@ -162,14 +165,22 @@ export function HomeCalendarView() {
             border = "#fca5a5";
             badgeText = "Absent";
             badgeColor = "#b91c1c";
+          } else if (isFuture) {
+            bg = "#f8fafc";
+            badgeText = "Upcoming";
+            badgeColor = "#94a3b8";
+          } else if (isExempt) {
+            bg = "#f8fafc";
+            badgeText = "Exempt";
+            badgeColor = "#64748b";
           }
 
           return (
             <div
               key={cell.dateStr}
               style={{
-                minHeight: "76px",
-                padding: "0.45rem",
+                minHeight: "110px",
+                padding: "0.55rem",
                 borderRadius: "8px",
                 background: bg,
                 border: `1px solid ${border}`,
