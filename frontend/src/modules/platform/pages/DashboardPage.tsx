@@ -8,6 +8,9 @@ import { parseApiError } from "../../../shared/api/errors";
 import { TodayAttendanceCard } from "../../time_leave/components/TodayAttendanceCard";
 import { ZohoOwnerDashboard } from "./OwnerHrDashboard";
 import { ManagerDashboard } from "./ManagerDashboard";
+import { CustomizableDashboard } from "../components/CustomizableDashboard";
+import { HomeCalendarView } from "../components/HomeCalendarView";
+import { MySpaceOverview } from "../components/MySpaceOverview";
 import { fetchDashboard, fetchAnnouncements, type EmployeeDashboardData } from "../api";
 import {
   listHolidays,
@@ -73,11 +76,226 @@ export function DashboardPage() {
 
   const isOwnerOrHr = data?.role === "owner" || data?.role === "hr_admin";
   const isEmployee = data?.role === "employee";
+  const [spaceTab, setSpaceTab] = useState<"my_space" | "team" | "organization">("my_space");
+  const [homeTab, setHomeTab] = useState<"overview" | "dashboard" | "calendar">("overview");
+  const [coverPreset, setCoverPreset] = useState<string>(() => {
+    try {
+      return localStorage.getItem("ems_home_cover_v1") || "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)";
+    } catch {
+      return "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)";
+    }
+  });
+  const [coverMenuOpen, setCoverMenuOpen] = useState(false);
+
+  const selectCover = (bg: string) => {
+    setCoverPreset(bg);
+    setCoverMenuOpen(false);
+    try {
+      localStorage.setItem("ems_home_cover_v1", bg);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div>
-      {/* Suppress duplicate generic header for owner/hr/employee who have tailored Zoho hero banners */}
-      {!isOwnerOrHr && !isEmployee && <PageHeader title="Dashboard" breadcrumb="Overview" />}
+      {/* Top Space Bar: My Space | Team | Organization */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.25rem",
+          background: "#1e293b",
+          padding: "0 1rem",
+          borderRadius: "8px 8px 0 0",
+        }}
+      >
+        {(
+          [
+            { id: "my_space", label: "My Space" },
+            { id: "team", label: "Team" },
+            { id: "organization", label: "Organization" },
+          ] as const
+        ).map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => setSpaceTab(s.id)}
+            style={{
+              padding: "0.6rem 1rem",
+              fontSize: "0.84rem",
+              fontWeight: spaceTab === s.id ? 600 : 500,
+              color: spaceTab === s.id ? "#ffffff" : "#cbd5e1",
+              background: spaceTab === s.id ? "rgba(255,255,255,0.12)" : "transparent",
+              border: "none",
+              borderBottom: spaceTab === s.id ? "2px solid #38bdf8" : "2px solid transparent",
+              cursor: "pointer",
+            }}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Sub-tabs: Overview | Dashboard | Calendar */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.5rem",
+          borderBottom: "1px solid #e2e8f0",
+          marginBottom: "1rem",
+          background: "#ffffff",
+          padding: "0 1rem",
+        }}
+      >
+        {(
+          [
+            { id: "overview", label: "Overview" },
+            { id: "dashboard", label: "Dashboard" },
+            { id: "calendar", label: "Calendar" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setHomeTab(t.id)}
+            style={{
+              padding: "0.55rem 0.9rem",
+              fontSize: "0.86rem",
+              fontWeight: homeTab === t.id ? 600 : 500,
+              color: homeTab === t.id ? "#2563eb" : "#64748b",
+              background: "transparent",
+              border: "none",
+              borderBottom: homeTab === t.id ? "2px solid #2563eb" : "2px solid transparent",
+              cursor: "pointer",
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {homeTab === "overview" && (
+        <div
+          style={{
+            position: "relative",
+            height: "110px",
+            borderRadius: "10px",
+            background: coverPreset,
+            marginBottom: "1rem",
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "flex-end",
+            padding: "0.75rem",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setCoverMenuOpen((prev) => !prev)}
+            title="Space options"
+            style={{
+              background: "#ffffff",
+              border: "1px solid #e2e8f0",
+              borderRadius: "6px",
+              padding: "0.25rem 0.55rem",
+              fontSize: "0.85rem",
+              fontWeight: 700,
+              color: "#334155",
+              cursor: "pointer",
+            }}
+          >
+            •••
+          </button>
+          {coverMenuOpen && (
+            <div
+              style={{
+                position: "absolute",
+                top: "44px",
+                right: "12px",
+                width: "210px",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "8px",
+                boxShadow: "0 10px 25px rgba(15, 23, 42, 0.15)",
+                zIndex: 50,
+                padding: "0.5rem",
+                display: "flex",
+                flexDirection: "column",
+                gap: "4px",
+              }}
+            >
+              <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b", padding: "2px 6px" }}>Cover Theme</div>
+              {[
+                { label: "Forest Green", bg: "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)" },
+                { label: "Ocean Blue", bg: "linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #0284c7 100%)" },
+                { label: "Sunset", bg: "linear-gradient(135deg, #7c2d12 0%, #c2410c 50%, #db2777 100%)" },
+                { label: "Slate", bg: "linear-gradient(135deg, #0f172a 0%, #334155 100%)" },
+              ].map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => selectCover(c.bg)}
+                  style={{
+                    textAlign: "left",
+                    padding: "0.35rem 0.6rem",
+                    borderRadius: "6px",
+                    background: "transparent",
+                    border: "none",
+                    fontSize: "0.8rem",
+                    color: "#1e293b",
+                    cursor: "pointer",
+                  }}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {spaceTab === "team" ? (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "1rem" }}>
+          <Link to="/employees" style={{ textDecoration: "none", color: "inherit" }}>
+            <div className="card" style={{ padding: "1.25rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+              <h3 style={{ margin: "0 0 0.35rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Team List & Reportees</h3>
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>View your direct reportees and team directory.</p>
+            </div>
+          </Link>
+          <Link to="/settings/departments" style={{ textDecoration: "none", color: "inherit" }}>
+            <div className="card" style={{ padding: "1.25rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+              <h3 style={{ margin: "0 0 0.35rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Department</h3>
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>View department structure and members.</p>
+            </div>
+          </Link>
+          <Link to="/approvals" style={{ textDecoration: "none", color: "inherit" }}>
+            <div className="card" style={{ padding: "1.25rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+              <h3 style={{ margin: "0 0 0.35rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Team Approvals</h3>
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>Review pending leave, attendance, and HR approvals.</p>
+            </div>
+          </Link>
+        </div>
+      ) : spaceTab === "my_space" && homeTab === "calendar" ? (
+        <HomeCalendarView />
+      ) : spaceTab === "my_space" && homeTab === "dashboard" ? (
+        <CustomizableDashboard
+          announcements={announcementsQuery.data ?? []}
+          leaveBalances={
+            data && "leave_balances" in data && Array.isArray(data.leave_balances)
+              ? data.leave_balances.map((lb: { leave_type_name?: string; name?: string; available?: number; balance?: number }) => ({
+                  name: lb.leave_type_name || lb.name || "Leave",
+                  available: lb.available ?? lb.balance ?? 0,
+                }))
+              : undefined
+          }
+        />
+      ) : spaceTab === "my_space" && homeTab === "overview" ? (
+        <MySpaceOverview />
+      ) : (
+        <>
+          {/* Suppress duplicate generic header for owner/hr/employee who have tailored hero banners */}
+          {!isOwnerOrHr && !isEmployee && <PageHeader title="Dashboard" breadcrumb="Overview" />}
 
       {/* Persistent Amber PIP Warning Banner — suppressed for owners */}
       {activePip && user?.role !== 'owner' && (
@@ -189,6 +407,8 @@ export function DashboardPage() {
             />
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );

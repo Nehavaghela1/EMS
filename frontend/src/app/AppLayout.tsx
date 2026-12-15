@@ -55,11 +55,11 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     id: "dashboard",
-    label: "Dashboard",
+    label: "Home",
     to: "/dashboard",
     icon: (active) => (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>
       </svg>
     ),
   },
@@ -84,12 +84,10 @@ const NAV_SECTIONS: NavSection[] = [
     ),
   },
   {
-    id: "time_attendance",
-    label: "Leave & Attendance",
+    id: "leave",
+    label: "Leave",
     children: [
-      { to: "/attendance", label: "Attendance" },
       { to: "/leaves", label: "Leave Requests" },
-      { to: "/shifts", label: "Shift Schedule" },
       {
         to: "/holidays",
         label: "Holidays",
@@ -98,8 +96,21 @@ const NAV_SECTIONS: NavSection[] = [
       },
     ],
     icon: (active) => (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M22 12a10 10 0 1 0-20 0Z"/><path d="M12 12v8a2 2 0 0 0 4 0"/><path d="M12 2v2"/>
+      </svg>
+    ),
+  },
+  {
+    id: "attendance",
+    label: "Attendance",
+    children: [
+      { to: "/attendance", label: "Attendance" },
+      { to: "/shifts", label: "Shift Schedule" },
+    ],
+    icon: (active) => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/><path d="m9 16 2 2 4-4"/>
       </svg>
     ),
   },
@@ -139,14 +150,21 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     id: "projects",
-    label: "Projects & Timesheet",
-    children: [
-      { to: "/projects", label: "Projects" },
-      { to: "/timesheets", label: "Timesheets" },
-    ],
+    label: "Projects",
+    to: "/projects",
     icon: (active) => (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+      </svg>
+    ),
+  },
+  {
+    id: "timesheets",
+    label: "Timesheet",
+    to: "/timesheets",
+    icon: (active) => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#cbd5e1"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
       </svg>
     ),
   },
@@ -175,6 +193,22 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>(user?.company_id || "");
   const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
   const workspaceDropdownRef = useRef<HTMLDivElement>(null);
+  const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
+  const profilePopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleProfileClickOutside(event: MouseEvent) {
+      if (profilePopoverRef.current && !profilePopoverRef.current.contains(event.target as Node)) {
+        setIsProfilePopoverOpen(false);
+      }
+    }
+    if (isProfilePopoverOpen) {
+      document.addEventListener("mousedown", handleProfileClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleProfileClickOutside);
+    };
+  }, [isProfilePopoverOpen]);
 
   useEffect(() => {
     if (user?.company_id) {
@@ -440,24 +474,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
     .filter((sec) => sec.to || (sec.children && sec.children.length > 0));
 
 
-  // Keep section open if current pathname matches any of its children
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {
-      payroll: true,
-      time_attendance: true,
-      employees: true,
-    };
-    for (const sec of visibleSections) {
-      if (sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to))) {
-        initial[sec.id] = true;
-      }
-    }
-    return initial;
+  // Determine the currently active top-level section for the top module sub-navbar
+  const activeSection = visibleSections.find((sec) => {
+    if (sec.to && location.pathname === sec.to) return true;
+    if (sec.to && sec.to !== "/" && location.pathname.startsWith(sec.to + "/")) return true;
+    return sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
   });
-
-  function toggleSection(id: string) {
-    setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
-  }
 
 
 
@@ -496,18 +518,18 @@ export function AppLayout({ children }: { children: ReactNode }) {
         />
       )}
 
-      {/* Zoho HRMS Style Dark Sidebar */}
+      {/* Compact Icon Rail */}
       <aside
         className={`sidebar ${isMobileMenuOpen ? "mobile-open" : ""}`}
         style={{
-          width: "235px",
+          width: "82px",
           height: "100%",
-          background: "#1e293b",
+          background: "#1b2441",
           color: "#f8fafc",
           display: "flex",
           flexDirection: "column",
           flexShrink: 0,
-          borderRight: "1px solid #334155",
+          borderRight: "1px solid rgba(255, 255, 255, 0.08)",
           padding: 0,
         }}
       >
@@ -529,62 +551,29 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   width: "100%",
                   display: "flex",
                   alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "0.85rem 1rem",
+                  justifyContent: "center",
+                  gap: "4px",
+                  padding: "0.75rem 0.5rem",
                   background: isWorkspaceDropdownOpen ? "rgba(30, 41, 59, 0.9)" : "transparent",
                   border: "none",
                   color: "#f8fafc",
                   cursor: "pointer",
-                  textAlign: "left",
                   transition: "background 0.15s ease",
                 }}
-                title="Switch company / organization"
+                title={`${activeCompanyName} — Switch company / organization`}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
-                  <CompanyLogo
-                    name={activeCompanyName}
-                    logoUrl={activeCompanyLogo}
-                    size={34}
-                    style={{
-                      boxShadow: "0 2px 4px rgba(0, 0, 0, 0.2)",
-                    }}
-                  />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: "0.92rem",
-                        fontWeight: 700,
-                        color: "#f8fafc",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        letterSpacing: "-0.01em",
-                      }}
-                    >
-                      {activeCompanyName}
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "2px" }}>
-                      {activeCompanyCode && (
-                        <span
-                          style={{
-                            fontSize: "0.65rem",
-                            color: "#94a3b8",
-                            fontFamily: "monospace",
-                            background: "rgba(255, 255, 255, 0.08)",
-                            padding: "1px 5px",
-                            borderRadius: "4px",
-                          }}
-                        >
-                          {activeCompanyCode}
-                        </span>
-                      )}
-                      <span style={{ fontSize: "0.66rem", color: "#64748b" }}>Organization</span>
-                    </div>
-                  </div>
-                </div>
+                <CompanyLogo
+                  name={activeCompanyName}
+                  logoUrl={activeCompanyLogo}
+                  size={34}
+                  style={{
+                    boxShadow: "0 2px 4px rgba(0, 0, 0, 0.2)",
+                    flexShrink: 0,
+                  }}
+                />
                 <svg
-                  width="14"
-                  height="14"
+                  width="12"
+                  height="12"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="#94a3b8"
@@ -602,19 +591,19 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 </svg>
               </button>
 
-              {/* Zoho Style Organization / Workspace Dropdown */}
+              {/* Organization / Workspace Popover */}
               {isWorkspaceDropdownOpen && (
                 <div
                   style={{
-                    position: "absolute",
-                    top: "calc(100% + 4px)",
-                    left: "0.5rem",
-                    right: "0.5rem",
+                    position: "fixed",
+                    top: "10px",
+                    left: "86px",
+                    width: "260px",
                     background: "#0f172a",
                     border: "1px solid #334155",
-                    borderRadius: "8px",
+                    borderRadius: "10px",
                     boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.5)",
-                    zIndex: 100,
+                    zIndex: 1000,
                     overflow: "hidden",
                     animation: "fadeIn 0.12s ease-out",
                   }}
@@ -905,205 +894,270 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        {/* Navigation items */}
-        <nav style={{ flex: 1, overflowY: "auto", padding: "0.5rem 0.6rem" }}>
+        {/* Compact Icon Rail Navigation */}
+        <nav style={{ flex: 1, overflowY: "auto", padding: "0.5rem 0.35rem", display: "flex", flexDirection: "column", gap: "4px" }}>
           {visibleSections.map((sec) => {
-            const hasChildren = Boolean(sec.children && sec.children.length > 0);
-            const isOpen = Boolean(openSections[sec.id]);
             const isChildActive = sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
-            const isSelfActive = sec.to ? location.pathname === sec.to : false;
+            const isSelfActive = sec.to ? (location.pathname === sec.to || (sec.to !== "/" && location.pathname.startsWith(sec.to + "/"))) : false;
             const isSectionActive = Boolean(isSelfActive || isChildActive);
+            const targetTo = sec.to || sec.children?.[0]?.to || "/dashboard";
 
-            // Direct link item (like Dashboard or Settings)
-            if (!hasChildren && sec.to) {
-              return (
-                <NavLink
-                  key={sec.id}
-                  to={sec.to}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.65rem",
-                    padding: "0.48rem 0.75rem",
-                    borderRadius: "6px",
-                    color: isSelfActive ? "#ffffff" : "#94a3b8",
-                    background: isSelfActive ? "var(--color-primary, #2563eb)" : "transparent",
-                    textDecoration: "none",
-                    fontSize: "0.84rem",
-                    fontWeight: isSelfActive ? 600 : 500,
-                    marginBottom: "3px",
-                    transition: "all 0.15s ease",
-                  }}
-                >
-                  {sec.icon(isSelfActive)}
-                  <span>{sec.label}</span>
-                </NavLink>
-              );
-            }
-
-            // Group / Parent item with sub-pages hidden inside
             return (
-              <div key={sec.id} style={{ marginBottom: "3px" }}>
-                <button
-                  type="button"
-                  onClick={() => toggleSection(sec.id)}
+              <NavLink
+                key={sec.id}
+                to={targetTo}
+                title={sec.label}
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                }}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "4px",
+                  padding: "0.45rem 0.25rem",
+                  borderRadius: "8px",
+                  color: isSectionActive ? "#ffffff" : "#cbd5e1",
+                  textDecoration: "none",
+                  textAlign: "center",
+                  transition: "all 0.15s ease",
+                }}
+              >
+                <span
                   style={{
-                    width: "100%",
+                    width: "36px",
+                    height: "36px",
+                    borderRadius: "10px",
                     display: "flex",
                     alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "0.48rem 0.75rem",
-                    borderRadius: "6px",
-                    color: isSectionActive ? "#ffffff" : "#94a3b8",
-                    background: "transparent",
-                    border: "none",
-                    fontSize: "0.84rem",
-                    fontWeight: isSectionActive ? 600 : 500,
-                    cursor: "pointer",
-                    textAlign: "left",
-                    transition: "all 0.15s ease",
+                    justifyContent: "center",
+                    background: isSectionActive ? "#0284c7" : "rgba(255, 255, 255, 0.08)",
+                    color: "#ffffff",
+                    transition: "background 0.15s ease",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-                    {sec.icon(isSectionActive)}
-                    <span>{sec.label}</span>
-                  </div>
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    style={{
-                      transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
-                      transition: "transform 0.2s ease",
-                      color: "#64748b",
-                    }}
-                  >
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-
-                {/* Sub-items (hidden until expanded) */}
-                {isOpen && sec.children && (
-                  <div
-                    style={{
-                      paddingLeft: "1.85rem",
-                      paddingTop: "2px",
-                      paddingBottom: "4px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "2px",
-                    }}
-                  >
-                    {sec.children.map((child) => {
-                      const isActive = isChildRouteActive(sec.id, child.label, child.to);
-                      return (
-                        <NavLink
-                          key={child.to}
-                          to={child.to}
-                          style={{
-                            display: "block",
-                            padding: "0.38rem 0.65rem",
-                            borderRadius: "5px",
-                            fontSize: "0.8rem",
-                            color: isActive ? "#ffffff" : "#94a3b8",
-                            background: isActive ? "var(--color-primary, #2563eb)" : "transparent",
-                            textDecoration: "none",
-                            fontWeight: isActive ? 600 : 400,
-                            transition: "background 0.15s ease",
-                          }}
-                        >
-                          {child.label}
-                        </NavLink>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                  {sec.icon(isSectionActive)}
+                </span>
+                <span
+                  style={{
+                    fontSize: "10.5px",
+                    fontWeight: isSectionActive ? 600 : 500,
+                    lineHeight: 1.15,
+                    letterSpacing: "-0.01em",
+                    maxWidth: "74px",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {sec.label}
+                </span>
+              </NavLink>
             );
           })}
         </nav>
 
-        {/* User footer */}
+        {/* Compact User Footer */}
         <div
+          ref={profilePopoverRef}
           style={{
-            padding: "0.85rem",
+            position: "relative",
+            padding: "0.65rem 0.5rem",
             borderTop: "1px solid rgba(255, 255, 255, 0.08)",
             background: "#0f172a",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: "0.5rem",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.5rem" }}>
-            <div
-              style={{
-                width: "32px",
-                height: "32px",
-                borderRadius: "50%",
-                background: user?.employee?.avatar_url
-                  ? "transparent"
-                  : "linear-gradient(135deg, #475569, #334155)",
-                color: "#e2e8f0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: 700,
-                fontSize: "0.82rem",
-                flexShrink: 0,
-                overflow: "hidden",
-              }}
-            >
-              {user?.employee?.avatar_url ? (
-                <img
-                  src={user.employee.avatar_url}
-                  alt={user.employee.first_name}
-                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                />
-              ) : (
-                (user?.employee?.first_name || user?.email || "U").charAt(0).toUpperCase()
-              )}
-            </div>
-            <div style={{ minWidth: 0, overflow: "hidden" }}>
-              <div
-                style={{
-                  fontSize: "0.8rem",
-                  fontWeight: 600,
-                  color: "#f1f5f9",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {user?.employee
-                  ? `${user.employee.first_name} ${user.employee.last_name || ""}`.trim()
-                  : user?.email}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "0.66rem", color: "#94a3b8" }}>
-                {user?.employee?.employee_code && (
-                  <span style={{ fontFamily: "monospace", color: "#38bdf8", fontWeight: 600 }}>
-                    {user.employee.employee_code}
-                  </span>
-                )}
-                <span>•</span>
-                <span>{user?.role?.replace("_", " ")}</span>
-              </div>
-            </div>
-          </div>
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={handleLogout}
+            onClick={() => setIsProfilePopoverOpen((prev) => !prev)}
+            title="Account & Profile"
+            aria-label="Account & Profile"
             style={{
-              width: "100%",
-              color: "#ef4444",
-              border: "1px solid rgba(239, 68, 68, 0.2)",
-              fontSize: "0.75rem",
-              padding: "0.3rem",
+              width: "36px",
+              height: "36px",
+              borderRadius: "50%",
+              background: user?.employee?.avatar_url ? "transparent" : "linear-gradient(135deg, #475569, #334155)",
+              color: "#f8fafc",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontWeight: 700,
+              fontSize: "0.85rem",
+              flexShrink: 0,
+              overflow: "hidden",
+              border: isProfilePopoverOpen ? "2px solid #38bdf8" : "2px solid transparent",
+              cursor: "pointer",
+              padding: 0,
             }}
           >
-            Log out
+            {user?.employee?.avatar_url ? (
+              <img
+                src={user.employee.avatar_url}
+                alt={user.employee.first_name}
+                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              />
+            ) : (
+              (user?.employee?.first_name || user?.email || "U").charAt(0).toUpperCase()
+            )}
+          </button>
+
+          {isProfilePopoverOpen && (
+            <div
+              style={{
+                position: "fixed",
+                bottom: "14px",
+                left: "88px",
+                width: "300px",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "12px",
+                boxShadow: "0 16px 36px -6px rgba(15, 23, 42, 0.22)",
+                zIndex: 1000,
+                overflow: "hidden",
+                color: "#0f172a",
+              }}
+            >
+              <div style={{ padding: "1rem", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                <div
+                  style={{
+                    width: "44px",
+                    height: "44px",
+                    borderRadius: "50%",
+                    background: user?.employee?.avatar_url ? "transparent" : "#e2e8f0",
+                    color: "#334155",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontWeight: 700,
+                    fontSize: "1.05rem",
+                    flexShrink: 0,
+                    overflow: "hidden",
+                  }}
+                >
+                  {user?.employee?.avatar_url ? (
+                    <img src={user.employee.avatar_url} alt={user.employee.first_name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  ) : (
+                    (user?.employee?.first_name || user?.email || "U").charAt(0).toUpperCase()
+                  )}
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {user?.employee ? `${user.employee.first_name} ${user.employee.last_name || ""}`.trim() : user?.email}
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "2px" }}>
+                    {user?.employee?.employee_code ? `${user.employee.employee_code} • ` : ""}
+                    {user?.role?.replace("_", " ")}
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {user?.email}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ padding: "0.65rem 1rem", display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #f1f5f9", background: "#f8fafc" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfilePopoverOpen(false);
+                    navigate("/settings");
+                  }}
+                  style={{
+                    padding: "0.35rem 0.75rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    color: "#2563eb",
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: "6px",
+                    cursor: "pointer",
+                  }}
+                >
+                  My Account
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  style={{
+                    padding: "0.35rem 0.75rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    color: "#dc2626",
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Sign Out
+                </button>
+              </div>
+
+              <div style={{ padding: "0.75rem 1rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.78rem" }}>
+                  <span style={{ fontWeight: 600, color: "#334155" }}>{activeCompanyName}</span>
+                  {user?.role !== "employee" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfilePopoverOpen(false);
+                        navigate("/settings/company");
+                      }}
+                      style={{ background: "none", border: "none", color: "#2563eb", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer", padding: 0 }}
+                    >
+                      Manage Organization
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem", paddingTop: "0.25rem", borderTop: "1px solid #f1f5f9" }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfilePopoverOpen(false);
+                      navigate("/settings/sign-in-policy");
+                    }}
+                    style={{ textAlign: "left", padding: "0.4rem 0.5rem", borderRadius: "6px", background: "#f8fafc", border: "none", fontSize: "0.75rem", color: "#334155", cursor: "pointer" }}
+                  >
+                    Privacy & Security
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfilePopoverOpen(false);
+                      navigate("/employees");
+                    }}
+                    style={{ textAlign: "left", padding: "0.4rem 0.5rem", borderRadius: "6px", background: "#f8fafc", border: "none", fontSize: "0.75rem", color: "#334155", cursor: "pointer" }}
+                  >
+                    People Directory
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="Log out"
+            aria-label="Log out"
+            style={{
+              width: "36px",
+              height: "32px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: "8px",
+              background: "rgba(239, 68, 68, 0.12)",
+              color: "#f87171",
+              border: "1px solid rgba(239, 68, 68, 0.25)",
+              cursor: "pointer",
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>
+            </svg>
           </button>
         </div>
       </aside>
@@ -1939,6 +1993,44 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 ⏹ Stop & Log
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Top Module Sub-Navbar (shown when active module has sub-pages, except Settings which has its own) */}
+        {activeSection && activeSection.id !== "settings" && activeSection.children && activeSection.children.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.35rem",
+              padding: "0 2rem",
+              background: "#ffffff",
+              borderBottom: "1px solid #e2e8f0",
+              overflowX: "auto",
+              flexShrink: 0,
+            }}
+          >
+            {activeSection.children.map((child) => {
+              const isActive = isChildRouteActive(activeSection.id, child.label, child.to);
+              return (
+                <NavLink
+                  key={child.to}
+                  to={child.to}
+                  style={{
+                    padding: "0.7rem 0.9rem",
+                    fontSize: "0.85rem",
+                    fontWeight: isActive ? 600 : 500,
+                    color: isActive ? "#2563eb" : "#64748b",
+                    borderBottom: isActive ? "2px solid #2563eb" : "2px solid transparent",
+                    textDecoration: "none",
+                    whiteSpace: "nowrap",
+                    transition: "color 0.15s ease, border-color 0.15s ease",
+                  }}
+                >
+                  {child.label}
+                </NavLink>
+              );
+            })}
           </div>
         )}
 
