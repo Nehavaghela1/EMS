@@ -9,6 +9,7 @@ import { TodayAttendanceCard } from "../../time_leave/components/TodayAttendance
 import { ZohoOwnerDashboard } from "./OwnerHrDashboard";
 import { ManagerDashboard } from "./ManagerDashboard";
 import { CustomizableDashboard } from "../components/CustomizableDashboard";
+import { HomeCalendarView } from "../components/HomeCalendarView";
 import { fetchDashboard, fetchAnnouncements, type EmployeeDashboardData } from "../api";
 import {
   listHolidays,
@@ -254,17 +255,7 @@ export function DashboardPage() {
       )}
 
       {homeTab === "calendar" ? (
-        <div className="card" style={{ padding: "1.5rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
-          <h3 style={{ margin: "0 0 0.5rem", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Calendar</h3>
-          <p style={{ margin: "0 0 1rem", fontSize: "0.85rem", color: "#64748b" }}>
-            View holidays, leaves, and shifts in one place.
-          </p>
-          <div style={{ display: "flex", gap: "0.75rem" }}>
-            <Link to="/holidays" className="btn btn-primary btn-sm">Holidays</Link>
-            <Link to="/leaves" className="btn btn-secondary btn-sm">Leave Requests</Link>
-            <Link to="/shifts" className="btn btn-secondary btn-sm">Shift Schedule</Link>
-          </div>
-        </div>
+        <HomeCalendarView />
       ) : homeTab === "dashboard" ? (
         <CustomizableDashboard
           announcements={announcementsQuery.data ?? []}
