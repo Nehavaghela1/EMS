@@ -1916,8 +1916,6 @@ function SuperAdminCompaniesSection() {
           </div>
         </div>
       )}
-        </>
-      )}
     </div>
   );
 }
