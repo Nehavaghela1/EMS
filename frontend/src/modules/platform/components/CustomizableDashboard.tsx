@@ -9,15 +9,24 @@ interface WidgetConfig {
 }
 
 const DEFAULT_WIDGETS: WidgetConfig[] = [
-  { id: "leave_report", title: "Leave Report", enabled: true },
-  { id: "attendance_chart", title: "Attendance Overview", enabled: true },
-  { id: "upcoming_holidays", title: "Upcoming Holidays", enabled: true },
-  { id: "announcements", title: "Announcements", enabled: true },
+  { id: "birthday", title: "Birthday", enabled: true },
+  { id: "new_hires", title: "New Hires", enabled: true },
+  { id: "favorites", title: "Favorites", enabled: true },
   { id: "quick_links", title: "Quick Links", enabled: true },
-  { id: "my_goals", title: "Performance & Goals", enabled: true },
+  { id: "leave_report", title: "Leave Report", enabled: true },
+  { id: "announcements", title: "Announcements", enabled: true },
+  { id: "lop_summary", title: "LOP Summary", enabled: true },
+  { id: "upcoming_holidays", title: "Upcoming Holidays", enabled: true },
+  { id: "attendance_chart", title: "Attendance Overview", enabled: true },
+  { id: "my_goals", title: "My Goals", enabled: true },
+  { id: "my_pending_tasks", title: "My Pending Tasks", enabled: true },
+  { id: "appraisal_pending", title: "Appraisal Pending Activities", enabled: true },
+  { id: "my_files", title: "My Files", enabled: true },
+  { id: "work_anniversary", title: "Work Anniversary", enabled: true },
+  { id: "on_leave_today", title: "On Leave Today", enabled: true },
 ];
 
-const STORAGE_KEY = "ems_dashboard_widgets_v1";
+const STORAGE_KEY = "ems_dashboard_widgets_v2";
 
 function loadWidgets(): WidgetConfig[] {
   try {
@@ -317,14 +326,40 @@ export function CustomizableDashboard({
             );
           }
 
+          if (w.id === "my_goals") {
+            return (
+              <Link key={w.id} to="/performance/goals" style={{ textDecoration: "none", color: "inherit" }}>
+                <div className="card" style={{ height: "100%", padding: "1.1rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem" }}>
+                    <h3 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 700, color: "#0f172a" }}>My Goals</h3>
+                    <span style={{ fontSize: "0.75rem", color: "#2563eb", fontWeight: 600 }}>Open →</span>
+                  </div>
+                  <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Track your goals, reviews, and cycle progress.</p>
+                </div>
+              </Link>
+            );
+          }
+
+          const SIMPLE_WIDGETS: Record<string, { title: string; empty: string; to: string }> = {
+            birthday: { title: "Birthday", empty: "No birthdays today", to: "/employees" },
+            new_hires: { title: "New Hires", empty: "No new joinees in past 15 days.", to: "/employees" },
+            favorites: { title: "Favorites", empty: "Pin colleagues from the directory.", to: "/employees" },
+            lop_summary: { title: "LOP Summary", empty: "View loss-of-pay & payroll summary.", to: "/payroll/payslip" },
+            my_pending_tasks: { title: "My Pending Tasks", empty: "There are no tasks available.", to: "/projects" },
+            appraisal_pending: { title: "Appraisal Pending Activities", empty: "No pending appraisal activities.", to: "/performance" },
+            my_files: { title: "My Files", empty: "View organization & employee documents.", to: "/payroll/documents" },
+            work_anniversary: { title: "Work Anniversary", empty: "No work anniversaries today.", to: "/employees" },
+            on_leave_today: { title: "On Leave Today", empty: "None of your direct reportees are on leave today.", to: "/leaves" },
+          };
+          const meta = SIMPLE_WIDGETS[w.id] ?? { title: w.title, empty: "Open module", to: "/dashboard" };
           return (
-            <Link key={w.id} to="/performance/goals" style={{ textDecoration: "none", color: "inherit" }}>
+            <Link key={w.id} to={meta.to} style={{ textDecoration: "none", color: "inherit" }}>
               <div className="card" style={{ height: "100%", padding: "1.1rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem" }}>
-                  <h3 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 700, color: "#0f172a" }}>Performance & Goals</h3>
+                  <h3 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 700, color: "#0f172a" }}>{meta.title}</h3>
                   <span style={{ fontSize: "0.75rem", color: "#2563eb", fontWeight: 600 }}>Open →</span>
                 </div>
-                <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Track your goals, reviews, and cycle progress.</p>
+                <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>{meta.empty}</p>
               </div>
             </Link>
           );

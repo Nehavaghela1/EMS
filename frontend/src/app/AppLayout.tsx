@@ -55,7 +55,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     id: "dashboard",
-    label: "Dashboard",
+    label: "Home",
     to: "/dashboard",
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
