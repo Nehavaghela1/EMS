@@ -300,7 +300,7 @@ export function DashboardPage() {
               : undefined
           }
         />
-      ) : spaceTab === "my_space" && homeTab === "overview" ? (
+      ) : spaceTab === "my_space" && homeTab === "overview" && data?.role !== "manager" ? (
         <MySpaceOverview announcements={announcementsQuery.data ?? []} />
       ) : (
         <>
