@@ -1,5 +1,5 @@
 import { useEffect, useState, type DragEvent } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell, Card, DataTable, Button, type DataTableColumn } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
 import {
@@ -86,7 +86,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
     void act(() => reorderPeopleList(kind, ids));
   }
 
-  function onDrop(e: DragEvent<HTMLLIElement>, index: number) {
+  function onDrop(e: DragEvent<HTMLDivElement>, index: number) {
     e.preventDefault();
     if (!rows || dragId === null) return;
     move(
@@ -108,92 +108,157 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
   const needsCode = kind === "grades";
   const canAdd = draft.name.trim() !== "" && (!needsCode || draft.code.trim() !== "");
 
-  return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title={copy.title} />
-      </div>
-      <div className="px-8 py-6 flex-1 overflow-auto max-w-3xl">
-        {error && (
-          <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
-            {error}
-          </p>
-        )}
-        <p className="mb-6 text-sm text-slate-500">{copy.intro}</p>
-        {rows === null ? (
-          !error && <p className="text-slate-400">Loading…</p>
+  const columns: DataTableColumn<PeopleListItem>[] = [
+    {
+      key: "active",
+      header: "Use",
+      render: (r) => (
+        <div
+          className="flex items-center gap-2"
+          draggable={canEdit}
+          onDragStart={() => setDragId(r.id)}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => onDrop(e, rows ? rows.indexOf(r) : 0)}
+        >
+          {canEdit && (
+            <span aria-hidden="true" className="cursor-move text-text-muted">
+              ⋮⋮
+            </span>
+          )}
+          <input
+            type="checkbox"
+            aria-label={`Use ${r.name}`}
+            checked={r.is_active}
+            disabled={!canEdit}
+            onChange={(e) => act(() => updatePeopleListItem(kind, r.id, { is_active: e.target.checked }))}
+            className="h-4 w-4 rounded-control accent-accent cursor-pointer"
+          />
+        </div>
+      ),
+    },
+    {
+      key: "name",
+      header: "Name",
+      render: (r) =>
+        editing?.id === r.id ? (
+          <input
+            aria-label={`Rename ${r.name}`}
+            autoFocus
+            value={editing.name}
+            maxLength={150}
+            onChange={(e) => setEditing({ id: r.id, name: e.target.value })}
+            onBlur={saveName}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveName();
+              if (e.key === "Escape") setEditing(null);
+            }}
+            className="w-full border border-border-strong rounded-control px-2 py-1 text-body text-text-primary bg-surface"
+          />
+        ) : canEdit ? (
+          <button
+            type="button"
+            title="Click to rename"
+            onClick={() => setEditing({ id: r.id, name: r.name })}
+            className={`text-left bg-transparent border-0 p-0 cursor-pointer text-body ${
+              r.is_active ? "text-text-primary" : "text-text-muted line-through"
+            }`}
+          >
+            {r.name}
+          </button>
         ) : (
-          <ul aria-label={copy.title} className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-            {rows.map((r, i) => (
-              <li
-                key={r.id}
-                draggable={canEdit}
-                onDragStart={() => setDragId(r.id)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => onDrop(e, i)}
-                className="px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-slate-50/70 transition-colors"
-              >
-                {canEdit && (
-                  <span aria-hidden="true" className="cursor-move text-slate-400">
-                    ⋮⋮
-                  </span>
-                )}
-                <input
-                  type="checkbox"
-                  aria-label={`Use ${r.name}`}
-                  checked={r.is_active}
-                  disabled={!canEdit}
-                  onChange={(e) => act(() => updatePeopleListItem(kind, r.id, { is_active: e.target.checked }))}
-                />
-                {editing?.id === r.id ? (
-                  <input
-                    aria-label={`Rename ${r.name}`}
-                    autoFocus
-                    value={editing.name}
-                    maxLength={150}
-                    onChange={(e) => setEditing({ id: r.id, name: e.target.value })}
-                    onBlur={saveName}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") saveName();
-                      if (e.key === "Escape") setEditing(null);
-                    }}
-                    className="flex-1 border border-slate-300 rounded-md px-2 py-1"
-                  />
-                ) : canEdit ? (
-                  <button
-                    type="button"
-                    title="Click to rename"
-                    onClick={() => setEditing({ id: r.id, name: r.name })}
-                    className={`flex-1 text-left ${r.is_active ? "text-slate-900" : "text-slate-400 line-through"}`}
+          <span className={r.is_active ? "text-text-primary" : "text-text-muted"}>{r.name}</span>
+        ),
+    },
+    ...(kind === "grades"
+      ? [
+          {
+            key: "code",
+            header: "Code",
+            render: (r: PeopleListItem) => <span className="text-text-muted">{r.code ?? "—"}</span>,
+          },
+        ]
+      : []),
+    ...(kind === "employment-types"
+      ? [
+          {
+            key: "category",
+            header: "Payroll treatment",
+            render: (r: PeopleListItem) => (
+              <span className="text-text-muted">
+                {CATEGORIES.find((c) => c.value === r.category)?.label ?? "—"}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: "usage",
+      header: "Usage",
+      render: (r) =>
+        r.in_use > 0 ? <span className="text-caption text-text-muted">{r.in_use} in use</span> : <span className="text-caption text-text-muted">—</span>,
+    },
+    ...(canEdit
+      ? [
+          {
+            key: "actions",
+            header: "Actions",
+            align: "right" as const,
+            render: (r: PeopleListItem, i: number) => (
+              <div className="inline-flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Move ${r.name} up`}
+                  disabled={i === 0}
+                  onClick={() => move(i, i - 1)}
+                >
+                  ↑
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Move ${r.name} down`}
+                  disabled={!rows || i === rows.length - 1}
+                  onClick={() => move(i, i + 1)}
+                >
+                  ↓
+                </Button>
+                {r.in_use === 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete ${r.name}`}
+                    onClick={() => act(() => deletePeopleListItem(kind, r.id))}
                   >
-                    {r.name}
-                  </button>
-                ) : (
-                  <span className={`flex-1 ${r.is_active ? "" : "text-slate-400"}`}>{r.name}</span>
+                    Delete
+                  </Button>
                 )}
-                {r.code && kind !== "employment-types" && <span className="text-slate-500">{r.code}</span>}
-                {r.category && (
-                  <span className="text-slate-500">{CATEGORIES.find((c) => c.value === r.category)?.label}</span>
-                )}
-                {r.in_use > 0 && <span className="text-slate-400">{r.in_use} in use</span>}
-                {canEdit && (
-                  <>
-                    <button type="button" aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)} className="text-slate-500 disabled:opacity-30">
-                      ↑
-                    </button>
-                    <button type="button" aria-label={`Move ${r.name} down`} disabled={i === rows.length - 1} onClick={() => move(i, i + 1)} className="text-slate-500 disabled:opacity-30">
-                      ↓
-                    </button>
-                    {r.in_use === 0 && (
-                      <button type="button" aria-label={`Delete ${r.name}`} onClick={() => act(() => deletePeopleListItem(kind, r.id))} className="text-slate-500 hover:underline">
-                        Delete
-                      </button>
-                    )}
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
+              </div>
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <PageShell>
+      <PageHeader title={copy.title} description={copy.intro} />
+      {error && (
+        <p role="alert" className="text-body text-danger bg-danger-bg border border-danger rounded-card px-4 py-3 m-0">
+          {error}
+        </p>
+      )}
+      <Card>
+        {rows === null ? (
+          !error && <p className="text-body text-text-muted m-0">Loading…</p>
+        ) : (
+          <DataTable
+            columns={columns}
+            rows={rows}
+            rowKey={(r) => r.id}
+            emptyTitle={`No ${copy.title.toLowerCase()} yet`}
+            emptyDescription={`Add your first ${copy.noun} below.`}
+          />
         )}
         {canEdit && rows !== null && (
           <form
@@ -217,7 +282,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
               maxLength={150}
               onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
               placeholder={`Name of the ${copy.noun}`}
-              className="flex-1 border border-slate-300 rounded-md px-3 py-2 text-sm"
+              className="flex-1 border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary"
             />
             {needsCode && (
               <input
@@ -226,7 +291,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
                 maxLength={10}
                 onChange={(e) => setDraft((d) => ({ ...d, code: e.target.value }))}
                 placeholder="Code, e.g. L4"
-                className="w-32 border border-slate-300 rounded-md px-3 py-2 text-sm"
+                className="w-32 border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary"
               />
             )}
             {kind === "employment-types" && (
@@ -234,7 +299,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
                 aria-label="How payroll treats it"
                 value={draft.category}
                 onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value as EmploymentType }))}
-                className="border border-slate-300 rounded-md px-3 py-2 text-sm"
+                className="border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary"
               >
                 {CATEGORIES.map((c) => (
                   <option key={c.value} value={c.value}>
@@ -243,12 +308,12 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
                 ))}
               </select>
             )}
-            <button type="submit" disabled={!canAdd} className="px-3 py-2 bg-indigo-600 text-white text-sm rounded-md disabled:opacity-50">
+            <Button type="submit" variant="primary" disabled={!canAdd}>
               + Add your own
-            </button>
+            </Button>
           </form>
         )}
-      </div>
-    </div>
+      </Card>
+    </PageShell>
   );
 }

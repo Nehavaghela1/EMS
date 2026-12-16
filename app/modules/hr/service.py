@@ -4256,16 +4256,33 @@ class ClearanceChecklistService:
 
     # --- the company's checklist ---
 
-    def list_items(self, company_id: uuid.UUID) -> list[ChecklistItemOut]:
+    def list_items(
+        self, company_id: uuid.UUID, department_id: uuid.UUID | None = None
+    ) -> list[ChecklistItemOut]:
+        rows = self.repo.items_for_department(company_id, department_id)
         return [
-            ChecklistItemOut(id=i.id, function=i.function, label=i.label)  # type: ignore[arg-type]
-            for i in self.repo.items(company_id)
+            ChecklistItemOut(
+                id=i.id,
+                function=i.function,  # type: ignore[arg-type]
+                label=i.label,
+                department_id=i.department_id,
+                inherited=(department_id is not None and i.department_id is None),
+            )
+            for i in rows
         ]
 
     def add_item(self, actor: User, data: ChecklistItemCreate) -> ChecklistItemOut:
+        if data.department_id is not None:
+            dept = self.departments.get_by_id(data.department_id, actor.company_id)
+            if dept is None:
+                raise NotFoundError("Department not found.")
         position = len(self.repo.items(actor.company_id, data.function))
         item = ClearanceChecklistItem(
-            company_id=actor.company_id, function=data.function, label=data.label, position=position
+            company_id=actor.company_id,
+            function=data.function,
+            department_id=data.department_id,
+            label=data.label,
+            position=position,
         )
         self.repo.add(item)
         self.audit.record(
@@ -4274,10 +4291,20 @@ class ClearanceChecklistService:
             action="CLEARANCE_ITEM_ADDED",
             entity_type="clearance_checklist_item",
             entity_id=item.id,
-            details={"function": data.function, "label": data.label},
+            details={
+                "function": data.function,
+                "label": data.label,
+                "department_id": str(data.department_id) if data.department_id else None,
+            },
         )
         self.db.commit()
-        return ChecklistItemOut(id=item.id, function=data.function, label=data.label)
+        return ChecklistItemOut(
+            id=item.id,
+            function=data.function,
+            label=data.label,
+            department_id=item.department_id,
+            inherited=False,
+        )
 
     def remove_item(self, actor: User, item_id: uuid.UUID) -> None:
         item = self.repo.get_item(actor.company_id, item_id)
@@ -4316,7 +4343,7 @@ class ClearanceChecklistService:
                 ticked=i.id in ticks,
                 ticked_at=ticks[i.id].ticked_at if i.id in ticks else None,
             )
-            for i in self.repo.items(actor.company_id)
+            for i in self.repo.items_for_department(actor.company_id, employee.department_id)
             if i.function in functions
         ]
 
@@ -4377,7 +4404,13 @@ class ClearanceChecklistService:
     ) -> None:
         """Called before a clearance is signed off: every item of that function ticked."""
         ticked = {t.item_id for t in self.repo.ticks(company_id, employee_id)}
-        missing = [i.label for i in self.repo.items(company_id, function) if i.id not in ticked]
+        employee = self.employees.get_by_id_any_status(employee_id, company_id)
+        dept_id = employee.department_id if employee is not None else None
+        missing = [
+            i.label
+            for i in self.repo.items_for_department(company_id, dept_id, function)
+            if i.id not in ticked
+        ]
         if missing:
             raise ConflictError(
                 f"Tick every {_CLEARANCE_LABELS[function]} checklist item first.",

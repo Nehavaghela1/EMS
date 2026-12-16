@@ -198,7 +198,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     // Pay runs is No access for Employee: no scope control at all.
     expect(screen.queryByRole("combobox", { name: "Pay runs — Employee scope" })).toBeNull();
     const row = screen.getByRole("row", { name: /^Locations/ });
-    expect(within(row).getByText("Locations and branches")).toHaveClass("text-xs");
+    expect(within(row).getByText("Locations and branches")).toHaveClass("text-caption");
     // Choosing No access removes the scope control; choosing access brings it back.
     await user.selectOptions(screen.getByRole("combobox", { name: "Locations — Employee level" }), "none");
     expect(screen.queryByRole("combobox", { name: "Locations — Employee scope" })).toBeNull();
@@ -209,10 +209,10 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const { container } = renderPage();
     await screen.findByRole("region", { name: "Company" });
     const widths = [...container.querySelectorAll("table")].map((tb) =>
-      [...tb.querySelectorAll("col")].map((c) => (c as HTMLElement).style.width).join(","),
+      [...tb.querySelectorAll("col")].map((c) => c.className).join(","),
     );
     expect(widths.length).toBe(2);
-    expect(new Set(widths)).toEqual(new Set(["50%,20%,30%"]));
+    expect(new Set(widths)).toEqual(new Set(["w-1/2,w-1/4,w-1/4"]));
     expect(container.querySelector("table")).toHaveClass("table-fixed");
   });
 

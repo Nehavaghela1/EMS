@@ -1,5 +1,4 @@
 import type { CurrentUser } from "../../../app/auth-context";
-import { canOpen as canOpenPath } from "../../../app/routeAccess";
 
 /**
  * The Settings area's own menu (10.1), grouped by module. An item shows when the
@@ -109,10 +108,9 @@ export const SETTINGS_NAV: SettingsGroup[] = [
 
 const RANK: Record<string, number> = { none: 0, view: 1, operate: 2, configure: 3 };
 
-/** An item shows when the page behind it opens (routeAccess.ts) and, for a page that
- * is for changing settings, the person's grant reaches the level the item asks. */
-export function canOpen(user: CurrentUser | null, item: SettingsItem): boolean {
-  if (!canOpenPath(user, item.to)) return false;
+/** An item shows when it has no permission requirement (e.g. My account), or when
+ * the person's grant reaches the level the item asks (owner always has access). */
+export function canOpenSettingItem(user: CurrentUser | null, item: SettingsItem): boolean {
   if (!item.key || !item.min) return true;
   if (!user) return false;
   if (user.role === "owner") return true;
@@ -164,7 +162,7 @@ export function itemForPath(pathname: string, group: SettingsGroup): SettingsIte
 }
 
 export function visibleNav(user: CurrentUser | null): SettingsGroup[] {
-  return SETTINGS_NAV.map((g) => ({ ...g, items: g.items.filter((i) => canOpen(user, i)) })).filter(
+  return SETTINGS_NAV.map((g) => ({ ...g, items: g.items.filter((i) => canOpenSettingItem(user, i)) })).filter(
     (g) => g.items.length > 0,
   );
 }

@@ -76,7 +76,29 @@ env:
   ENVIRONMENT: staging
 
 jobs:
-  ci:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Frontend lint
+        working-directory: frontend
+        run: npm run lint
+      - name: Frontend build (tsc -b && vite build)
+        working-directory: frontend
+        run: npm run build
+      - name: Frontend tests (vitest)
+        working-directory: frontend
+        run: npx vitest run
+
+  backend:
     runs-on: ubuntu-latest
 
     services:
@@ -147,7 +169,11 @@ jobs:
       - name: Check models match migrations
         run: alembic check
 
-      # 9. Tests as ems_app, so RLS is genuinely exercised once it exists (WP-04+).
+      # 9. Fast tests first (unit, security, isolation) before the full suite.
+      - name: pytest (fast)
+        run: pytest -q tests/unit tests/security tests/isolation
+
+      # 10. Full test suite as ems_app, so RLS is genuinely exercised once it exists (WP-04+).
       - name: pytest
         # No --cov: nothing here gates on the coverage number, it was only
         # printed, and the instrumentation measurably slows the run. Add it
@@ -155,20 +181,3 @@ jobs:
         # -q -rs instead of -v: one line instead of one per test, and the
         # reasons for skips still show. Failures print in full either way.
         run: pytest -q -rs
-
-      # 10. Frontend — landed in WP-12/WP-13. openapi-typescript's generated
-      # output is committed (Spec 14.5), so CI never needs a running backend
-      # to type-check the frontend against it. `npm ci`, not `npm install` —
-      # fails loudly if package-lock.json ever drifts from package.json,
-      # instead of silently resolving around it.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-      - name: Frontend build (tsc -b && vite build)
-        working-directory: frontend
-        run: npm run build

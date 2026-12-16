@@ -2,6 +2,54 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 
+@theme {
+  /* Spacing: 4px grid (4, 8, 12, 16, 24, 32, 48) */
+  --spacing-1: 4px;
+  --spacing-2: 8px;
+  --spacing-3: 12px;
+  --spacing-4: 16px;
+  --spacing-6: 24px;
+  --spacing-8: 32px;
+  --spacing-12: 48px;
+
+  /* Radius: two values + full for avatars/pills */
+  --radius-card: 8px;
+  --radius-control: 6px;
+  --radius-full: 9999px;
+
+  /* Type: five sizes */
+  --text-page-title: 22px;
+  --text-section: 16px;
+  --text-body: 14px;
+  --text-label: 13px;
+  --text-caption: 12px;
+
+  /* Colours: surface, border, text, accent, status */
+  --color-bg: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f1f3f6;
+  --color-border: #e2e5ea;
+  --color-border-strong: #cbd1db;
+  --color-text-primary: #1a1d23;
+  --color-text-secondary: #4a505c;
+  --color-text-muted: #626873;
+  --color-accent: #2f5bea;
+  --color-accent-hover: #2547bd;
+  --color-accent-bg: #eaf0ff;
+  --color-success: #1f8a4c;
+  --color-success-bg: #e9f7ef;
+  --color-warning: #8a6d1f;
+  --color-warning-bg: #fff6e0;
+  --color-danger: #d1414a;
+  --color-danger-hover: #b8323b;
+  --color-danger-bg: #fdeced;
+  --color-info: #2563eb;
+  --color-info-bg: #eff6ff;
+
+  /* Shadow: one */
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.06);
+}
+
 /* Plain CSS, deliberately — no Tailwind/shadcn (a reviewer judges the
    backend; a half-styled design-system app looks worse than clean plain
    CSS). Everything below is built from one type scale and one spacing

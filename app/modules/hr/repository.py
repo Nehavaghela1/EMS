@@ -1105,6 +1105,39 @@ class ClearanceChecklistRepository:
             ).all()
         )
 
+    def items_for_department(
+        self,
+        company_id: uuid.UUID,
+        department_id: uuid.UUID | None,
+        function: str | None = None,
+    ) -> list[ClearanceChecklistItem]:
+        from sqlalchemy import or_
+
+        stmt = select(ClearanceChecklistItem).where(
+            ClearanceChecklistItem.company_id == company_id,
+            ClearanceChecklistItem.deleted_at.is_(None),
+        )
+        if department_id is None:
+            stmt = stmt.where(ClearanceChecklistItem.department_id.is_(None))
+        else:
+            stmt = stmt.where(
+                or_(
+                    ClearanceChecklistItem.department_id.is_(None),
+                    ClearanceChecklistItem.department_id == department_id,
+                )
+            )
+        if function is not None:
+            stmt = stmt.where(ClearanceChecklistItem.function == function)
+        return list(
+            self.db.scalars(
+                stmt.order_by(
+                    ClearanceChecklistItem.function,
+                    ClearanceChecklistItem.position,
+                    ClearanceChecklistItem.created_at,
+                )
+            ).all()
+        )
+
     def get_item(self, company_id: uuid.UUID, item_id: uuid.UUID) -> ClearanceChecklistItem | None:
         return self.db.scalar(
             select(ClearanceChecklistItem).where(

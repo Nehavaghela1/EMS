@@ -48,4 +48,11 @@ fi
 
 printf '\n'
 if [ "$fail" -eq 0 ]; then echo "GATE PASSED"; else echo "GATE FAILED"; fi
+if [[ "${RUN_MUTMUT:-0}" == "1" || " $* " == *" --mutmut "* ]]; then
+  echo "--- mutation testing (opt-in) ---"
+  TZ=UTC venv/bin/mutmut run \
+    --paths-to-mutate=app/modules/identity/service.py \
+    --tests-dir=tests/rules/test_48_override_consumers.py || fail=1
+fi
+
 exit "$fail"

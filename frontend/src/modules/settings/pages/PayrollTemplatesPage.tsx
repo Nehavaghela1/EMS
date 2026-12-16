@@ -67,46 +67,65 @@ function changedOptions(saved: DocumentOptions, draft: DocumentOptions): Documen
   return out;
 }
 
-function LayoutThumbnail({ layout, accent }: { layout: string; accent: string }) {
-  const band = layout === "professional" || layout === "modern" || layout === "elegant";
-  const mono = layout === "simple";
-  const grid = layout === "spreadsheet";
-  const tiny = layout === "mini";
-  const colour = mono ? "#334155" : accent;
-  const rows = tiny ? 5 : 3;
-  return (
-    <div aria-hidden="true" className="h-36 rounded-md border border-slate-200 bg-white p-3 flex flex-col gap-1.5 overflow-hidden">
-      {band ? (
-        <div className="h-6 -mx-3 -mt-3 mb-1" style={{ background: colour, opacity: layout === "elegant" ? 0.2 : 1 }} />
-      ) : (
-        <div className="flex items-center gap-2">
-          <div className="h-4 w-4 rounded-sm" style={{ background: colour }} />
-          <div className="h-2 w-20 rounded bg-slate-300" />
-        </div>
-      )}
-      <div className="h-1.5 w-28 rounded bg-slate-200" />
-      <div className={`mt-1 grid ${tiny ? "grid-cols-3" : "grid-cols-2"} gap-1`}>
-        {[0, 1, 2, 3, 4, 5].slice(0, tiny ? 6 : 4).map((i) => (
-          <div key={i} className="h-1.5 rounded bg-slate-100" />
-        ))}
+function LayoutPreview({ kind, layout, label, optionsKey }: { kind: string; layout: string; label: string; optionsKey: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setLoading(true);
+    setError(null);
+    setUrl(null);
+    previewDocumentTemplate(kind, layout, {})
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : "blob:preview";
+        setUrl(objectUrl);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(parseApiError(err).message || "Preview unavailable");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [kind, layout, optionsKey]);
+
+  if (loading) {
+    return (
+      <div
+        role="status"
+        aria-label={`Loading ${label} preview`}
+        className="h-36 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center text-xs text-slate-500 animate-pulse"
+      >
+        Loading preview…
       </div>
-      <div className="mt-1 h-px" style={{ background: colour, opacity: 0.6 }} />
-      {grid ? (
-        <div className="grid grid-cols-4 border border-slate-300">
-          {Array.from({ length: 12 }, (_, i) => (
-            <div key={i} className="h-2.5 border border-slate-200" style={i < 4 ? { background: colour, opacity: 0.25 } : undefined} />
-          ))}
-        </div>
-      ) : (
-        Array.from({ length: rows }, (_, i) => (
-          <div key={i} className="flex justify-between">
-            <div className="h-1.5 w-16 rounded bg-slate-200" />
-            <div className="h-1.5 w-8 rounded bg-slate-200" />
-          </div>
-        ))
-      )}
-      <div className="mt-auto h-3 rounded" style={{ background: colour, opacity: mono ? 0.25 : 0.15 }} />
-    </div>
+    );
+  }
+  if (error || !url) {
+    return (
+      <div
+        role="alert"
+        className="h-36 rounded-md border border-red-200 bg-red-50 p-3 flex items-center justify-center text-center text-xs text-red-700"
+      >
+        {error ?? "Preview unavailable"}
+      </div>
+    );
+  }
+  return (
+    <iframe
+      src={url}
+      title={`${label} preview`}
+      className="h-36 w-full rounded-md border border-slate-200 bg-white"
+    />
   );
 }
 
@@ -316,7 +335,12 @@ export function PayrollTemplatesPage() {
                         Default
                       </span>
                     )}
-                    <LayoutThumbnail layout={layout.layout} accent={String(layout.options.accent_color ?? "#2563eb")} />
+                    <LayoutPreview
+                      kind={current.kind}
+                      layout={layout.layout}
+                      label={layout.label}
+                      optionsKey={JSON.stringify(layout.options)}
+                    />
                     <div className="mt-3 flex items-center gap-2">
                       <h4 className="text-sm font-semibold text-slate-900">{layout.label}</h4>
                       {layout.is_custom && (

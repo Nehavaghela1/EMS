@@ -1392,6 +1392,7 @@ class ChecklistItemCreate(BaseModel):
 
     function: ClearanceFunction
     label: str = Field(min_length=1, max_length=200)
+    department_id: uuid.UUID | None = None
 
     @field_validator("label")
     @classmethod
@@ -1406,6 +1407,8 @@ class ChecklistItemOut(BaseModel):
     id: uuid.UUID
     function: ClearanceFunction
     label: str
+    department_id: uuid.UUID | None = None
+    inherited: bool = False
 
 
 class EmployeeChecklistItemOut(BaseModel):

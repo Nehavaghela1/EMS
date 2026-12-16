@@ -1470,12 +1470,13 @@ def issue_letter_directly(
 @limiter.limit("60/minute", key_func=get_user_or_ip_key)
 def list_clearance_items(
     request: Request,
+    department_id: uuid.UUID | None = None,
     db: Session = Depends(get_tenant_db),
     user: User = Depends(
         require_permission("hr.clearance_checklist", PermissionLevel.view, PermissionScope.company)
     ),
 ):
-    return ClearanceChecklistService(db).list_items(user.company_id)
+    return ClearanceChecklistService(db).list_items(user.company_id, department_id=department_id)
 
 
 @clearance_checklist_router.post("", response_model=ChecklistItemOut, status_code=201)

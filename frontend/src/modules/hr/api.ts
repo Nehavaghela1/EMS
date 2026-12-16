@@ -751,13 +751,23 @@ export interface EmployeeChecklistItem {
   ticked_at: string | null;
 }
 
-export async function listChecklistItems(): Promise<ChecklistItem[]> {
-  const { data } = await apiClient.get<ChecklistItem[]>("/clearance-checklist");
+export async function listChecklistItems(departmentId?: string | null): Promise<ChecklistItem[]> {
+  const { data } = await apiClient.get<ChecklistItem[]>("/clearance-checklist", {
+    params: departmentId ? { department_id: departmentId } : undefined,
+  });
   return data;
 }
 
-export async function addChecklistItem(fn: ClearanceFunction, label: string): Promise<ChecklistItem> {
-  const { data } = await apiClient.post<ChecklistItem>("/clearance-checklist", { function: fn, label });
+export async function addChecklistItem(
+  fn: ClearanceFunction,
+  label: string,
+  departmentId?: string | null
+): Promise<ChecklistItem> {
+  const { data } = await apiClient.post<ChecklistItem>("/clearance-checklist", {
+    function: fn,
+    label,
+    ...(departmentId ? { department_id: departmentId } : {}),
+  });
   return data;
 }
 

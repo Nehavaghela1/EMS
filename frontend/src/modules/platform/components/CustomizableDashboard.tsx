@@ -275,17 +275,21 @@ export function CustomizableDashboard({
           if (w.id === "announcements") {
             return (
               <div key={w.id} className="card" style={{ height: "100%", padding: "1.1rem", borderRadius: "12px", border: "1px solid #e2e8f0", background: "#ffffff" }}>
-                <h3 style={{ margin: "0 0 0.75rem", fontSize: "0.95rem", fontWeight: 700, color: "#0f172a" }}>Announcements</h3>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem" }}>
+                  <h3 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 700, color: "#0f172a" }}>Announcements</h3>
+                  <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600 }}>{announcements.length} updates</span>
+                </div>
                 {announcements.length > 0 ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
                     {announcements.slice(0, 3).map((a) => (
                       <div key={a.id} style={{ fontSize: "0.82rem", paddingBottom: "0.4rem", borderBottom: "1px solid #f1f5f9" }}>
                         <div style={{ fontWeight: 600, color: "#1e293b" }}>{a.title}</div>
+                        <div style={{ color: "#475569", marginTop: "2px" }}>{a.content}</div>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>No announcements.</p>
+                  <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>No active announcements posted by HR.</p>
                 )}
               </div>
             );

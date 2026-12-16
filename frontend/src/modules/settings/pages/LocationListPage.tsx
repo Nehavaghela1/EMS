@@ -86,7 +86,7 @@ export function LocationListPage() {
               ) : locations.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center">
-                    <div style={{ fontSize: "2.5rem", marginBottom: "0.5rem" }}>🏢</div>
+                    <div className="text-page-title mb-2">🏢</div>
                     <p className="text-slate-500 font-medium">No locations found</p>
                     <p className="text-slate-400 mt-1">Get started by creating your first branch.</p>
                   </td>

@@ -148,7 +148,7 @@ describe("Settings navigation sidebar and tabs", () => {
       "/settings/company",
     );
 
-    expect(screen.getByRole("link", { name: "Company" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Profile and locale" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Payroll" })).toBeNull();
   });
 

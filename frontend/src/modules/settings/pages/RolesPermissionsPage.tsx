@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell, Card, DataTable, Button, type DataTableColumn } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { featureText } from "./featureNames";
 import {
@@ -128,200 +128,209 @@ export function RolesPermissionsPage() {
   const changesFor = (r: CompanyRole) => changes.filter((c) => c.role === r).length;
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader
-          title="Roles and permissions"
-          action={
-            matrix?.can_edit ? (
-              <button
-                type="button"
-                onClick={save}
-                disabled={changes.length === 0 || saving}
-                className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {saving
-                  ? "Saving…"
-                  : changes.length
-                    ? `Save ${changes.length} change${changes.length > 1 ? "s" : ""}`
-                    : "Save"}
-              </button>
-            ) : undefined
-          }
-        />
-        <div role="tablist" aria-label="Role" className="flex gap-1 px-8">
-          {roles.map((r) => (
-            <button
-              key={r}
-              type="button"
-              role="tab"
-              aria-selected={role === r}
-              onClick={() => setRole(r)}
-              className={`px-4 py-2 text-sm border-b-2 ${
-                role === r ? "border-indigo-600 text-indigo-700 font-medium" : "border-transparent text-slate-500"
-              }`}
+    <PageShell>
+      <PageHeader
+        title="Roles and permissions"
+        description={
+          matrix
+            ? `What a ${ROLE_LABELS[role]} may do, and whose records. The owner can always do everything.${
+                matrix.can_edit ? " You cannot change your own role." : " Only the owner can change this."
+              } Whether something needs approval first is set on Settings → Approvals.`
+            : undefined
+        }
+        actions={
+          matrix?.can_edit ? (
+            <Button
+              variant="primary"
+              onClick={save}
+              disabled={changes.length === 0 || saving}
             >
-              {ROLE_LABELS[r]}
-              {changesFor(r) > 0 && <span className="text-xs text-indigo-600"> ({changesFor(r)})</span>}
-            </button>
-          ))}
-        </div>
+              {saving
+                ? "Saving…"
+                : changes.length
+                  ? `Save ${changes.length} change${changes.length > 1 ? "s" : ""}`
+                  : "Save"}
+            </Button>
+          ) : undefined
+        }
+      />
+
+      <div role="tablist" aria-label="Role" className="flex flex-wrap gap-2 border-b border-border pb-2">
+        {roles.map((r) => (
+          <Button
+            key={r}
+            role="tab"
+            aria-selected={role === r}
+            variant={role === r ? "primary" : "ghost"}
+            size="sm"
+            onClick={() => setRole(r)}
+          >
+            {ROLE_LABELS[r]}
+            {changesFor(r) > 0 && <span> ({changesFor(r)})</span>}
+          </Button>
+        ))}
       </div>
 
-      <div className="px-8 py-6 flex-1 overflow-auto">
-        {matrix && (
-          <p className="mb-6 text-sm text-slate-500">
-            What a {ROLE_LABELS[role]} may do, and whose records. The owner can always do everything.
-            {matrix.can_edit ? " You cannot change your own role." : " Only the owner can change this."} Whether
-            something needs approval first is set on Settings → Approvals.
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
-            {error}
-          </p>
-        )}
-        {saved && (
-          <p role="status" className="mb-4 text-sm text-slate-700 border border-slate-200 rounded-md px-4 py-3">
-            Permissions saved.
-          </p>
-        )}
+      {error && (
+        <p role="alert" className="text-body text-danger bg-danger-bg border border-danger rounded-card px-4 py-3 m-0">
+          {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="text-body text-success bg-success-bg border border-success rounded-card px-4 py-3 m-0">
+          Permissions saved.
+        </p>
+      )}
 
-        {!matrix
-          ? !error && <p className="text-slate-400">Loading permissions…</p>
-          : (
-            <>
-              <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3 mb-5" aria-label="Permission categories">
-                {areas.map(([area]) => {
-                  const selected = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
-                  return (
-                    <button
-                      key={area}
-                      type="button"
-                      onClick={() => {
-                        setActiveArea(area);
-                        document.getElementById(`area-${area}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                      }}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                        selected
-                          ? "bg-indigo-600 text-white"
-                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                      }`}
-                    >
-                      {AREAS[area]?.title ?? area}
-                    </button>
-                  );
-                })}
-              </div>
-              {areas.map(([area, rows]) => {
-                const isSelectedArea = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
-                return (
-                <section key={area} aria-labelledby={`area-${area}`} className={isSelectedArea ? "mb-8" : "hidden"}>
-                <h2 id={`area-${area}`} className="text-base font-semibold text-slate-900">
+      {!matrix ? (
+        !error && <p className="text-body text-text-muted m-0">Loading permissions…</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2" aria-label="Permission categories">
+            {areas.map(([area]) => {
+              const selected = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
+              return (
+                <Button
+                  key={area}
+                  variant={selected ? "primary" : "secondary"}
+                  size="sm"
+                  onClick={() => {
+                    setActiveArea(area);
+                    document.getElementById(`area-${area}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                >
                   {AREAS[area]?.title ?? area}
-                </h2>
-                <p className="text-sm text-slate-500 mb-3">{AREAS[area]?.description ?? ""}</p>
-                <table className="w-full table-fixed text-left text-sm border-t border-slate-200">
-                  {/* Same widths in every section, so the columns line up down the page. */}
-                  <colgroup>
-                    <col style={{ width: "50%" }} />
-                    <col style={{ width: "20%" }} />
-                    <col style={{ width: "30%" }} />
-                  </colgroup>
-                  <thead className="text-slate-500">
-                    <tr className="border-b border-slate-200">
-                      <th className="py-2 pr-4 font-medium w-1/2">Feature</th>
-                      <th className="py-2 pr-4 font-medium">May</th>
-                      <th className="py-2 pr-4 font-medium">Whose records</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => {
-                      const cell = row.cells.find((c) => c.role === role);
-                      if (!cell) return null;
-                      const value = current(row.key, cell);
-                      const changed = draft[cellId(row.key, cell.role)] !== undefined;
-                      const tone = cell.is_custom || changed ? "text-slate-900" : "text-slate-400";
-                      const { name, detail } = featureText(row.key, row.description);
-                      const label = `${name} — ${ROLE_LABELS[cell.role]}`;
-                      const atDefault = value.level === cell.default_level &&
-                        (value.level === "none" || value.scope === cell.default_scope);
-                      const scopes = matrix.scopes.includes(value.scope) ? matrix.scopes : [...matrix.scopes, value.scope];
-                      return (
-                        <tr key={row.key} className={`border-b border-slate-200 ${changed ? "bg-indigo-50" : ""}`}>
-                          <th scope="row" className="py-2 pr-4 font-normal text-slate-800">
-                            {name}
-                            {detail && <div className="text-xs text-slate-400">{detail}</div>}
-                            {!atDefault && (
-                              <div className="text-xs text-slate-400 mt-1">
-                                Default: {grantLabel(cell.default_level, cell.default_scope)}
-                                {cell.editable && (
-                                  <button
-                                    type="button"
-                                    className="ml-2 text-indigo-600 hover:underline"
-                                    aria-label={`Reset ${label} to default`}
-                                    onClick={() =>
-                                      edit(row.key, cell, { level: cell.default_level, scope: cell.default_scope })
-                                    }
-                                  >
-                                    Reset to default
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </th>
-                          {cell.editable ? (
-                            <>
-                              <td className="py-2 pr-4">
-                                <select
-                                  aria-label={`${label} level`}
-                                  value={value.level}
-                                  onChange={(e) => edit(row.key, cell, { level: e.target.value as PermissionLevel })}
-                                  className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
-                                >
-                                  {LEVELS.map((l) => (
-                                    <option key={l} value={l}>
-                                      {LEVEL_LABELS[l]}
-                                    </option>
-                                  ))}
-                                </select>
-                              </td>
-                              <td className="py-2 pr-4">
-                                {/* "Whose records" means nothing without access: no control. */}
-                                {value.level !== "none" && (
-                                  <select
-                                    aria-label={`${label} scope`}
-                                    value={value.scope}
-                                    onChange={(e) => edit(row.key, cell, { scope: e.target.value as PermissionScope })}
-                                    className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
-                                  >
-                                    {scopes.map((s) => (
-                                      <option key={s} value={s}>
-                                        {SCOPE_LABELS[s]}
-                                      </option>
-                                    ))}
-                                  </select>
-                                )}
-                              </td>
-                            </>
-                          ) : (
-                            <td colSpan={2} className="py-2 pr-4">
-                              <span aria-label={label} className={`text-sm ${tone}`}>
-                                {grantLabel(cell.level, cell.scope)}
-                              </span>
-                            </td>
+                </Button>
+              );
+            })}
+          </div>
+          {areas.map(([area, rows]) => {
+            const isSelectedArea = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
+
+            const columns: DataTableColumn<PermissionRow>[] = [
+              {
+                key: "feature",
+                header: "Feature",
+                widthClass: "w-1/2",
+                render: (row) => {
+                  const cell = row.cells.find((c) => c.role === role);
+                  if (!cell) return null;
+                  const value = current(row.key, cell);
+                  const { name, detail } = featureText(row.key, row.description);
+                  const label = `${name} — ${ROLE_LABELS[cell.role]}`;
+                  const atDefault =
+                    value.level === cell.default_level &&
+                    (value.level === "none" || value.scope === cell.default_scope);
+                  return (
+                    <div className="flex flex-col gap-1">
+                      <span className="text-body text-text-primary">{name}</span>
+                      {detail && <span className="text-caption text-text-muted">{detail}</span>}
+                      {!atDefault && (
+                        <div className="text-caption text-text-muted flex items-center gap-2">
+                          <span>Default: {grantLabel(cell.default_level, cell.default_scope)}</span>
+                          {cell.editable && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Reset ${label} to default`}
+                              onClick={() =>
+                                edit(row.key, cell, { level: cell.default_level, scope: cell.default_scope })
+                              }
+                            >
+                              Reset to default
+                            </Button>
                           )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </section>
-                );
-              })}
-            </>
-          )}
-      </div>
-    </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
+                key: "level",
+                header: "May",
+                widthClass: "w-1/4",
+                render: (row) => {
+                  const cell = row.cells.find((c) => c.role === role);
+                  if (!cell) return null;
+                  const value = current(row.key, cell);
+                  const { name } = featureText(row.key, row.description);
+                  const label = `${name} — ${ROLE_LABELS[cell.role]}`;
+                  if (!cell.editable) {
+                    return (
+                      <span aria-label={label} className="text-body text-text-muted">
+                        {grantLabel(cell.level, cell.scope)}
+                      </span>
+                    );
+                  }
+                  return (
+                    <select
+                      aria-label={`${label} level`}
+                      value={value.level}
+                      onChange={(e) => edit(row.key, cell, { level: e.target.value as PermissionLevel })}
+                      className="border border-border-strong rounded-control px-2 py-1 text-body bg-surface text-text-primary"
+                    >
+                      {LEVELS.map((l) => (
+                        <option key={l} value={l}>
+                          {LEVEL_LABELS[l]}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                },
+              },
+              {
+                key: "scope",
+                header: "Whose records",
+                widthClass: "w-1/4",
+                render: (row) => {
+                  const cell = row.cells.find((c) => c.role === role);
+                  if (!cell || !cell.editable) return null;
+                  const value = current(row.key, cell);
+                  if (value.level === "none") return null;
+                  const { name } = featureText(row.key, row.description);
+                  const label = `${name} — ${ROLE_LABELS[cell.role]}`;
+                  const scopes = matrix.scopes.includes(value.scope)
+                    ? matrix.scopes
+                    : [...matrix.scopes, value.scope];
+                  return (
+                    <select
+                      aria-label={`${label} scope`}
+                      value={value.scope}
+                      onChange={(e) => edit(row.key, cell, { scope: e.target.value as PermissionScope })}
+                      className="border border-border-strong rounded-control px-2 py-1 text-body bg-surface text-text-primary"
+                    >
+                      {scopes.map((s) => (
+                        <option key={s} value={s}>
+                          {SCOPE_LABELS[s]}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                },
+              },
+            ];
+
+            return (
+              <Card
+                key={area}
+                title={AREAS[area]?.title ?? area}
+                description={AREAS[area]?.description ?? ""}
+                className={isSelectedArea ? "" : "hidden"}
+              >
+                <div id={`area-${area}`}>
+                  <DataTable
+                    columns={columns}
+                    rows={rows.filter((r) => r.cells.some((c) => c.role === role))}
+                    rowKey={(r) => r.key}
+                    emptyTitle="No permissions in this category"
+                  />
+                </div>
+              </Card>
+            );
+          })}
+        </>
+      )}
+    </PageShell>
   );
 }

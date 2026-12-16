@@ -194,7 +194,7 @@ describe("Package 2.3: CompanyLocalePage", () => {
     expect(await screen.findByRole("heading", { name: "Notice periods" })).toBeInTheDocument();
     expect(screen.getByLabelText("Notice period, L1")).toHaveValue("30");
     expect(screen.getByRole("heading", { name: "Sign-in security" })).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Two-step sign-in"), "Required for everyone");
+    await user.click(screen.getByRole("radio", { name: "Required for everyone" }));
     await user.click(screen.getByRole("button", { name: "Save 1 change" }));
     expect(update).toHaveBeenCalledWith({ "security.mfa_policy": "required" });
   });
