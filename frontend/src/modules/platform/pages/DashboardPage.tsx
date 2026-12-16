@@ -278,6 +278,8 @@ export function DashboardPage() {
         </div>
       ) : spaceTab === "my_space" && homeTab === "calendar" ? (
         <HomeCalendarView />
+      ) : spaceTab === "my_space" && homeTab === "dashboard" && data?.role === "manager" ? (
+        <ManagerDashboard data={data.data} user={user} />
       ) : spaceTab === "my_space" && homeTab === "dashboard" ? (
         <CustomizableDashboard
           announcements={announcementsQuery.data ?? []}
