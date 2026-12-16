@@ -7,6 +7,13 @@ if [[ "${VIRTUAL_ENV:-}" == *"/.venv"* ]]; then
   exit 1
 fi
 
+FAST=0
+if [[ "${1:-}" == "--fast" ]]; then
+  FAST=1
+fi
+
+export TZ=UTC
+
 echo "==> ruff check"
 venv/bin/ruff check .
 
@@ -24,11 +31,24 @@ if [[ "$HEADS_COUNT" -ne 1 ]]; then
   exit 1
 fi
 
+echo "==> alembic check"
+venv/bin/alembic check
+
+echo "==> pytest (fast)"
+venv/bin/pytest -q tests/unit tests/security tests/isolation
+
+if [[ "$FAST" -eq 0 ]]; then
+  echo "==> pytest (full)"
+  venv/bin/pytest -q -rs
+else
+  echo "==> pytest (full) SKIPPED (--fast)"
+fi
+
 echo "==> frontend lint"
 (cd frontend && npm run lint)
 
-echo "==> frontend tsc --noEmit"
-(cd frontend && npx tsc --noEmit -p .)
+echo "==> frontend build (tsc -b && vite build)"
+(cd frontend && npm run build)
 
 echo "==> frontend vitest"
 (cd frontend && npx vitest run)
