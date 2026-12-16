@@ -430,3 +430,23 @@ export async function getCycleConfig(cycleId: string): Promise<CycleConfig> {
 export async function updateCycleConfig(cycleId: string, data: CycleConfigInput): Promise<CycleConfig> {
   return (await apiClient.put<CycleConfig>(`/performance/cycles/${cycleId}/config`, data)).data;
 }
+
+export async function fetchCycleParticipants(cycleId: string): Promise<unknown[]> {
+  const res = await apiClient.get<unknown[]>(`/performance/cycles/${cycleId}/participants`);
+  return res.data;
+}
+
+export async function fetchCycleAnswers(cycleId: string, employeeId: string): Promise<unknown[]> {
+  const res = await apiClient.get<unknown[]>(`/performance/cycles/${cycleId}/answers/${employeeId}`);
+  return res.data;
+}
+
+export async function submitCycleAnswers(cycleId: string, payload: Record<string, unknown>): Promise<unknown> {
+  const res = await apiClient.post<unknown>(`/performance/cycles/${cycleId}/answers`, payload);
+  return res.data;
+}
+
+export async function extendPip(pipId: string, payload: Record<string, unknown>): Promise<PerformancePIP> {
+  const res = await apiClient.post<PerformancePIP>(`/performance/pips/${pipId}/extend`, payload);
+  return res.data;
+}
