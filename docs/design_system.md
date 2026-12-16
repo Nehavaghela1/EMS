@@ -76,3 +76,13 @@ Defined in `frontend/src/shared/styles/global.css` under `@theme`.
 9. **`RadioGroup`** — Radio buttons for "pick exactly one".
 10. **`Drawer`** — Side panel with `Esc` close, focus trap, focus restoration, and body scroll lock.
 11. **`EmptyState`** — Centered empty state with title, optional description, and optional action.
+
+## 3. Where a setting goes
+
+- **Company** — true of the business as a legal and visual entity: its name, identity, branding, places, registrations, and its own existence.
+- **People** — about employee records: what they contain, who may change what, how someone joins and leaves.
+- **Attendance / Leave / Payroll / Performance** — belongs to that module's own behaviour.
+- **Workplace** — crosses every module: groups, approvals, notifications, templates, import/export, audit.
+- **Security** — who may sign in and what they may do.
+
+Ask what the setting is *about*, not which screen happened to need it first. A setting about what happens when someone resigns is a People setting even if an admin sets it next to the company address.
