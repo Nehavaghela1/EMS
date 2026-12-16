@@ -16,6 +16,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy import (
@@ -956,3 +957,75 @@ class EmployeeContact(TenantBase):
     otp_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     otp_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class Asset(TenantBase):
+    __tablename__ = "assets"
+    __table_args__ = (
+        UniqueConstraint("company_id", "asset_code", name="uq_assets_company_code"),
+    )
+
+    asset_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(100), nullable=False)
+    purchase_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    purchase_amount: Mapped[Decimal | None] = mapped_column(SANumeric(12, 2), nullable=True)
+    warranty_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
+    condition: Mapped[str] = mapped_column(String(50), nullable=False, default="good")
+    status: Mapped[str] = mapped_column(String(50), nullable=False, default="available")
+    location_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AssetAssignment(TenantBase):
+    __tablename__ = "asset_assignments"
+    __table_args__ = (
+        Index(
+            "uq_asset_assignments_open_asset",
+            "asset_id",
+            unique=True,
+            postgresql_where=text("returned_on IS NULL"),
+        ),
+    )
+
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    assigned_on: Mapped[date] = mapped_column(Date, nullable=False)
+    assigned_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    returned_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    condition_out: Mapped[str] = mapped_column(String(50), nullable=False, default="good")
+    condition_in: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    recovery_amount: Mapped[Decimal | None] = mapped_column(SANumeric(12, 2), nullable=True)
+    waived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    waived_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    waived_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fnf_override_amount: Mapped[Decimal | None] = mapped_column(SANumeric(12, 2), nullable=True)
+    fnf_override_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    fnf_override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class DepartmentChecklistSuppression(TenantBase):
+    __tablename__ = "department_checklist_suppressions"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "department_id",
+            "checklist_item_id",
+            name="uq_dept_checklist_suppression",
+        ),
+    )
+
+    department_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("departments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    checklist_item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("clearance_checklist_items.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
