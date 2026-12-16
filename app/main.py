@@ -16,6 +16,7 @@ from app.core.rate_limit import limiter
 from app.core.sentry import init_sentry
 from app.db.session import SessionLocal
 from app.modules.chat.router import router as chat_router
+from app.modules.performance.template_router import router as performance_templates_router
 from app.modules.hr.asset_router import router as assets_router
 from app.modules.hr.router import (
     clearance_checklist_router,
@@ -192,6 +193,7 @@ app.include_router(regions_router, prefix=settings.API_V1_PREFIX)
 app.include_router(platform_router, prefix=settings.API_V1_PREFIX)
 app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_templates_router, prefix=settings.API_V1_PREFIX)
 
 # One client, reused across requests (redis-py pools connections internally).
 # Short timeouts so a dead Redis makes /health fail fast, not hang.
