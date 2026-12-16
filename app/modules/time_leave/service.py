@@ -428,7 +428,10 @@ class WorkCalendarResolver:
         self.default = set(settings_row.weekend_days) if settings_row else {6, 7}
         self._calendars: dict[uuid.UUID, WorkCalendar] | None = None
         self._shifts: dict[uuid.UUID, list[tuple[date, date | None, list | None]]] = {}
+        from app.modules.identity.service import SettingsService
+
         self._shift_resolver: ShiftResolver | None = None
+        self._settings_svc = SettingsService(db)
 
     def _resolver(self) -> "ShiftResolver":
         if self._shift_resolver is None:
@@ -476,6 +479,10 @@ class WorkCalendarResolver:
                 if weekday in calendar.half_day_weekdays:
                     return Decimal("0.5")
                 return Decimal("1")
+            weekend_days = set(
+                self._settings_svc.value_for(self.company_id, "attendance.weekend_days", employee)
+            )
+            return Decimal("0") if weekday in weekend_days else Decimal("1")
         return Decimal("0") if weekday in self.default else Decimal("1")
 
     def is_off(self, employee: Any | None, day: date) -> bool:

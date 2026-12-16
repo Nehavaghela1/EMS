@@ -2455,6 +2455,8 @@ class SettingsService:
         self.repo = CompanySettingValueRepository(db)
         self.settings_repo = CompanySettingsRepository(db)
         self.override_repo = CompanySettingOverrideRepository(db)
+        self._values_cache: dict[uuid.UUID, dict[str, Any]] = {}
+        self._override_cache: dict[tuple[uuid.UUID, str], Any] = {}
 
     # -- reading ----------------------------------------------------------
 
@@ -2477,6 +2479,8 @@ class SettingsService:
 
     def values(self, company_id: uuid.UUID) -> dict[str, Any]:
         """Every setting's effective value for the company, in canonical form."""
+        if company_id in self._values_cache:
+            return self._values_cache[company_id]
         stored = {r.key: r.value for r in self.repo.list_for_company(company_id)}
         row = self._settings_row(company_id)
         result: dict[str, Any] = {}
@@ -2487,6 +2491,7 @@ class SettingsService:
                 result[key] = from_json(spec, stored[key])
             else:
                 result[key] = spec.default
+        self._values_cache[company_id] = result
         return result
 
     def value(self, company_id: uuid.UUID, key: str) -> Any:
@@ -2498,7 +2503,10 @@ class SettingsService:
         group (lowest priority number first, then oldest) -> company value -> default."""
         spec = SETTINGS[key]
         if spec.overridable and employee is not None:
-            overrides = self.override_repo.list_for_key(company_id, key)
+            cache_key = (company_id, key)
+            if cache_key not in self._override_cache:
+                self._override_cache[cache_key] = self.override_repo.list_for_key(company_id, key)
+            overrides = self._override_cache[cache_key]
             if overrides:
                 by_scope = {
                     (o.scope_type, o.scope_value): from_json(spec, o.value) for o in overrides

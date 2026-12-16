@@ -12,6 +12,7 @@ The owner is Bhavdeep, a junior Python developer. Claude coordinates; coding age
 - Decide industry-standard technical and security rules yourself (Zoho-class multi-tenant HRMS). Ask only business questions.
 - Max about 3 rounds per sub-feature. Include everything related in one round. Nothing small stays open when a sub-feature is Done.
 - Backend-first: a sub-feature is Done when its backend is complete and tested. Frontend problems go to the "frontend to fix later" list.
+- **Virtualenv rule: always use `venv/` (e.g., `venv/bin/pytest`, `venv/bin/ruff`, `venv/bin/mypy`, `venv/bin/mutmut`), NEVER `.venv/`.** `.venv/` is incomplete and missing `reportlab`, `python-docx`, `pillow`, `lxml`, and `mutmut`.
 - Never `git push`. Never touch `.env`. Never print secrets. Never `git checkout/switch/restore/reset/stash` unless Bhavdeep asks.
 - Agent prompts live in the repo root as `ws_*.md` (excluded from git). Read the newest ones for the exact standing rules.
 

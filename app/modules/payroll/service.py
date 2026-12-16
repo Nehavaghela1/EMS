@@ -82,7 +82,6 @@ from app.modules.identity.models import (
     User,
     UserRole,
     WorkedHoursBasis,
-    resolve_attendance_pay_mode,
 )
 from app.modules.identity.repository import (
     CompanyRepository,
@@ -3028,11 +3027,25 @@ class PayrollRunService:
                 company_id, emp.id, month_start, month_end
             ),
             attendance_exempt=emp.is_attendance_exempt,
-            pay_mode=resolve_attendance_pay_mode(emp, settings),
-            worked_hours_basis=(
-                settings.worked_hours_basis if settings is not None else WorkedHoursBasis.intervals
+            pay_mode=(
+                AttendancePayMode(emp.attendance_pay_mode)
+                if getattr(emp, "attendance_pay_mode", None) is not None
+                else AttendancePayMode(
+                    str(SettingsService(self.db).value_for(company_id, "attendance.pay_mode", emp))
+                )
             ),
-            full_day_hours=(settings.full_day_hours if settings is not None else Decimal("8")),
+            worked_hours_basis=WorkedHoursBasis(
+                str(
+                    SettingsService(self.db).value_for(
+                        company_id, "attendance.worked_hours_basis", emp
+                    )
+                )
+            ),
+            full_day_hours=Decimal(
+                str(
+                    SettingsService(self.db).value_for(company_id, "attendance.full_day_hours", emp)
+                )
+            ),
             attendance_hours=self.attendance_repo.hours_by_date(
                 company_id, emp.id, month_start, month_end
             ),
@@ -3226,13 +3239,15 @@ class PayrollRunService:
         if not hours_by_employee:
             return []
         policies = OvertimePolicyService(self.db)
-        settings = self.settings_repo.get_by_company(company_id)
-        full_day = settings.full_day_hours if settings is not None else Decimal("8")
+        settings_svc = SettingsService(self.db)
         out: list[dict[str, Any]] = []
         for employee_id, hours in hours_by_employee.items():
             emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
             if emp is None:
                 continue
+            full_day = Decimal(
+                str(settings_svc.value_for(company_id, "attendance.full_day_hours", emp))
+            )
             policy = policies.policy_for(company_id, emp)
             if policy is None or full_day <= 0:
                 continue
