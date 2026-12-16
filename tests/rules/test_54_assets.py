@@ -1,27 +1,24 @@
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.permission_catalogue import PermissionLevel, PermissionScope
 from app.modules.hr.models import (
-    Asset,
-    AssetAssignment,
     ClearanceChecklistItem,
     Department,
     Employee,
     ResignationStatus,
 )
-from app.modules.identity.models import Company, RolePermission, User, UserRole
+from app.modules.identity.models import RolePermission, User, UserRole
 from tests.conftest import TenantContext
 
 
-def _make_emp(db: Session, company_id: uuid.UUID, code: str, dept_id: uuid.UUID | None = None) -> Employee:
+def _make_emp(
+    db: Session, company_id: uuid.UUID, code: str, dept_id: uuid.UUID | None = None
+) -> Employee:
     emp = Employee(
         company_id=company_id,
         employee_code=code,
@@ -56,7 +53,7 @@ def test_A1_A2_clearance_blocked_until_assets_resolved(
 ):
     emp_no_assets = _make_emp(db, company_a.company_id, "EMP-A1")
     emp_no_assets.resignation_status = ResignationStatus.approved
-    emp_no_assets.last_working_date = date.today() + timedelta(days=5)
+    emp_no_assets.last_working_date = datetime.now(UTC).date() + timedelta(days=5)
     db.commit()
 
     # A1: no assets -> IT clearance signs off cleanly
@@ -70,7 +67,7 @@ def test_A1_A2_clearance_blocked_until_assets_resolved(
     # A2: employee with two open assets cannot sign off IT clearance until both resolved
     emp2 = _make_emp(db, company_a.company_id, "EMP-A2")
     emp2.resignation_status = ResignationStatus.approved
-    emp2.last_working_date = date.today() + timedelta(days=5)
+    emp2.last_working_date = datetime.now(UTC).date() + timedelta(days=5)
     db.commit()
 
     a1 = client.post(
@@ -174,7 +171,7 @@ def test_A4_A6_A7_A8_recovery_waiver_override_and_permission(
 ):
     emp = _make_emp(db, company_a.company_id, "EMP-A4")
     emp.resignation_status = ResignationStatus.approved
-    emp.last_working_date = date.today()
+    emp.last_working_date = datetime.now(UTC).date()
     db.commit()
 
     asset = client.post(

@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
@@ -192,7 +192,7 @@ class AssetService:
             company_id=company_id,
             asset_id=asset.id,
             employee_id=emp.id,
-            assigned_on=data.assigned_on or date.today(),
+            assigned_on=data.assigned_on or datetime.now(UTC).date(),
             assigned_by=actor_id,
             condition_out=data.condition_out,
             notes=data.notes,
@@ -235,7 +235,7 @@ class AssetService:
         actor_id: uuid.UUID,
     ) -> AssetAssignmentResponse:
         assignment, asset = self._get_assignment(company_id, assignment_id)
-        assignment.returned_on = data.returned_on or date.today()
+        assignment.returned_on = data.returned_on or datetime.now(UTC).date()
         assignment.outcome = data.outcome
         assignment.condition_in = data.condition_in or assignment.condition_out
         if data.recovery_amount is not None:
@@ -261,7 +261,7 @@ class AssetService:
         assignment.waived_by = actor_id
         assignment.waived_reason = data.reason.strip()
         if assignment.returned_on is None:
-            assignment.returned_on = date.today()
+            assignment.returned_on = datetime.now(UTC).date()
         if assignment.outcome is None:
             assignment.outcome = "returned"
         assignment.recovery_amount = Decimal("0.00")
@@ -272,7 +272,11 @@ class AssetService:
             action="asset_assignment.waive",
             entity_type="asset_assignment",
             entity_id=assignment.id,
-            details={"asset_id": str(asset.id), "actor_id": str(actor_id), "reason": assignment.waived_reason},
+            details={
+                "asset_id": str(asset.id),
+                "actor_id": str(actor_id),
+                "reason": assignment.waived_reason,
+            },
         )
         self.db.commit()
         self.db.refresh(assignment)
