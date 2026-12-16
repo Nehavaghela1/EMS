@@ -1,5 +1,4 @@
 import type { CurrentUser } from "../../../app/auth-context";
-import { canOpen as canOpenPath } from "../../../app/routeAccess";
 
 /**
  * The Settings area's own menu (10.1), grouped by module. An item shows when the
