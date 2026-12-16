@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import {
   downloadExport,
@@ -51,11 +51,8 @@ export function ImportExportPage() {
   }
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title="Import and export" />
-      </div>
-      <div className="px-8 py-6 flex-1 overflow-auto max-w-4xl">
+    <PageShell>
+      <PageHeader title="Import and export" />
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
@@ -156,7 +153,6 @@ export function ImportExportPage() {
                 </section>
               );
             })}
-      </div>
-    </div>
+    </PageShell>
   );
 }

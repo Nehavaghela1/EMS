@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell } from "../../../shared/ui";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { listLocations } from "../../identity/api";
@@ -269,11 +269,8 @@ export function GroupsPage() {
   ) : undefined;
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title={draft ? draft.name || "New group" : "Groups"} action={action} />
-      </div>
-      <div className="px-8 py-6 flex-1 overflow-auto max-w-5xl">
+    <PageShell>
+      <PageHeader title={draft ? draft.name || "New group" : "Groups"} actions={action} />
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
@@ -364,7 +361,7 @@ export function GroupsPage() {
                 disabled={readOnly}
                 value={draft.match}
                 onChange={(e) => change({ match: e.target.value as GroupMatch })}
-                className="border border-slate-300 rounded px-2 py-1 text-sm mb-3"
+                className="border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary mb-3"
               >
                 <option value="all">All conditions</option>
                 <option value="any">Any condition</option>
@@ -520,7 +517,6 @@ export function GroupsPage() {
             )}
           </>
         )}
-      </div>
       <ConfirmDialog
         open={confirmDelete}
         title="Delete group"
@@ -531,6 +527,6 @@ export function GroupsPage() {
         onConfirm={remove}
         onCancel={() => setConfirmDelete(false)}
       />
-    </div>
+    </PageShell>
   );
 }
