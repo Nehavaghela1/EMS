@@ -22,7 +22,7 @@ export function ProfileSelfEditPage() {
     getCompanySettings()
       .then((res) => {
         const next: Record<string, unknown> = {};
-        for (const s of res.settings) {
+        for (const s of res) {
           if ((PROFILE_KEYS as readonly string[]).includes(s.key)) {
             next[s.key] = s.value;
           }
