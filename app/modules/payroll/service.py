@@ -3001,9 +3001,8 @@ class PayrollRunService:
             company_id, emp.department_id, month_start, month_end, emp
         )
         basis = (
-            settings.payroll_working_days_basis
-            if settings is not None
-            else PayrollWorkingDaysBasis.calendar_days
+            getattr(settings, "payroll_working_days_basis", None)
+            or PayrollWorkingDaysBasis.calendar_days
         )
         if basis == PayrollWorkingDaysBasis.calendar_days:
             working_days = Decimal(str(last_day))
