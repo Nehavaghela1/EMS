@@ -782,6 +782,12 @@ class ClearanceChecklistItem(TenantBase):
             "function IN ('it', 'finance', 'hr')", name="ck_clearance_checklist_items_function"
         ),
         Index("ix_clearance_checklist_items_company_function", "company_id", "function"),
+        Index(
+            "ix_clearance_checklist_items_company_dept_function",
+            "company_id",
+            "department_id",
+            "function",
+        ),
     )
 
     function: Mapped[str] = mapped_column(String(20), nullable=False)
