@@ -745,6 +745,29 @@ export interface ChecklistItem {
   inherited?: boolean;
 }
 
+export interface CelebrationItem {
+  employee_id: string;
+  full_name: string;
+  kind: "birthday" | "anniversary";
+  date: string;
+  years?: number | null;
+}
+
+export async function fetchCelebrations(days = 7): Promise<CelebrationItem[]> {
+  return apiRequest<CelebrationItem[]>(`/people/celebrations?days=${days}`);
+}
+
+export async function updateMyPrivacy(input: {
+  share_birthday?: boolean;
+  share_anniversary?: boolean;
+  share_mobile?: boolean;
+}): Promise<void> {
+  await apiRequest<unknown>("/people/me/privacy", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
 export interface EmployeeChecklistItem {
   item_id: string;
   function: ClearanceFunction;
