@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { listNotificationEvents, saveNotificationSwitches, type NotificationEvent } from "../../platform/api";
 
@@ -89,11 +89,10 @@ export function NotificationsPage() {
   const count = Object.keys(draft).length;
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader
+    <PageShell>
+      <PageHeader
           title="Notifications"
-          action={
+        actions={
             <button
               type="button"
               onClick={save}
@@ -104,8 +103,7 @@ export function NotificationsPage() {
             </button>
           }
         />
-      </div>
-      <div className="px-8 py-6 flex-1 overflow-auto">
+      <div>
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
@@ -191,6 +189,6 @@ export function NotificationsPage() {
               </section>
             ))}
       </div>
-    </div>
+    </PageShell>
   );
 }
