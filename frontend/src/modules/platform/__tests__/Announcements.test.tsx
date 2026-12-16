@@ -171,7 +171,7 @@ describe("Sub-feature 3.1: Announcements Frontend", () => {
     await waitFor(() => {
       expect(screen.getByText("Office Closed on Public Holiday")).toBeInTheDocument();
     });
-    expect(screen.getByText("1 published")).toBeInTheDocument();
+    expect(screen.getByText("1 updates")).toBeInTheDocument();
   });
 
   it("renders a department-targeted announcement like any other post on employee dashboard", async () => {

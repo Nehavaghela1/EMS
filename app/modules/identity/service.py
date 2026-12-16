@@ -2450,11 +2450,12 @@ class SettingsService:
     company's ``company_settings`` row instead. Every save is all-or-nothing and
     writes one ``SETTINGS_UPDATED`` audit row listing each change's from and to."""
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, *, cache: bool = False):
         self.db = db
         self.repo = CompanySettingValueRepository(db)
         self.settings_repo = CompanySettingsRepository(db)
         self.override_repo = CompanySettingOverrideRepository(db)
+        self._use_cache = cache
         self._values_cache: dict[uuid.UUID, dict[str, Any]] = {}
         self._override_cache: dict[tuple[uuid.UUID, str], Any] = {}
 
@@ -2479,7 +2480,7 @@ class SettingsService:
 
     def values(self, company_id: uuid.UUID) -> dict[str, Any]:
         """Every setting's effective value for the company, in canonical form."""
-        if company_id in self._values_cache:
+        if self._use_cache and company_id in self._values_cache:
             return self._values_cache[company_id]
         stored = {r.key: r.value for r in self.repo.list_for_company(company_id)}
         row = self._settings_row(company_id)
@@ -2491,7 +2492,8 @@ class SettingsService:
                 result[key] = from_json(spec, stored[key])
             else:
                 result[key] = spec.default
-        self._values_cache[company_id] = result
+        if self._use_cache:
+            self._values_cache[company_id] = result
         return result
 
     def value(self, company_id: uuid.UUID, key: str) -> Any:
@@ -2504,9 +2506,12 @@ class SettingsService:
         spec = SETTINGS[key]
         if spec.overridable and employee is not None:
             cache_key = (company_id, key)
-            if cache_key not in self._override_cache:
-                self._override_cache[cache_key] = self.override_repo.list_for_key(company_id, key)
-            overrides = self._override_cache[cache_key]
+            if self._use_cache and cache_key in self._override_cache:
+                overrides = self._override_cache[cache_key]
+            else:
+                overrides = self.override_repo.list_for_key(company_id, key)
+                if self._use_cache:
+                    self._override_cache[cache_key] = overrides
             if overrides:
                 by_scope = {
                     (o.scope_type, o.scope_value): from_json(spec, o.value) for o in overrides
@@ -2641,6 +2646,7 @@ class SettingsService:
             row.leave_year_type = LeaveYearType.calendar if value == 1 else LeaveYearType.financial
 
     def store(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> list[dict[str, Any]]:
+        self._values_cache.pop(company_id, None)
         """Write already-validated values; no commit, no audit. Returns what changed,
         as ``{"key", "from", "to"}`` in stored form."""
         current = self.values(company_id)
@@ -2700,6 +2706,7 @@ class SettingsService:
     def update_settings(self, actor: User, data: SettingsUpdateRequest) -> SettingsResponse:
         parsed = self._validate(actor, data)
         changes = self.store(actor.company_id, parsed)
+        self._values_cache.pop(actor.company_id, None)
         if changes:
             AuditService(self.db).record(
                 company_id=actor.company_id,
@@ -2755,6 +2762,7 @@ class SettingsService:
 
     def get_overrides(self, actor: User, key: str) -> SettingOverridesResponse:
         spec = self._require_setting_configure(actor, key)
+        self._override_cache.pop((actor.company_id, key), None)
         if not spec.overridable:
             raise ValidationError(f"Setting '{key}' is not overridable.")
         rows = self.override_repo.list_for_key(actor.company_id, key)
@@ -2777,6 +2785,7 @@ class SettingsService:
         self, actor: User, key: str, data: SettingOverridesUpdateRequest
     ) -> SettingOverridesResponse:
         spec = self._require_setting_configure(actor, key)
+        self._override_cache.pop((actor.company_id, key), None)
         if not spec.overridable:
             raise ValidationError(f"Setting '{key}' is not overridable.")
         seen: set[tuple[str, str]] = set()
@@ -2828,6 +2837,7 @@ class SettingsService:
 
     def reset_setting(self, actor: User, key: str) -> SettingsResponse:
         spec = self._require_setting_configure(actor, key)
+        self._override_cache.pop((actor.company_id, key), None)
         self.store(actor.company_id, {key: spec.default})
         AuditService(self.db).record(
             company_id=actor.company_id,

@@ -107,13 +107,13 @@ export function ClearanceChecklistPage() {
                         <li key={i.id} className="py-2 flex items-center justify-between text-sm">
                           <span className="flex items-center gap-2">
                             <span>{i.label}</span>
-                            {(i as ChecklistItem & { inherited?: boolean }).inherited && (
+                            {i.inherited && (
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
                                 Inherited
                               </span>
                             )}
                           </span>
-                          {(i as ChecklistItem & { inherited?: boolean }).inherited ? (
+                          {i.inherited ? (
                             <span className="text-xs text-slate-400">Company-wide</span>
                           ) : (
                             <button

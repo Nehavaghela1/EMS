@@ -741,6 +741,8 @@ export interface ChecklistItem {
   id: string;
   function: ClearanceFunction;
   label: string;
+  department_id?: string | null;
+  inherited?: boolean;
 }
 
 export interface EmployeeChecklistItem {

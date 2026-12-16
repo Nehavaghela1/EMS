@@ -23,7 +23,7 @@ describe("Phase 6 offboarding: clearance checklists", () => {
     expect(screen.getAllByText(/no items: a plain sign-off/i)).toHaveLength(2);
     await user.type(screen.getByLabelText("New Finance item"), "  Loan cleared ");
     await user.click(screen.getByRole("button", { name: "Add to Finance" }));
-    expect(add).toHaveBeenCalledWith("finance", "Loan cleared");
+    expect(add).toHaveBeenCalledWith("finance", "Loan cleared", null);
     await user.click(screen.getByRole("button", { name: "Remove Laptop returned" }));
     expect(remove).toHaveBeenCalledWith("i1");
   });
@@ -48,5 +48,28 @@ describe("Phase 6 offboarding: clearance checklists", () => {
     const { container } = render(<ClearanceChecklistCard employeeId="e1" />);
     await new Promise((r) => setTimeout(r, 0));
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("HR adds a department-specific item", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(hrApi, "listChecklistItems").mockResolvedValue([]);
+    vi.spyOn(hrApi, "listDepartments").mockResolvedValue({
+      items: [{ id: "dept-1", name: "Engineering", parent_id: null, head_id: null, is_active: true }],
+    } as any);
+    const add = vi.spyOn(hrApi, "addChecklistItem").mockResolvedValue({
+      id: "i3",
+      function: "it",
+      label: "GitHub access revoked",
+      department_id: "dept-1",
+    });
+    render(
+      <MemoryRouter>
+        <ClearanceChecklistPage />
+      </MemoryRouter>,
+    );
+    await user.selectOptions(await screen.findByLabelText("Scope"), "dept-1");
+    await user.type(screen.getByLabelText("New IT item"), "GitHub access revoked");
+    await user.click(screen.getByRole("button", { name: "Add to IT" }));
+    expect(add).toHaveBeenCalledWith("it", "GitHub access revoked", "dept-1");
   });
 });
