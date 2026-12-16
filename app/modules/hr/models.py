@@ -961,9 +961,7 @@ class EmployeeContact(TenantBase):
 
 class Asset(TenantBase):
     __tablename__ = "assets"
-    __table_args__ = (
-        UniqueConstraint("company_id", "asset_code", name="uq_assets_company_code"),
-    )
+    __table_args__ = (UniqueConstraint("company_id", "asset_code", name="uq_assets_company_code"),)
 
     asset_code: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
