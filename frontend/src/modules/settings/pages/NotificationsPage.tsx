@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../../../shared/components/PageHeader";
+import { Card } from "../../../shared/ui/Card";
+import { DataTable, type DataTableColumn } from "../../../shared/ui/DataTable";
 import { parseApiError } from "../../../shared/api/errors";
 import { listNotificationEvents, saveNotificationSwitches, type NotificationEvent } from "../../platform/api";
 
@@ -121,75 +123,72 @@ export function NotificationsPage() {
         </p>
         {events === null
           ? !error && <p className="text-slate-400">Loading notifications…</p>
-          : modules.map(([module, list]) => (
-              <section key={module} aria-labelledby={`mod-${module.replace(/\W+/g, "-")}`} className="mb-8">
-                <h2 id={`mod-${module.replace(/\W+/g, "-")}`} className="text-base font-semibold text-slate-900">
-                  {module}
-                </h2>
-                <table className="w-full text-left text-sm border-t border-slate-200 mt-2">
-                  <thead className="text-slate-500">
-                    <tr className="border-b border-slate-200">
-                      <th className="py-2 pr-4 font-medium w-1/3">Event</th>
-                      {columns.map((r) => (
-                        <th key={r} className="py-2 pr-4 font-medium">
-                          {RECIPIENT_LABELS[r]}
-                        </th>
-                      ))}
-                      <th className="py-2 pr-4 font-medium" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((event) => (
-                      <tr key={event.key} className="border-b border-slate-200">
-                        <th scope="row" className="py-2 pr-4 font-normal text-slate-800">
-                          {event.label}
-                        </th>
-                        {columns.map((r) => {
-                          const sw = current(event, r);
-                          if (!sw) return <td key={r} className="py-2 pr-4 text-slate-300" />;
-                          return (
-                            <td key={r} className="py-2 pr-4">
-                              {event.has_in_app && (
-                                <label className="flex items-center gap-1 text-xs text-slate-700">
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`${event.label} — ${RECIPIENT_LABELS[r]} in app`}
-                                    checked={sw.in_app}
-                                    onChange={() => toggle(event, r, "in_app")}
-                                  />
-                                  In app
-                                </label>
-                              )}
-                              {event.has_email && (
-                                <label className="flex items-center gap-1 text-xs text-slate-700">
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`${event.label} — ${RECIPIENT_LABELS[r]} email`}
-                                    checked={sw.email}
-                                    onChange={() => toggle(event, r, "email")}
-                                  />
-                                  Email
-                                </label>
-                              )}
-                            </td>
-                          );
-                        })}
-                        <td className="py-2 pr-4">
-                          {event.email_template && (
-                            <Link
-                              to={`/settings/templates?key=${encodeURIComponent(event.email_template)}`}
-                              className="text-xs text-indigo-700 hover:underline"
-                            >
-                              Edit template
-                            </Link>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-            ))}
+          : modules.map(([module, list]) => {
+              const tableCols: DataTableColumn<NotificationEvent>[] = [
+                {
+                  key: "event",
+                  header: "Event",
+                  render: (event) => <span className="font-normal text-slate-800">{event.label}</span>,
+                },
+                ...columns.map((r) => ({
+                  key: r,
+                  header: RECIPIENT_LABELS[r],
+                  render: (event: NotificationEvent) => {
+                    const sw = current(event, r);
+                    if (!sw) return null;
+                    return (
+                      <div className="flex flex-col gap-1">
+                        {event.has_in_app && (
+                          <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                            <input
+                              type="checkbox"
+                              aria-label={`${event.label} — ${RECIPIENT_LABELS[r]} in app`}
+                              checked={sw.in_app}
+                              onChange={() => toggle(event, r, "in_app")}
+                            />
+                            In app
+                          </label>
+                        )}
+                        {event.has_email && (
+                          <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                            <input
+                              type="checkbox"
+                              aria-label={`${event.label} — ${RECIPIENT_LABELS[r]} email`}
+                              checked={sw.email}
+                              onChange={() => toggle(event, r, "email")}
+                            />
+                            Email
+                          </label>
+                        )}
+                      </div>
+                    );
+                  },
+                })),
+                {
+                  key: "actions",
+                  header: "Template",
+                  align: "right",
+                  render: (event) =>
+                    event.email_template ? (
+                      <Link
+                        to={`/settings/templates?key=${encodeURIComponent(event.email_template)}`}
+                        className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Edit template
+                      </Link>
+                    ) : null,
+                },
+              ];
+              return (
+                <Card key={module} title={module} className="mb-6">
+                  <DataTable<NotificationEvent>
+                    rows={list}
+                    columns={tableCols}
+                    rowKey={(e) => e.key}
+                  />
+                </Card>
+              );
+            })}
       </div>
     </div>
   );
