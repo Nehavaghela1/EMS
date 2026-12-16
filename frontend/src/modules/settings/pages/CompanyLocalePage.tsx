@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import {
+  PageHeader,
+  PageShell,
+  Card,
+  FormRow,
+  Button,
+  Toggle,
+  CheckboxGroup,
+  RadioGroup,
+} from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import {
   getCompanySettings,
@@ -375,53 +384,24 @@ export function CompanyLocalePage({
       );
     }
     if (setting.type === "boolean") {
-      const checked = Boolean(value);
       return (
-        <button
+        <Toggle
           id={id}
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          aria-label={setting.label}
-          onClick={() => setValue(setting, !checked)}
-          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
-            checked ? "bg-indigo-600" : "bg-slate-200"
-          }`}
-        >
-          <span
-            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-              checked ? "translate-x-5" : "translate-x-0"
-            }`}
-          />
-        </button>
+          checked={Boolean(value)}
+          onChange={(checked) => setValue(setting, checked)}
+          label={setting.label}
+        />
       );
     }
     if (setting.type === "choices" && Array.isArray(value)) {
       const picked = value as string[];
       return (
-        <fieldset
-          className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3"
-          aria-label={setting.label}
-        >
-          {setting.choices.map((c) => (
-            <label
-              key={c}
-              className={`text-sm flex items-center gap-2 cursor-pointer select-none ${tone}`}
-            >
-              <input
-                type="checkbox"
-                checked={picked.includes(c)}
-                onChange={(e) =>
-                  setValue(
-                    setting,
-                    setting.choices.filter((x) => (x === c ? e.target.checked : picked.includes(x))),
-                  )
-                }
-              />
-              {CHOICE_LABELS[c] ?? c}
-            </label>
-          ))}
-        </fieldset>
+        <CheckboxGroup
+          options={setting.choices.map((c) => ({ value: c, label: CHOICE_LABELS[c] ?? c }))}
+          value={picked}
+          onChange={(next) => setValue(setting, next)}
+          columns={2}
+        />
       );
     }
     if (setting.type === "weekdays" && Array.isArray(value)) {
@@ -474,12 +454,22 @@ export function CompanyLocalePage({
       );
     }
     if (setting.type === "choice") {
+      if (setting.choices.length <= 7) {
+        return (
+          <RadioGroup
+            name={id}
+            options={setting.choices.map((c) => ({ value: c, label: CHOICE_LABELS[c] ?? c }))}
+            value={String(value)}
+            onChange={(next) => setValue(setting, next)}
+          />
+        );
+      }
       return (
         <select
           id={id}
           value={String(value)}
           onChange={(e) => setValue(setting, e.target.value)}
-          className={`border border-slate-300 rounded px-2 py-1 text-sm ${tone}`}
+          className={`border border-border-strong rounded-control px-2 py-1 text-body bg-surface text-text-primary`}
         >
           {setting.choices.map((c) => (
             <option key={c} value={c}>
@@ -501,123 +491,90 @@ export function CompanyLocalePage({
   }
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader
-          title={title}
-          action={
-            anyEditable ? (
-              <button
-                type="button"
-                onClick={save}
-                disabled={changeCount === 0 || saving}
-                className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {saving ? "Saving…" : changeCount ? `Save ${changeCount} change${changeCount > 1 ? "s" : ""}` : "Save"}
-              </button>
-            ) : undefined
-          }
-        />
-      </div>
+    <PageShell>
+      <PageHeader
+        title={title}
+        actions={
+          anyEditable ? (
+            <Button
+              variant="primary"
+              onClick={save}
+              disabled={changeCount === 0 || saving}
+            >
+              {saving ? "Saving…" : changeCount ? `Save ${changeCount} change${changeCount > 1 ? "s" : ""}` : "Save"}
+            </Button>
+          ) : undefined
+        }
+      />
 
-      <div className="px-8 py-6 flex-1 overflow-auto max-w-4xl">
-        {error && (
-          <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
-            {error}
-          </p>
-        )}
-        {saved && (
-          <p role="status" className="mb-4 text-sm text-slate-700 border border-slate-200 rounded-md px-4 py-3">
-            Settings saved.
-          </p>
-        )}
-        {!company || !settings ? (
-          !error && <p className="text-slate-400">Loading settings…</p>
-        ) : (
-          <>
-            {showProfile && (
-            <section aria-labelledby="section-company" className="mb-8">
-              <h2 id="section-company" className="text-base font-semibold text-slate-900">
-                Company
-              </h2>
-              <p className="text-sm text-slate-500 mb-3">Your company's name and address.</p>
+      {error && (
+        <p role="alert" className="text-body text-danger bg-danger-bg border border-danger rounded-card px-4 py-3 m-0">
+          {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="text-body text-success bg-success-bg border border-success rounded-card px-4 py-3 m-0">
+          Settings saved.
+        </p>
+      )}
+      {!company || !settings ? (
+        !error && <p className="text-body text-text-muted m-0">Loading settings…</p>
+      ) : (
+        <>
+          {showProfile && (
+            <Card title="Company" description="Your company's name and address.">
               {PROFILE_FIELDS.map(({ key, label }) => {
                 const value = key in profileDraft ? (profileDraft[key] ?? "") : (company[key] ?? "");
                 return (
-                  <div key={key} className="grid grid-cols-3 gap-4 py-2 border-b border-slate-200 items-center">
-                    <label htmlFor={`profile-${key}`} className="text-sm text-slate-800">
-                      {label}
-                    </label>
-                    <div className="col-span-2">
-                      {profileEditable ? (
-                        <input
-                          id={`profile-${key}`}
-                          type="text"
-                          value={String(value)}
-                          onChange={(e) => setProfile(key, e.target.value)}
-                          className="border border-slate-300 rounded px-2 py-1 text-sm w-full"
-                        />
-                      ) : (
-                        <span id={`profile-${key}`} className="text-sm text-slate-900">
-                          {String(value) || "—"}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <FormRow key={key} label={label} htmlFor={`profile-${key}`}>
+                    {profileEditable ? (
+                      <input
+                        id={`profile-${key}`}
+                        type="text"
+                        value={String(value)}
+                        onChange={(e) => setProfile(key, e.target.value)}
+                        className="border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary w-full"
+                      />
+                    ) : (
+                      <span id={`profile-${key}`} className="text-body text-text-primary">
+                        {String(value) || "—"}
+                      </span>
+                    )}
+                  </FormRow>
                 );
               })}
-            </section>
-            )}
+            </Card>
+          )}
 
-            {shownSections.map((section) => {
-              const items = section.keys.map((k) => byKey.get(k)).filter((s): s is CompanySetting => !!s);
-              if (items.length === 0) return null;
-              return (
-                <section key={section.id} aria-labelledby={`section-${section.id}`} className="mb-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-                  <h2 id={`section-${section.id}`} className="text-base font-semibold text-slate-900">
-                    {section.title}
-                  </h2>
-                  <p className="text-sm text-slate-500 mb-3">{section.description}</p>
-                  {section.id === "employee_codes" && (
-                    <p className="text-sm text-slate-700 mb-3">Example: {exampleCode()}</p>
-                  )}
-                  {items.map((setting) => {
-                    const pendingReset = draft[setting.key] === null;
-                    return (
-                      <div
-                        key={setting.key}
-                        className="grid grid-cols-3 gap-4 py-2 border-b border-slate-200 items-start"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <label htmlFor={`setting-${setting.key}`} className="text-sm text-slate-800">
-                              {setting.label}
-                            </label>
-                            {setting.is_default !== false && !setting.is_overridden ? (
-                              <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                Default
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
-                                Changed
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500">{setting.description}</p>
-                        </div>
-                        <div className="col-span-2">
-                          {control(setting)}
-                          {setting.is_overridden && !pendingReset && (
-                            <div className="text-xs text-slate-400 mt-1">
-                              Default: {shown(setting, setting.default)}
-                              {setting.editable && (
-                                <button
-                                  type="button"
-                                  onClick={() => setValue(setting, null)}
-                                  className="ml-2 text-indigo-600 hover:underline"
-                                >
-                                  Use default
-                                </button>
+          {shownSections.map((section) => {
+            const items = section.keys.map((k) => byKey.get(k)).filter((s): s is CompanySetting => !!s);
+            if (items.length === 0) return null;
+            return (
+              <Card key={section.id} title={section.title} description={section.description}>
+                {section.id === "employee_codes" && (
+                  <p className="text-body text-text-secondary m-0">Example: {exampleCode()}</p>
+                )}
+                {items.map((setting) => {
+                  const pendingReset = draft[setting.key] === null;
+                  return (
+                    <FormRow
+                      key={setting.key}
+                      label={setting.label}
+                      htmlFor={`setting-${setting.key}`}
+                      helpText={setting.description}
+                    >
+                      {control(setting)}
+                      {setting.is_overridden && !pendingReset && (
+                        <div className="text-caption text-text-muted mt-1 flex items-center gap-2">
+                          <span>Default: {shown(setting, setting.default)}</span>
+                          {setting.editable && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setValue(setting, null)}
+                            >
+                              Use default
+                            </Button>
                               )}
                             </div>
                           )}
@@ -632,16 +589,14 @@ export function CompanyLocalePage({
                               </button>
                             </div>
                           )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </section>
-              );
-            })}
-          </>
-        )}
-      </div>
+                    </FormRow>
+                  );
+                })}
+              </Card>
+            );
+          })}
+        </>
+      )}
       {drawerSetting && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-black/30"
@@ -784,6 +739,6 @@ export function CompanyLocalePage({
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }
