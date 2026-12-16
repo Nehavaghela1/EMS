@@ -211,6 +211,7 @@ export function RolesPermissionsPage() {
               {
                 key: "feature",
                 header: "Feature",
+                widthClass: "w-1/2",
                 render: (row) => {
                   const cell = row.cells.find((c) => c.role === role);
                   if (!cell) return null;
@@ -248,6 +249,7 @@ export function RolesPermissionsPage() {
               {
                 key: "level",
                 header: "May",
+                widthClass: "w-1/4",
                 render: (row) => {
                   const cell = row.cells.find((c) => c.role === role);
                   if (!cell) return null;
@@ -280,6 +282,7 @@ export function RolesPermissionsPage() {
               {
                 key: "scope",
                 header: "Whose records",
+                widthClass: "w-1/4",
                 render: (row) => {
                   const cell = row.cells.find((c) => c.role === role);
                   if (!cell || !cell.editable) return null;

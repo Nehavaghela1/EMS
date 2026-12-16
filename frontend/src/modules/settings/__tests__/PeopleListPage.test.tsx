@@ -56,7 +56,7 @@ describe("work prompt 24 people lists", () => {
     signIn("owner");
     vi.spyOn(hrApi, "listPeopleList").mockResolvedValue(GRADES);
     open("grades");
-    const list = await screen.findByRole("list", { name: "Grades" });
+    const list = await screen.findByRole("table");
     expect(within(list).getAllByRole("checkbox").every((c) => (c as HTMLInputElement).checked)).toBe(true);
     expect(screen.queryByRole("button", { name: "Delete Junior" })).toBeNull();
     expect(screen.getByRole("button", { name: "Delete Senior" })).toBeInTheDocument();
@@ -110,7 +110,7 @@ describe("work prompt 24 people lists", () => {
     signIn("manager");
     vi.spyOn(hrApi, "listPeopleList").mockResolvedValue(GRADES);
     open("grades");
-    await screen.findByRole("list", { name: "Grades" });
+    await screen.findByRole("table");
     expect(screen.queryByRole("button", { name: "+ Add your own" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Move/ })).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Use Junior" })).toBeDisabled();

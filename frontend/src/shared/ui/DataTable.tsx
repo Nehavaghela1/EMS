@@ -5,6 +5,7 @@ export interface DataTableColumn<T> {
   key: string;
   header: string;
   align?: "left" | "center" | "right";
+  widthClass?: string;
   render: (row: T, index: number) => ReactNode;
 }
 
@@ -43,9 +44,18 @@ export function DataTable<T>({
     );
   }
 
+  const hasWidths = columns.some((c) => Boolean(c.widthClass));
+
   return (
     <div className="w-full overflow-x-auto border border-border rounded-card bg-surface">
-      <table className="w-full border-collapse text-body">
+      <table className={`w-full border-collapse text-body ${hasWidths ? "table-fixed" : ""}`.trim()}>
+        {hasWidths ? (
+          <colgroup>
+            {columns.map((col) => (
+              <col key={col.key} className={col.widthClass} />
+            ))}
+          </colgroup>
+        ) : null}
         <thead>
           <tr className="bg-surface-subtle border-b border-border">
             {columns.map((col) => (
@@ -67,14 +77,24 @@ export function DataTable<T>({
                 onRowClick ? "cursor-pointer" : ""
               }`.trim()}
             >
-              {columns.map((col) => (
-                <td
-                  key={col.key}
-                  className={`px-4 py-3 text-body text-text-primary ${ALIGN_CLASSES[col.align ?? "left"]}`}
-                >
-                  {col.render(row, index)}
-                </td>
-              ))}
+              {columns.map((col, colIndex) =>
+                colIndex === 0 ? (
+                  <th
+                    key={col.key}
+                    scope="row"
+                    className={`px-4 py-3 text-body font-normal text-text-primary ${ALIGN_CLASSES[col.align ?? "left"]}`}
+                  >
+                    {col.render(row, index)}
+                  </th>
+                ) : (
+                  <td
+                    key={col.key}
+                    className={`px-4 py-3 text-body text-text-primary ${ALIGN_CLASSES[col.align ?? "left"]}`}
+                  >
+                    {col.render(row, index)}
+                  </td>
+                ),
+              )}
             </tr>
           ))}
         </tbody>
