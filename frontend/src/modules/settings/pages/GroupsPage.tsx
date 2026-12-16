@@ -22,6 +22,7 @@ import {
   type GroupWriteInput,
 } from "../../hr/api";
 import { useCan } from "../../../app/useCan";
+import { Select } from "../../../shared/ui";
 
 /**
  * Groups (phase 3, package 3.2; API Spec 10.2c).
@@ -218,7 +219,7 @@ export function GroupsPage() {
       );
     }
     return (
-      <select
+      <Select
         aria-label={label}
         multiple
         disabled={readOnly}
@@ -233,7 +234,7 @@ export function GroupsPage() {
             {o.label}
           </option>
         ))}
-      </select>
+      </Select>
     );
   }
 
@@ -359,7 +360,7 @@ export function GroupsPage() {
               <label className="text-sm text-slate-800 mr-2" htmlFor="group-match">
                 Match
               </label>
-              <select
+              <Select
                 id="group-match"
                 disabled={readOnly}
                 value={draft.match}
@@ -368,13 +369,13 @@ export function GroupsPage() {
               >
                 <option value="all">All conditions</option>
                 <option value="any">Any condition</option>
-              </select>
+              </Select>
               {draft.conditions.length === 0 && (
                 <p className="text-sm text-slate-500 mb-2">No conditions: only the people named below are in this group.</p>
               )}
               {draft.conditions.map((c, i) => (
                 <div key={i} className="grid grid-cols-12 gap-2 py-2 border-b border-slate-200 items-start">
-                  <select
+                  <Select
                     aria-label={`Condition ${i + 1} field`}
                     disabled={readOnly}
                     value={c.field}
@@ -386,8 +387,8 @@ export function GroupsPage() {
                         {FIELD_LABELS[f]}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </Select>
+                  <Select
                     aria-label={`Condition ${i + 1} operator`}
                     disabled={readOnly}
                     value={c.operator}
@@ -396,7 +397,7 @@ export function GroupsPage() {
                   >
                     <option value="in">is one of</option>
                     <option value="not_in">is not one of</option>
-                  </select>
+                  </Select>
                   <div className="col-span-6">{valuesControl(c, i)}</div>
                   {!readOnly && (
                     <button
@@ -433,7 +434,7 @@ export function GroupsPage() {
               {draft.members.map((m, i) => (
                 <div key={m.employee_id} className="flex gap-2 items-center py-1 border-b border-slate-200">
                   <span className="text-sm flex-1">{labelFor(m.employee_id)}</span>
-                  <select
+                  <Select
                     aria-label={`${labelFor(m.employee_id)} mode`}
                     disabled={readOnly}
                     value={m.mode}
@@ -448,7 +449,7 @@ export function GroupsPage() {
                   >
                     <option value="include">Include</option>
                     <option value="exclude">Exclude</option>
-                  </select>
+                  </Select>
                   {!readOnly && (
                     <button
                       type="button"
@@ -462,7 +463,7 @@ export function GroupsPage() {
                 </div>
               ))}
               {!readOnly && (
-                <select
+                <Select
                   aria-label="Add a person"
                   value=""
                   onChange={(e) =>
@@ -479,7 +480,7 @@ export function GroupsPage() {
                         {p.label}
                       </option>
                     ))}
-                </select>
+                </Select>
               )}
             </section>
 
