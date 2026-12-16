@@ -77,7 +77,7 @@ export function DashboardPage() {
   const isOwnerOrHr = data?.role === "owner" || data?.role === "hr_admin";
   const isEmployee = data?.role === "employee";
   const [spaceTab, setSpaceTab] = useState<"my_space" | "team" | "organization">("my_space");
-  const [homeTab, setHomeTab] = useState<"overview" | "dashboard" | "calendar">("overview");
+  const [homeTab, setHomeTab] = useState<"overview" | "dashboard" | "calendar">("dashboard");
   const [coverPreset, setCoverPreset] = useState<string>(() => {
     try {
       return localStorage.getItem("ems_home_cover_v1") || "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)";

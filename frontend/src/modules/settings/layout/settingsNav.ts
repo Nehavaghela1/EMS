@@ -109,10 +109,9 @@ export const SETTINGS_NAV: SettingsGroup[] = [
 
 const RANK: Record<string, number> = { none: 0, view: 1, operate: 2, configure: 3 };
 
-/** An item shows when the page behind it opens (routeAccess.ts) and, for a page that
- * is for changing settings, the person's grant reaches the level the item asks. */
+/** An item shows when it has no permission requirement (e.g. My account), or when
+ * the person's grant reaches the level the item asks (owner always has access). */
 export function canOpen(user: CurrentUser | null, item: SettingsItem): boolean {
-  if (!canOpenPath(user, item.to)) return false;
   if (!item.key || !item.min) return true;
   if (!user) return false;
   if (user.role === "owner") return true;
