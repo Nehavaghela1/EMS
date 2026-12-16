@@ -785,6 +785,9 @@ class ClearanceChecklistItem(TenantBase):
     )
 
     function: Mapped[str] = mapped_column(String(20), nullable=False)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id", ondelete="CASCADE"), nullable=True
+    )
     label: Mapped[str] = mapped_column(String(200), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 

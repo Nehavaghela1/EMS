@@ -4,9 +4,11 @@ import { parseApiError } from "../../../shared/api/errors";
 import {
   addChecklistItem,
   listChecklistItems,
+  listDepartments,
   removeChecklistItem,
   type ChecklistItem,
   type ClearanceFunction,
+  type Department,
 } from "../../hr/api";
 
 /**
@@ -23,16 +25,24 @@ const FUNCTIONS: { key: ClearanceFunction; label: string; example: string }[] = 
 
 export function ClearanceChecklistPage() {
   const [items, setItems] = useState<ChecklistItem[] | null>(null);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [departmentId, setDepartmentId] = useState<string>("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
-  async function reload() {
-    setItems(await listChecklistItems());
+  async function reload(deptId: string = departmentId) {
+    setItems(await listChecklistItems(deptId || null));
   }
 
   useEffect(() => {
-    reload().catch((err: unknown) => setError(parseApiError(err).message));
+    listDepartments()
+      .then((page) => setDepartments(page.items))
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    reload(departmentId).catch((err: unknown) => setError(parseApiError(err).message));
+  }, [departmentId]);
 
   async function act(fn: () => Promise<unknown>) {
     setError(null);
@@ -61,6 +71,24 @@ export function ClearanceChecklistPage() {
           (Exits &rarr; Clearance): every item must be ticked before that team can sign off. A team
           with no items just signs off.
         </p>
+        <div className="mb-6 flex items-center gap-3">
+          <label htmlFor="clearance-dept" className="text-sm font-medium text-slate-700">
+            Scope
+          </label>
+          <select
+            id="clearance-dept"
+            value={departmentId}
+            onChange={(e) => setDepartmentId(e.target.value)}
+            className="border border-slate-300 rounded-md px-3 py-1.5 text-sm bg-white"
+          >
+            <option value="">Company-wide (all departments)</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </div>
         {items === null
           ? !error && <p className="text-slate-400">Loading…</p>
           : FUNCTIONS.map((f) => {
@@ -76,16 +104,27 @@ export function ClearanceChecklistPage() {
                   ) : (
                     <ul className="mb-2 divide-y divide-slate-100 border-y border-slate-200">
                       {mine.map((i) => (
-                        <li key={i.id} className="py-2 flex justify-between text-sm">
-                          <span>{i.label}</span>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${i.label}`}
-                            onClick={() => act(() => removeChecklistItem(i.id))}
-                            className="text-slate-500 hover:underline"
-                          >
-                            Remove
-                          </button>
+                        <li key={i.id} className="py-2 flex items-center justify-between text-sm">
+                          <span className="flex items-center gap-2">
+                            <span>{i.label}</span>
+                            {(i as ChecklistItem & { inherited?: boolean }).inherited && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                                Inherited
+                              </span>
+                            )}
+                          </span>
+                          {(i as ChecklistItem & { inherited?: boolean }).inherited ? (
+                            <span className="text-xs text-slate-400">Company-wide</span>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Remove ${i.label}`}
+                              onClick={() => act(() => removeChecklistItem(i.id))}
+                              className="text-slate-500 hover:underline"
+                            >
+                              Remove
+                            </button>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -104,7 +143,7 @@ export function ClearanceChecklistPage() {
                       disabled={!draft.trim()}
                       onClick={() =>
                         act(async () => {
-                          await addChecklistItem(f.key, draft.trim());
+                          await addChecklistItem(f.key, draft.trim(), departmentId || null);
                           setDrafts((d) => ({ ...d, [f.key]: "" }));
                         })
                       }
