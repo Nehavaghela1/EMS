@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
 import {
@@ -197,11 +197,9 @@ export function PerformanceSettingsPage() {
   const askedOld = (config?.questions ?? []).filter((q) => !(bank ?? []).some((b) => b.id === q.id));
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title="Performance" />
-      </div>
-      <div className="px-8 py-6 flex-1 overflow-auto max-w-4xl space-y-10">
+    <PageShell>
+      <PageHeader title="Performance" />
+      <div className="flex flex-col gap-6">
         {error && (
           <p role="alert" className="text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
@@ -599,6 +597,6 @@ export function PerformanceSettingsPage() {
           )}
         </section>
       </div>
-    </div>
+    </PageShell>
   );
 }

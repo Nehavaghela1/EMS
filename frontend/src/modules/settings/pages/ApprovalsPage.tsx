@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell } from "../../../shared/ui";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { listEmployees, listGroups, type GroupListItem } from "../../hr/api";
@@ -177,11 +177,10 @@ export function ApprovalsPage() {
   const formLabel = forms?.find((f) => f.key === draft?.form)?.label ?? "";
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader
-          title={draft ? `${formLabel}: ${draft.id ? draft.name : "new flow"}` : "Approvals"}
-          action={
+    <PageShell>
+      <PageHeader
+        title={draft ? `${formLabel}: ${draft.id ? draft.name : "new flow"}` : "Approvals"}
+        actions={
             draft ? (
               <div className="flex gap-2">
                 <button
@@ -204,8 +203,7 @@ export function ApprovalsPage() {
             ) : undefined
           }
         />
-      </div>
-      <div className={`px-8 py-6 flex-1 overflow-auto ${draft ? "max-w-4xl" : ""}`}>
+      <div className={draft ? "max-w-4xl" : ""}>
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
@@ -476,6 +474,6 @@ export function ApprovalsPage() {
         onConfirm={remove}
         onCancel={() => setConfirmDelete(false)}
       />
-    </div>
+    </PageShell>
   );
 }

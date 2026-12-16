@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
+import { PageHeader, PageShell } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { listGroupMembers, listGroups, type GroupListItem, type GroupMemberPreview } from "../../hr/api";
 import {
@@ -100,18 +100,16 @@ export function OvertimePage() {
   const canSave = form.name.trim() !== "" && (isDefault || Boolean(form.group_id));
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader
-          title="Overtime"
-          action={
+    <PageShell>
+      <PageHeader
+        title="Overtime"
+        actions={
             <button type="button" disabled={!canSave} onClick={save} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50">
               Save
             </button>
           }
         />
-      </div>
-      <div className="px-8 py-6 flex-1 overflow-auto max-w-4xl">
+      <div>
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
@@ -217,6 +215,6 @@ export function OvertimePage() {
           )}
         </section>
       </div>
-    </div>
+    </PageShell>
   );
 }
