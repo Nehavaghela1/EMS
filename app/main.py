@@ -16,7 +16,6 @@ from app.core.rate_limit import limiter
 from app.core.sentry import init_sentry
 from app.db.session import SessionLocal
 from app.modules.chat.router import router as chat_router
-from app.modules.performance.template_router import router as performance_templates_router
 from app.modules.hr.asset_router import router as assets_router
 from app.modules.hr.router import (
     clearance_checklist_router,
@@ -57,6 +56,7 @@ from app.modules.payroll.router import (
     tax_worksheet_router,
 )
 from app.modules.performance.router import performance_router
+from app.modules.performance.template_router import router as performance_templates_router
 from app.modules.platform.router import (
     announcements_router,
     approval_flows_router,
