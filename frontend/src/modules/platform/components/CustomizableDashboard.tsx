@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { Announcement } from "../api";
+import { CelebrationsCard } from "./CelebrationsCard";
 
 interface WidgetConfig {
   id: string;
@@ -15,6 +16,7 @@ const DEFAULT_WIDGETS: WidgetConfig[] = [
   { id: "quick_links", title: "Quick Links", enabled: true },
   { id: "leave_report", title: "Leave Report", enabled: true },
   { id: "announcements", title: "Announcements", enabled: true },
+  { id: "celebrations", title: "Celebrations", enabled: true },
   { id: "lop_summary", title: "LOP Summary", enabled: true },
   { id: "upcoming_holidays", title: "Upcoming Holidays", enabled: true },
   { id: "attendance_chart", title: "Attendance Overview", enabled: true },
@@ -293,6 +295,10 @@ export function CustomizableDashboard({
                 )}
               </div>
             );
+          }
+
+          if (w.id === "celebrations") {
+            return <CelebrationsCard key={w.id} />;
           }
 
           if (w.id === "quick_links") {
