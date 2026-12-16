@@ -156,17 +156,7 @@ export function DashboardPage() {
       </div>
 
       {/* Sub-tabs: Overview | Dashboard | Calendar */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.5rem",
-          borderBottom: "1px solid #e2e8f0",
-          marginBottom: "1rem",
-          background: "#ffffff",
-          padding: "0 1rem",
-        }}
-      >
+      <div className="flex items-center gap-2 border-b border-border mb-4 bg-surface px-4">
         {(
           [
             { id: "overview", label: "Overview" },
