@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../../app/auth-context";
 import { TodayAttendanceCard } from "../../time_leave/components/TodayAttendanceCard";
+import type { Announcement } from "../api";
 
 interface TabItem {
   id: string;
@@ -35,7 +36,7 @@ function loadTabs(): TabItem[] {
   return DEFAULT_TABS;
 }
 
-export function MySpaceOverview() {
+export function MySpaceOverview({ announcements = [] }: { announcements?: Announcement[] }) {
   const { user } = useAuth();
   const [tabs, setTabs] = useState<TabItem[]>(loadTabs);
   const [activeTab, setActiveTab] = useState("activities");
@@ -189,6 +190,24 @@ export function MySpaceOverview() {
                   <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Check your assigned shift & weekly schedule</div>
                 </div>
                 <Link to="/shifts" className="btn btn-sm btn-secondary">View</Link>
+              </div>
+              <div style={{ padding: "0.85rem 1rem", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.6rem" }}>
+                  <h3 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 700, color: "#0f172a" }}>Announcements</h3>
+                  <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600 }}>{announcements.length} updates</span>
+                </div>
+                {announcements.length > 0 ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                    {announcements.slice(0, 3).map((a) => (
+                      <div key={a.id} style={{ fontSize: "0.82rem", paddingBottom: "0.4rem", borderBottom: "1px solid #f1f5f9" }}>
+                        <div style={{ fontWeight: 600, color: "#1e293b" }}>{a.title}</div>
+                        <div style={{ color: "#475569", marginTop: "2px" }}>{a.content}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>No active announcements posted by HR.</p>
+                )}
               </div>
             </div>
           )}
