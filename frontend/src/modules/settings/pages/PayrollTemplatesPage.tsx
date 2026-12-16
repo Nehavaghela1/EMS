@@ -77,10 +77,10 @@ function LayoutThumbnail({ layout, accent }: { layout: string; accent: string })
   return (
     <div aria-hidden="true" className="h-36 rounded-md border border-slate-200 bg-white p-3 flex flex-col gap-1.5 overflow-hidden">
       {band ? (
-        <div className="h-6 -mx-3 -mt-3 mb-1" style={{ background: colour, opacity: layout === "elegant" ? 0.2 : 1 }} />
+        <div className={`h-6 -mx-3 -mt-3 mb-1 bg-accent ${layout === "elegant" ? "opacity-20" : ""}`} />
       ) : (
         <div className="flex items-center gap-2">
-          <div className="h-4 w-4 rounded-sm" style={{ background: colour }} />
+          <div className="h-4 w-4 rounded-control bg-accent" />
           <div className="h-2 w-20 rounded bg-slate-300" />
         </div>
       )}
@@ -90,7 +90,7 @@ function LayoutThumbnail({ layout, accent }: { layout: string; accent: string })
           <div key={i} className="h-1.5 rounded bg-slate-100" />
         ))}
       </div>
-      <div className="mt-1 h-px" style={{ background: colour, opacity: 0.6 }} />
+      <div className="mt-1 h-px bg-accent opacity-60" />
       {grid ? (
         <div className="grid grid-cols-4 border border-slate-300">
           {Array.from({ length: 12 }, (_, i) => (
@@ -105,7 +105,7 @@ function LayoutThumbnail({ layout, accent }: { layout: string; accent: string })
           </div>
         ))
       )}
-      <div className="mt-auto h-3 rounded" style={{ background: colour, opacity: mono ? 0.25 : 0.15 }} />
+      <div className={`mt-auto h-3 rounded-control bg-accent ${mono ? "opacity-25" : "opacity-15"}`} />
     </div>
   );
 }
