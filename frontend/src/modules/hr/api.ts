@@ -754,7 +754,8 @@ export interface CelebrationItem {
 }
 
 export async function fetchCelebrations(days = 7): Promise<CelebrationItem[]> {
-  return apiRequest<CelebrationItem[]>(`/people/celebrations?days=${days}`);
+  const res = await apiClient.get<CelebrationItem[]>(`/people/celebrations?days=${days}`);
+  return res.data;
 }
 
 export async function updateMyPrivacy(input: {
@@ -762,10 +763,7 @@ export async function updateMyPrivacy(input: {
   share_anniversary?: boolean;
   share_mobile?: boolean;
 }): Promise<void> {
-  await apiRequest<unknown>("/people/me/privacy", {
-    method: "PATCH",
-    body: JSON.stringify(input),
-  });
+  await apiClient.patch<unknown>("/people/me/privacy", input);
 }
 
 export interface EmployeeChecklistItem {
