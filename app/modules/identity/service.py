@@ -2450,11 +2450,12 @@ class SettingsService:
     company's ``company_settings`` row instead. Every save is all-or-nothing and
     writes one ``SETTINGS_UPDATED`` audit row listing each change's from and to."""
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, *, cache: bool = False):
         self.db = db
         self.repo = CompanySettingValueRepository(db)
         self.settings_repo = CompanySettingsRepository(db)
         self.override_repo = CompanySettingOverrideRepository(db)
+        self._use_cache = cache
         self._values_cache: dict[uuid.UUID, dict[str, Any]] = {}
         self._override_cache: dict[tuple[uuid.UUID, str], Any] = {}
 
@@ -2479,7 +2480,7 @@ class SettingsService:
 
     def values(self, company_id: uuid.UUID) -> dict[str, Any]:
         """Every setting's effective value for the company, in canonical form."""
-        if company_id in self._values_cache:
+        if self._use_cache and company_id in self._values_cache:
             return self._values_cache[company_id]
         stored = {r.key: r.value for r in self.repo.list_for_company(company_id)}
         row = self._settings_row(company_id)
@@ -2491,7 +2492,8 @@ class SettingsService:
                 result[key] = from_json(spec, stored[key])
             else:
                 result[key] = spec.default
-        self._values_cache[company_id] = result
+        if self._use_cache:
+            self._values_cache[company_id] = result
         return result
 
     def value(self, company_id: uuid.UUID, key: str) -> Any:
@@ -2504,9 +2506,12 @@ class SettingsService:
         spec = SETTINGS[key]
         if spec.overridable and employee is not None:
             cache_key = (company_id, key)
-            if cache_key not in self._override_cache:
-                self._override_cache[cache_key] = self.override_repo.list_for_key(company_id, key)
-            overrides = self._override_cache[cache_key]
+            if self._use_cache and cache_key in self._override_cache:
+                overrides = self._override_cache[cache_key]
+            else:
+                overrides = self.override_repo.list_for_key(company_id, key)
+                if self._use_cache:
+                    self._override_cache[cache_key] = overrides
             if overrides:
                 by_scope = {
                     (o.scope_type, o.scope_value): from_json(spec, o.value) for o in overrides

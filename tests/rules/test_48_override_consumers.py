@@ -113,7 +113,7 @@ def test_o2_priority_chain_employee_beats_department_beats_location_beats_compan
     )
     db.flush()
 
-    svc = SettingsService(db)
+    svc = SettingsService(db, cache=True)
     assert str(svc.value_for(company.company_id, "attendance.full_day_hours", emp)) == "5"
 
 
@@ -155,7 +155,7 @@ def test_o3_employment_type_override_full_day_hours(db, company_a):
     )
     db.flush()
 
-    svc = SettingsService(db)
+    svc = SettingsService(db, cache=True)
     assert str(svc.value_for(company.company_id, "attendance.full_day_hours", part_timer)) == "4"
     assert Decimal(
         str(svc.value_for(company.company_id, "attendance.full_day_hours", full_timer))
@@ -214,7 +214,7 @@ def test_o4_pay_mode_and_worked_hours_basis_overrides_resolve_per_employee(db, c
     )
     db.flush()
 
-    svc = SettingsService(db)
+    svc = SettingsService(db, cache=True)
     assert svc.value_for(company.company_id, "attendance.pay_mode", emp_field) == "worked_hours"
     assert (
         svc.value_for(company.company_id, "attendance.worked_hours_basis", emp_field)
@@ -245,7 +245,7 @@ def test_o5_no_n_plus_1_queries_for_50_employees(db, company_a):
     db.add_all(employees)
     db.flush()
 
-    svc = SettingsService(db)
+    svc = SettingsService(db, cache=True)
     query_count = 0
 
     def _count_queries(*_args, **_kwargs):
