@@ -446,6 +446,13 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/assets/checklist-items/suppressions"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    ("GET", "/api/v1/chat/threads"): AUTHENTICATED,
+    ("GET", "/api/v1/chat/unread-count"): AUTHENTICATED,
+    ("POST", "/api/v1/chat/threads"): AUTHENTICATED,
+    ("GET", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
+    ("POST", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
+    ("PUT", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): AUTHENTICATED,
+    ("DELETE", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): AUTHENTICATED,
     ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): ROLES(
         UserRole.hr_admin, UserRole.manager, UserRole.owner
     ),
