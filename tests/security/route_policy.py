@@ -425,6 +425,27 @@ POLICY: dict[tuple[str, str], Any] = {
         UserRole.hr_admin, UserRole.owner
     ),
     ("GET", "/api/v1/employees/{employee_id}/fnf"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/assets"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/assets"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/assets/{asset_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/assets/{asset_id}/issue"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/return"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/waive"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/fnf-override"): ROLES(UserRole.owner),
+    ("GET", "/api/v1/assets/employees/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.owner
+    ),
+    ("POST", "/api/v1/assets/checklist-items/{item_id}/suppress"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("DELETE", "/api/v1/assets/checklist-items/{item_id}/suppress"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/checklist-items/suppressions"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
     ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): ROLES(
         UserRole.hr_admin, UserRole.manager, UserRole.owner
     ),

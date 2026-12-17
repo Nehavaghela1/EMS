@@ -35,7 +35,9 @@ from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import generate_refresh_token, hash_token
 from app.core.time import utcnow
 from app.core.timezone import company_today
+from app.modules.hr.asset_service import effective_recovery_amount
 from app.modules.hr.models import (
+    AssetAssignment,
     ClearanceChecklistItem,
     Department,
     Designation,
@@ -2704,7 +2706,20 @@ class EmployeeService:
             end_of_service = GratuityService(self.db).end_of_service(
                 settle_country, monthly_basic, employee.hire_date, last_working
             )
-        asset_deductions = Decimal(str(employee.asset_deductions or 0)).quantize(Decimal("0.01"))
+        asset_rows = self.db.scalars(
+            select(AssetAssignment).where(
+                AssetAssignment.company_id == company_id,
+                AssetAssignment.employee_id == employee.id,
+                AssetAssignment.deleted_at.is_(None),
+            )
+        ).all()
+        computed_asset_recovery = sum(
+            (effective_recovery_amount(a) for a in asset_rows), Decimal("0.00")
+        ).quantize(Decimal("0.01"))
+        asset_deductions = (
+            Decimal(str(employee.asset_deductions or 0)).quantize(Decimal("0.01"))
+            + computed_asset_recovery
+        ).quantize(Decimal("0.01"))
 
         # Net Formula:
         # FnF Net Payout = (Payable Days Salary + Encashable Leaves + Pending Reimbursements
@@ -2869,6 +2884,21 @@ class EmployeeService:
         is_it_dept = dept_clearance_function == "it"
         is_fin_dept = dept_clearance_function == "finance"
         is_hr_dept = dept_clearance_function == "hr"
+
+        if data.it_clearance is True:
+            open_assets = self.db.scalar(
+                select(func.count(AssetAssignment.id)).where(
+                    AssetAssignment.company_id == company_id,
+                    AssetAssignment.employee_id == employee_id,
+                    AssetAssignment.returned_on.is_(None),
+                    AssetAssignment.waived.is_(False),
+                    AssetAssignment.deleted_at.is_(None),
+                )
+            )
+            if open_assets and int(open_assets) > 0:
+                raise ConflictError(
+                    "Cannot sign off IT clearance while the employee has unresolved open assets."
+                )
 
         if actor.role == UserRole.manager and not dept_clearance_function:
             if data.it_clearance is not None:
