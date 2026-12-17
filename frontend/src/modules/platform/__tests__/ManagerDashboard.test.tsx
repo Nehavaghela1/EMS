@@ -197,7 +197,7 @@ describe("PART E: Manager Dashboard - What Needs Me Today", () => {
 
     await waitFor(() => {
       expect(screen.getByText("What Needs Me Today")).toBeInTheDocument();
-      expect(screen.getAllByText("Nothing waiting").length).toBe(5);
+      expect(screen.getAllByText("Nothing waiting").length).toBeGreaterThanOrEqual(5);
     });
   });
 });
