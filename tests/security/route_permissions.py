@@ -1239,4 +1239,25 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/performance/nine-box"): RouteRequirement(
         "performance.cycles", PermissionLevel.view, PermissionScope.company
     ),
+    ("GET", "/api/v1/chat/threads"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/chat/unread-count"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/chat/threads"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/chat/threads/{thread_id}/messages"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/chat/threads/{thread_id}/messages"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
 }
