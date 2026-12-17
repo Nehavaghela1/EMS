@@ -48,7 +48,7 @@ export async function listAssets(params?: {
   category?: string;
   status?: string;
 }): Promise<AssetItem[]> {
-  const { data } = await apiClient.get<AssetItem[]>("/api/v1/assets", { params });
+  const { data } = await apiClient.get<AssetItem[]>("/assets", { params });
   return data;
 }
 
@@ -60,7 +60,7 @@ export async function createAsset(payload: {
   purchase_amount?: string | null;
   notes?: string | null;
 }): Promise<AssetItem> {
-  const { data } = await apiClient.post<AssetItem>("/api/v1/assets", payload);
+  const { data } = await apiClient.post<AssetItem>("/assets", payload);
   return data;
 }
 
@@ -69,7 +69,7 @@ export async function issueAsset(
   payload: { employee_id: string; condition_out?: string; notes?: string }
 ): Promise<AssetAssignmentItem> {
   const { data } = await apiClient.post<AssetAssignmentItem>(
-    `/api/v1/assets/${assetId}/issue`,
+    `/assets/${assetId}/issue`,
     payload
   );
   return data;
@@ -85,7 +85,7 @@ export async function returnAsset(
   }
 ): Promise<AssetAssignmentItem> {
   const { data } = await apiClient.post<AssetAssignmentItem>(
-    `/api/v1/assets/assignments/${assignmentId}/return`,
+    `/assets/assignments/${assignmentId}/return`,
     payload
   );
   return data;
@@ -96,7 +96,7 @@ export async function waiveAsset(
   reason: string
 ): Promise<AssetAssignmentItem> {
   const { data } = await apiClient.post<AssetAssignmentItem>(
-    `/api/v1/assets/assignments/${assignmentId}/waive`,
+    `/assets/assignments/${assignmentId}/waive`,
     { reason }
   );
   return data;
@@ -108,7 +108,7 @@ export async function overrideAssetFnf(
   reason: string
 ): Promise<AssetAssignmentItem> {
   const { data } = await apiClient.post<AssetAssignmentItem>(
-    `/api/v1/assets/assignments/${assignmentId}/fnf-override`,
+    `/assets/assignments/${assignmentId}/fnf-override`,
     { recovery_amount, reason }
   );
   return data;
@@ -119,7 +119,7 @@ export async function listEmployeeAssets(
   openOnly = false
 ): Promise<AssetAssignmentItem[]> {
   const { data } = await apiClient.get<AssetAssignmentItem[]>(
-    `/api/v1/assets/employees/${employeeId}`,
+    `/assets/employees/${employeeId}`,
     { params: { open_only: openOnly } }
   );
   return data;
