@@ -460,6 +460,14 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/performance/potential-bands"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/performance/potential-bands"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/performance/nine-box"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/review-rules/salary-hike"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisals/{cycle_id}/feedback"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/continuous-reviews"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/summary-metrics"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): ROLES(
         UserRole.hr_admin, UserRole.manager, UserRole.owner
     ),
