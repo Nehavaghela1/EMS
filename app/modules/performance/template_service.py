@@ -79,18 +79,7 @@ class TemplateService:
         t = AppraisalTemplate(
             company_id=company_id,
             name=data.name.strip(),
-            description=data.description,
-            includes_self_review=data.includes_self_review,
-            includes_multi_rater=data.includes_multi_rater,
-            includes_manager_review=data.includes_manager_review,
-            includes_normalization=data.includes_normalization,
-            is_active=data.is_active,
-            multi_rater_selected_by=data.multi_rater_selected_by,
-            multi_rater_min=data.multi_rater_min,
-            multi_rater_max=data.multi_rater_max,
-            multi_rater_add_reportees_default=data.multi_rater_add_reportees_default,
-            multi_rater_can_view_self_appraisal=data.multi_rater_can_view_self_appraisal,
-            weights_enabled=data.weights_enabled,
+            **data.model_dump(exclude={"name"}),
         )
         self.db.add(t)
         try:
@@ -637,3 +626,51 @@ class TemplateService:
             sections=sections,
             multi_raters=raters,
         )
+
+    def calculate_score(
+        self, company_id: uuid.UUID, template_id: uuid.UUID, scores_by_method: dict[str, Decimal]
+    ):
+        from decimal import ROUND_HALF_UP
+
+        from app.modules.performance.template_schemas import ScoreCalculateResponse
+
+        t = self._get_template(company_id, template_id)
+        dp = t.rating_decimal_places if t.rating_decimal_places is not None else 2
+        q = Decimal(10) ** (-dp)
+
+        if t.weights_enabled:
+            weights = {w.method: w.weight for w in self.get_weights(company_id, template_id)}
+            raw = sum(
+                (
+                    Decimal(scores_by_method.get(m, Decimal("0"))) * w / Decimal("100")
+                    for m, w in weights.items()
+                ),
+                Decimal("0.00"),
+            )
+        else:
+            vals = [Decimal(v) for v in scores_by_method.values()]
+            raw = sum(vals, Decimal("0.00")) / Decimal(len(vals)) if vals else Decimal("0.00")
+
+        final_score = raw.quantize(q, rounding=ROUND_HALF_UP)
+        bands = self.get_rating_bands(company_id, template_id)
+        band_name = next(
+            (b.name for b in bands if b.min_score <= final_score <= b.max_score),
+            None,
+        )
+        return ScoreCalculateResponse(final_score=final_score, band_name=band_name)
+
+    def publish_cycle(self, company_id: uuid.UUID, cycle_id: uuid.UUID) -> dict[str, str]:
+        cycle = self.db.scalar(
+            select(PerformanceCycle).where(
+                PerformanceCycle.id == cycle_id,
+                PerformanceCycle.company_id == company_id,
+                PerformanceCycle.deleted_at.is_(None),
+            )
+        )
+        if cycle is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cycle not found")
+        mode = "manual"
+        if cycle.template_id is not None:
+            t = self._get_template(company_id, cycle.template_id)
+            mode = t.publish_mode
+        return {"cycle_id": str(cycle.id), "status": "published", "publish_mode": mode}

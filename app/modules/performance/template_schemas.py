@@ -20,6 +20,14 @@ class AppraisalTemplateCreate(BaseModel):
     multi_rater_add_reportees_default: bool = False
     multi_rater_can_view_self_appraisal: bool = False
     weights_enabled: bool = False
+    rating_type: str | None = None
+    rating_decimal_places: int | None = None
+    rating_allow_na: bool = False
+    restrict_editing_final_rating: bool = False
+    normalization_distribution: dict | None = None
+    publish_mode: Literal["manual", "automatic"] = "manual"
+    publish_outcomes: dict | None = None
+    allow_employee_feedback: bool = False
 
 
 class AppraisalTemplateUpdate(BaseModel):
@@ -36,6 +44,14 @@ class AppraisalTemplateUpdate(BaseModel):
     multi_rater_add_reportees_default: bool | None = None
     multi_rater_can_view_self_appraisal: bool | None = None
     weights_enabled: bool | None = None
+    rating_type: str | None = None
+    rating_decimal_places: int | None = None
+    rating_allow_na: bool | None = None
+    restrict_editing_final_rating: bool | None = None
+    normalization_distribution: dict | None = None
+    publish_mode: Literal["manual", "automatic"] | None = None
+    publish_outcomes: dict | None = None
+    allow_employee_feedback: bool | None = None
 
 
 class AppraisalTemplateResponse(BaseModel):
@@ -56,6 +72,14 @@ class AppraisalTemplateResponse(BaseModel):
     multi_rater_add_reportees_default: bool
     multi_rater_can_view_self_appraisal: bool
     weights_enabled: bool
+    rating_type: str | None = None
+    rating_decimal_places: int | None = None
+    rating_allow_na: bool = False
+    restrict_editing_final_rating: bool = False
+    normalization_distribution: dict | None = None
+    publish_mode: str = "manual"
+    publish_outcomes: dict | None = None
+    allow_employee_feedback: bool = False
     created_at: datetime
 
 
@@ -153,3 +177,12 @@ class MyAppraisalResponse(BaseModel):
     includes_manager_review: bool = False
     sections: list[SectionItemOut] = []
     multi_raters: list[ReviewRaterOut] | None = None
+
+
+class ScoreCalculateRequest(BaseModel):
+    scores_by_method: dict[str, Decimal]
+
+
+class ScoreCalculateResponse(BaseModel):
+    final_score: Decimal
+    band_name: str | None = None
