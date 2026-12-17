@@ -753,4 +753,11 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/users/administrators"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("PATCH", "/api/v1/users/{user_id}/role"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("GET", "/health"): PUBLIC,
+    ("GET", "/api/v1/chat/threads"): AUTHENTICATED,
+    ("GET", "/api/v1/chat/unread-count"): AUTHENTICATED,
+    ("POST", "/api/v1/chat/threads"): AUTHENTICATED,
+    ("GET", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
+    ("POST", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
+    ("PUT", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): AUTHENTICATED,
+    ("DELETE", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): AUTHENTICATED,
 }
