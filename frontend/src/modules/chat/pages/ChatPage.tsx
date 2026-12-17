@@ -41,7 +41,7 @@ export function ChatPage() {
 
   const employeesQuery = useQuery({
     queryKey: ["employees", "chat-directory"],
-    queryFn: () => listEmployees({ page: 1, limit: 200 }),
+    queryFn: () => listEmployees({ page: 1, limit: 100 }),
   });
 
   useEffect(() => {

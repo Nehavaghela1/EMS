@@ -23,12 +23,12 @@ export interface ChatMessageItem {
 }
 
 export async function listChatThreads(): Promise<ChatThreadItem[]> {
-  const { data } = await apiClient.get<ChatThreadItem[]>("/api/v1/chat/threads");
+  const { data } = await apiClient.get<ChatThreadItem[]>("/chat/threads");
   return data;
 }
 
 export async function getChatUnreadCount(): Promise<number> {
-  const { data } = await apiClient.get<{ unread_count: number }>("/api/v1/chat/unread-count");
+  const { data } = await apiClient.get<{ unread_count: number }>("/chat/unread-count");
   return data.unread_count;
 }
 
@@ -37,13 +37,13 @@ export async function createChatThread(payload: {
   name?: string | null;
   member_employee_ids: string[];
 }): Promise<ChatThreadItem> {
-  const { data } = await apiClient.post<ChatThreadItem>("/api/v1/chat/threads", payload);
+  const { data } = await apiClient.post<ChatThreadItem>("/chat/threads", payload);
   return data;
 }
 
 export async function listChatMessages(threadId: string): Promise<ChatMessageItem[]> {
   const { data } = await apiClient.get<ChatMessageItem[]>(
-    `/api/v1/chat/threads/${threadId}/messages`
+    `/chat/threads/${threadId}/messages`
   );
   return data;
 }
@@ -53,7 +53,7 @@ export async function sendChatMessage(
   body: string
 ): Promise<ChatMessageItem> {
   const { data } = await apiClient.post<ChatMessageItem>(
-    `/api/v1/chat/threads/${threadId}/messages`,
+    `/chat/threads/${threadId}/messages`,
     { body }
   );
   return data;

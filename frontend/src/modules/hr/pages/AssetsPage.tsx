@@ -58,7 +58,7 @@ export function AssetsPage() {
 
   const employeesQuery = useQuery({
     queryKey: ["employees", "asset-issue"],
-    queryFn: () => listEmployees({ page: 1, limit: 200 }),
+    queryFn: () => listEmployees({ page: 1, limit: 100 }),
   });
 
   const createMut = useMutation({
