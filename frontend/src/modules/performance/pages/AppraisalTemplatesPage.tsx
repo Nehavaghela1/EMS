@@ -27,9 +27,9 @@ const WIZARD_STEPS = [
   { id: 2, label: "2. Self Review", ready: true },
   { id: 3, label: "3. Multi-Rater", ready: true },
   { id: 4, label: "4. Manager Review", ready: true },
-  { id: 5, label: "5. Ratings & Bands (Pkg 59)", ready: false },
-  { id: 6, label: "6. Weights & Norm (Pkg 59)", ready: false },
-  { id: 7, label: "7. Publish (Pkg 59)", ready: false },
+  { id: 5, label: "5. Ratings & Bands", ready: true },
+  { id: 6, label: "6. Weights & Norm", ready: true },
+  { id: 7, label: "7. Publish", ready: true },
 ];
 
 export function AppraisalTemplatesPage() {
@@ -43,6 +43,9 @@ export function AppraisalTemplatesPage() {
   const [incSelf, setIncSelf] = useState(true);
   const [incMr, setIncMr] = useState(false);
   const [incMgr, setIncMgr] = useState(true);
+  const [weightsEnabled, setWeightsEnabled] = useState(false);
+  const [publishMode, setPublishMode] = useState<"manual" | "automatic">("manual");
+  const [allowFeedback, setAllowFeedback] = useState(false);
 
   const [typeName, setTypeName] = useState("");
   const [noDecline, setNoDecline] = useState(false);
@@ -65,6 +68,9 @@ export function AppraisalTemplatesPage() {
         includes_self_review: incSelf,
         includes_multi_rater: incMr,
         includes_manager_review: incMgr,
+        weights_enabled: weightsEnabled,
+        publish_mode: publishMode,
+        allow_employee_feedback: allowFeedback,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["performance", "templates"] });
@@ -260,6 +266,32 @@ export function AppraisalTemplatesPage() {
           {step === 4 && (
             <Toggle checked={incMgr} onChange={setIncMgr} label="Include Manager Review" />
           )}
+          {step === 5 && (
+            <p className="text-xs text-text-secondary m-0">
+              Rating bands and decimal precision are configured per template.
+            </p>
+          )}
+          {step === 6 && (
+            <Toggle
+              checked={weightsEnabled}
+              onChange={setWeightsEnabled}
+              label="Enable weighted module scoring (must total 100%)"
+            />
+          )}
+          {step === 7 && (
+            <div className="flex flex-col gap-3">
+              <Toggle
+                checked={publishMode === "automatic"}
+                onChange={(v) => setPublishMode(v ? "automatic" : "manual")}
+                label="Automatic publish on cycle completion"
+              />
+              <Toggle
+                checked={allowFeedback}
+                onChange={setAllowFeedback}
+                label="Allow employee feedback on published appraisal"
+              />
+            </div>
+          )}
 
           <div className="flex justify-between pt-2">
             <Button
@@ -269,7 +301,7 @@ export function AppraisalTemplatesPage() {
             >
               Back
             </Button>
-            {step < 4 ? (
+            {step < 7 ? (
               <Button variant="primary" onClick={() => setStep((s) => s + 1)}>
                 Next
               </Button>

@@ -504,6 +504,12 @@ POLICY: dict[tuple[str, str], Any] = {
     ("DELETE", "/api/v1/performance/raters/{rater_assignment_id}"): AUTHENTICATED,
     ("POST", "/api/v1/performance/raters/{rater_assignment_id}/decline"): AUTHENTICATED,
     ("GET", "/api/v1/performance/my-appraisal"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/templates/{template_id}/calculate-score"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/cycles/{cycle_id}/publish"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
     ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): ROLES(
         UserRole.hr_admin, UserRole.manager, UserRole.owner
     ),

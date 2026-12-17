@@ -54,6 +54,9 @@ export async function createAppraisalTemplate(payload: {
   includes_self_review?: boolean;
   includes_multi_rater?: boolean;
   includes_manager_review?: boolean;
+  weights_enabled?: boolean;
+  publish_mode?: "manual" | "automatic";
+  allow_employee_feedback?: boolean;
 }): Promise<AppraisalTemplate> {
   const { data } = await apiClient.post<AppraisalTemplate>(
     "/api/v1/performance/templates",

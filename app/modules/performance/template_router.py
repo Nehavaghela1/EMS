@@ -289,3 +289,57 @@ def my_appraisal(
     db: Session = Depends(get_tenant_db),
 ):
     return TemplateService(db).my_appraisal(user.company_id, user)
+
+
+@router.post("/templates/{template_id}/calculate-score")
+def calculate_template_score(
+    template_id: uuid.UUID,
+    data: dict[str, dict[str, str]],
+    user: User = Depends(
+        require_permission("performance.cycles", PermissionLevel.view, PermissionScope.company)
+    ),
+    db: Session = Depends(get_tenant_db),
+):
+    from decimal import Decimal
+
+    scores = {k: Decimal(v) for k, v in data.get("scores_by_method", {}).items()}
+    return TemplateService(db).calculate_score(user.company_id, template_id, scores)
+
+
+@router.post("/cycles/{cycle_id}/publish")
+def publish_cycle(
+    cycle_id: uuid.UUID,
+    user: User = Depends(
+        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+    ),
+    db: Session = Depends(get_tenant_db),
+):
+    return TemplateService(db).publish_cycle(user.company_id, cycle_id)
+
+
+@router.post("/templates/{template_id}/calculate-score")
+def calculate_template_score(
+    template_id: uuid.UUID,
+    data: dict[str, dict[str, str]],
+    user: User = Depends(
+        require_permission("performance.cycles", PermissionLevel.view, PermissionScope.company)
+    ),
+    db: Session = Depends(get_tenant_db),
+):
+    from decimal import Decimal
+
+    scores = {k: Decimal(v) for k, v in data.get("scores_by_method", {}).items()}
+    return TemplateService(db).calculate_score(user.company_id, template_id, scores)
+
+
+@router.post("/cycles/{cycle_id}/publish")
+def publish_cycle(
+    cycle_id: uuid.UUID,
+    user: User = Depends(
+        require_permission(
+            "performance.cycles", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+    db: Session = Depends(get_tenant_db),
+):
+    return TemplateService(db).publish_cycle(user.company_id, cycle_id)
