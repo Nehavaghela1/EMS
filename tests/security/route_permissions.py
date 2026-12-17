@@ -1203,4 +1203,40 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/assets/checklist-items/suppressions"): RouteRequirement(
         "hr.employees", PermissionLevel.view, PermissionScope.company
     ),
+    ("GET", "/api/v1/performance/kras"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/kras"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/performance/kras/{kra_id}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/skills"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/skills"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/performance/skills/{skill_id}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/competencies"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/competencies"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/performance/competencies/{competency_id}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/potential-bands"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/performance/potential-bands"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/nine-box"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
 }

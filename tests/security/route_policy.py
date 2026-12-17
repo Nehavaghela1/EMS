@@ -446,6 +446,20 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/assets/checklist-items/suppressions"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    ("GET", "/api/v1/performance/kras"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/kras"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("DELETE", "/api/v1/performance/kras/{kra_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/skills"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/skills"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("DELETE", "/api/v1/performance/skills/{skill_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/competencies"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/competencies"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("DELETE", "/api/v1/performance/competencies/{competency_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/potential-bands"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/performance/potential-bands"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/nine-box"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): ROLES(
         UserRole.hr_admin, UserRole.manager, UserRole.owner
     ),
