@@ -77,7 +77,25 @@ export function DashboardPage() {
   const isOwnerOrHr = data?.role === "owner" || data?.role === "hr_admin";
   const isEmployee = data?.role === "employee";
   const [spaceTab, setSpaceTab] = useState<"my_space" | "team" | "organization">("my_space");
-  const [homeTab, setHomeTab] = useState<"overview" | "dashboard" | "calendar">("dashboard");
+  const [homeTab, setHomeTab] = useState<"overview" | "dashboard" | "calendar">(() => {
+    try {
+      const saved = localStorage.getItem("ems_home_tab_v1");
+      if (saved === "overview" || saved === "dashboard" || saved === "calendar") {
+        return saved;
+      }
+      return "overview";
+    } catch {
+      return "overview";
+    }
+  });
+  const selectHomeTab = (tab: "overview" | "dashboard" | "calendar") => {
+    setHomeTab(tab);
+    try {
+      localStorage.setItem("ems_home_tab_v1", tab);
+    } catch {
+      // ignore
+    }
+  };
   const [coverPreset, setCoverPreset] = useState<string>(() => {
     try {
       return localStorage.getItem("ems_home_cover_v1") || "linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #1e3a8a 100%)";
@@ -138,17 +156,7 @@ export function DashboardPage() {
       </div>
 
       {/* Sub-tabs: Overview | Dashboard | Calendar */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.5rem",
-          borderBottom: "1px solid #e2e8f0",
-          marginBottom: "1rem",
-          background: "#ffffff",
-          padding: "0 1rem",
-        }}
-      >
+      <div className="flex items-center gap-2 border-b border-border mb-4 bg-surface px-4">
         {(
           [
             { id: "overview", label: "Overview" },
@@ -159,7 +167,7 @@ export function DashboardPage() {
           <button
             key={t.id}
             type="button"
-            onClick={() => setHomeTab(t.id)}
+            onClick={() => selectHomeTab(t.id)}
             style={{
               padding: "0.55rem 0.9rem",
               fontSize: "0.86rem",
@@ -292,8 +300,8 @@ export function DashboardPage() {
               : undefined
           }
         />
-      ) : spaceTab === "my_space" && homeTab === "overview" ? (
-        <MySpaceOverview />
+      ) : spaceTab === "my_space" && homeTab === "overview" && data?.role !== "manager" ? (
+        <MySpaceOverview announcements={announcementsQuery.data ?? []} />
       ) : (
         <>
           {/* Suppress duplicate generic header for owner/hr/employee who have tailored hero banners */}

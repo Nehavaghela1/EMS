@@ -339,6 +339,12 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
+    "hr.asset_recovery": (
+        "Waive company asset recovery or override F&F asset deductions",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "payroll.overtime": (
         "Overtime policies",
         {

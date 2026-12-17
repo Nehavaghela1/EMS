@@ -1325,6 +1325,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "configure",
       "mode": "default",
       "scope": "company"
+    },
+    "hr.asset_recovery": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
     }
   }
 };

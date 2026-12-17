@@ -1170,4 +1170,37 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
         "GET",
         "/api/v1/payroll/letters/employees/{employee_id}/final-settlement/pdf",
     ): RouteRequirement("payroll.statements", PermissionLevel.view, PermissionScope.company),
+    ("GET", "/api/v1/assets"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/assets/{asset_id}"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets/{asset_id}/issue"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/return"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/waive"): RouteRequirement(
+        "hr.asset_recovery", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/fnf-override"): RouteRequirement(
+        "hr.asset_recovery", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/assets/employees/{employee_id}"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.team
+    ),
+    ("POST", "/api/v1/assets/checklist-items/{item_id}/suppress"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/assets/checklist-items/{item_id}/suppress"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/assets/checklist-items/suppressions"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.company
+    ),
 }

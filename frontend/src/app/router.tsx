@@ -70,6 +70,7 @@ import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
 import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
 import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
+import { AssetsPage } from "../modules/hr/pages/AssetsPage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
 import { EmployeeFieldsPage } from "../modules/settings/pages/EmployeeFieldsPage";
@@ -600,6 +601,7 @@ export function AppRouter() {
           </Protected>
         }
       />
+      <Route path="/assets" element={<AssetsPage />} />
       <Route
         path="/settings/clearance-checklist"
         element={
