@@ -406,3 +406,44 @@ class PerformanceAnswer(TenantBase):
     text_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     question: Mapped["PerformanceQuestion"] = relationship(lazy="joined")
+
+
+class PerformanceKRA(TenantBase):
+    __tablename__ = "performance_kras"
+
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    weightage: Mapped[Decimal] = mapped_column(
+        SANumeric(5, 2), nullable=False, default=Decimal("0.00")
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class PerformanceSkill(TenantBase):
+    __tablename__ = "performance_skills"
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    skill_level: Mapped[str] = mapped_column(String(50), nullable=False, default="intermediate")
+    weightage: Mapped[Decimal] = mapped_column(
+        SANumeric(5, 2), nullable=False, default=Decimal("0.00")
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class PerformanceCompetency(TenantBase):
+    __tablename__ = "performance_competencies"
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str] = mapped_column(String(100), nullable=False, default="core")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class PotentialBand(TenantBase):
+    __tablename__ = "potential_bands"
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    min_score: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    max_score: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

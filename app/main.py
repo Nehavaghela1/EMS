@@ -54,6 +54,7 @@ from app.modules.payroll.router import (
     tax_slabs_router,
     tax_worksheet_router,
 )
+from app.modules.performance.eval_methods_router import router as eval_methods_router
 from app.modules.performance.router import performance_router
 from app.modules.platform.router import (
     announcements_router,
@@ -182,6 +183,7 @@ app.include_router(raises_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payslips_router, prefix=settings.API_V1_PREFIX)
 app.include_router(reimbursements_router, prefix=settings.API_V1_PREFIX)
 app.include_router(performance_router, prefix=settings.API_V1_PREFIX)
+app.include_router(eval_methods_router, prefix=settings.API_V1_PREFIX)
 app.include_router(projects_router, prefix=settings.API_V1_PREFIX)
 app.include_router(announcements_router, prefix=settings.API_V1_PREFIX)
 app.include_router(files_router, prefix=settings.API_V1_PREFIX)
