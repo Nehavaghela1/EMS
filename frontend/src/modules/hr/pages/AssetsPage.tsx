@@ -129,8 +129,6 @@ export function AssetsPage() {
   return (
     <PageShell>
       <PageHeader
-        title="Company Assets"
-        description="Track company assets, assignments, and exit clearance recovery."
         actions={
           <Button variant="primary" onClick={() => setCreateOpen(true)}>
             Add Asset

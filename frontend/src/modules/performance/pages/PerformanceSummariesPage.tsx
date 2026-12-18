@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { formatDate } from "../../../shared/utils/date";
 import { CATEGORICAL_PALETTE } from "../../../shared/utils/palette";
 import {
@@ -229,10 +228,6 @@ export function PerformanceSummariesPage() {
         </div>
       )}
 
-      <PageHeader
-        title="Performance Summaries"
-        breadcrumb="End-of-cycle appraisals, final ratings distribution, and compensation revisions"
-      />
 
       {/* Cycle Filter at the top, in one row above the charts */}
       <div

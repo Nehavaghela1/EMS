@@ -301,7 +301,6 @@ export function AdminDashboardPage() {
 
   return (
     <div>
-      <PageHeader title="Platform Admin & Company Management" breadcrumb="Super Admin" />
 
       {overview && (
         <div className="stat-grid mb-6">

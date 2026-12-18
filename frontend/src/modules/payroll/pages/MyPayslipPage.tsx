@@ -450,8 +450,6 @@ export function MyPayslipPage() {
   const empName = user?.employee
     ? `${user.employee.first_name} ${user.employee.last_name || ""}`.trim()
     : user?.email || "Employee";
-  const empDesignation = user?.employee?.position || "Senior Staff";
-  const companyName = company?.name || "Company";
 
   // Palette colors
   const greenTakeHome = CATEGORICAL_PALETTE[4] || "#2f9e44";
@@ -481,16 +479,7 @@ export function MyPayslipPage() {
           paddingBottom: "16px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-          <div>
-            <h1 style={{ margin: 0, fontSize: "1.4rem", fontWeight: 700, color: "#0f172a" }}>
-              Welcome {empName}!
-            </h1>
-            <p style={{ margin: "2px 0 0", color: "#64748b", fontSize: "0.88rem" }}>
-              {empDesignation} at {companyName}.
-            </p>
-          </div>
-        </div>
+        <div />
 
         {/* Global Financial Year Dropdown */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
@@ -1316,7 +1305,7 @@ export function MyPayslipPage() {
                             </div>
                             <div>
                               <span style={{ color: "#64748b" }}>Designation</span>
-                              <div style={{ fontWeight: 600 }}>{taxWorksheet.designation || empDesignation}</div>
+                              <div style={{ fontWeight: 600 }}>{taxWorksheet.designation || user?.employee?.position || "Senior Staff"}</div>
                             </div>
                             <div>
                               <span style={{ color: "#64748b" }}>{user?.locale?.tax_id_label ?? "Tax ID"}</span>

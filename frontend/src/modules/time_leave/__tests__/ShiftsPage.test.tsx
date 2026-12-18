@@ -127,7 +127,7 @@ describe("Sub-feature 4.1: Shifts Frontend (ShiftsPage)", () => {
   it("renders shifts list and management tabs for HR admin", async () => {
     renderWithProviders("hr_admin", true);
 
-    expect(screen.getByText("Shift Schedule")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Shift Schedule", level: 1 })).toBeNull();
     expect(screen.getByText("+ New shift")).toBeInTheDocument();
     expect(screen.getByText("🏢 Company Shift Management")).toBeInTheDocument();
     expect(screen.getByText("📅 My Weekly Shift Schedule")).toBeInTheDocument();
@@ -141,7 +141,7 @@ describe("Sub-feature 4.1: Shifts Frontend (ShiftsPage)", () => {
   it("hides HR management tools and '+ New shift' button for regular employee", async () => {
     renderWithProviders("employee", true);
 
-    expect(screen.getByText("Shift Schedule")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Shift Schedule", level: 1 })).toBeNull();
     expect(screen.queryByText("+ New shift")).not.toBeInTheDocument();
     expect(screen.queryByText("🏢 Company Shift Management")).not.toBeInTheDocument();
 
@@ -158,7 +158,8 @@ describe("Sub-feature 4.1: Shifts Frontend (ShiftsPage)", () => {
 
     fireEvent.click(monthlyBtn);
     await waitFor(() => {
-      expect(screen.getAllByText("Monthly Attendance Calendar").length).toBeGreaterThanOrEqual(1);
+      expect(monthlyBtn).toHaveClass("btn-primary");
+      expect(screen.getByRole("button", { name: /Weekly Shift Schedule/i })).not.toHaveClass("btn-primary");
     });
   });
 

@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { listPlatformPayrollStats, type CompanyMonthlyPayrollStats } from "../api";
 import { formatMoney as formatMoneyIn } from "../../../shared/utils/money";
 
@@ -109,7 +108,6 @@ export function PlatformPayrollPage() {
 
   return (
     <div className="container">
-      <PageHeader title="Payroll across the platform" breadcrumb="Super Admin" />
 
       {stats.isLoading && <p className="text-muted">Loading twelve months of payroll…</p>}
 

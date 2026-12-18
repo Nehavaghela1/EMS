@@ -95,8 +95,6 @@ export function ChatPage() {
   return (
     <PageShell>
       <PageHeader
-        title="Chat"
-        description="Direct and group text messaging with your team."
         actions={
           canStartChat ? (
             <Button variant="primary" onClick={() => setNewOpen(true)}>

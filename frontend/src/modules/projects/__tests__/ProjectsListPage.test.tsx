@@ -97,7 +97,7 @@ describe("ProjectsListPage (Module 7.1 Projects Lifecycle & Scoping)", () => {
     setupAuth("hr_admin");
     renderComponent();
 
-    expect(screen.getByText("Projects")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Projects", level: 1 })).toBeNull();
     await waitFor(() => {
       expect(screen.getByText("Enterprise ERP System")).toBeInTheDocument();
       expect(screen.getByText("Mobile App Redesign")).toBeInTheDocument();

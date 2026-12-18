@@ -306,7 +306,6 @@ export function TeamGoalsPage() {
     <div className="container">
       <div className="page-header flex justify-between align-center page-header-responsive">
         <div>
-          <h1>Team Goals</h1>
           <p className="text-muted">
             Rate each goal your team member has self-rated. Your rating stays hidden from them until you submit it.
           </p>

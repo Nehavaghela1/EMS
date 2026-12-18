@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { listPlatformActivityStats, type CompanyActivityStats } from "../api";
 
 /** Which companies are actually using the product, and which are quiet. The
@@ -40,8 +39,6 @@ export function PlatformActivityPage() {
 
   return (
     <div className="container">
-      <PageHeader title="Company activity" breadcrumb="Super Admin" />
-
       {stats.isLoading && <p className="text-muted">Loading activity…</p>}
 
       {stats.isError && (

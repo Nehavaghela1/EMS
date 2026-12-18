@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { Link } from "react-router-dom";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCanEdit } from "../../../app/useCanEdit";
@@ -209,7 +208,6 @@ export function PayrollTemplatesPage() {
 
   return (
     <div className="flex flex-col h-full bg-white">
-      <PageHeader title="Payslip and letter templates" />
       <div className="px-8 py-6 flex-1 overflow-auto">
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">

@@ -122,7 +122,7 @@ export function LocationFormPage() {
     return (
       <div className="flex flex-col h-full bg-slate-50">
         <PageHeader
-          title="Location"
+          title={formData.name || undefined}
           action={
             <button
               onClick={() => navigate("/settings/locations")}

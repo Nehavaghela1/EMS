@@ -50,7 +50,6 @@ export function LocationListPage() {
   return (
     <div className="flex flex-col h-full bg-slate-50">
       <PageHeader
-        title="Work Locations"
         action={
           canConfigure ? (
             <Link

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { useAuth } from "../../../app/auth-context";
@@ -389,8 +388,6 @@ export function AttendancePage() {
 
   return (
     <div>
-      <PageHeader title="Attendance" breadcrumb="Time & leave" />
-
       <TodayAttendanceCard />
 
       <div

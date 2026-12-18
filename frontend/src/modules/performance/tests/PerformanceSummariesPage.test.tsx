@@ -139,7 +139,9 @@ describe("PerformanceSummariesPage", () => {
 
     renderComponent();
 
-    expect(screen.getByText("Performance Summaries")).toBeInTheDocument();
+    // Rule A2: neither the nav-repeating title nor its blurb is drawn.
+    expect(screen.queryByText("Performance Summaries")).toBeNull();
+    expect(screen.queryByText(/End-of-cycle appraisals, final ratings distribution/)).toBeNull();
     expect(screen.getByText("Rating Distribution")).toBeInTheDocument();
     expect(screen.getByText("Increment Recommendations")).toBeInTheDocument();
 

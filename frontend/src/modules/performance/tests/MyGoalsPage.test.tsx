@@ -145,7 +145,8 @@ describe("MyGoalsPage (Part C: C1, C5, C6)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("My Performance Goals");
+      // Rule A2: the sub-navbar ("My Goals") names the page; no h1 repeats it.
+      expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
       expect(screen.getByText(/Your goals for this appraisal cycle\. Weightages must total 100%/i)).toBeInTheDocument();
       // Ensure no Switch Employee dropdown exists in My Goals
       expect(screen.queryByLabelText(/Switch Employee/i)).not.toBeInTheDocument();
@@ -228,7 +229,7 @@ describe("TeamGoalsPage (Part C: C2, C3, C4, C6)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Team Goals");
+      expect(screen.queryByRole("heading", { name: "Team Goals", level: 1 })).toBeNull();
       expect(screen.getByText(/Rate each goal your team member has self-rated/i)).toBeInTheDocument();
       // Dropdown and Header match
       expect(screen.getByText("John Doe (EMP-001)")).toBeInTheDocument();

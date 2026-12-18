@@ -13,14 +13,14 @@ import { canGrant } from "./useCan";
 
 /** A menu link shows when its screen opens (routeAccess.ts). `need` asks more for
  * this entry; `unless` hides it from those who pass that rule. */
-interface SubItem {
+export interface SubItem {
   to: string;
   label: string;
   need?: RouteRule;
   unless?: RouteRule;
 }
 
-interface NavSection {
+export interface NavSection {
   id: string;
   label: string;
   icon: (active: boolean) => ReactNode;
@@ -32,7 +32,7 @@ interface NavSection {
  * "Improvement Plans" to a manager who only runs their team's PIPs there. */
 const CYCLES_SETUP: RouteRule = { key: "performance.cycles", level: "configure", scope: "company" };
 
-const NAV_SECTIONS: NavSection[] = [
+export const NAV_SECTIONS: NavSection[] = [
   {
     id: "admin",
     label: "Platform",

@@ -203,8 +203,6 @@ export function DepartmentListPage() {
   return (
     <div>
       <PageHeader
-        title="Departments & Teams"
-        breadcrumb="Organization"
         action={
           isAdmin ? (
             <button className="btn btn-primary" onClick={() => setEditing("new")}>

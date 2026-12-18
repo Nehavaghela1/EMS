@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import {
   downloadAuditLogExport,
@@ -124,8 +123,6 @@ export function AuditLogPage({ pollMs = POLL_MS }: { pollMs?: number }) {
 
   return (
     <div className="stack">
-      <PageHeader title="Audit log" />
-
       <form className="card row" style={{ gap: 12, flexWrap: "wrap", alignItems: "flex-end" }} onSubmit={apply}>
         {field("action", "Action")}
         {field("actor_email", "Person (email)")}

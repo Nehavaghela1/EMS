@@ -95,8 +95,10 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
 
     await waitFor(() => {
       expect(payrollApi.listReimbursements).toHaveBeenCalled();
-      expect(screen.getByText("Reimbursements")).toBeInTheDocument();
     });
+    // Rule A2: the sub-navbar names the page; no heading or blurb repeats it.
+    expect(screen.queryByRole("heading", { name: "Reimbursements", level: 1 })).toBeNull();
+    expect(screen.queryByText(/Submit official business expense claims/)).toBeNull();
 
     expect(screen.getByText("Client on-site visit taxi fare")).toBeInTheDocument();
     expect(screen.getByText("Annual health checkup")).toBeInTheDocument();

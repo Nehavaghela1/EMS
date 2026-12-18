@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { CodeField, MfaSecretPanel, RecoveryCodesPanel } from "../components/MfaParts";
 import { SessionsCard } from "../components/SessionsCard";
@@ -85,7 +84,6 @@ export function SecurityPage() {
 
   return (
     <div className="stack">
-      <PageHeader title="Sign-in security" />
       {error && <div className="alert alert-error">{error}</div>}
 
       {codes && <RecoveryCodesPanel codes={codes} doneLabel="I have saved them" onDone={() => setCodes(null)} />}

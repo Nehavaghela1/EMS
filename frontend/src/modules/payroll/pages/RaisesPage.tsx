@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { listEmployees, type Employee } from "../../hr/api";
@@ -87,7 +86,6 @@ export function RaisesPage() {
 
   return (
     <div className="stack">
-      <PageHeader title="Raises" />
       {error && (
         <div role="alert" className="alert alert-error">
           {error}

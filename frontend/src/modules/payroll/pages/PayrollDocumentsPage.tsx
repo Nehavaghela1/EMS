@@ -654,9 +654,7 @@ export function PayrollDocumentsPage() {
           paddingBottom: "16px",
         }}
       >
-        <h1 style={{ fontSize: "1.65rem", fontWeight: 700, margin: 0, color: "#1e293b" }}>
-          Documents
-        </h1>
+        <div />
 
         <div
           style={{

@@ -351,28 +351,7 @@ export function TodayAttendanceCard({
             </div>
             <span className="badge badge-outline" style={{ fontWeight: 600 }}>Admin View</span>
           </div>
-        ) : isAttendanceExempt ? (
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "4px 0" }}>
-            <div
-              style={{
-                width: "36px", height: "36px", borderRadius: "8px",
-                background: "linear-gradient(135deg, #f59e0b, #d97706)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                fontSize: "1.1rem", flexShrink: 0,
-              }}
-            >
-              👑
-            </div>
-            <div>
-              <div style={{ fontWeight: 600, fontSize: "0.9rem", color: "#92400e" }}>
-                Executive Account — Attendance Exempt
-              </div>
-              <div style={{ fontSize: "0.78rem", color: "#b45309", marginTop: "1px" }}>
-                Check-in / check-out tracking is disabled for your account by policy.
-              </div>
-            </div>
-          </div>
-        ) : todayQuery.isLoading ? (
+        ) : isAttendanceExempt ? null : todayQuery.isLoading ? (
           <div className="row">
             <div className="spinner" />
             <span className="text-muted">Loading today's status…</span>

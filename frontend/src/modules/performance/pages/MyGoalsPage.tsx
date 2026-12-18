@@ -284,7 +284,6 @@ export function MyGoalsPage() {
     <div className="container">
       <div className="page-header flex justify-between align-center page-header-responsive">
         <div>
-          <h1>My Performance Goals</h1>
           <p className="text-muted">
             Your goals for this appraisal cycle. Weightages must total 100% before you can submit your self-review, which then goes to your reporting manager.
           </p>

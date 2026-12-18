@@ -192,7 +192,7 @@ export function ApprovalsPage() {
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
         <PageHeader
-          title={draft ? `${formLabel}: ${draft.id ? draft.name : "new flow"}` : "Approvals"}
+          title={draft ? `${formLabel}: ${draft.id ? draft.name : "new flow"}` : undefined}
           action={
             draft ? (
               <div className="flex gap-2">

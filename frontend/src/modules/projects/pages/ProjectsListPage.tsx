@@ -129,8 +129,6 @@ export function ProjectsListPage() {
   return (
     <div>
       <PageHeader
-        title="Projects"
-        breadcrumb="Projects & Work"
         action={
           canManage ? (
             <button className="btn btn-primary" onClick={openCreateModal}>

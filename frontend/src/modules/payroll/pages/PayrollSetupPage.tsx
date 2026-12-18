@@ -1177,14 +1177,7 @@ export function PayrollSetupPage() {
     <div style={{ background: "#f8fafc", minHeight: "100vh", padding: "1.5rem 2.5rem" }}>
       {/* Page Header */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
-        <div>
-          <h1 style={{ fontSize: "1.35rem", fontWeight: 700, color: "#0f172a", margin: 0 }}>
-            Payroll Setup
-          </h1>
-          <p style={{ margin: "2px 0 0", fontSize: "0.84rem", color: "#64748b" }}>
-            Manage salary structures, employee assignments, and statutory configs
-          </p>
-        </div>
+        <div />
         <div style={{ display: "flex", gap: "10px" }}>
           {canAssignSalary && (
           <button

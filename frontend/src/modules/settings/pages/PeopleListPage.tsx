@@ -242,7 +242,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
 
   return (
     <PageShell>
-      <PageHeader title={copy.title} description={copy.intro} />
+      <PageHeader description={copy.intro} />
       {error && (
         <p role="alert" className="text-body text-danger bg-danger-bg border border-danger rounded-card px-4 py-3 m-0">
           {error}
