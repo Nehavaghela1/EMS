@@ -2,6 +2,7 @@ import { useEffect, useState, type DragEvent } from "react";
 import { PageHeader, PageShell, Card, DataTable, Button, type DataTableColumn } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
+import { PeopleCountLink, type PeopleFilter } from "../../../shared/components/PeopleCountLink";
 import { SavedViews } from "../../../shared/components/SavedViews";
 import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 import {
@@ -22,6 +23,13 @@ import {
  * deleted, only unticked; the server enforces that and this screen only hides the
  * Delete button for it.
  */
+
+/** The employee-list filter that opens the people behind each row's count. */
+const FILTER_KEY: Record<PeopleListKind, keyof PeopleFilter> = {
+  designations: "designation_id",
+  grades: "grade_id",
+  "employment-types": "employment_type_id",
+};
 
 const COPY: Record<PeopleListKind, { title: string; intro: string; noun: string }> = {
   designations: {
@@ -198,7 +206,15 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
       key: "usage",
       header: "Usage",
       render: (r) =>
-        r.in_use > 0 ? <span className="text-caption text-text-muted">{r.in_use} in use</span> : <span className="text-caption text-text-muted">—</span>,
+        r.in_use > 0 ? (
+          <span className="text-caption text-text-muted">
+            <PeopleCountLink count={r.in_use} filter={{ [FILTER_KEY[kind]]: r.id }}>
+              {r.in_use} {r.in_use === 1 ? "user" : "users"}
+            </PeopleCountLink>
+          </span>
+        ) : (
+          <span className="text-caption text-text-muted">—</span>
+        ),
     },
     ...(canEdit
       ? [

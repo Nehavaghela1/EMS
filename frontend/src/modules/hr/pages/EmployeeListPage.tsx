@@ -30,7 +30,13 @@ export function EmployeeListPage() {
   const { page, limit, setPage } = usePagination();
   const [q, setQ] = useState(searchParams.get("q") || "");
   const debouncedQ = useDebounce(q);
-  const [departmentId, setDepartmentId] = useState("");
+  const [departmentId, setDepartmentId] = useState(searchParams.get("department_id") || "");
+  // A people count elsewhere (designations, grades, employment types) opens this list
+  // filtered through the same endpoint (PeopleCountLink).
+  const designationId = searchParams.get("designation_id") || "";
+  const gradeId = searchParams.get("grade_id") || "";
+  const employmentTypeId = searchParams.get("employment_type_id") || "";
+  const countFilter = designationId || gradeId || employmentTypeId;
   const [roleFilter, setRoleFilter] = useState(""); // "" | "owner" | "hr_admin" | "employee"
   const [sort, setSort] = useState<string | null>(null);
   const [savedView, setSavedView] = useState<AppliedView | null>(null);
@@ -52,11 +58,14 @@ export function EmployeeListPage() {
   });
 
   const employeesQuery = useQuery({
-    queryKey: ["employees", { q: debouncedQ, departmentId, role: roleFilter, sort, page, limit }],
+    queryKey: ["employees", { q: debouncedQ, departmentId, designationId, gradeId, employmentTypeId, role: roleFilter, sort, page, limit }],
     queryFn: () =>
       listEmployees({
         q: debouncedQ || undefined,
         department_id: departmentId || undefined,
+        designation_id: designationId || undefined,
+        grade_id: gradeId || undefined,
+        employment_type_id: employmentTypeId || undefined,
         role: roleFilter || undefined,
         sort: sort ?? undefined,
         page,
@@ -1050,6 +1059,14 @@ export function EmployeeListPage() {
         </div>
       )}
 
+      {countFilter && (
+        <p className="text-muted" style={{ margin: "0 0 0.5rem" }}>
+          Showing the people behind the count you opened.{" "}
+          <button type="button" className="btn btn-sm" onClick={() => navigate("/employees")}>
+            Show everyone
+          </button>
+        </p>
+      )}
       <div className="mb-3">
         <SavedViews entity="employees" columns={viewColumnsOf(columns)} onChange={setSavedView} />
       </div>

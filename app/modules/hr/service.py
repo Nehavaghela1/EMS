@@ -798,6 +798,9 @@ class EmployeeService:
         role: str | None = None,
         sort: str | None,
         page_params: PageParams,
+        designation_id: uuid.UUID | None = None,
+        grade_id: uuid.UUID | None = None,
+        employment_type_id: uuid.UUID | None = None,
     ) -> tuple[list[Employee], int, int]:
         """Route 19. A manager sees only their own direct reports, no matter
         what `reporting_manager_id` the client sent — the server overrides
@@ -820,6 +823,9 @@ class EmployeeService:
             role=role,
             sort=sort,
             page_params=page_params,
+            designation_id=designation_id,
+            grade_id=grade_id,
+            employment_type_id=employment_type_id,
         )
 
     def _send_activation_email(

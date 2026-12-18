@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
+import { PeopleCountLink } from "../../../shared/components/PeopleCountLink";
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { SavedViews } from "../../../shared/components/SavedViews";
 import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
@@ -138,13 +139,15 @@ export function DepartmentListPage() {
       key: "employee_count",
       label: "Employees",
       render: (d) => (
-        <span
-          className={"badge " + (d.over_limit ? "badge-danger" : d.employee_count > 0 ? "badge-primary" : "badge-muted")}
-          style={{ fontWeight: 600 }}
-          title={d.over_limit ? "Over its headcount limit" : undefined}
-        >
-          {d.headcount_limit ? `${d.employee_count} / ${d.headcount_limit}` : `${d.employee_count} staff`}
-        </span>
+        <PeopleCountLink count={d.employee_count} filter={{ department_id: d.id }}>
+          <span
+            className={"badge " + (d.over_limit ? "badge-danger" : d.employee_count > 0 ? "badge-primary" : "badge-muted")}
+            style={{ fontWeight: 600 }}
+            title={d.over_limit ? "Over its headcount limit" : undefined}
+          >
+            {d.headcount_limit ? `${d.employee_count} / ${d.headcount_limit}` : `${d.employee_count} staff`}
+          </span>
+        </PeopleCountLink>
       ),
     },
     ...(isAdmin

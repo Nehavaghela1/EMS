@@ -194,6 +194,9 @@ export interface ListEmployeesParams {
   level?: string;
   employment_type?: string;
   reporting_manager_id?: string;
+  designation_id?: string;
+  grade_id?: string;
+  employment_type_id?: string;
   sort?: string;
   page?: number;
   limit?: number;
@@ -308,6 +311,9 @@ export interface EmployeeExportRequestParams {
   level?: string;
   employment_type?: EmploymentType;
   reporting_manager_id?: string;
+  designation_id?: string;
+  grade_id?: string;
+  employment_type_id?: string;
   role?: string;
   employee_ids?: string[];
 }

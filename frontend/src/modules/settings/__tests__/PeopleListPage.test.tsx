@@ -60,7 +60,8 @@ describe("work prompt 24 people lists", () => {
     expect(within(list).getAllByRole("checkbox").every((c) => (c as HTMLInputElement).checked)).toBe(true);
     expect(screen.queryByRole("button", { name: "Delete Junior" })).toBeNull();
     expect(screen.getByRole("button", { name: "Delete Senior" })).toBeInTheDocument();
-    expect(screen.getByText("3 in use")).toBeInTheDocument();
+    // UI-02 Job C: the count opens the people behind it.
+    expect(screen.getByRole("link", { name: "3 users" })).toHaveAttribute("href", expect.stringContaining("/employees?"));
   });
 
   it("unticking deactivates, renaming sends the new name, and the arrow reorders", async () => {
