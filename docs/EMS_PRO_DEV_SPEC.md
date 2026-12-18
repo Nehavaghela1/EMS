@@ -2204,6 +2204,31 @@ Response: `{id, entity, name, is_default, visibility, columns, criteria, shares:
 
 **Employee list filters.** `GET /employees` also takes `designation_id`, `grade_id` and `employment_type_id`. They filter like `department_id` and keep every existing scope rule. An id from another company matches nothing.
 
+### 10.2n Dashboard layouts and calendar — 7 routes (added December 2026, package UI-03)
+
+**Storage (platform module, both RLS: Yes, FORCE; one migration `b8e3f1a2c4d5`).**
+- `dashboard_layouts`: `id`, `company_id`, `user_id` (FK `users`), `dashboard_type` (text, CHECK `employee, manager, hr, owner`), `cards_json` (JSONB, ordered `[{id, visible}]`), timestamps (UTC), `deleted_at`. Partial unique index: one live row per (company, user, dashboard type).
+- `calendar_events`: `id`, `company_id`, `owner_user_id` (FK `users`), `title`, `notes` (nullable), `event_date` (date), `event_time` (time, nullable), `kind` (text, CHECK `note, task, reminder, meeting, deadline`), `remind_at` (TIMESTAMPTZ, nullable), `reminded_at` (TIMESTAMPTZ, nullable), timestamps, `deleted_at`. Partial index on `remind_at` where not fired and not deleted.
+
+**Rules.**
+- A layout and a calendar entry belong to the user who made them. Anyone else, in the company or not, gets 404 (never 403). `company_id` and the owner come from the token only.
+- `remind_at` must carry a time zone and is stored in UTC. A new `remind_at` on PATCH clears `reminded_at`, so the reminder fires again at the new time.
+- The beat task `sweep_calendar_reminders_task` runs every minute over every company: each entry with `remind_at <= now`, `reminded_at IS NULL`, not deleted, gets `reminded_at = now` and one in-app notification (`calendar_reminder`), in the same commit; rows are selected `FOR UPDATE SKIP LOCKED`, so a reminder fires once even with two sweeps running.
+- A list asks for at most 62 days. A layout has at most 40 cards, each once, ids `^[a-z_]+$`.
+- `POST /approvals/{id}/decision` refuses a rejection without a `comment` (422): the reason reaches the requester.
+
+**Permission keys:** `platform.dashboard_layouts` and `platform.calendar`. Owner, HR admin, manager and employee have `operate` / `own`.
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/dashboard-layouts/{type}` | `platform.dashboard_layouts` view | The caller's saved arrangement; `cards: []` when never saved. 60/min. |
+| 2 | PUT | `/dashboard-layouts/{type}` | operate | `{cards: [{id, visible}]}` replaces the arrangement. 30/min. |
+| 3 | GET | `/calendar-events?from=&to=` | `platform.calendar` view | The caller's entries in the range. 60/min. |
+| 4 | GET | `/calendar-events/reminders` | view | The caller's not-yet-fired reminders due within 24 hours, overdue ones included. 60/min. |
+| 5 | POST | `/calendar-events` | operate | `{title, notes, event_date, event_time, kind, remind_at}`. 201. 30/min. |
+| 6 | PATCH | `/calendar-events/{id}` | operate, owner only | Any field; `null` clears notes, time or reminder. 30/min. |
+| 7 | DELETE | `/calendar-events/{id}` | operate, owner only | Soft delete. 204. 30/min. |
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |
