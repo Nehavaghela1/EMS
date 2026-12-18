@@ -10,6 +10,7 @@ import {
   RadioGroup,
 } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
 import {
   getCompanySettings,
   getMyCompany,
@@ -246,6 +247,7 @@ export function CompanyLocalePage({
   showProfile = true,
 }: { title?: string; sections?: string[]; showProfile?: boolean } = {}) {
   const shownSections = sections ? SECTIONS.filter((s) => sections.includes(s.id)) : SECTIONS;
+  const canEditProfile = useCan("company.profile", "operate", "company");
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [settings, setSettings] = useState<CompanySetting[] | null>(null);
   const [profileDraft, setProfileDraft] = useState<UpdateMyCompanyInput>({});
@@ -313,8 +315,9 @@ export function CompanyLocalePage({
   }, []);
 
   const byKey = useMemo(() => new Map((settings ?? []).map((s) => [s.key, s])), [settings]);
-  // The profile and the locale settings share one permission (company profile).
-  const profileEditable = showProfile && (byKey.get("locale.timezone")?.editable ?? false);
+  // The profile is saved by PUT /companies/me: company.profile operate company. Each
+  // setting's own `editable` is the server's check of that setting's permission.
+  const profileEditable = showProfile && canEditProfile;
   const shownKeys = new Set(shownSections.flatMap((s) => s.keys));
   const anyEditable = profileEditable || (settings ?? []).some((s) => shownKeys.has(s.key) && s.editable);
   const changeCount = Object.keys(draft).length + Object.keys(profileDraft).length;

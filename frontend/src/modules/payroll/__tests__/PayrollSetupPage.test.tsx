@@ -163,7 +163,19 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
     // The screen writes money from the signed-in company's locale (work prompt 34).
     vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
       status: "authenticated",
-      user: { id: "u-hr", email: "hr@acme.test", role: "hr_admin", company_id: "c", locale: INDIA_LOCALE } as AuthContextModule.CurrentUser,
+      user: {
+        id: "u-hr",
+        email: "hr@acme.test",
+        role: "hr_admin",
+        company_id: "c",
+        locale: INDIA_LOCALE,
+        // Payroll HR: sets up structures and statutory settings, and assigns salaries.
+        grants: {
+          "payroll.structures": { level: "configure", scope: "company", mode: "allow" },
+          "payroll.statutory_config": { level: "configure", scope: "company", mode: "allow" },
+          "payroll.salary": { level: "operate", scope: "company", mode: "allow" },
+        },
+      } as unknown as AuthContextModule.CurrentUser,
       login: vi.fn(),
       establishSession: vi.fn(),
       logout: vi.fn(),

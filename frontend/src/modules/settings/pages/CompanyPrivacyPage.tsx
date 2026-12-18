@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Card, FormRow, PageHeader, PageShell, RadioGroup, Toggle } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { getCompanySettings, updateCompanySettings } from "../../identity/api";
+import { useCan } from "../../../app/useCan";
 
 const PRIVACY_KEYS = [
   "privacy.birthday",
@@ -10,7 +11,25 @@ const PRIVACY_KEYS = [
   "privacy.search_by_mobile",
 ] as const;
 
+const AUDIENCE = [
+  { value: "everyone", label: "Everyone in the company" },
+  { value: "team", label: "Team only" },
+  { value: "nobody", label: "Nobody" },
+];
+const MOBILE = [
+  { value: "everyone", label: "Everyone in the company" },
+  { value: "hr_only", label: "HR and managers only" },
+];
+
+function labelOf(options: { value: string; label: string }[], value: string): string {
+  return options.find((o) => o.value === value)?.label ?? value;
+}
+
 export function CompanyPrivacyPage() {
+  // The privacy.* settings are catalogued under hr.employees: seeing them needs view
+  // (own scope), changing them needs configure at company scope (settings catalogue).
+  const canView = useCan("hr.employees", "view", "own");
+  const canEdit = useCan("hr.employees", "configure", "company");
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,15 +63,22 @@ export function CompanyPrivacyPage() {
     }
   }
 
+  const birthday = String(values["privacy.birthday"] ?? "everyone");
+  const anniversary = String(values["privacy.work_anniversary"] ?? "everyone");
+  const mobile = String(values["privacy.mobile_number"] ?? "everyone");
+  const searchByMobile = Boolean(values["privacy.search_by_mobile"] ?? true);
+
   return (
     <PageShell>
       <PageHeader
         title="Privacy"
         description="Control what personal details employees can see about each other."
         actions={
-          <Button variant="primary" onClick={save} disabled={saving}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
+          canEdit ? (
+            <Button variant="primary" onClick={save} disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          ) : undefined
         }
       />
       {error && (
@@ -65,50 +91,57 @@ export function CompanyPrivacyPage() {
           Privacy settings saved.
         </p>
       )}
-      <Card title="Directory and celebrations visibility">
-        <FormRow label="Birthday visibility">
-          <RadioGroup
-            name="privacy.birthday"
-            options={[
-              { value: "everyone", label: "Everyone in the company" },
-              { value: "team", label: "Team only" },
-              { value: "nobody", label: "Nobody" },
-            ]}
-            value={String(values["privacy.birthday"] ?? "everyone")}
-            onChange={(v) => setValues((p) => ({ ...p, "privacy.birthday": v }))}
-          />
-        </FormRow>
-        <FormRow label="Work anniversary visibility">
-          <RadioGroup
-            name="privacy.work_anniversary"
-            options={[
-              { value: "everyone", label: "Everyone in the company" },
-              { value: "team", label: "Team only" },
-              { value: "nobody", label: "Nobody" },
-            ]}
-            value={String(values["privacy.work_anniversary"] ?? "everyone")}
-            onChange={(v) => setValues((p) => ({ ...p, "privacy.work_anniversary": v }))}
-          />
-        </FormRow>
-        <FormRow label="Mobile number visibility">
-          <RadioGroup
-            name="privacy.mobile_number"
-            options={[
-              { value: "everyone", label: "Everyone in the company" },
-              { value: "hr_only", label: "HR and managers only" },
-            ]}
-            value={String(values["privacy.mobile_number"] ?? "everyone")}
-            onChange={(v) => setValues((p) => ({ ...p, "privacy.mobile_number": v }))}
-          />
-        </FormRow>
-        <FormRow label="Search by mobile">
-          <Toggle
-            checked={Boolean(values["privacy.search_by_mobile"] ?? true)}
-            onChange={(checked) => setValues((p) => ({ ...p, "privacy.search_by_mobile": checked }))}
-            label="Allow finding employees by mobile number"
-          />
-        </FormRow>
-      </Card>
+      {canView && (
+        <Card title="Directory and celebrations visibility">
+          <FormRow label="Birthday visibility">
+            {canEdit ? (
+              <RadioGroup
+                name="privacy.birthday"
+                options={AUDIENCE}
+                value={birthday}
+                onChange={(v) => setValues((p) => ({ ...p, "privacy.birthday": v }))}
+              />
+            ) : (
+              <span>{labelOf(AUDIENCE, birthday)}</span>
+            )}
+          </FormRow>
+          <FormRow label="Work anniversary visibility">
+            {canEdit ? (
+              <RadioGroup
+                name="privacy.work_anniversary"
+                options={AUDIENCE}
+                value={anniversary}
+                onChange={(v) => setValues((p) => ({ ...p, "privacy.work_anniversary": v }))}
+              />
+            ) : (
+              <span>{labelOf(AUDIENCE, anniversary)}</span>
+            )}
+          </FormRow>
+          <FormRow label="Mobile number visibility">
+            {canEdit ? (
+              <RadioGroup
+                name="privacy.mobile_number"
+                options={MOBILE}
+                value={mobile}
+                onChange={(v) => setValues((p) => ({ ...p, "privacy.mobile_number": v }))}
+              />
+            ) : (
+              <span>{labelOf(MOBILE, mobile)}</span>
+            )}
+          </FormRow>
+          <FormRow label="Search by mobile">
+            {canEdit ? (
+              <Toggle
+                checked={searchByMobile}
+                onChange={(checked) => setValues((p) => ({ ...p, "privacy.search_by_mobile": checked }))}
+                label="Allow finding employees by mobile number"
+              />
+            ) : (
+              <span>{searchByMobile ? "Allowed" : "Not allowed"}</span>
+            )}
+          </FormRow>
+        </Card>
+      )}
     </PageShell>
   );
 }

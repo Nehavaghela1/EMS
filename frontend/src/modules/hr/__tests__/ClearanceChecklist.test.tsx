@@ -5,9 +5,21 @@ import { MemoryRouter } from "react-router-dom";
 import { ClearanceChecklistCard } from "../components/ClearanceChecklistCard";
 import { ClearanceChecklistPage } from "../../settings/pages/ClearanceChecklistPage";
 import * as hrApi from "../api";
+import * as AuthContextModule from "../../../app/auth-context";
 
 describe("Phase 6 offboarding: clearance checklists", () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    // The owner: every grant (UI-01 gates each control on its permission).
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: { id: "u1", email: "o@acme.test", role: "owner", company_id: "c1", is_active: true, must_change_password: false, employee: null, permissions: [] } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
+  });
 
   it("HR adds an item to one clearance and removes another", async () => {
     const user = userEvent.setup();

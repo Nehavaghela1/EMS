@@ -4,6 +4,7 @@ import { createLocation, listLocations, updateLocation, type CompanyLocationCrea
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
+import { useCan } from "../../../app/useCan";
 
 /** Add or (1.10) edit a work location, country included. The head office is chosen on the list. */
 export function LocationFormPage() {
@@ -13,6 +14,7 @@ export function LocationFormPage() {
   const [error, setError] = useState<string | null>(null);
   // A new location starts in the company's own country (work prompt 34).
   const companyCountry = useAuth().user?.locale?.country ?? "";
+  const canConfigure = useCan("company.locations", "configure", "company");
 
   const [formData, setFormData] = useState<CompanyLocationCreate>({
     name: "",
@@ -100,6 +102,56 @@ export function LocationFormPage() {
       setIsSubmitting(false);
     }
   };
+
+  // Creating and editing a location both need configure on company.locations (company
+  // scope). Without it the location is shown as plain text and nothing can be saved.
+  if (!canConfigure) {
+    const rows: [string, string][] = [
+      ["Location Name", formData.name],
+      ["Location Code", formData.code],
+      ["Address Line 1", formData.address_line1 ?? ""],
+      ["City", formData.city ?? ""],
+      ["State / Province", formData.state ?? ""],
+      ["Postal Code", formData.postal_code ?? ""],
+      ["Country", formData.country ?? ""],
+      ["Latitude (°N)", formData.latitude != null ? String(formData.latitude) : ""],
+      ["Longitude (°E)", formData.longitude != null ? String(formData.longitude) : ""],
+      ["Geofence Radius (meters)", String(formData.geofence_radius_meters ?? "")],
+      ["Exempt from geofence", formData.is_remote_exempt ? "Yes" : "No"],
+    ];
+    return (
+      <div className="flex flex-col h-full bg-slate-50">
+        <PageHeader
+          title="Location"
+          action={
+            <button
+              onClick={() => navigate("/settings/locations")}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors shadow-sm"
+            >
+              ← Back to Locations
+            </button>
+          }
+        />
+        <div className="p-8 flex-1 overflow-auto">
+          {error && (
+            <div className="max-w-3xl mx-auto mb-4 p-4 rounded-xl bg-red-50 border border-red-100 text-red-600 text-sm">
+              {error}
+            </div>
+          )}
+          {id && (
+            <dl className="max-w-3xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6 grid grid-cols-2 gap-4 text-sm">
+              {rows.map(([label, value]) => (
+                <div key={label}>
+                  <dt className="font-medium text-slate-700">{label}</dt>
+                  <dd className="text-slate-900">{value || "—"}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full bg-slate-50">

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
+import { useCanEdit } from "../../../app/useCanEdit";
 import { listEmployees, listGroups, type GroupListItem } from "../../hr/api";
 import {
   createApprovalFlow,
@@ -87,7 +89,13 @@ function days(value: string): number | null {
 }
 
 export function ApprovalsPage() {
-  const [forms, setForms] = useState<ApprovalForm[] | null>(null);
+  // Add, edit and delete a flow: POST/PUT/DELETE /approval-flows, platform.approvals configure company.
+  const { canConfigure } = useCanEdit("platform.approvals", "company");
+  // The editor's group picker: GET /groups (hr.groups view company). Names of named-person
+  // approvers: GET /employees (hr.employees view team).
+  const canListGroups = useCan("hr.groups", "view", "company");
+  const canListPeople = useCan("hr.employees", "view", "team");
+  const [forms,setForms] = useState<ApprovalForm[] | null>(null);
   const [groups, setGroups] = useState<GroupListItem[]>([]);
   const [people, setPeople] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -102,19 +110,23 @@ export function ApprovalsPage() {
 
   useEffect(() => {
     reload().catch((err: unknown) => setError(parseApiError(err).message));
-    listGroups()
-      .then(setGroups)
-      .catch(() => setGroups([]));
-    listEmployees({ limit: 100 })
-      .then((page) =>
-        setPeople(
-          Object.fromEntries(
-            page.items.map((e) => [e.id, [e.first_name, e.last_name].filter(Boolean).join(" ")]),
+    if (canConfigure && canListGroups) {
+      listGroups()
+        .then(setGroups)
+        .catch(() => setGroups([]));
+    }
+    if (canListPeople) {
+      listEmployees({ limit: 100 })
+        .then((page) =>
+          setPeople(
+            Object.fromEntries(
+              page.items.map((e) => [e.id, [e.first_name, e.last_name].filter(Boolean).join(" ")]),
+            ),
           ),
-        ),
-      )
-      .catch(() => setPeople({}));
-  }, []);
+        )
+        .catch(() => setPeople({}));
+    }
+  }, [canConfigure, canListGroups, canListPeople]);
 
   function change(patch: Partial<Draft>) {
     setStatus(null);
@@ -245,16 +257,20 @@ export function ApprovalsPage() {
                             {form.flows.map((flow) => (
                               <tr key={flow.id} className="border-t border-slate-200">
                                 <td>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setStatus(null);
-                                      setDraft(toDraft(form.key, flow));
-                                    }}
-                                    className="text-indigo-700 hover:underline"
-                                  >
-                                    {flow.name}
-                                  </button>
+                                  {canConfigure ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setStatus(null);
+                                        setDraft(toDraft(form.key, flow));
+                                      }}
+                                      className="text-indigo-700 hover:underline"
+                                    >
+                                      {flow.name}
+                                    </button>
+                                  ) : (
+                                    flow.name
+                                  )}
                                 </td>
                                 <td>{flow.group_name ?? "Everyone"}</td>
                                 <td>{flow.levels.map((l) => describe(l, people)).join(" → ")}</td>
@@ -270,18 +286,20 @@ export function ApprovalsPage() {
                           </tbody>
                         </table>
                       </div>
-                      <div className="mt-auto pt-4">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStatus(null);
-                            setDraft(toDraft(form.key));
-                          }}
-                          className="px-3 py-1.5 text-sm font-medium rounded-lg bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                        >
-                          <span aria-hidden="true">+ </span>Add flow to {form.label}
-                        </button>
-                      </div>
+                      {canConfigure && (
+                        <div className="mt-auto pt-4">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStatus(null);
+                              setDraft(toDraft(form.key));
+                            }}
+                            className="px-3 py-1.5 text-sm font-medium rounded-lg bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                          >
+                            <span aria-hidden="true">+ </span>Add flow to {form.label}
+                          </button>
+                        </div>
+                      )}
                     </section>
                   ))}
                 </div>

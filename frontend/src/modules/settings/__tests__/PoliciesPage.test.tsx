@@ -7,6 +7,7 @@ import { LeaveTypesPage } from "../pages/LeaveTypesPage";
 import * as tl from "../../time_leave/api";
 import * as hr from "../../hr/api";
 import * as identity from "../../identity/api";
+import * as AuthContextModule from "../../../app/auth-context";
 import type { CompanySetting, CompanyLocation } from "../../identity/api";
 import type { LeaveType } from "../../time_leave/api";
 
@@ -40,6 +41,15 @@ function renderPage(page: "policies" | "leave-types" = "policies") {
 describe("Package 7.4: Policies screen", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // The owner: every grant (UI-01 gates each control on its permission).
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: { id: "u1", email: "o@acme.test", role: "owner", company_id: "c1", is_active: true, must_change_password: false, employee: null, permissions: [] } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
     vi.spyOn(hr, "listGroups").mockResolvedValue([
       { id: "g1", name: "Factory", description: null, match: "any", is_system: false, member_count: 3 },
     ]);

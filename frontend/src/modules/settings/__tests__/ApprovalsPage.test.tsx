@@ -8,6 +8,31 @@ import * as platformApi from "../../platform/api";
 import * as hrApi from "../../hr/api";
 import type { ApprovalFlow, ApprovalForm } from "../../platform/api";
 import type { Employee, GroupListItem } from "../../hr/api";
+import * as AuthContextModule from "../../../app/auth-context";
+
+type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
+
+/** The signed-in person: the owner (every grant) unless a role and grants are given. */
+function signIn(role: "owner" | "hr_admin" = "owner", grants: Grants = {}) {
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "hr@acme.test",
+      role,
+      company_id: "c1",
+      is_active: true,
+      must_change_password: false,
+      employee: null,
+      permissions: [],
+      grants,
+    } as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
+}
 
 const FLOW: ApprovalFlow = {
   id: "f1",
@@ -50,6 +75,7 @@ function renderPage() {
 describe("Package 4.2: ApprovalsPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    signIn();
     vi.spyOn(hrApi, "listGroups").mockResolvedValue([
       { id: "g1", name: "Sales", description: null, match: "all", is_system: false, member_count: 4 },
     ] as GroupListItem[]);

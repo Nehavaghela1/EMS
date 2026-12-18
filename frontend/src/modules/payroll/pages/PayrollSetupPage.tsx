@@ -31,6 +31,8 @@ import {
 } from "../../hr/api";
 import { listLocations } from "../../identity/api";
 import { useToast } from "../../../app/toast-context";
+import { useCan } from "../../../app/useCan";
+import { useCanEdit } from "../../../app/useCanEdit";
 import { parseApiError } from "../../../shared/api/errors";
 import { formatDate } from "../../../shared/utils/date";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
@@ -81,6 +83,12 @@ const STATUTORY_EDITABLE = [
 export function PayrollSetupPage() {
   const { notify } = useToast();
   const { money, mark } = useMoney();
+  // Each control follows its endpoint's guard: structures list (view) and
+  // create/edit/delete (configure); salary assign and its suggestions (payroll.salary
+  // operate); statutory config read (view) and save (configure).
+  const structuresAccess = useCanEdit("payroll.structures", "company");
+  const statutoryAccess = useCanEdit("payroll.statutory_config", "company");
+  const canAssignSalary = useCan("payroll.salary", "operate", "company");
   /** A configured ceiling in the company's currency, or a dash when it is not set. */
   const formatCeiling = (value: string | null | undefined): string => {
     const n = Number(value);
@@ -90,7 +98,17 @@ export function PayrollSetupPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialTab = (searchParams.get("tab") as "structures" | "statutory" | "pt_slabs" | "tax_slabs") || "structures";
-  const [activeTab, setActiveTab] = useState<"structures" | "statutory" | "pt_slabs" | "tax_slabs">(initialTab);
+  const [chosenTab, setActiveTab] = useState<"structures" | "statutory" | "pt_slabs" | "tax_slabs">(initialTab);
+  // A tab whose list the person cannot read is not offered; fall back to one they can.
+  const tabAllowed = (t: typeof chosenTab) =>
+    t === "structures" ? structuresAccess.canView : t === "statutory" ? statutoryAccess.canView : true;
+  const activeTab: typeof chosenTab = tabAllowed(chosenTab)
+    ? chosenTab
+    : tabAllowed("structures")
+      ? "structures"
+      : tabAllowed("statutory")
+        ? "statutory"
+        : "pt_slabs";
 
   const returnTo = searchParams.get("returnTo");
   const autoOpenNew = searchParams.get("new") === "true";
@@ -188,9 +206,10 @@ export function PayrollSetupPage() {
   const [taxSlabs, setTaxSlabs] = useState<TaxSlab[]>([]);
 
   useEffect(() => {
-    fetchStructures();
-    fetchEmployees();
-  }, []);
+    if (structuresAccess.canView) fetchStructures();
+    if (canAssignSalary) fetchEmployees();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [structuresAccess.canView, canAssignSalary]);
 
   useEffect(() => {
     if (activeTab === "statutory") {
@@ -557,7 +576,8 @@ export function PayrollSetupPage() {
   }
 
   // Dedicated Full-Page View for Creating / Editing Salary Structure (Zoho Payroll standard)
-  if (showStructureModal) {
+  // Saving a structure (POST/PUT /payroll/structures) needs configure.
+  if (showStructureModal && structuresAccess.canConfigure) {
     const basicComp = components.find((c) => c.code === "BASIC");
     const basicVal = basicComp && basicComp.calculation_type === "percentage" && basicComp.percentage_of === "ctc"
       ? Number(basicComp.value) || 0
@@ -1166,6 +1186,7 @@ export function PayrollSetupPage() {
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px" }}>
+          {canAssignSalary && (
           <button
             type="button"
             className="btn btn-outline"
@@ -1174,6 +1195,8 @@ export function PayrollSetupPage() {
           >
             Assign Employee Salary
           </button>
+          )}
+          {structuresAccess.canConfigure && (
           <button
             type="button"
             className="btn btn-primary"
@@ -1182,14 +1205,15 @@ export function PayrollSetupPage() {
           >
             + Create Structure
           </button>
+          )}
         </div>
       </div>
 
       {/* Segmented Top Tabs */}
       <div style={{ display: "flex", gap: "2rem", borderBottom: "1px solid #e2e8f0", marginBottom: "1.5rem" }}>
         {[
-          { id: "structures", label: "Salary Structures" },
-          { id: "statutory", label: "Statutory Config" },
+          ...(tabAllowed("structures") ? [{ id: "structures", label: "Salary Structures" }] : []),
+          ...(tabAllowed("statutory") ? [{ id: "statutory", label: "Statutory Config" }] : []),
           ...(has("professional_tax") ? [{ id: "pt_slabs", label: "PT Slabs" }] : []),
           ...(has("income_tax") ? [{ id: "tax_slabs", label: "Tax Slabs" }] : []),
         ].map((tab) => (
@@ -1223,7 +1247,9 @@ export function PayrollSetupPage() {
             <div style={{ padding: "3rem", textAlign: "center", color: "#94a3b8" }}>
               <div style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>🏢</div>
               <h4>No salary structures defined yet</h4>
-              <p className="text-muted text-sm">Click "+ Create Structure" to define compensation allocations.</p>
+              {structuresAccess.canConfigure && (
+                <p className="text-muted text-sm">Click "+ Create Structure" to define compensation allocations.</p>
+              )}
             </div>
           ) : (
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" }}>
@@ -1269,6 +1295,7 @@ export function PayrollSetupPage() {
                     </td>
                     <td style={{ padding: "14px 16px", textAlign: "right", whiteSpace: "nowrap" }}>
                       {/* BUG-046: the API has had edit and delete all along; the table had no way in. */}
+                      {structuresAccess.canConfigure && (<>
                       <button
                         type="button"
                         className="btn btn-sm btn-outline"
@@ -1286,6 +1313,7 @@ export function PayrollSetupPage() {
                       >
                         Delete
                       </button>
+                      </>)}
                     </td>
                   </tr>
                 ))}
@@ -1311,6 +1339,76 @@ export function PayrollSetupPage() {
         <div style={{ background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0", padding: "2rem", maxWidth: "760px", boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)" }}>
           {loadingStat || !statConfig ? (
             <p>Loading statutory configuration…</p>
+          ) : !statutoryAccess.canConfigure ? (
+            // PUT /payroll/statutory-config needs configure: a view grant reads the values.
+            <dl aria-label="Statutory settings" className="stack gap-2" style={{ margin: 0, fontSize: "0.86rem", color: "#334155" }}>
+              {schemeKeys.map((key) => (
+                <div key={key} style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>{statConfig.scheme_labels?.[key] ?? key}:</dt>
+                  <dd style={{ margin: 0 }}>{schemeSwitches[key] ? "On" : "Off"}</dd>
+                </div>
+              ))}
+              {has("epf") && (<>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>EPF:</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.pf_enabled ? "On" : "Off"}</dd>
+                </div>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>Restrict to statutory wage ceiling ({formatCeiling(statConfig.pf_wage_ceiling)}):</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.pf_restrict_to_ceiling ? "Yes" : "No"}</dd>
+                </div>
+              </>)}
+              {has("esi") && (
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>ESI (coverage threshold {formatCeiling(statConfig.esi_wage_ceiling)} gross):</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.esi_enabled ? "On" : "Off"}</dd>
+                </div>
+              )}
+              {has("professional_tax") && (<>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>Professional tax charged by:</dt>
+                  <dd style={{ margin: 0 }}>
+                    {statConfig.pt_state_source === "work_location" ? "Each employee's work-location state" : "One state for the whole company"}
+                  </dd>
+                </div>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>PT state:</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.pt_state || "—"}</dd>
+                </div>
+                {statConfig.pt_state_source === "work_location" && (
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <dt style={{ fontWeight: 600 }}>States with no professional tax:</dt>
+                    <dd style={{ margin: 0 }}>{(statConfig.pt_exempt_states ?? []).join(", ") || "—"}</dd>
+                  </div>
+                )}
+              </>)}
+              {has("income_tax") && (
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>Default tax regime:</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.default_tax_regime === "old" ? "Old Regime (with deductions)" : "New Regime (Section 115BAC)"}</dd>
+                </div>
+              )}
+              {(statConfig.employer_id_fields ?? []).map((f) => (
+                <div key={f.key} style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>{f.label}:</dt>
+                  <dd style={{ margin: 0 }}>{(statConfig as unknown as Record<string, string | null>)[f.key] || "—"}</dd>
+                </div>
+              ))}
+              {has("income_tax") && (<>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>TDS circle / AO code:</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.tds_circle || "—"}</dd>
+                </div>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>Tax deductor&apos;s name:</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.deductor_name || "—"}</dd>
+                </div>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <dt style={{ fontWeight: 600 }}>Tax deductor&apos;s designation:</dt>
+                  <dd style={{ margin: 0 }}>{statConfig.deductor_designation || "—"}</dd>
+                </div>
+              </>)}
+            </dl>
           ) : (
             <form onSubmit={handleSaveStatutory} className="stack gap-4">
               {!["epf", "esi", "professional_tax", "income_tax"].some(has) && (

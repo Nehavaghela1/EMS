@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
-import { useAuth } from "../../../app/auth-context";
+import { useCanEdit } from "../../../app/useCanEdit";
 import {
   listDocumentTemplates,
   previewDocumentTemplate,
@@ -130,8 +130,8 @@ function LayoutPreview({ kind, layout, label, optionsKey }: { kind: string; layo
 }
 
 export function PayrollTemplatesPage() {
-  const { user } = useAuth();
-  const canEdit = user?.role === "owner" || user?.grants?.["payroll.documents"]?.level === "configure";
+  // Edit, Set as default, Enable now / Switch off: payroll.documents configure company.
+  const { canConfigure: canEdit } = useCanEdit("payroll.documents", "company");
   const [kinds, setKinds] = useState<DocumentKind[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);

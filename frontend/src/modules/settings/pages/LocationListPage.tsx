@@ -9,13 +9,16 @@ import {
 } from "../../identity/api";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
 
 /**
  * Work locations. 1.10 adds edit, set as head office, and deactivate / reactivate. The
  * head office cannot be deactivated (choose another head office first), so it has no
- * deactivate button; the server refuses it either way.
+ * deactivate button; the server refuses it either way. Every change needs configure on
+ * company.locations at company scope; without it the list is read-only.
  */
 export function LocationListPage() {
+  const canConfigure = useCan("company.locations", "configure", "company");
   const [locations, setLocations] = useState<CompanyLocation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,12 +52,14 @@ export function LocationListPage() {
       <PageHeader
         title="Work Locations"
         action={
-          <Link
-            to="/settings/locations/new"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 !text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
-          >
-            <span>+</span> Add Location
-          </Link>
+          canConfigure ? (
+            <Link
+              to="/settings/locations/new"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 !text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
+            >
+              <span>+</span> Add Location
+            </Link>
+          ) : undefined
         }
       />
 
@@ -73,19 +78,19 @@ export function LocationListPage() {
                 <th className="px-6 py-4">Address</th>
                 <th className="px-6 py-4">Primary</th>
                 <th className="px-6 py-4">Status</th>
-                <th className="px-6 py-4">Actions</th>
+                {canConfigure && <th className="px-6 py-4">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
+                  <td colSpan={canConfigure ? 6 : 5} className="px-6 py-8 text-center text-slate-400">
                     Loading locations...
                   </td>
                 </tr>
               ) : locations.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center">
+                  <td colSpan={canConfigure ? 6 : 5} className="px-6 py-12 text-center">
                     <div className="text-page-title mb-2">🏢</div>
                     <p className="text-slate-500 font-medium">No locations found</p>
                     <p className="text-slate-400 mt-1">Get started by creating your first branch.</p>
@@ -119,6 +124,7 @@ export function LocationListPage() {
                       )}
                     </td>
                     <td className="px-6 py-4">{loc.is_active ? "Active" : "Inactive"}</td>
+                    {canConfigure && (
                     <td className="px-6 py-4">
                       <div className="flex gap-3 text-sm">
                         <Link to={`/settings/locations/${loc.id}/edit`} aria-label={`Edit ${loc.name}`}>
@@ -141,6 +147,7 @@ export function LocationListPage() {
                         )}
                       </div>
                     </td>
+                    )}
                   </tr>
                 ))
               )}

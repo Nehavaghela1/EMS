@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { listEmployees, type Employee } from "../../hr/api";
+import { Can } from "../../../app/Can";
+import { useCan } from "../../../app/useCan";
 import {
   addAdjustment,
   clearStatutoryOverride,
@@ -50,7 +52,16 @@ function lastMonth(): { month: number; year: number } {
 }
 
 export function PayrollInputsPage() {
-  const [tab, setTab] = useState<TabId>("readiness");
+  const [chosenTab, setTab] = useState<TabId>("readiness");
+  // Each tab shows only when its list call passes: readiness needs runs operate.
+  const allowed: Record<TabId, boolean> = {
+    readiness: useCan("payroll.runs", "operate", "company"),
+    one_off: useCan("payroll.adjustments", "view", "company"),
+    holds: useCan("payroll.holds", "view", "company"),
+    overrides: useCan("payroll.statutory_overrides", "view", "company"),
+  };
+  const visibleTabs = TABS.filter((t) => allowed[t.id]);
+  const tab: TabId | undefined = allowed[chosenTab] ? chosenTab : visibleTabs[0]?.id;
   const [period, setPeriod] = useState(lastMonth());
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +83,7 @@ export function PayrollInputsPage() {
         <PageHeader title="Payroll inputs" />
         <div className="px-8 flex items-end justify-between gap-6">
           <div role="tablist" aria-label="Payroll inputs" className="flex gap-6">
-            {TABS.map((t) => (
+            {visibleTabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -85,7 +96,7 @@ export function PayrollInputsPage() {
               </button>
             ))}
           </div>
-          {tab !== "overrides" && (
+          {tab !== undefined && tab !== "overrides" && (
             <div className="flex gap-2 pb-2 text-sm">
               <label>
                 Month
@@ -158,6 +169,7 @@ function ReadinessTab({ period, onError }: { period: Period; onError: ErrorFn })
   if (!data) return <p className="text-slate-400">Loading…</p>;
   return (
     <>
+    <Can k="payroll.adjustments" level="operate" scope="company">
     <section aria-labelledby="rd-auto" className="mb-8">
       <h2 id="rd-auto" className="text-base font-semibold text-slate-900">Corrections and overtime worked out by the system</h2>
       <p className="text-sm text-slate-500 mb-2">
@@ -198,6 +210,7 @@ function ReadinessTab({ period, onError }: { period: Period; onError: ErrorFn })
         )
       )}
     </section>
+    </Can>
     <section aria-labelledby="rd-title">
       <h2 id="rd-title" className="text-base font-semibold text-slate-900">
         {data.ready ? "Ready to run payroll" : "Not ready: clear what blocks the run first"}
@@ -238,6 +251,7 @@ function OneOffTab({ period, employees, names, onError }: { period: Period; empl
   const [amount, setAmount] = useState("");
   const [taxable, setTaxable] = useState(true);
   const kind: AdjustmentInput["kind"] = category === "recovery" || category === "other_deduction" ? "deduction" : "earning";
+  const canAdjust = useCan("payroll.adjustments", "operate", "company");
 
   async function reload() {
     setRows(await listAdjustments(period.month, period.year));
@@ -292,7 +306,7 @@ function OneOffTab({ period, employees, names, onError }: { period: Period; empl
                 <td className="py-2 pr-4 text-right">{r.kind === "deduction" ? "−" : ""}{r.amount}</td>
                 <td className="py-2 pr-4">{r.status === "included" ? "In a run" : "Waiting for the run"}</td>
                 <td className="py-2 text-right">
-                  {r.status === "pending" && !r.days && (
+                  {canAdjust && r.status === "pending" && !r.days && (
                     <button type="button" aria-label={`Remove ${r.label}`} className="text-slate-600 hover:underline" onClick={() => remove(r.id)}>
                       Remove
                     </button>
@@ -303,6 +317,8 @@ function OneOffTab({ period, employees, names, onError }: { period: Period; empl
           </tbody>
         </table>
       )}
+      {canAdjust && (
+      <>
       <div className="grid grid-cols-2 gap-3 max-w-2xl text-sm">
         <EmployeeSelect employees={employees} value={employeeId} onChange={setEmployeeId} />
         <label>
@@ -329,6 +345,8 @@ function OneOffTab({ period, employees, names, onError }: { period: Period; empl
       <button type="button" disabled={!employeeId || !label.trim() || !amount.trim()} onClick={add} className="mt-3 px-4 py-2 bg-indigo-600 text-white text-sm rounded-md disabled:opacity-50">
         Add line
       </button>
+      </>
+      )}
     </section>
   );
 }
@@ -337,6 +355,7 @@ function HoldsTab({ period, employees, names, onError }: { period: Period; emplo
   const [rows, setRows] = useState<SalaryHold[] | null>(null);
   const [employeeId, setEmployeeId] = useState("");
   const [reason, setReason] = useState("");
+  const canHold = useCan("payroll.holds", "operate", "company");
 
   async function reload() {
     setRows(await listHolds(period.month, period.year));
@@ -365,7 +384,7 @@ function HoldsTab({ period, employees, names, onError }: { period: Period; emplo
           {rows.map((h) => (
             <li key={h.id} className="py-2 flex justify-between">
               <span>{names[h.employee_id] ?? "Employee"}: {h.reason}{h.released_at ? " (released)" : ""}</span>
-              {!h.released_at && (
+              {canHold && !h.released_at && (
                 <button type="button" aria-label={`Release ${names[h.employee_id] ?? "hold"}`} className="text-indigo-700 hover:underline" onClick={() => act(() => releaseHold(h.id))}>
                   Release
                 </button>
@@ -374,6 +393,7 @@ function HoldsTab({ period, employees, names, onError }: { period: Period; emplo
           ))}
         </ul>
       )}
+      {canHold && (
       <div className="flex gap-3 items-end text-sm">
         <EmployeeSelect employees={employees} value={employeeId} onChange={setEmployeeId} />
         <label className="flex-1">
@@ -389,6 +409,7 @@ function HoldsTab({ period, employees, names, onError }: { period: Period; emplo
           Hold salary
         </button>
       </div>
+      )}
     </section>
   );
 }
@@ -404,6 +425,7 @@ function OverridesTab({ employees, names, onError }: { employees: Employee[]; na
   const [pt, setPt] = useState<Tri>("");
   const [regime, setRegime] = useState<"" | "old" | "new">("");
   const [note, setNote] = useState("");
+  const canOverride = useCan("payroll.statutory_overrides", "operate", "company");
 
   async function reload() {
     setRows(await listStatutoryOverrides());
@@ -460,15 +482,19 @@ function OverridesTab({ employees, names, onError }: { employees: Employee[]; na
                 <td className="py-2 pr-4">{show(o.pt_enabled)}</td>
                 <td className="py-2 pr-4">{o.tax_regime ?? "Company"}</td>
                 <td className="py-2 text-right">
-                  <button type="button" aria-label={`Clear ${names[o.employee_id] ?? "override"}`} className="text-slate-600 hover:underline" onClick={() => act(() => clearStatutoryOverride(o.employee_id))}>
-                    Clear
-                  </button>
+                  {canOverride && (
+                    <button type="button" aria-label={`Clear ${names[o.employee_id] ?? "override"}`} className="text-slate-600 hover:underline" onClick={() => act(() => clearStatutoryOverride(o.employee_id))}>
+                      Clear
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {canOverride && (
+      <>
       <div className="grid grid-cols-3 gap-3 max-w-3xl text-sm">
         <EmployeeSelect employees={employees} value={employeeId} onChange={setEmployeeId} />
         {triSelect("PF", pf, setPf)}
@@ -505,6 +531,8 @@ function OverridesTab({ employees, names, onError }: { employees: Employee[]; na
       >
         Save override
       </button>
+      </>
+      )}
     </section>
   );
 }

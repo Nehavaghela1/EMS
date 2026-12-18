@@ -5,6 +5,7 @@ import { Card } from "../../../shared/ui/Card";
 import { DataTable, type DataTableColumn } from "../../../shared/ui/DataTable";
 import { parseApiError } from "../../../shared/api/errors";
 import { listNotificationEvents, saveNotificationSwitches, type NotificationEvent } from "../../platform/api";
+import { useCan } from "../../../app/useCan";
 
 /**
  * Notifications (phase 5, package 5.3; API Spec 10.2f). One table grouped by module:
@@ -26,6 +27,10 @@ type Key = string; // `${event}:${recipient}`
 type Switch = { in_app: boolean; email: boolean };
 
 export function NotificationsPage() {
+  // PUT /notification-events needs configure on platform.notifications_config; editing a
+  // template (PUT /templates/{key}) needs configure on platform.templates. Both company.
+  const canConfigure = useCan("platform.notifications_config", "configure", "company");
+  const canEditTemplates = useCan("platform.templates", "configure", "company");
   const [events, setEvents] = useState<NotificationEvent[] | null>(null);
   const [draft, setDraft] = useState<Record<Key, Switch>>({});
   const [error, setError] = useState<string | null>(null);
@@ -96,14 +101,16 @@ export function NotificationsPage() {
         <PageHeader
           title="Notifications"
           action={
-            <button
-              type="button"
-              onClick={save}
-              disabled={busy || count === 0}
-              className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50"
-            >
-              {busy ? "Saving…" : count ? `Save ${count} change${count > 1 ? "s" : ""}` : "Save"}
-            </button>
+            canConfigure ? (
+              <button
+                type="button"
+                onClick={save}
+                disabled={busy || count === 0}
+                className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50"
+              >
+                {busy ? "Saving…" : count ? `Save ${count} change${count > 1 ? "s" : ""}` : "Save"}
+              </button>
+            ) : undefined
           }
         />
       </div>
@@ -136,6 +143,10 @@ export function NotificationsPage() {
                   render: (event: NotificationEvent) => {
                     const sw = current(event, r);
                     if (!sw) return null;
+                    if (!canConfigure) {
+                      const on = [event.has_in_app && sw.in_app && "In app", event.has_email && sw.email && "Email"].filter(Boolean);
+                      return <span className="text-xs text-slate-700">{on.length ? on.join(", ") : "Off"}</span>;
+                    }
                     return (
                       <div className="flex flex-col gap-1">
                         {event.has_in_app && (
@@ -169,7 +180,7 @@ export function NotificationsPage() {
                   header: "Template",
                   align: "right",
                   render: (event) =>
-                    event.email_template ? (
+                    event.email_template && canEditTemplates ? (
                       <Link
                         to={`/settings/templates?key=${encodeURIComponent(event.email_template)}`}
                         className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"

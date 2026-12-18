@@ -6,6 +6,31 @@ import { AxiosError, AxiosHeaders } from "axios";
 import { CompanyLocalePage } from "../pages/CompanyLocalePage";
 import * as apiModule from "../../identity/api";
 import type { CompanyResponse, CompanySetting } from "../../identity/api";
+import * as AuthContextModule from "../../../app/auth-context";
+
+type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
+
+/** The signed-in person: the owner (every grant) unless a role and grants are given. */
+function signIn(role: "owner" | "hr_admin" = "owner", grants: Grants = {}) {
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "hr@acme.test",
+      role,
+      company_id: "c1",
+      is_active: true,
+      must_change_password: false,
+      employee: null,
+      permissions: [],
+      grants,
+    } as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
+}
 
 const COMPANY: CompanyResponse = {
   id: "c1",
@@ -78,6 +103,7 @@ function load(editable = true) {
 describe("Package 2.3: CompanyLocalePage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    signIn();
   });
 
   it("shows the company and each settings section with a heading and a description", async () => {
@@ -146,6 +172,7 @@ describe("Package 2.3: CompanyLocalePage", () => {
   });
 
   it("is read-only with no Save button when nothing may be changed", async () => {
+    signIn("hr_admin", { "company.profile": { level: "view", scope: "own", mode: "role" } });
     load(false);
     renderPage();
 

@@ -27,6 +27,12 @@ const employee: AuthContextModule.CurrentUser = {
   must_change_password: false,
   employee: { id: "e1", employee_code: "ACME-1", first_name: "Asha", last_name: "Rao", department_id: null, position: "Engineer" },
   permissions: [],
+  // An employee's self-service payroll grants (own scope).
+  grants: {
+    "payroll.payslips": { level: "view", scope: "own", mode: "allow" },
+    "payroll.statements": { level: "view", scope: "own", mode: "allow" },
+    "payroll.bank_accounts": { level: "operate", scope: "own", mode: "allow" },
+  },
 } as unknown as AuthContextModule.CurrentUser;
 
 function portal(documents: string[], extra: Partial<payrollApi.PayrollPortal> = {}): payrollApi.PayrollPortal {

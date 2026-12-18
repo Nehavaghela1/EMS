@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Card, PageHeader, PageShell } from "../../../shared/ui";
 import { apiClient } from "../../../app/api-client";
 import { parseApiError } from "../../../shared/api/errors";
+import { Can } from "../../../app/Can";
 
 export function CompanyLifecyclePage() {
   const [confirming, setConfirming] = useState(false);
@@ -40,6 +41,8 @@ export function CompanyLifecyclePage() {
           Company deactivated.
         </p>
       )}
+      {/* POST /companies/me/deactivate needs operate on company.lifecycle (company). */}
+      <Can k="company.lifecycle" level="operate" scope="company">
       <Card title="Deactivate company" description="Only the company owner can deactivate the workspace.">
         {!confirming ? (
           <div>
@@ -67,6 +70,7 @@ export function CompanyLifecyclePage() {
           </div>
         )}
       </Card>
+      </Can>
     </PageShell>
   );
 }
