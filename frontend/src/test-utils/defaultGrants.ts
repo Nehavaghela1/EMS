@@ -135,8 +135,18 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "platform.calendar": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.dashboard": {
       "level": "view",
+      "mode": "default",
+      "scope": "own"
+    },
+    "platform.dashboard_layouts": {
+      "level": "operate",
       "mode": "default",
       "scope": "own"
     },
@@ -512,10 +522,20 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "platform.calendar": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.dashboard": {
       "level": "view",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.dashboard_layouts": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     },
     "platform.files": {
       "level": "operate",
@@ -814,8 +834,18 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "platform.calendar": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.dashboard": {
       "level": "view",
+      "mode": "default",
+      "scope": "own"
+    },
+    "platform.dashboard_layouts": {
+      "level": "operate",
       "mode": "default",
       "scope": "own"
     },
@@ -957,6 +987,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "company.workspaces": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.asset_recovery": {
       "level": "operate",
       "mode": "default",
       "scope": "company"
@@ -1196,10 +1231,20 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "platform.calendar": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.dashboard": {
       "level": "view",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.dashboard_layouts": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     },
     "platform.files": {
       "level": "operate",
@@ -1343,11 +1388,6 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "time_leave.work_calendars": {
       "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "hr.asset_recovery": {
-      "level": "operate",
       "mode": "default",
       "scope": "company"
     }

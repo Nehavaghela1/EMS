@@ -88,4 +88,9 @@ celery_app.conf.beat_schedule = {
         "task": "app.workers.tasks.attendance.auto_check_out_task",
         "schedule": crontab(minute=40),
     },
+    # Package UI-03: a calendar reminder fires at the minute it was set for.
+    "sweep-calendar-reminders-every-minute": {
+        "task": "app.workers.tasks.platform.sweep_calendar_reminders_task",
+        "schedule": crontab(),
+    },
 }

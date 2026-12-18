@@ -130,7 +130,10 @@ def _decide(client: TestClient, headers: dict[str, str], proposal_id: str, appro
     items = client.get(INBOX, headers=headers).json()
     item = next(i for i in items if i["entity_id"] == proposal_id)
     return item, client.post(
-        f"/api/v1/approvals/{item['id']}/decision", headers=headers, json={"approve": approve}
+        f"/api/v1/approvals/{item['id']}/decision",
+        headers=headers,
+        # A rejection needs a reason (package UI-03).
+        json={"approve": approve} if approve else {"approve": False, "comment": "Not now"},
     )
 
 

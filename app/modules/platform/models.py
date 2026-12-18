@@ -1,6 +1,6 @@
 import enum
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import (
     Boolean,
@@ -14,6 +14,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    Time,
     text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
@@ -490,3 +491,67 @@ class SavedViewShare(TenantBase):
     location_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("company_locations.id", ondelete="CASCADE"), nullable=True
     )
+
+
+# --- Dashboards and calendar (package UI-03) ---
+
+DASHBOARD_TYPES = ("employee", "manager", "hr", "owner")
+CALENDAR_EVENT_KINDS = ("note", "task", "reminder", "meeting", "deadline")
+
+
+class DashboardLayout(TenantBase):
+    """RLS: Yes. One user's arrangement of one dashboard: which cards show, in what order.
+    Kept on the server so it follows the user to a new device."""
+
+    __tablename__ = "dashboard_layouts"
+    __table_args__ = (
+        Index(
+            "uq_dashboard_layouts_user_type",
+            "company_id",
+            "user_id",
+            "dashboard_type",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        CheckConstraint(
+            "dashboard_type IN ('employee', 'manager', 'hr', 'owner')",
+            name="ck_dashboard_layouts_type",
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    dashboard_type: Mapped[str] = mapped_column(Text, nullable=False)
+    # [{"id": "leave_balance", "visible": true}, ...] in display order.
+    cards_json: Mapped[list] = mapped_column(JSONB, nullable=False)
+
+
+class CalendarEvent(TenantBase):
+    """RLS: Yes. A note, task or reminder a user puts on their own calendar. A reminder
+    with ``remind_at`` is fired once by the beat sweep, which sets ``reminded_at``."""
+
+    __tablename__ = "calendar_events"
+    __table_args__ = (
+        Index("ix_calendar_events_owner_date", "company_id", "owner_user_id", "event_date"),
+        Index(
+            "ix_calendar_events_due",
+            "remind_at",
+            postgresql_where=text("reminded_at IS NULL AND deleted_at IS NULL"),
+        ),
+        CheckConstraint(
+            "kind IN ('note', 'task', 'reminder', 'meeting', 'deadline')",
+            name="ck_calendar_events_kind",
+        ),
+    )
+
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    event_date: Mapped[date] = mapped_column(Date, nullable=False)
+    event_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

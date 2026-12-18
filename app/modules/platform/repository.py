@@ -30,6 +30,8 @@ from app.modules.platform.models import (
     ApprovalStatus,
     ApprovalStepAction,
     AuditLog,
+    CalendarEvent,
+    DashboardLayout,
     EmployeeDocument,
     FileObject,
     IndustryPreset,
@@ -1942,3 +1944,107 @@ class SavedViewRepository:
         view.deleted_at = when
         view.is_default = False
         self.db.flush()
+
+
+class DashboardLayoutRepository:
+    """One row per (user, dashboard type). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get(
+        self, company_id: uuid.UUID, user_id: uuid.UUID, dashboard_type: str
+    ) -> DashboardLayout | None:
+        return self.db.scalar(
+            select(DashboardLayout).where(
+                DashboardLayout.company_id == company_id,
+                DashboardLayout.user_id == user_id,
+                DashboardLayout.dashboard_type == dashboard_type,
+                DashboardLayout.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: DashboardLayout) -> DashboardLayout:
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+
+class CalendarEventRepository:
+    """A user's own calendar entries. Queries only: the service decides whose they are."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_for_owner(
+        self, company_id: uuid.UUID, owner_user_id: uuid.UUID, date_from: date, date_to: date
+    ) -> list[CalendarEvent]:
+        return list(
+            self.db.scalars(
+                select(CalendarEvent)
+                .where(
+                    CalendarEvent.company_id == company_id,
+                    CalendarEvent.owner_user_id == owner_user_id,
+                    CalendarEvent.event_date >= date_from,
+                    CalendarEvent.event_date <= date_to,
+                    CalendarEvent.deleted_at.is_(None),
+                )
+                .order_by(
+                    CalendarEvent.event_date,
+                    CalendarEvent.event_time.asc().nulls_first(),
+                    CalendarEvent.created_at,
+                )
+            )
+        )
+
+    def pending_reminders_for_owner(
+        self, company_id: uuid.UUID, owner_user_id: uuid.UUID, until: datetime
+    ) -> list[CalendarEvent]:
+        """Reminders not yet fired that are due by ``until`` (overdue ones included)."""
+        return list(
+            self.db.scalars(
+                select(CalendarEvent)
+                .where(
+                    CalendarEvent.company_id == company_id,
+                    CalendarEvent.owner_user_id == owner_user_id,
+                    CalendarEvent.remind_at.is_not(None),
+                    CalendarEvent.remind_at <= until,
+                    CalendarEvent.reminded_at.is_(None),
+                    CalendarEvent.deleted_at.is_(None),
+                )
+                .order_by(CalendarEvent.remind_at)
+            )
+        )
+
+    def get(self, company_id: uuid.UUID, event_id: uuid.UUID) -> CalendarEvent | None:
+        return self.db.scalar(
+            select(CalendarEvent).where(
+                CalendarEvent.id == event_id,
+                CalendarEvent.company_id == company_id,
+                CalendarEvent.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: CalendarEvent) -> CalendarEvent:
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+    def due_all_companies(self, now: datetime, limit: int = 500) -> list[CalendarEvent]:
+        """Every reminder due and not yet fired, across companies (the caller binds the
+        platform bypass). Rows are locked and skipped by a concurrent sweep, so two
+        workers never fire the same reminder."""
+        return list(
+            self.db.scalars(
+                select(CalendarEvent)
+                .where(
+                    CalendarEvent.remind_at.is_not(None),
+                    CalendarEvent.remind_at <= now,
+                    CalendarEvent.reminded_at.is_(None),
+                    CalendarEvent.deleted_at.is_(None),
+                )
+                .order_by(CalendarEvent.remind_at)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+            )
+        )

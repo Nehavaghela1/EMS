@@ -74,6 +74,7 @@ _EVENTS = (
     _E("attendance_regularized", "Time and leave", "Attendance corrected by HR", ("employee",)),
     # People
     _E("probation_due_soon", "People", "A probation ends soon", ("hr",)),
+    _E("calendar_reminder", "Calendar", "A calendar reminder is due", ("employee",)),
     _E("profile_change_approved", "People", "Profile change approved", ("employee",)),
     _E("profile_change_rejected", "People", "Profile change rejected", ("employee",)),
     _E("letter_issued", "People", "Letter issued", ("employee",)),

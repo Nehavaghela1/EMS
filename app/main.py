@@ -63,6 +63,8 @@ from app.modules.platform.router import (
     approval_forms_router,
     approvals_router,
     audit_logs_router,
+    calendar_router,
+    dashboard_layouts_router,
     dashboard_router,
     documents_router,
     files_router,
@@ -194,6 +196,8 @@ app.include_router(search_router, prefix=settings.API_V1_PREFIX)
 app.include_router(regions_router, prefix=settings.API_V1_PREFIX)
 app.include_router(platform_router, prefix=settings.API_V1_PREFIX)
 app.include_router(saved_views_router, prefix=settings.API_V1_PREFIX)
+app.include_router(dashboard_layouts_router, prefix=settings.API_V1_PREFIX)
+app.include_router(calendar_router, prefix=settings.API_V1_PREFIX)
 app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
 

@@ -991,3 +991,18 @@ export async function writeFieldOrder(
   const { data } = await apiClient.put<EmployeeFieldLayout>("/employee-fields/order", { items });
   return data;
 }
+
+/** GET /employees/reports/attrition — exits in a date range, by reason (hr.attrition_report). */
+export interface AttritionReport {
+  date_from: string;
+  date_to: string;
+  total: number;
+  by_reason: Array<{ code: string | null; label: string; kind: string | null; count: number }>;
+}
+
+export async function getAttritionReport(dateFrom: string, dateTo: string): Promise<AttritionReport> {
+  const { data } = await apiClient.get<AttritionReport>("/employees/reports/attrition", {
+    params: { date_from: dateFrom, date_to: dateTo },
+  });
+  return data;
+}

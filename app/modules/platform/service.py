@@ -54,6 +54,8 @@ from app.modules.platform.models import (
     Announcement,
     ApprovalRequest,
     AuditLog,
+    CalendarEvent,
+    DashboardLayout,
     FileObject,
     Notification,
     RateChangeDraft,
@@ -62,6 +64,8 @@ from app.modules.platform.models import (
 from app.modules.platform.rate_fetcher import PageFetcher, content_hash
 from app.modules.platform.repository import (
     AuditRepository,
+    CalendarEventRepository,
+    DashboardLayoutRepository,
     DashboardRepository,
     IndustryPresetRepository,
     NotificationRepository,
@@ -76,9 +80,15 @@ from app.modules.platform.schemas import (
     ApprovalFlowOut,
     ApprovalFormOut,
     ApprovalInboxItem,
+    CalendarEventCreate,
+    CalendarEventOut,
+    CalendarEventUpdate,
     CompanyActivityStats,
     CompanyMonthlyPayrollStats,
     CompanyStatsItem,
+    DashboardCardOut,
+    DashboardLayoutIn,
+    DashboardLayoutOut,
     EmployeeDocumentResponse,
     GlobalSearchResponse,
     NotificationEventOut,
@@ -2999,3 +3009,168 @@ class SavedViewService:
         self.repo.soft_delete(view, utcnow())
         self._audit(actor, "SAVED_VIEW_DELETED", view, share_count)
         self.db.commit()
+
+
+# --- Dashboard layouts (package UI-03) ---
+
+
+class DashboardLayoutService:
+    """A user's own arrangement of a dashboard's cards. Stored per user and dashboard
+    type on the server, so it survives a new device. Nobody reads anyone else's."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = DashboardLayoutRepository(db)
+
+    @staticmethod
+    def _out(dashboard_type: str, row: DashboardLayout | None) -> DashboardLayoutOut:
+        cards = row.cards_json if row is not None else []
+        return DashboardLayoutOut(
+            dashboard_type=dashboard_type,
+            cards=[DashboardCardOut(id=c["id"], visible=bool(c["visible"])) for c in cards],
+            updated_at=row.updated_at if row is not None else None,
+        )
+
+    def get_layout(self, user: User, dashboard_type: str) -> DashboardLayoutOut:
+        assert user.company_id is not None
+        return self._out(dashboard_type, self.repo.get(user.company_id, user.id, dashboard_type))
+
+    def save_layout(
+        self, user: User, dashboard_type: str, data: DashboardLayoutIn
+    ) -> DashboardLayoutOut:
+        assert user.company_id is not None
+        cards = [{"id": c.id, "visible": c.visible} for c in data.cards]
+        row = self.repo.get(user.company_id, user.id, dashboard_type)
+        if row is None:
+            row = self.repo.add(
+                DashboardLayout(
+                    company_id=user.company_id,
+                    user_id=user.id,
+                    dashboard_type=dashboard_type,
+                    cards_json=cards,
+                )
+            )
+        else:
+            row.cards_json = cards
+            row.updated_at = utcnow()
+        self.db.commit()
+        self.db.refresh(row)
+        return self._out(dashboard_type, row)
+
+
+# --- Calendar (package UI-03) ---
+
+CALENDAR_MAX_RANGE_DAYS = 62  # a month view with its leading and trailing weeks
+CALENDAR_REMINDER_WINDOW_HOURS = 24
+CALENDAR_SWEEP_BATCH = 500
+
+
+class CalendarService:
+    """A user's own notes, tasks and reminders. Only the owner reads or changes an entry;
+    anyone else, in this company or another, gets 404. The beat sweep fires a reminder
+    once: it marks ``reminded_at`` and sends an in-app notification."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = CalendarEventRepository(db)
+
+    def _own(self, user: User, event_id: uuid.UUID) -> CalendarEvent:
+        assert user.company_id is not None
+        row = self.repo.get(user.company_id, event_id)
+        if row is None or row.owner_user_id != user.id:
+            raise NotFoundError("Calendar entry not found.")
+        return row
+
+    def list_events(self, user: User, date_from: date, date_to: date) -> list[CalendarEventOut]:
+        assert user.company_id is not None
+        if date_from > date_to:
+            raise ValidationError("'from' must not be after 'to'.", details={"field": "from"})
+        if (date_to - date_from).days > CALENDAR_MAX_RANGE_DAYS:
+            raise ValidationError(
+                f"Ask for at most {CALENDAR_MAX_RANGE_DAYS} days at a time.",
+                details={"field": "to"},
+            )
+        rows = self.repo.list_for_owner(user.company_id, user.id, date_from, date_to)
+        return [CalendarEventOut.model_validate(r) for r in rows]
+
+    def pending_reminders(self, user: User) -> list[CalendarEventOut]:
+        """Reminders not yet fired that fall due within the next day, overdue ones
+        included. The page arms a timer for each, so a popup appears at the time set
+        even if the page was reloaded a minute earlier."""
+        assert user.company_id is not None
+        until = utcnow() + timedelta(hours=CALENDAR_REMINDER_WINDOW_HOURS)
+        rows = self.repo.pending_reminders_for_owner(user.company_id, user.id, until)
+        return [CalendarEventOut.model_validate(r) for r in rows]
+
+    def create(self, user: User, data: CalendarEventCreate) -> CalendarEventOut:
+        assert user.company_id is not None
+        row = self.repo.add(
+            CalendarEvent(
+                company_id=user.company_id,
+                owner_user_id=user.id,
+                title=data.title,
+                notes=data.notes or None,
+                event_date=data.event_date,
+                event_time=data.event_time,
+                kind=data.kind,
+                remind_at=data.remind_at,
+            )
+        )
+        self.db.commit()
+        self.db.refresh(row)
+        return CalendarEventOut.model_validate(row)
+
+    def update(
+        self, user: User, event_id: uuid.UUID, data: CalendarEventUpdate
+    ) -> CalendarEventOut:
+        row = self._own(user, event_id)
+        fields = data.model_fields_set
+        for name in ("title", "event_date", "kind"):
+            if name in fields:
+                value = getattr(data, name)
+                if value is None:
+                    raise ValidationError(f"'{name}' cannot be empty.", details={"field": name})
+                setattr(row, name, value)
+        if "notes" in fields:
+            row.notes = data.notes or None
+        if "event_time" in fields:
+            row.event_time = data.event_time
+        if "remind_at" in fields:
+            row.remind_at = data.remind_at
+            row.reminded_at = None  # a new time arms the reminder again
+        row.updated_at = utcnow()
+        self.db.commit()
+        self.db.refresh(row)
+        return CalendarEventOut.model_validate(row)
+
+    def delete(self, user: User, event_id: uuid.UUID) -> None:
+        row = self._own(user, event_id)
+        row.deleted_at = utcnow()
+        self.db.commit()
+
+    def sweep_due(self, now: datetime | None = None) -> int:
+        """Beat task: fire every reminder whose time has come and that has not fired.
+        Runs over every company with the platform bypass; the caller commits. Each row
+        is marked in the same transaction as its notification, and rows are locked with
+        SKIP LOCKED, so a reminder fires once even with two sweeps running."""
+        now = now or utcnow()
+        notifications = NotificationService(self.db)
+        fired = 0
+        for row in self.repo.due_all_companies(now, CALENDAR_SWEEP_BATCH):
+            when = row.event_date.isoformat()
+            if row.event_time is not None:
+                when = f"{when} {row.event_time.strftime('%H:%M')}"
+            notifications.notify(
+                company_id=row.company_id,
+                user_id=row.owner_user_id,
+                type="calendar_reminder",
+                title=f"Reminder: {row.title}",
+                message=f"{row.kind.capitalize()} on {when}.",
+                action_url="/dashboard?space=my&tab=calendar",
+                entity_type="calendar_event",
+                entity_id=row.id,
+            )
+            row.reminded_at = now
+            fired += 1
+        self.db.flush()
+        return fired

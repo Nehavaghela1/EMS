@@ -49,7 +49,8 @@ function renderDashboard() {
   return render(
     <ToastProvider>
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/dashboard"]}>
+        {/* Package UI-03: the manager's team view is Home > Team > Team overview. */}
+        <MemoryRouter initialEntries={["/dashboard?space=team&tab=overview"]}>
           <DashboardPage />
         </MemoryRouter>
       </QueryClientProvider>

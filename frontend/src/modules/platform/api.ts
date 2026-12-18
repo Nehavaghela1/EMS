@@ -622,3 +622,78 @@ export function downloadImportTemplate(form: string): Promise<void> {
 export function downloadExport(form: string): Promise<void> {
   return saveCsv(`/imports/${form}/export`, `${form}.csv`);
 }
+
+// ── Dashboard layouts and calendar (package UI-03) ──────────────────────────
+
+export type DashboardType = "employee" | "manager" | "hr" | "owner";
+
+export interface DashboardCardSetting {
+  id: string;
+  visible: boolean;
+}
+
+export interface DashboardLayout {
+  dashboard_type: DashboardType;
+  /** Empty when the user never saved one: the page uses its own default order. */
+  cards: DashboardCardSetting[];
+  updated_at: string | null;
+}
+
+export async function getDashboardLayout(type: DashboardType): Promise<DashboardLayout> {
+  const { data } = await apiClient.get<DashboardLayout>(`/dashboard-layouts/${type}`);
+  return data;
+}
+
+export async function saveDashboardLayout(type: DashboardType, cards: DashboardCardSetting[]): Promise<DashboardLayout> {
+  const { data } = await apiClient.put<DashboardLayout>(`/dashboard-layouts/${type}`, { cards });
+  return data;
+}
+
+export type CalendarEventKind = "note" | "task" | "reminder" | "meeting" | "deadline";
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  notes: string | null;
+  event_date: string;
+  event_time: string | null;
+  kind: CalendarEventKind;
+  remind_at: string | null;
+  reminded_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CalendarEventInput {
+  title: string;
+  notes?: string | null;
+  event_date: string;
+  event_time?: string | null;
+  kind: CalendarEventKind;
+  remind_at?: string | null;
+}
+
+export async function listCalendarEvents(from: string, to: string): Promise<CalendarEvent[]> {
+  const { data } = await apiClient.get<CalendarEvent[]>("/calendar-events", { params: { from, to } });
+  return data;
+}
+
+/** Not-yet-fired reminders due within the next day, overdue ones included. */
+export async function listPendingReminders(): Promise<CalendarEvent[]> {
+  const { data } = await apiClient.get<CalendarEvent[]>("/calendar-events/reminders");
+  return data;
+}
+
+export async function createCalendarEvent(input: CalendarEventInput): Promise<CalendarEvent> {
+  const { data } = await apiClient.post<CalendarEvent>("/calendar-events", input);
+  return data;
+}
+
+export async function updateCalendarEvent(id: string, input: Partial<CalendarEventInput>): Promise<CalendarEvent> {
+  const { data } = await apiClient.patch<CalendarEvent>(`/calendar-events/${id}`, input);
+  return data;
+}
+
+export async function deleteCalendarEvent(id: string): Promise<void> {
+  await apiClient.delete(`/calendar-events/${id}`);
+}

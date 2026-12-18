@@ -764,4 +764,11 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/saved-views"): AUTHENTICATED,
     ("PATCH", "/api/v1/saved-views/{view_id}"): AUTHENTICATED,
     ("DELETE", "/api/v1/saved-views/{view_id}"): AUTHENTICATED,
+    ("GET", "/api/v1/dashboard-layouts/{dashboard_type}"): AUTHENTICATED,
+    ("PUT", "/api/v1/dashboard-layouts/{dashboard_type}"): AUTHENTICATED,
+    ("GET", "/api/v1/calendar-events"): AUTHENTICATED,
+    ("GET", "/api/v1/calendar-events/reminders"): AUTHENTICATED,
+    ("POST", "/api/v1/calendar-events"): AUTHENTICATED,
+    ("PATCH", "/api/v1/calendar-events/{event_id}"): AUTHENTICATED,
+    ("DELETE", "/api/v1/calendar-events/{event_id}"): AUTHENTICATED,
 }
