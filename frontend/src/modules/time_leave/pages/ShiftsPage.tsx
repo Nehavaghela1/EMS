@@ -151,17 +151,9 @@ export function ShiftsPage() {
 
   const todayIsoString = now.toISOString().slice(0, 10);
 
-  const pageTitle =
-    !isHr || activeTab === "my_schedule"
-      ? scheduleView === "monthly"
-        ? "Monthly Attendance Calendar"
-        : "Shift Schedule"
-      : "Shift Schedule";
-
   return (
     <div>
       <PageHeader
-        title={pageTitle}
         action={
           isHr ? (
             <button className="btn btn-primary" onClick={() => setEditing("new")}>

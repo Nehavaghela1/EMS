@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { listEmployees, type Employee } from "../../hr/api";
 import { Can } from "../../../app/Can";
@@ -80,7 +79,6 @@ export function PayrollInputsPage() {
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title="Payroll inputs" />
         <div className="px-8 flex items-end justify-between gap-6">
           <div role="tablist" aria-label="Payroll inputs" className="flex gap-6">
             {visibleTabs.map((t) => (

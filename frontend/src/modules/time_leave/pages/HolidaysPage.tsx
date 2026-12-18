@@ -137,8 +137,6 @@ export function HolidaysPage() {
   return (
     <div className="flex h-full flex-col bg-slate-50">
       <PageHeader
-        title={`Holidays ${year}`}
-        breadcrumb="Leave & Attendance / Holidays"
         action={
           isHr && (
             <div className="flex flex-wrap gap-2">

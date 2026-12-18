@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import {
   cancelLetter,
@@ -83,7 +82,6 @@ export function MyLettersPage() {
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title="My letters" />
       </div>
       <div className="px-8 py-6 flex-1 overflow-auto max-w-3xl">
         {error && (

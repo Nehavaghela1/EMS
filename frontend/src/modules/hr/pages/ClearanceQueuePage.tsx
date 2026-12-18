@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { listClearanceQueue, type ClearanceQueueItem } from "../api";
 
@@ -25,7 +24,6 @@ export function ClearanceQueuePage() {
 
   return (
     <div className="stack">
-      <PageHeader title="Exit clearance queue" />
       {error && <div className="alert alert-error">{error}</div>}
       {items && items.length === 0 && <p>No one is waiting for clearance.</p>}
       {items && items.length > 0 && (

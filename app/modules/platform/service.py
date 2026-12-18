@@ -97,6 +97,7 @@ from app.modules.platform.schemas import (
     RateSourceCreate,
     RateSourceUpdate,
     RegionResponse,
+    SavedViewOut,
     SearchResultItem,
     SignedUrlResponse,
     TemplateOut,
@@ -2766,3 +2767,235 @@ class ImportExportService:
         )
         self.db.commit()
         return buf.getvalue().encode("utf-8-sig")
+
+
+class SavedViewService:
+    """Saved list views (Zoho "Create View"). Who may read a view is decided here, from
+    the caller's own user and employee record, never from anything the client sends.
+    A view the caller may not read, or may not change, is the same 404 as a missing one."""
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import SavedViewRepository
+
+        self.db = db
+        self.repo = SavedViewRepository(db)
+
+    # --- the read rule ---
+
+    def _audience(self, user: User) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+        """The caller's (department_id, location_id) from their own employee record."""
+        emp = EmployeeRepository(self.db).get_by_user_id(user.company_id, user.id)
+        if emp is None:
+            return None, None
+        return emp.department_id, emp.location_id
+
+    @staticmethod
+    def _share_matches(
+        share: Any, user: User, department_id: uuid.UUID | None, location_id: uuid.UUID | None
+    ) -> bool:
+        if share.user_id is not None:
+            return bool(share.user_id == user.id)
+        if share.department_id is not None:
+            return department_id is not None and share.department_id == department_id
+        if share.role is not None:
+            return bool(share.role == user.role.value)
+        if share.location_id is not None:
+            return location_id is not None and share.location_id == location_id
+        return False
+
+    def _can_read(
+        self,
+        view: Any,
+        shares: list[Any],
+        user: User,
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None,
+    ) -> bool:
+        from app.modules.platform.models import SavedViewVisibility
+
+        if view.company_id != user.company_id:
+            return False
+        if view.created_by == user.id:
+            return True
+        if view.visibility == SavedViewVisibility.everyone:
+            return True
+        if view.visibility == SavedViewVisibility.specific:
+            return any(self._share_matches(s, user, department_id, location_id) for s in shares)
+        return False
+
+    # --- shaping ---
+
+    def _out(self, view: Any, shares: list[Any], user: User) -> "SavedViewOut":
+        from app.modules.platform.schemas import SavedViewOut, SavedViewShareOut
+
+        mine = view.created_by == user.id
+        return SavedViewOut(
+            id=view.id,
+            entity=view.entity,
+            name=view.name,
+            is_default=view.is_default,
+            visibility=view.visibility.value,
+            columns=list(view.columns_json),
+            criteria=list(view.criteria_json),
+            shares=[
+                SavedViewShareOut(
+                    user_id=s.user_id,
+                    department_id=s.department_id,
+                    role=s.role,
+                    location_id=s.location_id,
+                )
+                for s in shares
+            ]
+            if mine
+            else [],
+            created_by=view.created_by,
+            is_mine=mine,
+            created_at=view.created_at,
+            updated_at=view.updated_at,
+        )
+
+    def _validate_shares(self, company_id: uuid.UUID, shares: list[Any]) -> list[dict[str, Any]]:
+        from app.modules.hr.repository import DepartmentRepository
+        from app.modules.identity.repository import CompanyLocationRepository
+
+        rows: list[dict[str, Any]] = []
+        for share in shares:
+            if share.user_id is not None:
+                target = UserRepository(self.db).get_by_id(share.user_id, company_id)
+                if target is None or target.role == UserRole.super_admin:
+                    raise ValidationError("A shared user is not in this company.")
+            if share.department_id is not None:
+                if DepartmentRepository(self.db).get_by_id(share.department_id, company_id) is None:
+                    raise ValidationError("A shared department is not in this company.")
+            if share.location_id is not None:
+                loc = CompanyLocationRepository(self.db).get_by_id(share.location_id, company_id)
+                if loc is None or loc.deleted_at is not None:
+                    raise ValidationError("A shared location is not in this company.")
+            if share.role is not None and share.role == UserRole.super_admin.value:
+                raise ValidationError("A view cannot be shared with that role.")
+            rows.append(
+                {
+                    "user_id": share.user_id,
+                    "department_id": share.department_id,
+                    "role": share.role,
+                    "location_id": share.location_id,
+                }
+            )
+        return rows
+
+    def _audit(self, actor: User, action: str, view: Any, share_count: int) -> None:
+        AuditService(self.db).record(
+            company_id=view.company_id,
+            actor=actor,
+            action=action,
+            entity_type="saved_view",
+            entity_id=view.id,
+            details={
+                "entity": view.entity,
+                "name": view.name,
+                "visibility": view.visibility.value,
+                "is_default": view.is_default,
+                "columns": len(view.columns_json),
+                "criteria": len(view.criteria_json),
+                "shares": share_count,
+            },
+        )
+
+    def _own_view(self, user: User, view_id: uuid.UUID) -> Any:
+        """The caller's own view, else 404: another user's view (even a readable one) and
+        another company's view look exactly like a missing one."""
+        view = self.repo.get(user.company_id, view_id)
+        if view is None or view.created_by != user.id:
+            raise NotFoundError("Saved view not found.")
+        return view
+
+    # --- routes ---
+
+    def list_views(self, user: User, entity: str) -> list["SavedViewOut"]:
+        views = self.repo.list_for_entity(user.company_id, entity)
+        shares = self.repo.shares_for(user.company_id, [v.id for v in views])
+        department_id, location_id = self._audience(user)
+        return [
+            self._out(v, shares[v.id], user)
+            for v in views
+            if self._can_read(v, shares[v.id], user, department_id, location_id)
+        ]
+
+    def create_view(self, actor: User, data: Any) -> "SavedViewOut":
+        from app.modules.platform.models import SavedView, SavedViewVisibility
+
+        shares = self._validate_shares(actor.company_id, data.shares)
+        if data.is_default:
+            self.repo.clear_defaults(actor.company_id, actor.id, data.entity)
+        now = utcnow()
+        view = self.repo.add(
+            SavedView(
+                company_id=actor.company_id,
+                entity=data.entity,
+                name=data.name,
+                is_default=data.is_default,
+                visibility=SavedViewVisibility(data.visibility),
+                columns_json=list(data.columns),
+                criteria_json=[c.model_dump() for c in data.criteria],
+                created_by=actor.id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        self.repo.replace_shares(view, shares)
+        self._audit(actor, "SAVED_VIEW_CREATED", view, len(shares))
+        self.db.commit()
+        return self._out(view, self.repo.shares_for(actor.company_id, [view.id])[view.id], actor)
+
+    def update_view(self, actor: User, view_id: uuid.UUID, data: Any) -> "SavedViewOut":
+        from app.modules.platform.models import SavedViewVisibility
+
+        view = self._own_view(actor, view_id)
+        if data.entity is not None and data.entity != view.entity:
+            raise ValidationError("A saved view cannot move to another list.")
+        visibility = (
+            SavedViewVisibility(data.visibility) if data.visibility is not None else view.visibility
+        )
+        current = self.repo.shares_for(actor.company_id, [view.id])[view.id]
+        if visibility != SavedViewVisibility.specific:
+            if data.shares:
+                raise ValidationError("Only a view shared with specific people has shares.")
+            shares: list[dict[str, Any]] = []
+        elif data.shares is not None:
+            shares = self._validate_shares(actor.company_id, data.shares)
+        else:
+            shares = [
+                {
+                    "user_id": s.user_id,
+                    "department_id": s.department_id,
+                    "role": s.role,
+                    "location_id": s.location_id,
+                }
+                for s in current
+            ]
+        if visibility == SavedViewVisibility.specific and not shares:
+            raise ValidationError("Choose who the view is shared with.")
+
+        if data.is_default:
+            self.repo.clear_defaults(actor.company_id, actor.id, view.entity, keep_id=view.id)
+        if data.name is not None:
+            view.name = data.name
+        if data.is_default is not None:
+            view.is_default = data.is_default
+        if data.columns is not None:
+            view.columns_json = list(data.columns)
+        if data.criteria is not None:
+            view.criteria_json = [c.model_dump() for c in data.criteria]
+        view.visibility = visibility
+        view.updated_at = utcnow()
+        self.repo.replace_shares(view, shares)
+        self._audit(actor, "SAVED_VIEW_UPDATED", view, len(shares))
+        self.db.commit()
+        return self._out(view, self.repo.shares_for(actor.company_id, [view.id])[view.id], actor)
+
+    def delete_view(self, actor: User, view_id: uuid.UUID) -> None:
+        view = self._own_view(actor, view_id)
+        share_count = len(self.repo.shares_for(actor.company_id, [view.id])[view.id])
+        self.repo.soft_delete(view, utcnow())
+        self._audit(actor, "SAVED_VIEW_DELETED", view, share_count)
+        self.db.commit()

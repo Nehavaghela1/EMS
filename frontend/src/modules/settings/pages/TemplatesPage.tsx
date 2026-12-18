@@ -88,7 +88,7 @@ export function TemplatesPage() {
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
         <PageHeader
-          title={selected ? selected.label : "Templates"}
+          title={selected ? selected.label : undefined}
           action={
             selected ? (
               <div className="flex gap-2">

@@ -424,6 +424,9 @@ class EmployeeRepository:
         role: str | None = None,
         sort: str | None,
         page_params: PageParams,
+        designation_id: uuid.UUID | None = None,
+        grade_id: uuid.UUID | None = None,
+        employment_type_id: uuid.UUID | None = None,
     ) -> tuple[list[Employee], int, int]:
         stmt = select(Employee).where(Employee.deleted_at.is_(None))
         if company_id is not None:
@@ -447,6 +450,12 @@ class EmployeeRepository:
             )
         if department_id is not None:
             stmt = stmt.where(Employee.department_id == department_id)
+        if designation_id is not None:
+            stmt = stmt.where(Employee.designation_id == designation_id)
+        if grade_id is not None:
+            stmt = stmt.where(Employee.grade_id == grade_id)
+        if employment_type_id is not None:
+            stmt = stmt.where(Employee.employment_type_id == employment_type_id)
         if is_active is not None:
             stmt = stmt.where(Employee.is_active.is_(is_active))
         if level is not None:

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { fetchPlatformHealth } from "../api";
 
 /** A health panel earns its place by being ignorable: green and quiet until
@@ -76,8 +75,6 @@ export function PlatformHealthPage() {
 
   return (
     <div className="container">
-      <PageHeader title="Platform Health" breadcrumb="Super Admin" />
-
       {health.isLoading && <p className="text-muted">Checking the platform…</p>}
 
       {health.isError && (

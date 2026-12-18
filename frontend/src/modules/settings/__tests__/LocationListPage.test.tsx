@@ -33,7 +33,7 @@ describe('Sub-feature 1.6: LocationListPage', () => {
 
     expect(screen.getByText(/loading locations/i)).toBeInTheDocument()
     expect(await screen.findByText(/no locations found/i)).toBeInTheDocument()
-    expect(screen.getByText(/work locations/i)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /work locations/i, level: 1 })).toBeNull()
     expect(screen.getByRole('link', { name: /\+ add location/i })).toHaveAttribute(
       'href',
       '/settings/locations/new'

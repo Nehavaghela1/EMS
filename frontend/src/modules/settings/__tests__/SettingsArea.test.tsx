@@ -158,8 +158,9 @@ describe("10.1 Settings area", () => {
         <NoticePeriodSettings />
       </MemoryRouter>,
     );
-    expect(await screen.findByRole("heading", { name: "Notice periods", level: 2 })).toBeInTheDocument();
-    expect(screen.getByLabelText("Notice period, L1")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Notice period, L1")).toBeInTheDocument();
+    // Rule A2: the sub-navbar names the page, so its only card carries no repeating title.
+    expect(screen.queryByRole("heading", { name: "Notice periods" })).toBeNull();
     expect(screen.queryByLabelText("Leave year starts in")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Company", level: 2 })).toBeNull();
   });

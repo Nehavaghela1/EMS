@@ -2,6 +2,9 @@ import { useEffect, useState, type DragEvent } from "react";
 import { PageHeader, PageShell, Card, DataTable, Button, type DataTableColumn } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
+import { PeopleCountLink, type PeopleFilter } from "../../../shared/components/PeopleCountLink";
+import { SavedViews } from "../../../shared/components/SavedViews";
+import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 import {
   createPeopleListItem,
   deletePeopleListItem,
@@ -20,6 +23,13 @@ import {
  * deleted, only unticked; the server enforces that and this screen only hides the
  * Delete button for it.
  */
+
+/** The employee-list filter that opens the people behind each row's count. */
+const FILTER_KEY: Record<PeopleListKind, keyof PeopleFilter> = {
+  designations: "designation_id",
+  grades: "grade_id",
+  "employment-types": "employment_type_id",
+};
 
 const COPY: Record<PeopleListKind, { title: string; intro: string; noun: string }> = {
   designations: {
@@ -52,6 +62,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
   const copy = COPY[kind];
   const canEdit = useCan("hr.people_lists", "configure", "company");
   const [rows, setRows] = useState<PeopleListItem[] | null>(null);
+  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -195,7 +206,15 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
       key: "usage",
       header: "Usage",
       render: (r) =>
-        r.in_use > 0 ? <span className="text-caption text-text-muted">{r.in_use} in use</span> : <span className="text-caption text-text-muted">—</span>,
+        r.in_use > 0 ? (
+          <span className="text-caption text-text-muted">
+            <PeopleCountLink count={r.in_use} filter={{ [FILTER_KEY[kind]]: r.id }}>
+              {r.in_use} {r.in_use === 1 ? "user" : "users"}
+            </PeopleCountLink>
+          </span>
+        ) : (
+          <span className="text-caption text-text-muted">—</span>
+        ),
     },
     ...(canEdit
       ? [
@@ -242,19 +261,24 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
 
   return (
     <PageShell>
-      <PageHeader title={copy.title} description={copy.intro} />
+      <PageHeader description={copy.intro} />
       {error && (
         <p role="alert" className="text-body text-danger bg-danger-bg border border-danger rounded-card px-4 py-3 m-0">
           {error}
         </p>
       )}
       <Card>
+        {kind === "designations" && (
+          <div className="mb-3">
+            <SavedViews entity="designations" columns={viewColumnsOf(columns)} onChange={setSavedView} />
+          </div>
+        )}
         {rows === null ? (
           !error && <p className="text-body text-text-muted m-0">Loading…</p>
         ) : (
           <DataTable
-            columns={columns}
-            rows={rows}
+            columns={applyViewColumns(columns, savedView)}
+            rows={applyViewCriteria(rows, savedView, cellText(columns))}
             rowKey={(r) => r.id}
             emptyTitle={`No ${copy.title.toLowerCase()} yet`}
             emptyDescription={`Add your first ${copy.noun} below.`}

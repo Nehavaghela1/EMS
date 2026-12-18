@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { getOrgChart, type OrgChartPerson } from "../api";
 
@@ -101,7 +100,6 @@ export function OrgChartPage() {
 
   return (
     <div className="stack">
-      <PageHeader title="Org chart" />
       {error && <div className="alert alert-error">{error}</div>}
       <div className="field" style={{ maxWidth: 360 }}>
         <label htmlFor="org_search">Find a person</label>

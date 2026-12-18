@@ -111,7 +111,6 @@ export function OvertimePage() {
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
         <PageHeader
-          title="Overtime"
           action={
             canConfigure ? (
               <button type="button" disabled={!canSave} onClick={save} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50">

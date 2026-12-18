@@ -439,7 +439,6 @@ export function PlatformStatutoryPage() {
   return (
     <div className="container" style={{ paddingBottom: "3rem" }}>
       <PageHeader
-        title="Global Statutory & Compliance"
         action={
           activeTab === "rates" ? (
             <button

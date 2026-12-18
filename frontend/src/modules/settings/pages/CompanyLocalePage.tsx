@@ -242,11 +242,15 @@ function same(a: SettingValue, b: SettingValue): boolean {
  * asked. Without props it is the full "Company and locale" page.
  */
 export function CompanyLocalePage({
-  title = "Company and locale",
   sections,
   showProfile = true,
-}: { title?: string; sections?: string[]; showProfile?: boolean } = {}) {
+  keepSectionTitle = false,
+}: { sections?: string[]; showProfile?: boolean; keepSectionTitle?: boolean } = {}) {
   const shownSections = sections ? SECTIONS.filter((s) => sections.includes(s.id)) : SECTIONS;
+  // Rule A2: the Settings sub-navbar already names the page, so neither a page title nor
+  // the only card's title repeats it. A page reached from another item's screen (department
+  // rules, under Departments) keeps its card title: the sub-navbar does not name it.
+  const showSectionTitles = keepSectionTitle || showProfile || shownSections.length > 1;
   const canEditProfile = useCan("company.profile", "operate", "company");
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [settings, setSettings] = useState<CompanySetting[] | null>(null);
@@ -496,7 +500,6 @@ export function CompanyLocalePage({
   return (
     <PageShell>
       <PageHeader
-        title={title}
         actions={
           anyEditable ? (
             <Button
@@ -553,7 +556,7 @@ export function CompanyLocalePage({
             const items = section.keys.map((k) => byKey.get(k)).filter((s): s is CompanySetting => !!s);
             if (items.length === 0) return null;
             return (
-              <Card key={section.id} title={section.title} description={section.description}>
+              <Card key={section.id} title={showSectionTitles ? section.title : undefined} description={section.description}>
                 {section.id === "employee_codes" && (
                   <p className="text-body text-text-secondary m-0">Example: {exampleCode()}</p>
                 )}

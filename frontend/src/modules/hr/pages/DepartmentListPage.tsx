@@ -4,7 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
+import { PeopleCountLink } from "../../../shared/components/PeopleCountLink";
 import { usePagination } from "../../../shared/hooks/usePagination";
+import { SavedViews } from "../../../shared/components/SavedViews";
+import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 import { parseApiError } from "../../../shared/api/errors";
 import { useToast } from "../../../app/toast-context";
 import { useAuth } from "../../../app/auth-context";
@@ -36,6 +39,7 @@ export function DepartmentListPage() {
   const { user } = useAuth();
   const isAdmin = canGrant(user, "hr.departments", "configure", "company");
   const { page, limit, setPage } = usePagination();
+  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const [sort, setSort] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { notify } = useToast();
@@ -135,13 +139,15 @@ export function DepartmentListPage() {
       key: "employee_count",
       label: "Employees",
       render: (d) => (
-        <span
-          className={"badge " + (d.over_limit ? "badge-danger" : d.employee_count > 0 ? "badge-primary" : "badge-muted")}
-          style={{ fontWeight: 600 }}
-          title={d.over_limit ? "Over its headcount limit" : undefined}
-        >
-          {d.headcount_limit ? `${d.employee_count} / ${d.headcount_limit}` : `${d.employee_count} staff`}
-        </span>
+        <PeopleCountLink count={d.employee_count} filter={{ department_id: d.id }}>
+          <span
+            className={"badge " + (d.over_limit ? "badge-danger" : d.employee_count > 0 ? "badge-primary" : "badge-muted")}
+            style={{ fontWeight: 600 }}
+            title={d.over_limit ? "Over its headcount limit" : undefined}
+          >
+            {d.headcount_limit ? `${d.employee_count} / ${d.headcount_limit}` : `${d.employee_count} staff`}
+          </span>
+        </PeopleCountLink>
       ),
     },
     ...(isAdmin
@@ -203,8 +209,6 @@ export function DepartmentListPage() {
   return (
     <div>
       <PageHeader
-        title="Departments & Teams"
-        breadcrumb="Organization"
         action={
           isAdmin ? (
             <button className="btn btn-primary" onClick={() => setEditing("new")}>
@@ -251,9 +255,12 @@ export function DepartmentListPage() {
         />
       )}
 
+      <div className="mb-3">
+        <SavedViews entity="departments" columns={viewColumnsOf(columns)} onChange={setSavedView} />
+      </div>
       <DataTable
-        columns={columns}
-        page={departmentsQuery.data}
+        columns={applyViewColumns(columns, savedView)}
+        page={departmentsQuery.data ? { ...departmentsQuery.data, items: applyViewCriteria(departmentsQuery.data.items, savedView, cellText(columns)) } : undefined}
         isLoading={departmentsQuery.isLoading}
         isError={departmentsQuery.isError}
         error={departmentsQuery.error}

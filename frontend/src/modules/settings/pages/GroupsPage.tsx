@@ -272,7 +272,7 @@ export function GroupsPage() {
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title={draft ? draft.name || "New group" : "Groups"} action={action} />
+        <PageHeader title={draft ? draft.name || "New group" : undefined} action={action} />
       </div>
       <div className="px-8 py-6 flex-1 overflow-auto max-w-5xl">
         {error && (

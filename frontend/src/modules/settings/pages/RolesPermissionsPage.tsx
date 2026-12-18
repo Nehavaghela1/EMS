@@ -135,7 +135,6 @@ export function RolesPermissionsPage() {
   return (
     <PageShell>
       <PageHeader
-        title="Roles and permissions"
         description={
           matrix
             ? `What a ${ROLE_LABELS[role]} may do, and whose records. The owner can always do everything.${

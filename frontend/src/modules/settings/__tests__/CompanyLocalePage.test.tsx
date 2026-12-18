@@ -243,7 +243,7 @@ describe("Package 2.3: CompanyLocalePage", () => {
     const user = userEvent.setup();
     render(
       <MemoryRouter initialEntries={["/settings/payroll-portal"]}>
-        <CompanyLocalePage title="Employee payroll portal" sections={["payroll_portal"]} showProfile={false} />
+        <CompanyLocalePage sections={["payroll_portal"]} showProfile={false} />
       </MemoryRouter>,
     );
     await user.click(await screen.findByRole("checkbox", { name: "Bonus letters" }));

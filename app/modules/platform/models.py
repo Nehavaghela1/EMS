@@ -418,3 +418,75 @@ class NotificationPreference(TenantBase):
     recipient: Mapped[str] = mapped_column(String(30), nullable=False)
     in_app: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     email: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+
+
+# --- Saved views (Zoho "Create View") ---
+
+
+class SavedViewVisibility(str, enum.Enum):
+    private = "private"  # the creator only
+    everyone = "everyone"  # every user of the company
+    specific = "specific"  # users matching any row of saved_view_shares
+
+
+class SavedView(TenantBase):
+    """RLS: Yes. One user's named column set and filter for one list screen."""
+
+    __tablename__ = "saved_views"
+    __table_args__ = (
+        Index("ix_saved_views_company_entity", "company_id", "entity"),
+        Index(
+            "uq_saved_views_one_default",
+            "company_id",
+            "created_by",
+            "entity",
+            unique=True,
+            postgresql_where=text("is_default AND deleted_at IS NULL"),
+        ),
+    )
+
+    entity: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    visibility: Mapped[SavedViewVisibility] = mapped_column(
+        Enum(SavedViewVisibility, name="saved_view_visibility"), nullable=False
+    )
+    columns_json: Mapped[list] = mapped_column(JSONB, nullable=False)
+    criteria_json: Mapped[list] = mapped_column(JSONB, nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+
+
+class SavedViewShare(TenantBase):
+    """RLS: Yes. One audience of a ``specific`` view: exactly one of a user, a department,
+    a role or a location."""
+
+    __tablename__ = "saved_view_shares"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(user_id, department_id, role, location_id) = 1",
+            name="ck_saved_view_shares_exactly_one",
+        ),
+        CheckConstraint(
+            "role IS NULL OR role IN ('owner', 'hr_admin', 'manager', 'employee')",
+            name="ck_saved_view_shares_role",
+        ),
+    )
+
+    view_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("saved_views.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("departments.id", ondelete="CASCADE"), nullable=True
+    )
+    role: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("company_locations.id", ondelete="CASCADE"), nullable=True
+    )

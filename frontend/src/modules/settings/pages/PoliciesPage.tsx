@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { AttendancePoliciesTab } from "../components/AttendancePoliciesTab";
 import { WorkCalendarsTab } from "../components/WorkCalendarsTab";
 import { useAuth } from "../../../app/auth-context";
@@ -25,7 +24,6 @@ export function PoliciesPage() {
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
-        <PageHeader title="Policies" />
         <div role="tablist" aria-label="Policies" className="px-8 flex gap-6">
           {tabs.map((t) => (
             <button

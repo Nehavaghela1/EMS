@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
+import { SavedViews } from "../../../shared/components/SavedViews";
+import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
@@ -113,6 +114,7 @@ export function LeavePage() {
 
   const [statusFilter, setStatusFilter] = useState<LeaveStatus | "">("");
   const { page, limit, setPage } = usePagination();
+  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const leavesQuery = useQuery({
     queryKey: ["leaves", { status: statusFilter, employee_id: filterEmployee?.id, page, limit }],
     queryFn: () => listLeaves({ status: statusFilter || undefined, employee_id: filterEmployee?.id, page, limit }),
@@ -298,8 +300,6 @@ export function LeavePage() {
 
   return (
     <div>
-      <PageHeader title="Leave" breadcrumb="Time & leave" />
-
       {user?.employee && (
         <div className="card mb-6">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "12px" }}>
@@ -423,9 +423,12 @@ export function LeavePage() {
           ))}
         </select>
       </div>
+      <div className="mb-3">
+        <SavedViews entity="leaves" columns={viewColumnsOf(columns)} onChange={setSavedView} />
+      </div>
       <DataTable
-        columns={columns}
-        page={leavesQuery.data}
+        columns={applyViewColumns(columns, savedView)}
+        page={leavesQuery.data ? { ...leavesQuery.data, items: applyViewCriteria(leavesQuery.data.items, savedView, cellText(columns)) } : undefined}
         isLoading={leavesQuery.isLoading}
         isError={leavesQuery.isError}
         error={leavesQuery.error}

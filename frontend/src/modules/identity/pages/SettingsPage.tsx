@@ -1,7 +1,6 @@
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { PasswordInput } from "../../../shared/components/PasswordInput";
 import { parseApiError, fieldErrorsFromDetails } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
@@ -48,8 +47,6 @@ export function SettingsPage() {
 
   return (
     <div>
-      <PageHeader title="Settings" breadcrumb="Account" />
-
       {/* ── Admins & Access Control (Owner only) ─────────────── */}
       {canGrant(user, "company.permissions", "configure", "company") && <AdminDelegationSection />}
 

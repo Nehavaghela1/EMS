@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
+import { SavedViews } from "../../../shared/components/SavedViews";
+import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
@@ -108,6 +109,7 @@ export function AttendancePage() {
   );
 
   const { page, limit, setPage } = usePagination();
+  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const historyQuery = useQuery({
     queryKey: ["attendance", "history", { page, limit, employee_id: filterEmployee?.id }],
     queryFn: () => listAttendance({ page, limit, employee_id: filterEmployee?.id }),
@@ -389,8 +391,6 @@ export function AttendancePage() {
 
   return (
     <div>
-      <PageHeader title="Attendance" breadcrumb="Time & leave" />
-
       <TodayAttendanceCard />
 
       <div
@@ -444,9 +444,12 @@ export function AttendancePage() {
         )}
       </div>
 
+      <div className="mb-3">
+        <SavedViews entity="attendance" columns={viewColumnsOf(columns)} onChange={setSavedView} />
+      </div>
       <DataTable
-        columns={columns}
-        page={historyQuery.data}
+        columns={applyViewColumns(columns, savedView)}
+        page={historyQuery.data ? { ...historyQuery.data, items: applyViewCriteria(historyQuery.data.items, savedView, cellText(columns)) } : undefined}
         isLoading={historyQuery.isLoading}
         isError={historyQuery.isError}
         error={historyQuery.error}

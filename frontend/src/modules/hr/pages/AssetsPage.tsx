@@ -22,11 +22,14 @@ import {
   type AssetItem,
 } from "../assetApi";
 import { listEmployees } from "../api";
+import { SavedViews } from "../../../shared/components/SavedViews";
+import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 
 export function AssetsPage() {
   const qc = useQueryClient();
   const canWaive = useCan("hr.asset_recovery");
   const [q, setQ] = useState("");
+  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const [category, setCategory] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -129,8 +132,6 @@ export function AssetsPage() {
   return (
     <PageShell>
       <PageHeader
-        title="Company Assets"
-        description="Track company assets, assignments, and exit clearance recovery."
         actions={
           <Button variant="primary" onClick={() => setCreateOpen(true)}>
             Add Asset
@@ -163,10 +164,17 @@ export function AssetsPage() {
           </Select>
         </div>
 
+        <div className="mb-3">
+          <SavedViews entity="assets" columns={viewColumnsOf(columns)} onChange={setSavedView} />
+        </div>
         {assets.length === 0 ? (
           <EmptyState title="No assets found" description="Add a company asset to start tracking." />
         ) : (
-          <DataTable<AssetItem> columns={columns} rows={assets} rowKey={(a) => a.id} />
+          <DataTable<AssetItem>
+            columns={applyViewColumns(columns, savedView)}
+            rows={applyViewCriteria(assets, savedView, cellText(columns))}
+            rowKey={(a) => a.id}
+          />
         )}
       </Card>
 

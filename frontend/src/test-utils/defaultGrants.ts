@@ -160,6 +160,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "platform.saved_views": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.search": {
       "level": "view",
       "mode": "default",
@@ -542,6 +547,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "platform.saved_views": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.search": {
       "level": "view",
       "mode": "default",
@@ -828,6 +838,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "view",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.saved_views": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     },
     "platform.search": {
       "level": "view",
@@ -1215,6 +1230,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "view",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.saved_views": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     },
     "platform.search": {
       "level": "view",

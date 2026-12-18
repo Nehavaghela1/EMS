@@ -297,7 +297,7 @@ describe("Sub-feature 4.2: Punch In/Out Frontend (TodayAttendanceCard)", () => {
     });
   });
 
-  it("shows attendance exempt badge for owner", async () => {
+  it("shows no punch controls and no exempt blurb for owner", async () => {
     vi.mocked(timeLeaveApi.listAttendance).mockResolvedValue({
       items: [],
       total: 0,
@@ -309,10 +309,10 @@ describe("Sub-feature 4.2: Punch In/Out Frontend (TodayAttendanceCard)", () => {
 
     renderCard("owner", true);
 
-    await waitFor(() => {
-      expect(screen.getByText(/Executive Account — Attendance Exempt/)).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Check in" })).not.toBeInTheDocument();
-    });
+    await waitFor(() => expect(timeLeaveApi.listAttendance).toHaveBeenCalled());
+    expect(screen.queryByText(/Executive Account — Attendance Exempt/)).toBeNull();
+    expect(screen.queryByText(/tracking is disabled for your account/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check in" })).not.toBeInTheDocument();
   });
 
   it("shows missing check-out warning for unclosed past session", async () => {

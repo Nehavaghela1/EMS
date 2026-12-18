@@ -212,10 +212,7 @@ export function ReimbursementsPage() {
   return (
     <div className="container">
       <div className="page-header flex justify-between align-center page-header-responsive">
-        <div>
-          <h1>Reimbursements</h1>
-          <p className="text-muted">Submit official business expense claims and track payroll payout approvals</p>
-        </div>
+        <div />
         {canClaim && (
           <button className="btn btn-primary" onClick={() => setShowSubmitModal(true)}>
             + Submit Claim

@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { parseApiError } from "../../../shared/api/errors";
@@ -74,7 +73,6 @@ export function DashboardPage() {
   });
   const activePip = activePipQuery.data;
 
-  const isOwnerOrHr = data?.role === "owner" || data?.role === "hr_admin";
   const isEmployee = data?.role === "employee";
   const [spaceTab, setSpaceTab] = useState<"my_space" | "team" | "organization">("my_space");
   const [homeTab, setHomeTab] = useState<"overview" | "dashboard" | "calendar">(() => {
@@ -304,8 +302,6 @@ export function DashboardPage() {
         <MySpaceOverview announcements={announcementsQuery.data ?? []} />
       ) : (
         <>
-          {/* Suppress duplicate generic header for owner/hr/employee who have tailored hero banners */}
-          {!isOwnerOrHr && !isEmployee && <PageHeader title="Dashboard" breadcrumb="Overview" />}
 
       {/* Persistent Amber PIP Warning Banner — suppressed for owners */}
       {activePip && user?.role !== 'owner' && (

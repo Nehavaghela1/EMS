@@ -8,7 +8,6 @@ import { listEmployees, type Employee } from "../../hr/api";
 import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
 import { useTimer } from "../../../app/timer-context";
-import { PageHeader } from "../../../shared/components/PageHeader";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import { canGrant } from "../../../app/useCan";
 
@@ -301,10 +300,6 @@ export function TimesheetsPage() {
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-4)" }}>
-        <PageHeader
-          title="Timesheets"
-          breadcrumb="Projects & Work"
-        />
         <div style={{ display: "flex", gap: "10px" }}>
 {canLog && (
           <button

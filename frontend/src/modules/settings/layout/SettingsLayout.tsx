@@ -39,7 +39,6 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="settings-area">
-      <h1 className="settings-title">Settings</h1>
       <nav aria-label="Settings" className="settings-nav">
         <div className="settings-tabs-scroll">
           <div role="tablist" aria-label="Settings groups" className="settings-tabs">
