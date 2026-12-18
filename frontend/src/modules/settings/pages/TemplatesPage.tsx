@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCanEdit } from "../../../app/useCanEdit";
 import {
   listTemplates,
   previewTemplate,
@@ -17,6 +18,9 @@ import {
  */
 
 export function TemplatesPage() {
+  // Save (PUT), Use default wording (DELETE) and Preview (POST .../preview) all need
+  // platform.templates configure company; reading the list and one template needs view.
+  const { canConfigure } = useCanEdit("platform.templates", "company");
   const [params, setParams] = useSearchParams();
   const [templates, setTemplates] = useState<MessageTemplate[] | null>(null);
   const [subject, setSubject] = useState("");
@@ -96,16 +100,18 @@ export function TemplatesPage() {
                 >
                   Back to templates
                 </button>
-                <button
-                  type="button"
-                  disabled={busy || !dirty || !subject.trim() || !body.trim()}
-                  onClick={() =>
-                    run(async () => replaceOne(await saveTemplate(selected.key, subject, body)), "Template saved.")
-                  }
-                  className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50"
-                >
-                  Save
-                </button>
+                {canConfigure && (
+                  <button
+                    type="button"
+                    disabled={busy || !dirty || !subject.trim() || !body.trim()}
+                    onClick={() =>
+                      run(async () => replaceOne(await saveTemplate(selected.key, subject, body)), "Template saved.")
+                    }
+                    className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50"
+                  >
+                    Save
+                  </button>
+                )}
               </div>
             ) : undefined
           }
@@ -166,50 +172,67 @@ export function TemplatesPage() {
                 <label htmlFor="tpl-subject" className="block text-sm text-slate-800 mb-1">
                   Subject
                 </label>
-                <input
-                  id="tpl-subject"
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  className="border border-slate-300 rounded px-2 py-1 text-sm w-full mb-3"
-                />
+                {canConfigure ? (
+                  <input
+                    id="tpl-subject"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    className="border border-slate-300 rounded px-2 py-1 text-sm w-full mb-3"
+                  />
+                ) : (
+                  <p id="tpl-subject" className="text-sm text-slate-800 mb-3">
+                    {subject}
+                  </p>
+                )}
                 <label htmlFor="tpl-body" className="block text-sm text-slate-800 mb-1">
                   Body
                 </label>
-                <textarea
-                  id="tpl-body"
-                  ref={bodyRef}
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  rows={12}
-                  className="border border-slate-300 rounded px-2 py-1 text-sm w-full font-mono"
-                />
-                <div className="flex gap-4 mt-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      run(async () => {
-                        const p = await previewTemplate(selected.key, subject, body);
-                        setPreview({ subject: p.subject, text: p.text });
-                      }, "Preview updated.")
-                    }
-                    className="text-sm text-indigo-700 hover:underline"
+                {canConfigure ? (
+                  <textarea
+                    id="tpl-body"
+                    ref={bodyRef}
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    rows={12}
+                    className="border border-slate-300 rounded px-2 py-1 text-sm w-full font-mono"
+                  />
+                ) : (
+                  <pre
+                    id="tpl-body"
+                    className="text-sm text-slate-700 whitespace-pre-wrap border border-slate-200 rounded-md p-3 font-mono"
                   >
-                    Preview
-                  </button>
-                  {selected.is_custom && (
+                    {body}
+                  </pre>
+                )}
+                {canConfigure && (
+                  <div className="flex gap-4 mt-2">
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        run(async () => replaceOne(await resetTemplate(selected.key)), "Default wording restored.")
+                        run(async () => {
+                          const p = await previewTemplate(selected.key, subject, body);
+                          setPreview({ subject: p.subject, text: p.text });
+                        }, "Preview updated.")
                       }
-                      className="text-sm text-slate-600 hover:underline"
+                      className="text-sm text-indigo-700 hover:underline"
                     >
-                      Use default wording
+                      Preview
                     </button>
-                  )}
-                </div>
+                    {selected.is_custom && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => replaceOne(await resetTemplate(selected.key)), "Default wording restored.")
+                        }
+                        className="text-sm text-slate-600 hover:underline"
+                      >
+                        Use default wording
+                      </button>
+                    )}
+                  </div>
+                )}
               </section>
               {preview && (
                 <section aria-labelledby="tpl-preview">
@@ -227,17 +250,21 @@ export function TemplatesPage() {
               <h2 id="tpl-fields" className="text-base font-semibold text-slate-900">
                 Fields
               </h2>
-              <p className="text-sm text-slate-500 mb-3">Click to insert into the body.</p>
+              {canConfigure && <p className="text-sm text-slate-500 mb-3">Click to insert into the body.</p>}
               <ul className="text-sm">
                 {selected.fields.map((f) => (
                   <li key={f.name} className="py-1 border-b border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => insert(f.name)}
-                      className="text-indigo-700 hover:underline font-mono text-xs"
-                    >
-                      {`{{ ${f.name} }}`}
-                    </button>
+                    {canConfigure ? (
+                      <button
+                        type="button"
+                        onClick={() => insert(f.name)}
+                        className="text-indigo-700 hover:underline font-mono text-xs"
+                      >
+                        {`{{ ${f.name} }}`}
+                      </button>
+                    ) : (
+                      <span className="font-mono text-xs">{`{{ ${f.name} }}`}</span>
+                    )}
                     <div className="text-xs text-slate-500">{f.description}</div>
                   </li>
                 ))}

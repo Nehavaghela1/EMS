@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
 import { listLocations, type CompanyLocation } from "../../identity/api";
 import {
   createWorkCalendar,
@@ -30,6 +31,8 @@ function toggle(list: number[], value: number): number[] {
 }
 
 export function WorkCalendarsTab() {
+  // Create, edit and delete all need configure on time_leave.work_calendars (company).
+  const canConfigure = useCan("time_leave.work_calendars", "configure", "company");
   const [calendars, setCalendars] = useState<WorkCalendar[] | null>(null);
   const [locations, setLocations] = useState<CompanyLocation[]>([]);
   const [form, setForm] = useState<WorkCalendarInput>(EMPTY);
@@ -107,7 +110,7 @@ export function WorkCalendarsTab() {
         {calendars === null ? (
           <p className="text-slate-400">Loading…</p>
         ) : calendars.length === 0 ? (
-          <p className="text-sm text-slate-600">No location calendars. Add one below.</p>
+          <p className="text-sm text-slate-600">No location calendars.{canConfigure ? " Add one below." : ""}</p>
         ) : (
           <table className="w-full text-left text-sm border-t border-slate-200">
             <thead className="text-slate-500">
@@ -116,7 +119,7 @@ export function WorkCalendarsTab() {
                 <th className="py-2 pr-4 font-medium">Weekly off</th>
                 <th className="py-2 pr-4 font-medium">Saturdays off</th>
                 <th className="py-2 pr-4 font-medium">Half days</th>
-                <th className="py-2" />
+                {canConfigure && <th className="py-2" />}
               </tr>
             </thead>
             <tbody>
@@ -126,6 +129,7 @@ export function WorkCalendarsTab() {
                   <td className="py-2 pr-4">{days(c.weekend_days)}</td>
                   <td className="py-2 pr-4">{c.saturday_off_weeks.length ? c.saturday_off_weeks.join(", ") : "None"}</td>
                   <td className="py-2 pr-4">{days(c.half_day_weekdays)}</td>
+                  {canConfigure && (
                   <td className="py-2 text-right whitespace-nowrap">
                     <button
                       type="button"
@@ -143,12 +147,14 @@ export function WorkCalendarsTab() {
                       Delete
                     </button>
                   </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </section>
+      {canConfigure && (
       <section aria-labelledby="wc-form">
         <h2 id="wc-form" className="text-base font-semibold text-slate-900 mb-2">{editing ? "Edit calendar" : "New calendar"}</h2>
         <div className="grid grid-cols-2 gap-3 max-w-xl text-sm mb-3">
@@ -192,6 +198,7 @@ export function WorkCalendarsTab() {
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }

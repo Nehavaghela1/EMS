@@ -30,6 +30,12 @@ const mockUser: AuthContextModule.CurrentUser = {
     position: "Software Engineer",
   },
   permissions: [],
+  // An employee's self-service payroll grants (own scope).
+  grants: {
+    "payroll.payslips": { level: "view", scope: "own", mode: "allow" },
+    "payroll.statements": { level: "view", scope: "own", mode: "allow" },
+    "payroll.bank_accounts": { level: "operate", scope: "own", mode: "allow" },
+  },
 };
 
 const mockCompany: identityApi.CompanyResponse = {

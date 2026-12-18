@@ -6,6 +6,31 @@ import { AxiosError, AxiosHeaders } from "axios";
 import { TemplatesPage } from "../pages/TemplatesPage";
 import * as platformApi from "../../platform/api";
 import type { MessageTemplate } from "../../platform/api";
+import * as AuthContextModule from "../../../app/auth-context";
+
+type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
+
+/** The signed-in person: the owner (every grant) unless a role and grants are given. */
+function signIn(role: "owner" | "hr_admin" = "owner", grants: Grants = {}) {
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "hr@acme.test",
+      role,
+      company_id: "c1",
+      is_active: true,
+      must_change_password: false,
+      employee: null,
+      permissions: [],
+      grants,
+    } as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
+}
 
 const TPL: MessageTemplate = {
   key: "leave.decision",
@@ -32,7 +57,10 @@ function renderPage(path = "/settings/templates") {
 }
 
 describe("Package 5.3: TemplatesPage", () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    signIn();
+  });
 
   it("lists templates and opens one from the link", async () => {
     vi.spyOn(platformApi, "listTemplates").mockResolvedValue([TPL]);

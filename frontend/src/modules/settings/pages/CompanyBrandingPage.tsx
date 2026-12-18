@@ -2,8 +2,12 @@ import { useEffect, useState } from "react";
 import { Button, Card, FormRow, PageHeader, PageShell } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { getMyCompany, updateMyCompany } from "../../identity/api";
+import { useCan } from "../../../app/useCan";
 
 export function CompanyBrandingPage() {
+  // PUT /companies/me needs operate on company.profile (company); without it the values
+  // are shown as plain text.
+  const canEdit = useCan("company.profile", "operate", "company");
   const [logoUrl, setLogoUrl] = useState("");
   const [brandColor, setBrandColor] = useState("#2f5bea");
   const [subdomain, setSubdomain] = useState("");
@@ -45,9 +49,11 @@ export function CompanyBrandingPage() {
         title="Branding"
         description="Your company logo, brand colour, and workspace subdomain."
         actions={
-          <Button variant="primary" onClick={save} disabled={saving}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
+          canEdit ? (
+            <Button variant="primary" onClick={save} disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          ) : undefined
         }
       />
       {error && (
@@ -62,6 +68,7 @@ export function CompanyBrandingPage() {
       )}
       <Card title="Visual identity">
         <FormRow label="Logo URL" htmlFor="brand-logo">
+          {canEdit ? (
           <input
             id="brand-logo"
             type="url"
@@ -70,8 +77,12 @@ export function CompanyBrandingPage() {
             placeholder="https://example.com/logo.png"
             className="border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary w-full"
           />
+          ) : (
+            <span id="brand-logo">{logoUrl || "—"}</span>
+          )}
         </FormRow>
         <FormRow label="Brand colour" htmlFor="brand-color">
+          {canEdit ? (
           <input
             id="brand-color"
             type="text"
@@ -80,8 +91,12 @@ export function CompanyBrandingPage() {
             placeholder="#2f5bea"
             className="border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary w-40"
           />
+          ) : (
+            <span id="brand-color">{brandColor || "—"}</span>
+          )}
         </FormRow>
         <FormRow label="Subdomain" htmlFor="brand-subdomain" helpText="Used for your company's sign-in URL.">
+          {canEdit ? (
           <input
             id="brand-subdomain"
             type="text"
@@ -90,6 +105,9 @@ export function CompanyBrandingPage() {
             placeholder="acme"
             className="border border-border-strong rounded-control px-3 py-2 text-body bg-surface text-text-primary w-64"
           />
+          ) : (
+            <span id="brand-subdomain">{subdomain || "—"}</span>
+          )}
         </FormRow>
       </Card>
     </PageShell>

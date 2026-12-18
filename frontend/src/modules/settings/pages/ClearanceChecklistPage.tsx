@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
 import {
   addChecklistItem,
   listChecklistItems,
@@ -24,6 +25,8 @@ const FUNCTIONS: { key: ClearanceFunction; label: string; example: string }[] = 
 ];
 
 export function ClearanceChecklistPage() {
+  // Adding and removing an item both need configure on hr.clearance_checklist (company).
+  const canConfigure = useCan("hr.clearance_checklist", "configure", "company");
   const [items, setItems] = useState<ChecklistItem[] | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [departmentId, setDepartmentId] = useState<string>("");
@@ -116,6 +119,7 @@ export function ClearanceChecklistPage() {
                           {i.inherited ? (
                             <span className="text-xs text-slate-400">Company-wide</span>
                           ) : (
+                            canConfigure && (
                             <button
                               type="button"
                               aria-label={`Remove ${i.label}`}
@@ -124,11 +128,13 @@ export function ClearanceChecklistPage() {
                             >
                               Remove
                             </button>
+                            )
                           )}
                         </li>
                       ))}
                     </ul>
                   )}
+                  {canConfigure && (
                   <div className="flex gap-2">
                     <input
                       aria-label={`New ${f.label} item`}
@@ -152,6 +158,7 @@ export function ClearanceChecklistPage() {
                       Add to {f.label}
                     </button>
                   </div>
+                  )}
                 </section>
               );
             })}

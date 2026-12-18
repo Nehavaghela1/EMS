@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHeader, PageShell, Card, DataTable, Button, type DataTableColumn } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCanEdit } from "../../../app/useCanEdit";
 import { featureText } from "./featureNames";
 import {
   getPermissionMatrix,
@@ -82,6 +83,10 @@ export function RolesPermissionsPage() {
       .catch((err: unknown) => setError(parseApiError(err).message));
   }, []);
 
+  // Save is PUT /companies/me/permissions: company.permissions configure company. The
+  // server's can_edit / cell.editable add its own rules (never the owner or your own role).
+  const { canConfigure } = useCanEdit("company.permissions", "company");
+  const canEdit = canConfigure && !!matrix?.can_edit;
   const changes = useMemo(() => Object.values(draft), [draft]);
   const roles = useMemo(() => (matrix?.roles ?? []).filter((r) => r !== "owner"), [matrix]);
 
@@ -134,12 +139,12 @@ export function RolesPermissionsPage() {
         description={
           matrix
             ? `What a ${ROLE_LABELS[role]} may do, and whose records. The owner can always do everything.${
-                matrix.can_edit ? " You cannot change your own role." : " Only the owner can change this."
+                canEdit ? " You cannot change your own role." : " Only the owner can change this."
               } Whether something needs approval first is set on Settings → Approvals.`
             : undefined
         }
         actions={
-          matrix?.can_edit ? (
+          canEdit ? (
             <Button
               variant="primary"
               onClick={save}
@@ -228,7 +233,7 @@ export function RolesPermissionsPage() {
                       {!atDefault && (
                         <div className="text-caption text-text-muted flex items-center gap-2">
                           <span>Default: {grantLabel(cell.default_level, cell.default_scope)}</span>
-                          {cell.editable && (
+                          {canConfigure && cell.editable && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -256,7 +261,7 @@ export function RolesPermissionsPage() {
                   const value = current(row.key, cell);
                   const { name } = featureText(row.key, row.description);
                   const label = `${name} — ${ROLE_LABELS[cell.role]}`;
-                  if (!cell.editable) {
+                  if (!(canConfigure && cell.editable)) {
                     return (
                       <span aria-label={label} className="text-body text-text-muted">
                         {grantLabel(cell.level, cell.scope)}
@@ -285,7 +290,7 @@ export function RolesPermissionsPage() {
                 widthClass: "w-1/4",
                 render: (row) => {
                   const cell = row.cells.find((c) => c.role === role);
-                  if (!cell || !cell.editable) return null;
+                  if (!cell || !(canConfigure && cell.editable)) return null;
                   const value = current(row.key, cell);
                   if (value.level === "none") return null;
                   const { name } = featureText(row.key, row.description);

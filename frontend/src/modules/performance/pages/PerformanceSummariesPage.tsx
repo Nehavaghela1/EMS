@@ -10,6 +10,7 @@ import {
   type PerformanceSummary,
 } from "../api";
 import { listEmployees } from "../../hr/api";
+import { useCan } from "../../../app/useCan";
 
 interface TooltipState {
   visible: boolean;
@@ -20,6 +21,7 @@ interface TooltipState {
 }
 
 export function PerformanceSummariesPage() {
+  const canProposeRaise = useCan("payroll.raises", "operate", "team");
   const [selectedCycleId, setSelectedCycleId] = useState<string>("");
   const [sortField, setSortField] = useState<keyof PerformanceSummary | "employee_name">("employee_name");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
@@ -653,7 +655,7 @@ export function PerformanceSummariesPage() {
                     >
                       {row.status === "finalized" ? "View Summary →" : "Review →"}
                     </Link>
-                    {row.salary_revision_recommended && row.summary_id && (
+                    {canProposeRaise && row.salary_revision_recommended && row.summary_id && (
                       <Link
                         to={`/payroll/raises?employee=${row.employee_id}&summary=${row.summary_id}`}
                         className="btn btn-sm btn-ghost"

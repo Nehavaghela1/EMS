@@ -6,6 +6,38 @@ import { MyLettersPage } from "../pages/MyLettersPage";
 import { LetterRequestsPage } from "../pages/LetterRequestsPage";
 import * as hrApi from "../api";
 import type { Letter, LetterTypeInfo } from "../api";
+import * as AuthContextModule from "../../../app/auth-context";
+
+type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
+
+/** The signed-in person with exactly the grants the scenario needs. */
+function signIn(role: "employee" | "hr_admin", grants: Grants) {
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "someone@acme.test",
+      role,
+      company_id: "c1",
+      is_active: true,
+      must_change_password: false,
+      employee: null,
+      permissions: [],
+      grants,
+    } as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
+}
+
+const EMPLOYEE_GRANTS = { "hr.letters": { level: "operate", scope: "own", mode: "default" } } satisfies Grants;
+const HR_GRANTS = {
+  "hr.letters": { level: "view", scope: "company", mode: "default" },
+  "hr.letters_issue": { level: "operate", scope: "company", mode: "default" },
+  "hr.employees": { level: "view", scope: "company", mode: "default" },
+} satisfies Grants;
 
 const TYPES: LetterTypeInfo[] = [
   { key: "experience", label: "Experience certificate", needs_purpose: false, for_former_employees: true },
@@ -39,6 +71,7 @@ describe("Package 6.4: letters", () => {
   });
 
   it("an employee can only ask for current-employee letters, with a purpose", async () => {
+    signIn("employee", EMPLOYEE_GRANTS);
     const user = userEvent.setup();
     vi.spyOn(hrApi, "listMyLetters").mockResolvedValue([]);
     const send = vi.spyOn(hrApi, "requestLetter").mockResolvedValue(letter({}));
@@ -60,6 +93,7 @@ describe("Package 6.4: letters", () => {
   });
 
   it("an issued letter can be downloaded and a pending one cancelled", async () => {
+    signIn("employee", EMPLOYEE_GRANTS);
     const user = userEvent.setup();
     vi.spyOn(hrApi, "listMyLetters").mockResolvedValue([
       letter({ id: "a", status: "issued" }),
@@ -79,6 +113,7 @@ describe("Package 6.4: letters", () => {
   });
 
   it("HR issues and rejects with a reason", async () => {
+    signIn("hr_admin", HR_GRANTS);
     const user = userEvent.setup();
     vi.spyOn(hrApi, "listLetterRequests").mockResolvedValue([letter({ id: "x" }), letter({ id: "y", employee_name: "Ravi" })]);
     const issue = vi.spyOn(hrApi, "issueLetter").mockResolvedValue(letter({ status: "issued" }));
@@ -100,6 +135,7 @@ describe("Package 6.4: letters", () => {
   });
 
   it("HR issues a relieving letter directly for a former employee", async () => {
+    signIn("hr_admin", HR_GRANTS);
     const user = userEvent.setup();
     vi.spyOn(hrApi, "listLetterRequests").mockResolvedValue([]);
     const find = vi.spyOn(hrApi, "listEmployees").mockResolvedValue({

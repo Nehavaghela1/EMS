@@ -5,8 +5,34 @@ import { MemoryRouter } from "react-router-dom";
 import { PayrollInputsPage } from "../pages/PayrollInputsPage";
 import * as payroll from "../api";
 import * as hr from "../../hr/api";
+import * as AuthContextModule from "../../../app/auth-context";
 
 const EMP = { id: "e1", first_name: "Asha", last_name: "Rao", employee_code: "ACME-0001" } as hr.Employee;
+
+const OPERATE = { level: "operate", scope: "company", mode: "allow" } as const;
+
+/** Payroll staff who may run payroll and change this month's inputs. */
+function signInPayrollStaff() {
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: {
+      id: "u-hr",
+      email: "hr@acme.test",
+      role: "hr_admin",
+      company_id: "c",
+      grants: {
+        "payroll.runs": OPERATE,
+        "payroll.adjustments": OPERATE,
+        "payroll.holds": OPERATE,
+        "payroll.statutory_overrides": OPERATE,
+      },
+    } as unknown as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
+}
 
 function renderPage() {
   return render(
@@ -19,6 +45,7 @@ function renderPage() {
 describe("Package 8.6: Payroll inputs", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    signInPayrollStaff();
     vi.spyOn(hr, "listEmployees").mockResolvedValue({ items: [EMP], total: 1, page: 1, limit: 200, pages: 1 } as unknown as Awaited<ReturnType<typeof hr.listEmployees>>);
     vi.spyOn(payroll, "getPayrollReadiness").mockResolvedValue({
       month: 11,
@@ -84,6 +111,7 @@ describe("Package 8.6: Payroll inputs", () => {
 describe("Packages 8.7 / 8.8: automatic lines in the run gate", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    signInPayrollStaff();
     vi.spyOn(hr, "listEmployees").mockResolvedValue({ items: [], total: 0, page: 1, limit: 200, pages: 0 } as unknown as Awaited<ReturnType<typeof hr.listEmployees>>);
     vi.spyOn(payroll, "getPayrollReadiness").mockResolvedValue({ month: 11, year: 2026, ready: true, checks: [] });
   });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
 import { listGroupMembers, listGroups, type GroupListItem, type GroupMemberPreview } from "../../hr/api";
 import {
   createOvertimePolicy,
@@ -26,6 +27,10 @@ const WAGE_BASE: Record<WageBase, string> = {
 const EMPTY: OvertimePolicyInput = { name: "", multiplier: "2.0", wage_base: "basic_da", group_id: null, priority: 100, is_active: true };
 
 export function OvertimePage() {
+  // Creating, editing and deleting a policy all need configure on payroll.overtime; the
+  // group member preview needs view on hr.groups (company scope).
+  const canConfigure = useCan("payroll.overtime", "configure", "company");
+  const canViewGroups = useCan("hr.groups", "view", "company");
   const [policies, setPolicies] = useState<OvertimePolicy[] | null>(null);
   const [groups, setGroups] = useState<GroupListItem[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
@@ -41,18 +46,21 @@ export function OvertimePage() {
 
   useEffect(() => {
     reload().catch((err: unknown) => setError(parseApiError(err).message));
-    listGroups().then(setGroups).catch(() => setGroups([]));
   }, []);
 
   useEffect(() => {
-    if (isDefault || !form.group_id) {
+    if (canViewGroups) listGroups().then(setGroups).catch(() => setGroups([]));
+  }, [canViewGroups]);
+
+  useEffect(() => {
+    if (isDefault || !form.group_id || !canViewGroups) {
       setPreview(null);
       return;
     }
     listGroupMembers(form.group_id)
       .then((p) => setPreview(p.items))
       .catch(() => setPreview([]));
-  }, [form.group_id, isDefault]);
+  }, [form.group_id, isDefault, canViewGroups]);
 
   const groupOf = (id: string | null) => (id ? groups.find((g) => g.id === id) : undefined);
   const defaultTaken = (policies ?? []).some((p) => p.group_id === null && p.id !== editing);
@@ -105,9 +113,11 @@ export function OvertimePage() {
         <PageHeader
           title="Overtime"
           action={
-            <button type="button" disabled={!canSave} onClick={save} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50">
-              Save
-            </button>
+            canConfigure ? (
+              <button type="button" disabled={!canSave} onClick={save} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md disabled:opacity-50">
+                Save
+              </button>
+            ) : undefined
           }
         />
       </div>
@@ -131,7 +141,7 @@ export function OvertimePage() {
           {policies === null ? (
             <p className="text-slate-400">Loading…</p>
           ) : policies.length === 0 ? (
-            <p className="text-sm text-slate-600">No overtime policies yet. Add one below.</p>
+            <p className="text-sm text-slate-600">No overtime policies yet.{canConfigure ? " Add one below." : ""}</p>
           ) : (
             <table className="w-full text-left text-sm border-t border-slate-200">
               <thead className="text-slate-500">
@@ -141,7 +151,7 @@ export function OvertimePage() {
                   <th className="py-2 pr-4 font-medium">Wage base</th>
                   <th className="py-2 pr-4 font-medium">Applies to</th>
                   <th className="py-2 pr-4 font-medium text-right">Members</th>
-                  <th className="py-2" />
+                  {canConfigure && <th className="py-2" />}
                 </tr>
               </thead>
               <tbody>
@@ -152,10 +162,12 @@ export function OvertimePage() {
                     <td className="py-2 pr-4">{WAGE_BASE[p.wage_base]}</td>
                     <td className="py-2 pr-4">{p.group_id ? groupOf(p.group_id)?.name ?? "A group" : "Company default"}</td>
                     <td className="py-2 pr-4 text-right">{p.group_id ? groupOf(p.group_id)?.member_count ?? "" : ""}</td>
-                    <td className="py-2 text-right whitespace-nowrap">
-                      <button type="button" aria-label={`Edit ${p.name}`} className="text-indigo-700 hover:underline mr-3" onClick={() => open(p)}>Edit</button>
-                      <button type="button" aria-label={`Delete ${p.name}`} className="text-slate-600 hover:underline" onClick={() => remove(p.id)}>Delete</button>
-                    </td>
+                    {canConfigure && (
+                      <td className="py-2 text-right whitespace-nowrap">
+                        <button type="button" aria-label={`Edit ${p.name}`} className="text-indigo-700 hover:underline mr-3" onClick={() => open(p)}>Edit</button>
+                        <button type="button" aria-label={`Delete ${p.name}`} className="text-slate-600 hover:underline" onClick={() => remove(p.id)}>Delete</button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -163,6 +175,7 @@ export function OvertimePage() {
           )}
         </section>
 
+        {canConfigure && (
         <section aria-labelledby="ot-edit">
           <h2 id="ot-edit" className="text-base font-semibold text-slate-900 mb-2">{editing ? "Edit policy" : "New policy"}</h2>
           <div className="grid grid-cols-2 gap-3 max-w-2xl text-sm">
@@ -216,6 +229,7 @@ export function OvertimePage() {
             </button>
           )}
         </section>
+        )}
       </div>
     </div>
   );

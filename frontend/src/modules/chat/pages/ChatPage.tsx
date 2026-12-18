@@ -17,6 +17,7 @@ import {
   sendChatMessage,
 } from "../api";
 import { listEmployees } from "../../hr/api";
+import { useCan } from "../../../app/useCan";
 
 export function ChatPage() {
   const qc = useQueryClient();
@@ -25,23 +26,30 @@ export function ChatPage() {
   const [newOpen, setNewOpen] = useState(false);
   const [selectedEmpId, setSelectedEmpId] = useState("");
   const [groupName, setGroupName] = useState("");
+  // Every /chat route is hr.employees view own. Picking a colleague also lists
+  // GET /employees, which is hr.employees view team.
+  const canChat = useCan("hr.employees", "view", "own");
+  const canListColleagues = useCan("hr.employees", "view", "team");
+  const canStartChat = canChat && canListColleagues;
 
   const threadsQuery = useQuery({
     queryKey: ["chat", "threads"],
     queryFn: listChatThreads,
+    enabled: canChat,
     refetchInterval: 15000,
   });
 
   const messagesQuery = useQuery({
     queryKey: ["chat", "messages", activeThreadId],
     queryFn: () => listChatMessages(activeThreadId!),
-    enabled: Boolean(activeThreadId),
+    enabled: canChat && Boolean(activeThreadId),
     refetchInterval: activeThreadId ? 4000 : false,
   });
 
   const employeesQuery = useQuery({
     queryKey: ["employees", "chat-directory"],
     queryFn: () => listEmployees({ page: 1, limit: 100 }),
+    enabled: canStartChat,
   });
 
   useEffect(() => {
@@ -90,12 +98,15 @@ export function ChatPage() {
         title="Chat"
         description="Direct and group text messaging with your team."
         actions={
-          <Button variant="primary" onClick={() => setNewOpen(true)}>
-            New Chat
-          </Button>
+          canStartChat ? (
+            <Button variant="primary" onClick={() => setNewOpen(true)}>
+              New Chat
+            </Button>
+          ) : undefined
         }
       />
 
+      {canChat && (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card>
           <div className="flex flex-col gap-2">
@@ -190,7 +201,9 @@ export function ChatPage() {
           </Card>
         </div>
       </div>
+      )}
 
+      {canStartChat && (
       <Drawer open={newOpen} onClose={() => setNewOpen(false)} title="Start a Chat">
         <div className="flex flex-col gap-3">
           <FormRow label="Colleague" required>
@@ -221,6 +234,7 @@ export function ChatPage() {
           </Button>
         </div>
       </Drawer>
+      )}
     </PageShell>
   );
 }

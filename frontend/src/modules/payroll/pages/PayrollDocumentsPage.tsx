@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { getMyCompany, type CompanyResponse } from "../../identity/api";
 import { useAuth } from "../../../app/auth-context";
+import { useCan } from "../../../app/useCan";
 import { parseApiError } from "../../../shared/api/errors";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
 import { TaxWorksheetModal } from "../components/TaxWorksheetModal";
@@ -27,6 +28,8 @@ const PORTAL_FOLDER: Partial<Record<DocumentFolder, string>> = {
 
 export function PayrollDocumentsPage() {
   const { user } = useAuth();
+  const canPayslips = useCan("payroll.payslips", "view");
+  const canStatements = useCan("payroll.statements", "view");
   const [payslips, setPayslips] = useState<PayrollItem[]>([]);
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [portal, setPortal] = useState<PayrollPortal | null>(null);
@@ -53,10 +56,11 @@ export function PayrollDocumentsPage() {
       setLoading(true);
       setError(null);
       try {
+        // Payslips list and portal choices both need payroll.payslips view (own).
         const [payslipData, companyData, portalData] = await Promise.all([
-          listMyPayslips(),
+          canPayslips ? listMyPayslips() : Promise.resolve([]),
           getMyCompany().catch(() => null),
-          getPayrollPortal().catch(() => null),
+          canPayslips ? getPayrollPortal().catch(() => null) : Promise.resolve(null),
         ]);
         setPayslips(payslipData);
         setCompany(companyData);
@@ -68,7 +72,7 @@ export function PayrollDocumentsPage() {
       }
     }
     loadData();
-  }, []);
+  }, [canPayslips]);
 
   const handleDownloadPayslip = async (item: PayrollItem) => {
     setDownloadingId(item.id);
@@ -181,6 +185,11 @@ export function PayrollDocumentsPage() {
     },
   ];
   const folders = allFolders.filter((f) => {
+    // payslips: GET /payroll/payslips/me; tax worksheet lists payslips and reads
+    // /payroll/tax-worksheet/me; letters read /payroll/letters/me/* (payroll.statements).
+    if (f.id === "payslips" && !canPayslips) return false;
+    if (f.id === "tax_worksheet" && !(canPayslips && canStatements)) return false;
+    if ((f.id === "salary_revision" || f.id === "bonus_letter") && !canStatements) return false;
     const choice = PORTAL_FOLDER[f.id];
     return !choice || (portal?.documents ?? []).includes(choice);
   });

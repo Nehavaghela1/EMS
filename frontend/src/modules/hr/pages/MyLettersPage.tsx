@@ -11,6 +11,7 @@ import {
   type LetterType,
   type LetterTypeInfo,
 } from "../api";
+import { useCanEdit } from "../../../app/useCanEdit";
 
 /**
  * My letters (phase 6, package 6.4). An employee asks HR for a bonafide certificate or
@@ -33,6 +34,7 @@ export function MyLettersPage() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { canOperate } = useCanEdit("hr.letters");
 
   async function reload() {
     setLetters(await listMyLetters());
@@ -95,6 +97,7 @@ export function MyLettersPage() {
           </p>
         )}
 
+        {canOperate && (
         <section aria-labelledby="letters-request" className="mb-8">
           <h2 id="letters-request" className="text-base font-semibold text-slate-900">
             Ask for a letter
@@ -144,6 +147,7 @@ export function MyLettersPage() {
             </button>
           </div>
         </section>
+        )}
 
         <section aria-labelledby="letters-mine">
           <h2 id="letters-mine" className="text-base font-semibold text-slate-900 mb-2">
@@ -174,7 +178,7 @@ export function MyLettersPage() {
                       Download {labelOf(l.letter_type)}
                     </button>
                   )}
-                  {l.status === "pending" && (
+                  {l.status === "pending" && canOperate && (
                     <button
                       type="button"
                       onClick={() => act(() => cancelLetter(l.id), "Request cancelled.")}

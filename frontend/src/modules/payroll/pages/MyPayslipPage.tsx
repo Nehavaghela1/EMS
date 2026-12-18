@@ -22,6 +22,8 @@ import {
 import { getMyCompany, type CompanyResponse } from "../../identity/api";
 import { getFnFSettlement, type FnFSettlement } from "../../hr/api";
 import { useAuth } from "../../../app/auth-context";
+import { useCan } from "../../../app/useCan";
+import { useCanEdit } from "../../../app/useCanEdit";
 import { parseApiError } from "../../../shared/api/errors";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
 import { TaxWorksheetModal } from "../components/TaxWorksheetModal";
@@ -41,8 +43,27 @@ export function MyPayslipPage() {
   // WP34: the branch code (India: IFSC) only where the country has one; its name is the pack's.
   const branchLabel = user?.locale ? user.locale.branch_code_label ?? null : "Branch code";
 
+  // Own-scope self-service grants, one per endpoint family:
+  // payslips (GET /payroll/payslips/me, /letters/portal), statements (tax worksheet,
+  // annual earnings, salary certificate), bank account (GET view; PUT and reveal operate),
+  // and the separation statement (GET /employees/{id}/fnf, hr.fnf view company).
+  const canPayslips = useCan("payroll.payslips", "view");
+  const canStatements = useCan("payroll.statements", "view");
+  const bankAccess = useCanEdit("payroll.bank_accounts");
+  const canFnF = useCan("hr.fnf", "view", "company");
+
   // Navigation state
-  const [salarySubTab, setSalarySubTab] = useState<SalarySubTab>("payslips");
+  const [chosenSubTab, setSalarySubTab] = useState<SalarySubTab>("payslips");
+  const subTabAllowed: Record<SalarySubTab, boolean> = {
+    structure: canStatements || canPayslips,
+    payslips: canPayslips,
+    annual_earnings: canStatements,
+    bank_details: bankAccess.canView,
+    salary_certificate: canStatements,
+  };
+  const salarySubTab: SalarySubTab | undefined = subTabAllowed[chosenSubTab]
+    ? chosenSubTab
+    : (Object.keys(subTabAllowed) as SalarySubTab[]).find((t) => subTabAllowed[t]);
   const [legacyActiveTab, setLegacyActiveTab] = useState<"payslips" | "fnf" | "bank">("payslips");
 
   // Data states
@@ -93,35 +114,42 @@ export function MyPayslipPage() {
   const [financialYear, setFinancialYear] = useState("2026-2027");
 
   useEffect(() => {
-    fetchPayslips();
+    if (canPayslips) {
+      fetchPayslips();
+    } else {
+      setLoading(false);
+    }
     fetchCompany();
-    void (async () => {
-      try {
-        setPortal((await getPayrollPortal()) ?? null);
-      } catch {
-        setPortal(null);
-      }
-    })();
-    fetchBankAccount();
-    if (user?.employee?.id) {
+    if (canPayslips) {
+      void (async () => {
+        try {
+          setPortal((await getPayrollPortal()) ?? null);
+        } catch {
+          setPortal(null);
+        }
+      })();
+    }
+    if (bankAccess.canView) fetchBankAccount();
+    if (user?.employee?.id && canFnF) {
       fetchFnF();
     }
-  }, [user?.employee?.id]);
+  }, [user?.employee?.id, canPayslips, bankAccess.canView, canFnF]);
 
   useEffect(() => {
+    if (!canStatements) return;
     if (salarySubTab === "annual_earnings") {
       fetchAnnualEarnings();
     } else if (salarySubTab === "salary_certificate" || salarySubTab === "structure") {
       fetchSalaryCertificate();
     }
-  }, [salarySubTab, financialYear]);
+  }, [salarySubTab, financialYear, canStatements]);
 
   // Fetch tax worksheet when selected payslip changes
   useEffect(() => {
-    if (selectedPayslip) {
+    if (selectedPayslip && canStatements) {
       fetchTaxWorksheet(selectedPayslip);
     }
-  }, [selectedPayslip?.id, financialYear]);
+  }, [selectedPayslip?.id, financialYear, canStatements]);
 
   async function fetchBankAccount() {
     setBankLoading(true);
@@ -516,6 +544,7 @@ export function MyPayslipPage() {
           }}
           className="no-print"
         >
+          {subTabAllowed.structure && (
           <button
             type="button"
             onClick={() => {
@@ -535,7 +564,9 @@ export function MyPayslipPage() {
           >
             Salary Structure
           </button>
+          )}
 
+          {subTabAllowed.payslips && (
           <button
             type="button"
             onClick={() => {
@@ -555,7 +586,9 @@ export function MyPayslipPage() {
           >
             Payslips
           </button>
+          )}
 
+          {subTabAllowed.annual_earnings && (
           <button
             type="button"
             onClick={() => {
@@ -575,7 +608,9 @@ export function MyPayslipPage() {
           >
             Annual Earnings
           </button>
+          )}
 
+          {subTabAllowed.bank_details && (
           <button
             type="button"
             onClick={() => {
@@ -595,8 +630,9 @@ export function MyPayslipPage() {
           >
             Bank Details
           </button>
+          )}
 
-          {certificateAllowed && (
+          {certificateAllowed && canStatements && (
             <button
               type="button"
               onClick={() => {
@@ -687,7 +723,7 @@ export function MyPayslipPage() {
                     <span style={{ fontSize: "1.25rem", fontWeight: 700, color: "#0f172a" }}>
                       Monthly CTC: {salaryCert?.monthly_gross ? formatINR(salaryCert.monthly_gross) : grossPay > 0 ? formatINR(grossPay) : "—"}
                     </span>
-                    {certificateAllowed && (
+                    {certificateAllowed && canStatements && (
                       <button
                         type="button"
                         onClick={() => setSalarySubTab("salary_certificate")}
@@ -844,7 +880,7 @@ export function MyPayslipPage() {
                           <th style={{ padding: "8px" }}>
                             {detailMode === "tax_worksheet" ? "Tax Worksheet" : "Payslip"}
                           </th>
-                          {!selectedPayslip && <th style={{ padding: "8px" }}>Tax Worksheet</th>}
+                          {!selectedPayslip && canStatements && <th style={{ padding: "8px" }}>Tax Worksheet</th>}
                         </tr>
                       </thead>
                       <tbody>
@@ -902,7 +938,7 @@ export function MyPayslipPage() {
                                   View
                                 </button>
                               </td>
-                              {!selectedPayslip && (
+                              {!selectedPayslip && canStatements && (
                                 <td style={{ padding: "12px 8px" }}>
                                   <button
                                     type="button"
@@ -989,6 +1025,7 @@ export function MyPayslipPage() {
                         >
                           Payslip
                         </button>
+                        {canStatements && (
                         <button
                           type="button"
                           onClick={() => setDetailMode("tax_worksheet")}
@@ -1005,6 +1042,7 @@ export function MyPayslipPage() {
                         >
                           Tax Worksheet
                         </button>
+                        )}
                       </div>
 
                       <button
@@ -1556,6 +1594,8 @@ export function MyPayslipPage() {
                   Payment Information
                 </h2>
               </div>
+              {/* PUT /payroll/bank-account/me needs payroll.bank_accounts operate. */}
+              {bankAccess.canOperate && (
               <button
                 type="button"
                 onClick={() => setIsEditingBank(!isEditingBank)}
@@ -1573,6 +1613,7 @@ export function MyPayslipPage() {
               >
                 {isEditingBank ? "Close Edit" : "Edit Details"}
               </button>
+              )}
             </div>
 
             {bankError && (
@@ -1638,6 +1679,8 @@ export function MyPayslipPage() {
                             ? unmaskedAccount
                             : bankAccount?.account_number || "—"}
                         </span>
+                        {/* POST /payroll/bank-account/me/reveal needs operate. */}
+                        {bankAccess.canOperate && (
                         <button
                           type="button"
                           onClick={handleToggleShowAccount}
@@ -1654,6 +1697,7 @@ export function MyPayslipPage() {
                         >
                           {showFullAccount ? "(Hide)" : "(Show A/C No)"}
                         </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1682,7 +1726,7 @@ export function MyPayslipPage() {
                 </div>
 
                 {/* Edit Form */}
-                {isEditingBank && (
+                {isEditingBank && bankAccess.canOperate && (
                   <form
                     onSubmit={handleSaveBankDetails}
                     style={{

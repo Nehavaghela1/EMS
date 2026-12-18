@@ -16,6 +16,7 @@ import {
   type LetterTypeInfo,
 } from "../api";
 import { LETTER_STATUS } from "./MyLettersPage";
+import { useCan } from "../../../app/useCan";
 
 /**
  * Letter requests (phase 6, package 6.4), for HR. Issue or reject what employees asked
@@ -38,6 +39,10 @@ export function LetterRequestsPage() {
   const [employeeId, setEmployeeId] = useState("");
   const [directType, setDirectType] = useState<LetterType | "">("");
   const [directPurpose, setDirectPurpose] = useState("");
+  const canIssue = useCan("hr.letters_issue", "operate", "company");
+  const canDownload = useCan("hr.letters", "view");
+  const canFindEmployees = useCan("hr.employees", "view", "team");
+  const canEditTemplates = useCan("platform.templates", "configure", "company");
 
   async function reload(which = filter) {
     setRows(await listLetterRequests(which || undefined));
@@ -99,9 +104,11 @@ export function LetterRequestsPage() {
         )}
         <p className="mb-6 text-sm text-slate-500">
           The wording comes from your letter templates.{" "}
-          <Link to="/settings/templates" className="text-indigo-700 hover:underline">
-            Edit templates
-          </Link>
+          {canEditTemplates && (
+            <Link to="/settings/templates" className="text-indigo-700 hover:underline">
+              Edit templates
+            </Link>
+          )}
         </p>
 
         <section aria-labelledby="lr-queue" className="mb-10">
@@ -145,7 +152,7 @@ export function LetterRequestsPage() {
                       </p>
                     </div>
                     <div className="flex gap-3">
-                      {r.status === "pending" && (
+                      {r.status === "pending" && canIssue && (
                         <>
                           <button
                             type="button"
@@ -163,7 +170,7 @@ export function LetterRequestsPage() {
                           </button>
                         </>
                       )}
-                      {r.status === "issued" && (
+                      {r.status === "issued" && canDownload && (
                         <button
                           type="button"
                           onClick={() => downloadLetter(r.id).catch((err: unknown) => setError(parseApiError(err).message))}
@@ -174,7 +181,7 @@ export function LetterRequestsPage() {
                       )}
                     </div>
                   </div>
-                  {rejecting === r.id && (
+                  {rejecting === r.id && canIssue && (
                     <div className="mt-2 flex gap-2 items-center">
                       <label htmlFor={`reason-${r.id}`} className="text-sm text-slate-700">
                         Reason
@@ -202,6 +209,7 @@ export function LetterRequestsPage() {
           )}
         </section>
 
+        {canIssue && canFindEmployees && (
         <section aria-labelledby="lr-direct">
           <h2 id="lr-direct" className="text-base font-semibold text-slate-900">
             Issue a letter
@@ -291,6 +299,7 @@ export function LetterRequestsPage() {
             </button>
           </div>
         </section>
+        )}
       </div>
     </div>
   );

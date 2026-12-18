@@ -6,6 +6,31 @@ import { AxiosError, AxiosHeaders } from "axios";
 import { RolesPermissionsPage } from "../pages/RolesPermissionsPage";
 import * as apiModule from "../../identity/api";
 import type { CompanyRole, PermissionCell, PermissionMatrix } from "../../identity/api";
+import * as AuthContextModule from "../../../app/auth-context";
+
+type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
+
+/** The signed-in person: the owner (every grant) unless a role and grants are given. */
+function signIn(role: "owner" | "hr_admin" = "owner", grants: Grants = {}) {
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "hr@acme.test",
+      role,
+      company_id: "c1",
+      is_active: true,
+      must_change_password: false,
+      employee: null,
+      permissions: [],
+      grants,
+    } as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
+}
 
 function cell(
   role: CompanyRole,
@@ -60,6 +85,7 @@ function renderPage() {
 describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    signIn();
   });
 
   async function openRole(user: ReturnType<typeof userEvent.setup>, role: string) {
@@ -157,6 +183,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
   });
 
   it("is read-only with no Save button for someone who may only view it", async () => {
+    signIn("hr_admin", { "company.permissions": { level: "view", scope: "company", mode: "role" } });
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(false));
     renderPage();
     expect(await screen.findByText(/only the owner can change this/i)).toBeInTheDocument();

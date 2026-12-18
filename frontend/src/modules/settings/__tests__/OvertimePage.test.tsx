@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { OvertimePage } from "../pages/OvertimePage";
 import * as payroll from "../../payroll/api";
 import * as hr from "../../hr/api";
+import * as AuthContextModule from "../../../app/auth-context";
 
 function renderPage() {
   return render(
@@ -17,6 +18,15 @@ function renderPage() {
 describe("Package 8.8: Overtime screen", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // The owner: every grant (UI-01 gates each control on its permission).
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: { id: "u1", email: "o@acme.test", role: "owner", company_id: "c1", is_active: true, must_change_password: false, employee: null, permissions: [] } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
     vi.spyOn(payroll, "listOvertimePolicies").mockResolvedValue([]);
     vi.spyOn(hr, "listGroups").mockResolvedValue([
       { id: "g1", name: "Factory floor", description: null, match: "any", is_system: false, member_count: 2 },

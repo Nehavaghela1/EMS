@@ -3,6 +3,7 @@ import { PageHeader } from "../../../shared/components/PageHeader";
 import { parseApiError } from "../../../shared/api/errors";
 import { getCompanySettings } from "../../identity/api";
 import { cancelProfileChange, listMyProfileChanges, requestProfileChange, type ProfileChange } from "../api";
+import { useCan } from "../../../app/useCan";
 
 /**
  * My profile changes (phase 4, package 4.3). The fields the company has set to need
@@ -32,20 +33,25 @@ export function MyProfileChangesPage() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const canChange = useCan("hr.profile_changes", "operate", "own");
+  const canReadSettings = useCan("company.profile", "view");
+  const canRequest = canChange && canReadSettings;
 
   async function reload() {
     setRequests(await listMyProfileChanges());
   }
 
   useEffect(() => {
-    getCompanySettings()
-      .then((settings) => {
-        const setting = settings.find((s) => s.key === "hr.profile_fields_needing_approval");
-        setFields(Array.isArray(setting?.value) ? (setting.value as unknown as string[]) : []);
-      })
-      .catch((err: unknown) => setError(parseApiError(err).message));
+    if (canRequest) {
+      getCompanySettings()
+        .then((settings) => {
+          const setting = settings.find((s) => s.key === "hr.profile_fields_needing_approval");
+          setFields(Array.isArray(setting?.value) ? (setting.value as unknown as string[]) : []);
+        })
+        .catch((err: unknown) => setError(parseApiError(err).message));
+    }
     reload().catch(() => setRequests([]));
-  }, []);
+  }, [canRequest]);
 
   const changes = Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim() !== ""));
   const waiting = requests.some((r) => r.status === "pending");
@@ -84,7 +90,7 @@ export function MyProfileChangesPage() {
         <PageHeader
           title="My profile changes"
           action={
-            fields && fields.length > 0 ? (
+            canRequest && fields && fields.length > 0 ? (
               <button
                 type="button"
                 onClick={send}
@@ -109,6 +115,7 @@ export function MyProfileChangesPage() {
           </p>
         )}
 
+        {canRequest && (
         <section aria-labelledby="pc-request" className="mb-8">
           <h2 id="pc-request" className="text-base font-semibold text-slate-900">
             Request a change
@@ -157,6 +164,7 @@ export function MyProfileChangesPage() {
             </>
           )}
         </section>
+        )}
 
         <section aria-labelledby="pc-history" className="mb-8">
           <h2 id="pc-history" className="text-base font-semibold text-slate-900">
@@ -182,7 +190,7 @@ export function MyProfileChangesPage() {
                     </td>
                     <td className="py-2 pr-4">{STATUS[r.status]}</td>
                     <td className="py-2 pr-4">
-                      {r.status === "pending" && (
+                      {r.status === "pending" && canChange && (
                         <button
                           type="button"
                           onClick={() => cancel(r.id)}

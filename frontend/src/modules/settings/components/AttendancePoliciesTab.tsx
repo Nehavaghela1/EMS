@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
 import {
   listDepartments,
   listEmployees,
@@ -123,6 +124,10 @@ function summary(p: AttendancePolicy): string {
 const INPUT = "block w-full mt-1 border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-200";
 
 export function AttendancePoliciesTab() {
+  // Create, edit and delete need configure on time_leave.attendance_policies; settling a
+  // month (POST /attendance-policies/settle) needs operate. Both company scope.
+  const canConfigure = useCan("time_leave.attendance_policies", "configure", "company");
+  const canSettle = useCan("time_leave.attendance_policies", "operate", "company");
   const [policies, setPolicies] = useState<AttendancePolicy[] | null>(null);
   const [options, setOptions] = useState<Record<TargetField, Option[]>>({
     employee: [],
@@ -269,7 +274,7 @@ export function AttendancePoliciesTab() {
         {policies === null ? (
           <p className="text-slate-400">Loading…</p>
         ) : policies.length === 0 ? (
-          <p className="text-sm text-slate-600">No policies yet. Add one below.</p>
+          <p className="text-sm text-slate-600">No policies yet.{canConfigure ? " Add one below." : ""}</p>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
             <table className="w-full text-left text-sm">
@@ -279,7 +284,7 @@ export function AttendancePoliciesTab() {
                   <th className="font-medium">Applies to</th>
                   <th className="font-medium">Priority</th>
                   <th className="font-medium">Rules</th>
-                  <th />
+                  {canConfigure && <th />}
                 </tr>
               </thead>
               <tbody>
@@ -289,6 +294,7 @@ export function AttendancePoliciesTab() {
                     <td>{appliesTo(p)}</td>
                     <td>{kindOf(p) === "employee" || kindOf(p) === "everyone" ? "—" : p.priority}</td>
                     <td className="text-slate-600">{summary(p)}</td>
+                    {canConfigure && (
                     <td className="text-right whitespace-nowrap">
                       <button
                         type="button"
@@ -307,6 +313,7 @@ export function AttendancePoliciesTab() {
                         Delete
                       </button>
                     </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -315,6 +322,7 @@ export function AttendancePoliciesTab() {
         )}
       </section>
 
+      {canConfigure && (
       <section aria-labelledby="ap-form" className="settings-card">
         <h2 id="ap-form" className="text-base font-semibold text-slate-900 mb-4">
           {editing ? "Edit policy" : "New policy"}
@@ -425,7 +433,9 @@ export function AttendancePoliciesTab() {
           )}
         </div>
       </section>
+      )}
 
+      {canSettle && (
       <section aria-labelledby="ap-settle" className="settings-card settings-card--amber">
         <h2 id="ap-settle" className="text-base font-semibold text-slate-900">Settle a month</h2>
         <p className="text-sm text-slate-600 mt-1 mb-4">
@@ -452,6 +462,7 @@ export function AttendancePoliciesTab() {
           </p>
         )}
       </section>
+      )}
     </div>
   );
 }

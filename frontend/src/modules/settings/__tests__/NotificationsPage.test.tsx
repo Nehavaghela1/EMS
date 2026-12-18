@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { NotificationsPage } from "../pages/NotificationsPage";
 import * as platformApi from "../../platform/api";
 import type { NotificationEvent } from "../../platform/api";
+import * as AuthContextModule from "../../../app/auth-context";
 
 const EVENTS: NotificationEvent[] = [
   {
@@ -39,7 +40,18 @@ function renderPage() {
 }
 
 describe("Package 5.3: NotificationsPage", () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    // The owner: every grant (UI-01 gates each control on its permission).
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: { id: "u1", email: "o@acme.test", role: "owner", company_id: "c1", is_active: true, must_change_password: false, employee: null, permissions: [] } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
+  });
 
   it("groups events by module with a tick per recipient and channel", async () => {
     vi.spyOn(platformApi, "listNotificationEvents").mockResolvedValue(EVENTS);
