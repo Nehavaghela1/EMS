@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.pagination import PageParams, paginate
@@ -39,6 +39,8 @@ from app.modules.platform.models import (
     RateChangeDraft,
     RateReminderLog,
     RateSource,
+    SavedView,
+    SavedViewShare,
 )
 from app.modules.projects.models import Project, TimeEntry
 from app.modules.time_leave.models import (
@@ -1853,4 +1855,90 @@ class NotificationPreferenceRepository:
             row = NotificationPreference(company_id=company_id, event=event, recipient=recipient)
             self.db.add(row)
         row.in_app, row.email = in_app, email
+        self.db.flush()
+
+
+class SavedViewRepository:
+    """Saved list views and their shares. Queries only: who may read a view is the
+    service's rule (``SavedViewService``), not a filter here."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_for_entity(self, company_id: uuid.UUID, entity: str) -> list[SavedView]:
+        return list(
+            self.db.scalars(
+                select(SavedView)
+                .where(
+                    SavedView.company_id == company_id,
+                    SavedView.entity == entity,
+                    SavedView.deleted_at.is_(None),
+                )
+                .order_by(SavedView.name, SavedView.created_at)
+            )
+        )
+
+    def get(self, company_id: uuid.UUID, view_id: uuid.UUID) -> SavedView | None:
+        return self.db.scalar(
+            select(SavedView).where(
+                SavedView.id == view_id,
+                SavedView.company_id == company_id,
+                SavedView.deleted_at.is_(None),
+            )
+        )
+
+    def shares_for(
+        self, company_id: uuid.UUID, view_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, list[SavedViewShare]]:
+        out: dict[uuid.UUID, list[SavedViewShare]] = {vid: [] for vid in view_ids}
+        if not view_ids:
+            return out
+        rows = self.db.scalars(
+            select(SavedViewShare)
+            .where(
+                SavedViewShare.company_id == company_id,
+                SavedViewShare.view_id.in_(view_ids),
+                SavedViewShare.deleted_at.is_(None),
+            )
+            .order_by(SavedViewShare.created_at, SavedViewShare.id)
+        )
+        for row in rows:
+            out[row.view_id].append(row)
+        return out
+
+    def add(self, view: SavedView) -> SavedView:
+        self.db.add(view)
+        self.db.flush()
+        return view
+
+    def clear_defaults(
+        self,
+        company_id: uuid.UUID,
+        created_by: uuid.UUID,
+        entity: str,
+        keep_id: uuid.UUID | None = None,
+    ) -> None:
+        stmt = update(SavedView).where(
+            SavedView.company_id == company_id,
+            SavedView.created_by == created_by,
+            SavedView.entity == entity,
+            SavedView.is_default.is_(True),
+        )
+        if keep_id is not None:
+            stmt = stmt.where(SavedView.id != keep_id)
+        self.db.execute(stmt.values(is_default=False).execution_options(synchronize_session=False))
+        self.db.flush()
+        for obj in self.db.identity_map.values():
+            if isinstance(obj, SavedView) and obj.id != keep_id:
+                self.db.expire(obj, ["is_default"])
+
+    def replace_shares(self, view: SavedView, shares: list[dict[str, Any]]) -> None:
+        self.db.execute(delete(SavedViewShare).where(SavedViewShare.view_id == view.id))
+        for share in shares:
+            self.db.add(SavedViewShare(company_id=view.company_id, view_id=view.id, **share))
+        self.db.flush()
+
+    def soft_delete(self, view: SavedView, when: datetime) -> None:
+        view.deleted_at = when
+        view.is_default = False
         self.db.flush()

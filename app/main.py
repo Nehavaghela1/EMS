@@ -72,6 +72,7 @@ from app.modules.platform.router import (
     notifications_router,
     platform_router,
     regions_router,
+    saved_views_router,
     search_router,
     templates_router,
 )
@@ -192,6 +193,7 @@ app.include_router(documents_router, prefix=settings.API_V1_PREFIX)
 app.include_router(search_router, prefix=settings.API_V1_PREFIX)
 app.include_router(regions_router, prefix=settings.API_V1_PREFIX)
 app.include_router(platform_router, prefix=settings.API_V1_PREFIX)
+app.include_router(saved_views_router, prefix=settings.API_V1_PREFIX)
 app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
 

@@ -2,6 +2,8 @@ import { useEffect, useState, type DragEvent } from "react";
 import { PageHeader, PageShell, Card, DataTable, Button, type DataTableColumn } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
+import { SavedViews } from "../../../shared/components/SavedViews";
+import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 import {
   createPeopleListItem,
   deletePeopleListItem,
@@ -52,6 +54,7 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
   const copy = COPY[kind];
   const canEdit = useCan("hr.people_lists", "configure", "company");
   const [rows, setRows] = useState<PeopleListItem[] | null>(null);
+  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -249,12 +252,17 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
         </p>
       )}
       <Card>
+        {kind === "designations" && (
+          <div className="mb-3">
+            <SavedViews entity="designations" columns={viewColumnsOf(columns)} onChange={setSavedView} />
+          </div>
+        )}
         {rows === null ? (
           !error && <p className="text-body text-text-muted m-0">Loading…</p>
         ) : (
           <DataTable
-            columns={columns}
-            rows={rows}
+            columns={applyViewColumns(columns, savedView)}
+            rows={applyViewCriteria(rows, savedView, cellText(columns))}
             rowKey={(r) => r.id}
             emptyTitle={`No ${copy.title.toLowerCase()} yet`}
             emptyDescription={`Add your first ${copy.noun} below.`}

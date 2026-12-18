@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
+import { SavedViews } from "../../../shared/components/SavedViews";
+import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
 import { useDebounce } from "../../../shared/hooks/useDebounce";
 import { useToast } from "../../../app/toast-context";
 import { useCan } from "../../../app/useCan";
@@ -31,6 +33,7 @@ export function EmployeeListPage() {
   const [departmentId, setDepartmentId] = useState("");
   const [roleFilter, setRoleFilter] = useState(""); // "" | "owner" | "hr_admin" | "employee"
   const [sort, setSort] = useState<string | null>(null);
+  const [savedView, setSavedView] = useState<AppliedView | null>(null);
 
   // Role promotion / revoke confirmation state
   const [roleConfirm, setRoleConfirm] = useState<{ emp: Employee; action: "promote" | "demote" } | null>(null);
@@ -1047,8 +1050,11 @@ export function EmployeeListPage() {
         </div>
       )}
 
+      <div className="mb-3">
+        <SavedViews entity="employees" columns={viewColumnsOf(columns)} onChange={setSavedView} />
+      </div>
       <DataTable
-        columns={columns}
+        columns={applyViewColumns(columns, savedView)}
         page={(() => {
           const raw = employeesQuery.data;
           if (!raw) return raw;
@@ -1070,6 +1076,7 @@ export function EmployeeListPage() {
             const cleanRole = roleFilter.toLowerCase();
             items = items.filter((e) => !e.system_role || e.system_role.toLowerCase() === cleanRole);
           }
+          items = applyViewCriteria(items, savedView, cellText(columns));
           return { ...raw, items };
         })()}
         isLoading={employeesQuery.isLoading}

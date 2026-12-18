@@ -77,6 +77,10 @@ from app.modules.platform.schemas import (
     RateSourceResponse,
     RateSourceUpdate,
     RegionResponse,
+    SavedViewCreate,
+    SavedViewEntity,
+    SavedViewOut,
+    SavedViewUpdate,
     SignedUrlResponse,
     TemplateOut,
     TemplatePreviewOut,
@@ -100,6 +104,7 @@ from app.modules.platform.service import (
     RateDraftService,
     RateSourceService,
     RegionService,
+    SavedViewService,
     TemplateService,
 )
 from app.workers.celery_app import celery_app
@@ -1265,6 +1270,61 @@ def update_notification_events(
     ),
 ):
     return NotificationRegistry(db).update(user, data)
+
+
+# --- Saved views (Zoho "Create View") ---
+
+saved_views_router = APIRouter(prefix="/saved-views", tags=["Saved views"])
+
+
+def _saved_views_guard(level: PermissionLevel):
+    return require_permission("platform.saved_views", level, PermissionScope.own)
+
+
+@saved_views_router.get("", response_model=list[SavedViewOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_saved_views(
+    request: Request,
+    entity: SavedViewEntity,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_saved_views_guard(PermissionLevel.view)),
+):
+    return SavedViewService(db).list_views(user, entity)
+
+
+@saved_views_router.post("", response_model=SavedViewOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_saved_view(
+    request: Request,
+    data: SavedViewCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_saved_views_guard(PermissionLevel.operate)),
+):
+    return SavedViewService(db).create_view(user, data)
+
+
+@saved_views_router.patch("/{view_id}", response_model=SavedViewOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_saved_view(
+    request: Request,
+    view_id: uuid.UUID,
+    data: SavedViewUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_saved_views_guard(PermissionLevel.operate)),
+):
+    return SavedViewService(db).update_view(user, view_id, data)
+
+
+@saved_views_router.delete("/{view_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_saved_view(
+    request: Request,
+    view_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_saved_views_guard(PermissionLevel.operate)),
+):
+    SavedViewService(db).delete_view(user, view_id)
+    return Response(status_code=204)
 
 
 # --- Bulk import and export (phase 6, package 6.6; Spec 10.2h) ---

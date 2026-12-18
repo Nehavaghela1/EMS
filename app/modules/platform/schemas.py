@@ -664,3 +664,136 @@ class ImportResultOut(BaseModel):
     rows: int
     imported: int
     failed: list[ImportRowError]
+
+
+# --- Saved views (Zoho "Create View") ---
+
+SavedViewEntity = Literal[
+    "employees", "departments", "designations", "leaves", "attendance", "assets"
+]
+SavedViewVisibilityValue = Literal["private", "everyone", "specific"]
+SavedViewOperator = Literal[
+    "equals",
+    "not_equals",
+    "contains",
+    "starts_with",
+    "greater_than",
+    "less_than",
+    "is_empty",
+    "is_not_empty",
+]
+#: Operators that take no value: the value may be empty for these only.
+VALUELESS_OPERATORS = frozenset({"is_empty", "is_not_empty"})
+SavedViewShareRole = Literal["owner", "hr_admin", "manager", "employee"]
+#: A column or criteria field key: identifier-like, dots allowed for nested keys.
+ViewFieldKey = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_.]*$"
+    ),
+]
+ViewName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+MAX_VIEW_COLUMNS = 60
+MAX_VIEW_CRITERIA = 20
+
+
+def _check_columns(columns: list[str]) -> list[str]:
+    if not columns:
+        raise ValueError("Choose at least one column.")
+    if len(columns) > MAX_VIEW_COLUMNS:
+        raise ValueError(f"A view has at most {MAX_VIEW_COLUMNS} columns.")
+    if len(set(columns)) != len(columns):
+        raise ValueError("A column is listed twice.")
+    return columns
+
+
+class SavedViewCriterion(BaseModel):
+    field: ViewFieldKey
+    operator: SavedViewOperator
+    value: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def _value_needed(self) -> Self:
+        if self.operator not in VALUELESS_OPERATORS and self.value == "":
+            raise ValueError(f"The {self.operator} condition needs a value.")
+        return self
+
+
+class SavedViewShareIn(BaseModel):
+    """Exactly one of the four keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+    role: SavedViewShareRole | None = None
+    location_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Self:
+        given = [self.user_id, self.department_id, self.role, self.location_id]
+        if sum(v is not None for v in given) != 1:
+            raise ValueError("A share names exactly one user, department, role or location.")
+        return self
+
+
+class SavedViewShareOut(BaseModel):
+    user_id: uuid.UUID | None
+    department_id: uuid.UUID | None
+    role: str | None
+    location_id: uuid.UUID | None
+
+
+class SavedViewCreate(BaseModel):
+    entity: SavedViewEntity
+    name: ViewName
+    is_default: bool = False
+    visibility: SavedViewVisibilityValue = "private"
+    columns: list[ViewFieldKey]
+    criteria: list[SavedViewCriterion] = Field(default_factory=list, max_length=MAX_VIEW_CRITERIA)
+    shares: list[SavedViewShareIn] = Field(default_factory=list)
+
+    @field_validator("columns")
+    @classmethod
+    def _columns(cls, v: list[str]) -> list[str]:
+        return _check_columns(v)
+
+    @model_validator(mode="after")
+    def _shares_match_visibility(self) -> Self:
+        if self.visibility == "specific" and not self.shares:
+            raise ValueError("Choose who the view is shared with.")
+        if self.visibility != "specific" and self.shares:
+            raise ValueError("Only a view shared with specific people has shares.")
+        return self
+
+
+class SavedViewUpdate(BaseModel):
+    """Every field optional. ``entity`` may be sent but never changes."""
+
+    entity: SavedViewEntity | None = None
+    name: ViewName | None = None
+    is_default: bool | None = None
+    visibility: SavedViewVisibilityValue | None = None
+    columns: list[ViewFieldKey] | None = None
+    criteria: list[SavedViewCriterion] | None = Field(default=None, max_length=MAX_VIEW_CRITERIA)
+    shares: list[SavedViewShareIn] | None = None
+
+    @field_validator("columns")
+    @classmethod
+    def _columns(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else _check_columns(v)
+
+
+class SavedViewOut(BaseModel):
+    id: uuid.UUID
+    entity: str
+    name: str
+    is_default: bool
+    visibility: str
+    columns: list[str]
+    criteria: list[SavedViewCriterion]
+    shares: list[SavedViewShareOut]
+    created_by: uuid.UUID
+    is_mine: bool
+    created_at: datetime
+    updated_at: datetime

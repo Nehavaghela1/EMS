@@ -2167,6 +2167,43 @@ Departments gain two optional fields:
 
 A department with live sub-departments can't be deleted (409). `GET /departments/tree` (`hr.departments` view) returns every live department nested under its parent, with employee counts.
 
+### 10.2m Saved views — 4 routes (added December 2026)
+
+A user's named column set and filter for one list screen (Zoho "Create View"), kept private, shared with the whole company, or shared with chosen people.
+
+**Storage (platform module, both RLS: Yes, FORCE).**
+- `saved_views`: `id`, `company_id`, `entity` (text), `name` (text), `is_default` (bool), `visibility` (enum `saved_view_visibility`: `private`, `everyone`, `specific`), `columns_json` (JSONB, ordered column keys), `criteria_json` (JSONB, `[{field, operator, value}]`), `created_by` (FK `users`), timestamps (UTC), `deleted_at` (soft delete). Partial unique index: at most one live default per (company, creator, entity).
+- `saved_view_shares`: `id`, `company_id`, `view_id` (FK `saved_views`, ON DELETE CASCADE) and exactly one of `user_id` (FK `users`), `department_id` (FK `departments`), `role` (text, a company role: `owner`, `hr_admin`, `manager`, `employee`), `location_id` (FK `company_locations`). A CHECK constraint enforces exactly one.
+
+**Validation (422).**
+- `entity` is one of `employees, departments, designations, leaves, attendance, assets`.
+- `name` is trimmed, 1 to 100 characters.
+- `columns`: 1 to 60 unique keys, each identifier-like (`^[A-Za-z_][A-Za-z0-9_.]*$`, at most 64 characters).
+- `criteria`: at most 20 rows. `operator` is one of `equals, not_equals, contains, starts_with, greater_than, less_than, is_empty, is_not_empty`. `value` is a string of at most 200 characters, and may be empty only for `is_empty` / `is_not_empty`.
+- `shares` are required (non-empty) when `visibility` is `specific` and must be empty otherwise. Each share has exactly one key. A shared user, department or location must exist in the caller's company. A role must be a company role (never `super_admin`).
+- `entity` can't change on PATCH.
+
+**Who may read a view (decided in the service, never by the client).**
+- Its creator.
+- Every user of the company when `visibility` is `everyone`.
+- When `visibility` is `specific`, a user matching any share: the user themself, the user's employee department (`employees.department_id`), the user's role, or the user's employee location (`employees.location_id`).
+- Anyone else gets 404, the same as for a missing view or another company's view. PATCH and DELETE are for the creator only: anyone else gets 404, even when they can read the view.
+- `shares` in a response are filled only for the creator; for others they are `[]`.
+- Setting `is_default` clears the creator's other default for that entity.
+
+**Permission key:** `platform.saved_views`. Owner, HR admin, manager and employee have `operate` / `own`. A role reduced to `view` can only read views (its own and those shared with it).
+
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| 1 | GET | `/saved-views?entity=` | `platform.saved_views` view | The views the caller may read for that entity. 60/min. |
+| 2 | POST | `/saved-views` | operate | `{entity, name, is_default, visibility, columns, criteria, shares}`. 201. Audited as `SAVED_VIEW_CREATED`. 30/min. |
+| 3 | PATCH | `/saved-views/{id}` | operate, creator only | Any field but `entity`. Changing to `private` / `everyone` drops the shares. Audited as `SAVED_VIEW_UPDATED`. 30/min. |
+| 4 | DELETE | `/saved-views/{id}` | operate, creator only | Soft delete. 204. Audited as `SAVED_VIEW_DELETED`. 30/min. |
+
+Response: `{id, entity, name, is_default, visibility, columns, criteria, shares: [{user_id, department_id, role, location_id}], created_by, is_mine, created_at, updated_at}`.
+
+**Employee list filters.** `GET /employees` also takes `designation_id`, `grade_id` and `employment_type_id`. They filter like `department_id` and keep every existing scope rule. An id from another company matches nothing.
+
 ### 10.3 Core HR — 24 routes
 
 | # | Method | Path | Access | Description |
