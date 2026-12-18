@@ -11,6 +11,7 @@ import { visibleNav, groupForPath } from "../modules/settings/layout/settingsNav
 import { allows, canOpen, type RouteRule } from "./routeAccess";
 import { canGrant } from "./useCan";
 import { ScopeNav } from "./ScopeNav";
+import { ReminderWatcher } from "../modules/platform/components/ReminderWatcher";
 import { hasScopeNav } from "./moduleNav";
 
 /** A menu link shows when its screen opens (routeAccess.ts). `need` asks more for
@@ -2062,6 +2063,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <main className="main" style={{ flex: 1, minWidth: 0, padding: "1.5rem 2rem", background: "var(--color-bg)", overflowY: "auto" }}>
           <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
             <ScopeNav />
+            <ReminderWatcher />
             {children}
           </div>
         </main>

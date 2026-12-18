@@ -35,6 +35,8 @@ vi.mock("../../identity/api", () => ({
 vi.mock("../../platform/api", () => ({
   fetchDashboard: vi.fn().mockResolvedValue({ data: {} }),
   globalSearch: vi.fn().mockResolvedValue({ data: { results: [] } }),
+  // The shell's ReminderWatcher (package UI-03) reads pending calendar reminders.
+  listPendingReminders: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("../../../shared/components/NotificationBell", () => ({

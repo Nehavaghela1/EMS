@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { parseApiError } from "../../../shared/api/errors";
-import { HomeCalendarView } from "../components/HomeCalendarView";
+import { CalendarView } from "../components/CalendarView";
 import { MySpaceOverview } from "../components/MySpaceOverview";
 import { EmployeeDashboard } from "../dashboards/EmployeeDashboard";
 import { TeamDashboard } from "../dashboards/TeamDashboard";
@@ -119,7 +119,7 @@ export function DashboardPage() {
       )}
 
       {tab === "calendar" ? (
-        <HomeCalendarView />
+        <CalendarView scope={space} />
       ) : space === "my" && tab === "dashboard" ? (
         <EmployeeDashboard />
       ) : space === "my" ? (
