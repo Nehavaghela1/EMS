@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
@@ -107,6 +107,11 @@ export function AttendancePage() {
   const [filterEmployee, setFilterEmployee] = useState<{ id: string; name: string } | null>(
     employeeIdParam ? { id: employeeIdParam, name: employeeNameParam || "Selected Employee" } : null
   );
+  // "My attendance" and "Team attendance" (package UI-03 sub-navbar) are this screen
+  // with and without the employee filter: follow the address when it changes.
+  useEffect(() => {
+    setFilterEmployee(employeeIdParam ? { id: employeeIdParam, name: employeeNameParam || "Selected Employee" } : null);
+  }, [employeeIdParam, employeeNameParam]);
 
   const { page, limit, setPage } = usePagination();
   const [savedView, setSavedView] = useState<AppliedView | null>(null);

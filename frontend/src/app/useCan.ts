@@ -38,6 +38,25 @@ export function canGrant(
   return true;
 }
 
+/**
+ * How far the signed-in person's grant on `key` reaches, when it is at least `level`:
+ * "own" up to "company". The owner reaches the whole company; no grant gives null.
+ * Used where the same screen means different things at different reaches (a page
+ * the server scopes is "Team attendance" to a manager, "Company attendance" to HR).
+ */
+export function grantScope(
+  user: CurrentUser | null,
+  key: string,
+  level: PermissionLevel = "view",
+): PermissionScope | null {
+  if (!user || user.role === "super_admin") return null;
+  if (user.role === "owner") return "company";
+  const grant = user.grants?.[key];
+  if (!grant) return null;
+  if ((LEVEL_RANK[grant.level as PermissionLevel] ?? 0) < LEVEL_RANK[level]) return null;
+  return grant.scope in SCOPE_RANK ? (grant.scope as PermissionScope) : null;
+}
+
 export function useCan(
   key: string,
   level: PermissionLevel = "view",
