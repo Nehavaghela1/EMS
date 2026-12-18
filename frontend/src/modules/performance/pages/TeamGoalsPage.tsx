@@ -20,9 +20,14 @@ import { listEmployees, type Employee } from "../../hr/api";
 import { useToast } from "../../../app/toast-context";
 import { formatDate } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
+import { useCan } from "../../../app/useCan";
 
 export function TeamGoalsPage() {
   const { notify } = useToast();
+  // POST/PUT /performance/goals and PUT /goals/{id}/progress need performance.goals operate;
+  // on this page they act on team members' goals, so team scope. Approve/reject: operate team.
+  const canManageGoals = useCan("performance.goals", "operate", "team");
+  const canListEmployees = useCan("hr.employees", "view", "team");
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>("");
@@ -239,6 +244,7 @@ export function TeamGoalsPage() {
   }
 
   function openEditGoal(g: PerformanceGoal) {
+    if (!canManageGoals) return;
     // A goal with a self-review is locked; do not open edit modal and do not show toast (C5).
     if (g.self_rating !== null && g.self_rating !== undefined) {
       return;
@@ -305,7 +311,7 @@ export function TeamGoalsPage() {
             Rate each goal your team member has self-rated. Your rating stays hidden from them until you submit it.
           </p>
         </div>
-        {activeCycle && selectedEmployeeId && (
+        {canManageGoals && activeCycle && selectedEmployeeId && (
           <span
             title={
               totalWeightage >= 100
@@ -325,6 +331,7 @@ export function TeamGoalsPage() {
       </div>
 
       {/* Employee Selector Card */}
+      {canListEmployees && (
       <div className="card p-4 my-3" style={{ background: "#f8fafc", border: "1px solid #e2e8f0" }}>
         <div className="row-between align-center" style={{ flexWrap: "wrap", gap: "10px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -362,6 +369,7 @@ export function TeamGoalsPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Persistent Amber PIP Banner if active for this employee */}
       {activePip && (
@@ -445,7 +453,9 @@ export function TeamGoalsPage() {
           <h3 style={{ margin: 0, fontSize: "1rem" }}>
             {currentEmployee ? `${currentEmployee.first_name}'s Goals` : "Submitted Goals"}
           </h3>
-          <span className="text-xs text-muted">💡 Tip: Double-click on any unlocked goal to edit its details</span>
+          {canManageGoals && (
+            <span className="text-xs text-muted">💡 Tip: Double-click on any unlocked goal to edit its details</span>
+          )}
         </div>
         {loading ? (
           <p>Loading performance goals...</p>
@@ -475,8 +485,8 @@ export function TeamGoalsPage() {
                     <tr
                       key={g.id}
                       onDoubleClick={() => openEditGoal(g)}
-                      style={{ cursor: isLocked ? "default" : "pointer" }}
-                      title={isLocked ? "Locked: self-review submitted" : "Double-click to edit goal"}
+                      style={{ cursor: isLocked || !canManageGoals ? "default" : "pointer" }}
+                      title={isLocked ? "Locked: self-review submitted" : canManageGoals ? "Double-click to edit goal" : undefined}
                     >
                       <td>
                         <div className="fw-bold flex items-center gap-1">
@@ -529,8 +539,8 @@ export function TeamGoalsPage() {
                       </td>
                       <td onDoubleClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-1">
-                          {g.self_rating ? (
-                            <span title="Locked: self-review submitted">
+                          {g.self_rating || !canManageGoals ? (
+                            <span title={g.self_rating ? "Locked: self-review submitted" : undefined}>
                               {g.progress ?? 0}%
                             </span>
                           ) : (
@@ -584,7 +594,7 @@ export function TeamGoalsPage() {
                       </td>
                       <td style={{ textAlign: "right" }}>
                         <div className="flex gap-2 justify-end items-center">
-                          {isPending && (
+                          {isPending && canManageGoals && (
                             <>
                               <button
                                 type="button"
@@ -633,7 +643,7 @@ export function TeamGoalsPage() {
       </div>
 
       {/* Modal: Set Goals */}
-      {showSetModal && (
+      {showSetModal && canManageGoals && (
         <div className="modal-backdrop" onClick={() => setShowSetModal(false)}>
           <div className="modal card performance-goal-modal" style={{ maxWidth: "640px", width: "100%" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
@@ -767,7 +777,7 @@ export function TeamGoalsPage() {
       )}
 
       {/* Modal: Edit Goal */}
-      {editingGoal && (
+      {editingGoal && canManageGoals && (
         <div className="modal-backdrop" onClick={() => setEditingGoal(null)}>
           <div className="modal card performance-goal-modal" style={{ maxWidth: "520px", width: "100%" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
@@ -925,7 +935,7 @@ export function TeamGoalsPage() {
       )}
 
       {/* Rejection Reason Modal */}
-      {rejectingGoal && (
+      {rejectingGoal && canManageGoals && (
         <div className="modal-backdrop" onClick={() => setRejectingGoal(null)}>
           <div className="modal card" style={{ maxWidth: "480px", width: "100%" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">

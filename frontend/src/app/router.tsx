@@ -603,9 +603,30 @@ export function AppRouter() {
           </Protected>
         }
       />
-      <Route path="/chat" element={<ChatPage />} />
-      <Route path="/assets" element={<AssetsPage />} />
-      <Route path="/performance/eval-methods" element={<EvalMethodsPage />} />
+      <Route
+        path="/chat"
+        element={
+          <Protected path="/chat">
+            <ChatPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets"
+        element={
+          <Protected path="/assets">
+            <AssetsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/eval-methods"
+        element={
+          <Protected path="/performance/eval-methods">
+            <EvalMethodsPage />
+          </Protected>
+        }
+      />
       <Route
         path="/settings/clearance-checklist"
         element={

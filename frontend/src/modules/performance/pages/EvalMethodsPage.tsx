@@ -2,27 +2,34 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../../app/api-client";
 import { Button, Card, EmptyState, PageHeader, PageShell } from "../../../shared/ui";
+import { useCan } from "../../../app/useCan";
 
 export function EvalMethodsPage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"kras" | "skills" | "competencies" | "nine_box">("kras");
   const [title, setTitle] = useState("");
+  const canView = useCan("performance.cycles", "view", "company");
+  const canConfigure = useCan("performance.cycles", "configure", "company");
 
   const krasQuery = useQuery({
     queryKey: ["performance", "kras"],
     queryFn: async () => (await apiClient.get("/api/v1/performance/kras")).data,
+    enabled: canView,
   });
   const skillsQuery = useQuery({
     queryKey: ["performance", "skills"],
     queryFn: async () => (await apiClient.get("/api/v1/performance/skills")).data,
+    enabled: canView,
   });
   const compQuery = useQuery({
     queryKey: ["performance", "competencies"],
     queryFn: async () => (await apiClient.get("/api/v1/performance/competencies")).data,
+    enabled: canView,
   });
   const nineBoxQuery = useQuery({
     queryKey: ["performance", "nine-box"],
     queryFn: async () => (await apiClient.get("/api/v1/performance/nine-box")).data,
+    enabled: canView,
   });
 
   const addMut = useMutation({
@@ -49,6 +56,7 @@ export function EvalMethodsPage() {
         <Button variant={tab === "competencies" ? "primary" : "secondary"} onClick={() => setTab("competencies")}>Competencies</Button>
         <Button variant={tab === "nine_box" ? "primary" : "secondary"} onClick={() => setTab("nine_box")}>Nine-Box</Button>
       </div>
+      {canView && (
       <Card>
         {tab === "nine_box" ? (
           <div className="grid grid-cols-3 gap-3">
@@ -61,6 +69,7 @@ export function EvalMethodsPage() {
           </div>
         ) : (
           <div className="flex flex-col gap-4">
+            {canConfigure && (
             <div className="flex gap-2">
               <input
                 type="text"
@@ -71,6 +80,7 @@ export function EvalMethodsPage() {
               />
               <Button variant="primary" onClick={() => addMut.mutate()} disabled={!title.trim()}>Add</Button>
             </div>
+            )}
             {(tab === "kras" ? krasQuery.data : tab === "skills" ? skillsQuery.data : compQuery.data)?.length ? (
               <div className="flex flex-col gap-2">
                 {(tab === "kras" ? krasQuery.data : tab === "skills" ? skillsQuery.data : compQuery.data).map((item: { id: string; title?: string; name?: string }) => (
@@ -80,11 +90,12 @@ export function EvalMethodsPage() {
                 ))}
               </div>
             ) : (
-              <EmptyState title="Nothing configured yet" description="Add items above to get started." />
+              <EmptyState title="Nothing configured yet" description={canConfigure ? "Add items above to get started." : undefined} />
             )}
           </div>
         )}
       </Card>
+      )}
     </PageShell>
   );
 }

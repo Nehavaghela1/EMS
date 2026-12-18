@@ -182,7 +182,16 @@ describe("TeamGoalsPage (Part C: C2, C3, C4, C6)", () => {
     vi.clearAllMocks();
     vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
       status: "authenticated",
-      user: mockManagerUser,
+      user: {
+        ...mockManagerUser,
+        // What a manager holds for the team: see the team, manage its goals.
+        grants: {
+          "hr.employees": { level: "view", scope: "team", mode: "default" },
+          "performance.cycles": { level: "view", scope: "own", mode: "default" },
+          "performance.goals": { level: "operate", scope: "team", mode: "default" },
+          "performance.pips": { level: "view", scope: "team", mode: "default" },
+        },
+      },
       login: vi.fn(),
       establishSession: vi.fn(),
       logout: vi.fn(),

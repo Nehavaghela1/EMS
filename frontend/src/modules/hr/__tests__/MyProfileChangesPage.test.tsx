@@ -7,6 +7,36 @@ import * as hrApi from "../api";
 import * as identityApi from "../../identity/api";
 import type { ProfileChange } from "../api";
 import type { CompanySetting } from "../../identity/api";
+import * as AuthContextModule from "../../../app/auth-context";
+
+type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
+
+/** An employee who may ask for (and cancel) their own profile changes. */
+const EMPLOYEE_GRANTS = {
+  "hr.profile_changes": { level: "operate", scope: "own", mode: "default" },
+  "company.profile": { level: "view", scope: "own", mode: "default" },
+} satisfies Grants;
+
+function signInEmployee() {
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "asha@acme.test",
+      role: "employee",
+      company_id: "c1",
+      is_active: true,
+      must_change_password: false,
+      employee: null,
+      permissions: [],
+      grants: EMPLOYEE_GRANTS,
+    } as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
+}
 
 function needing(fields: string[]): CompanySetting[] {
   return [
@@ -47,7 +77,10 @@ function renderPage() {
 }
 
 describe("Package 4.3: MyProfileChangesPage", () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    signInEmployee();
+  });
 
   it("says so when nothing needs approval", async () => {
     vi.spyOn(identityApi, "getCompanySettings").mockResolvedValue(needing([]));

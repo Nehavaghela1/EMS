@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PerformanceSummariesPage } from "../pages/PerformanceSummariesPage";
 import * as PerformanceApi from "../api";
 import * as HrApi from "../../hr/api";
+import * as AuthContextModule from "../../../app/auth-context";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual("../api");
@@ -31,6 +32,30 @@ describe("PerformanceSummariesPage", () => {
       defaultOptions: { queries: { retry: false } },
     });
     vi.clearAllMocks();
+    // HR who reads the company's summaries and may propose raises.
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: {
+        id: "u-hr",
+        email: "hr@acme.test",
+        role: "hr_admin",
+        company_id: "c1",
+        is_active: true,
+        must_change_password: false,
+        employee: null,
+        permissions: [],
+        grants: {
+          "hr.employees": { level: "view", scope: "company", mode: "default" },
+          "performance.cycles": { level: "view", scope: "company", mode: "default" },
+          "performance.summaries": { level: "view", scope: "company", mode: "default" },
+          "payroll.raises": { level: "operate", scope: "company", mode: "default" },
+        },
+      } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
   });
 
   const renderComponent = () =>

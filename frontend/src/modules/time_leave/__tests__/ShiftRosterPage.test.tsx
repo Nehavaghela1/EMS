@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ShiftRosterPage } from "../pages/ShiftRosterPage";
 import * as timeLeaveApi from "../api";
 import * as hrApi from "../../hr/api";
+import * as AuthContextModule from "../../../app/auth-context";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -29,6 +30,25 @@ function renderPage() {
 describe("ShiftRosterPage (WP37)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    // These scenarios are about the full-power user (the owner passes every grant).
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: {
+        id: "u-owner",
+        email: "owner@acme.test",
+        role: "owner",
+        company_id: "c1",
+        is_active: true,
+        must_change_password: false,
+        employee: null,
+        permissions: [],
+        grants: {},
+      } as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
     vi.mocked(timeLeaveApi.listShifts).mockResolvedValue(page(shifts) as never);
     vi.mocked(timeLeaveApi.listRotations).mockResolvedValue([
       { id: "rot-1", name: "Four on four off", pattern: ["s-night", "s-night", null], is_active: true, created_at: "2026-01-01T00:00:00Z" },

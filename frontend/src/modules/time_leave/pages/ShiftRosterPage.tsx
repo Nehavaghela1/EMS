@@ -17,6 +17,7 @@ import {
   type RotationDay,
   type ShiftRotation,
 } from "../api";
+import { useCan } from "../../../app/useCan";
 
 /** WP37: rotations (repeating shift patterns), who they apply to, and the roster grid
  * where one day can be changed for one person. The server resolves every cell. */
@@ -44,6 +45,9 @@ function mondayOf(today: Date): string {
 export function ShiftRosterPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  // Every rotation, assignment and day-override write is time_leave.shifts configure company.
+  const canConfigure = useCan("time_leave.shifts", "configure", "company");
+  const canSeeGroups = useCan("hr.groups", "view", "company");
   const [notice, setNotice] = useState<string | null>(null);
 
   const shiftsQuery = useQuery({ queryKey: ["shifts", "all"], queryFn: () => listShifts(1, 100) });
@@ -60,7 +64,7 @@ export function ShiftRosterPage() {
     queryKey: ["departments", "roster-pick"],
     queryFn: () => listDepartments({ limit: 100 }),
   });
-  const groupsQuery = useQuery({ queryKey: ["groups", "roster-pick"], queryFn: listGroups });
+  const groupsQuery = useQuery({ queryKey: ["groups", "roster-pick"], queryFn: listGroups, enabled: canSeeGroups });
 
   const shifts = useMemo(() => shiftsQuery.data?.items ?? [], [shiftsQuery.data]);
   const shiftName = useMemo(
@@ -134,6 +138,7 @@ export function ShiftRosterPage() {
         shifts={shifts}
         shiftName={shiftName}
         rotations={rotations}
+        canConfigure={canConfigure}
         onSave={(input, id) => act(() => saveRotation(input, id), "Rotation saved.")}
         onDelete={(id) => act(() => deleteRotation(id), "Rotation deleted.")}
       />
@@ -141,7 +146,9 @@ export function ShiftRosterPage() {
       <section className="settings-card">
         <h3 className="font-semibold mb-1">Who works which rotation</h3>
         <p className="text-sm text-slate-500 mb-4">Step 2: give a rotation to a person, a department or a group.</p>
+        {canConfigure && (
         <AssignForm
+          canSeeGroups={canSeeGroups}
           rotations={rotations}
           employees={(employeesQuery.data?.items ?? []).map((e) => ({
             id: e.id,
@@ -151,6 +158,7 @@ export function ShiftRosterPage() {
           groups={(groupsQuery.data ?? []).map((g) => ({ id: g.id, label: g.name }))}
           onAssign={(input) => act(() => assignRotation(input), "Rotation assigned.")}
         />
+        )}
         <ul className="mt-4 divide-y divide-slate-100">
           {(assignmentsQuery.data ?? []).map((a) => {
             const rotation = rotations.find((r) => r.id === a.rotation_id);
@@ -171,13 +179,15 @@ export function ShiftRosterPage() {
                   {formatDate(a.anchor_date)}
                   {a.effective_to ? ` to ${formatDate(a.effective_to)}` : ""}
                 </span>
-                <button
-                  type="button"
-                  className="text-slate-500 hover:underline"
-                  onClick={() => act(() => unassignRotation(a.id), "Assignment removed.")}
-                >
-                  Remove
-                </button>
+                {canConfigure && (
+                  <button
+                    type="button"
+                    className="text-slate-500 hover:underline"
+                    onClick={() => act(() => unassignRotation(a.id), "Assignment removed.")}
+                  >
+                    Remove
+                  </button>
+                )}
               </li>
             );
           })}
@@ -186,6 +196,7 @@ export function ShiftRosterPage() {
 
       <RosterGrid
         shifts={shifts}
+        canConfigure={canConfigure}
         onChange={(employeeId, date, shiftId) =>
           act(
             () => setShiftOverride({ employee_id: employeeId, date, shift_id: shiftId }),
@@ -206,12 +217,14 @@ function RotationEditor({
   shifts,
   shiftName,
   rotations,
+  canConfigure,
   onSave,
   onDelete,
 }: {
   shifts: { id: string; name: string }[];
   shiftName: Record<string, string>;
   rotations: ShiftRotation[];
+  canConfigure: boolean;
   onSave: (input: { name: string; pattern: RotationDay[] }, id?: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
@@ -233,9 +246,11 @@ function RotationEditor({
   return (
     <section className="settings-card">
       <h3 className="font-semibold mb-1">Rotations</h3>
-      <p className="text-sm text-slate-500 mb-4">
-        Step 1: name the pattern, then use a quick start or "Add a day" to build it day by day.
-      </p>
+      {canConfigure && (
+        <p className="text-sm text-slate-500 mb-4">
+          Step 1: name the pattern, then use a quick start or "Add a day" to build it day by day.
+        </p>
+      )}
       {shifts.length === 0 && (
         <p className="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
           There are no shifts yet. Create shifts in the Shifts tab first; a rotation is made of them.
@@ -251,6 +266,7 @@ function RotationEditor({
                   {r.pattern.map((d) => (d ? shiftName[d] ?? "Shift" : "Off")).join(" · ")}
                 </span>
               </span>
+              {canConfigure && (
               <span className="flex gap-3">
                 <button type="button" className="text-indigo-600 hover:underline" onClick={() => setEditing(r)}>
                   Edit
@@ -259,10 +275,12 @@ function RotationEditor({
                   Delete
                 </button>
               </span>
+              )}
             </li>
           ))}
         </ul>
       )}
+      {canConfigure && (
       <form
         className="space-y-3"
         onSubmit={async (e) => {
@@ -350,17 +368,20 @@ function RotationEditor({
           )}
         </div>
       </form>
+      )}
     </section>
   );
 }
 
 function AssignForm({
+  canSeeGroups,
   rotations,
   employees,
   departments,
   groups,
   onAssign,
 }: {
+  canSeeGroups: boolean;
   rotations: ShiftRotation[];
   employees: Option[];
   departments: Option[];
@@ -417,7 +438,7 @@ function AssignForm({
         >
           <option value="employee">A person</option>
           <option value="department">A department</option>
-          <option value="group">A group</option>
+          {canSeeGroups && <option value="group">A group</option>}
         </select>
       </div>
       <div className="field">
@@ -473,9 +494,11 @@ function cellLabel(day: RosterDay): string {
 
 function RosterGrid({
   shifts,
+  canConfigure,
   onChange,
 }: {
   shifts: { id: string; name: string }[];
+  canConfigure: boolean;
   onChange: (employeeId: string, date: string, shiftId: string | null) => Promise<void>;
 }) {
   const [start, setStart] = useState(() => mondayOf(new Date()));
@@ -493,7 +516,7 @@ function RosterGrid({
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h3 className="font-semibold">Roster</h3>
-          <p className="text-sm text-slate-500">Step 3: who works what each day. Click a day to change it.</p>
+          <p className="text-sm text-slate-500">Step 3: who works what each day.{canConfigure && " Click a day to change it."}</p>
         </div>
         <div className="roster-controls flex flex-nowrap items-center gap-2 text-sm">
           <button type="button" className="btn" onClick={() => setStart(addDays(start, -length))}>
@@ -580,6 +603,14 @@ function RosterGrid({
                               </option>
                             ))}
                           </select>
+                        ) : !canConfigure ? (
+                          <span
+                            className={`block w-full rounded border px-1 py-0.5 text-center ${
+                              day.source ? SOURCE_STYLE[day.source] : "border-slate-100 text-slate-300"
+                            } ${day.day_off ? "opacity-70" : ""}`}
+                          >
+                            {cellLabel(day)}
+                          </span>
                         ) : (
                           <button
                             type="button"

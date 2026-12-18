@@ -58,6 +58,8 @@ export const ROUTE_ACCESS = {
   "/performance/review/:employeeId": { key: "performance.reviews", level: "view", scope: "team" },
   "/performance/reviews": { key: "performance.reviews", level: "view", scope: "team" },
   "/performance/review": { key: "performance.reviews", level: "view", scope: "team" },
+  // GET /performance/kras, /skills, /competencies, /nine-box (eval_methods_router.py).
+  "/performance/eval-methods": { key: "performance.cycles", level: "view", scope: "company" },
 
   "/projects": { key: "projects.projects", level: "view" },
   "/projects/:id": { key: "projects.projects", level: "view" },
@@ -66,6 +68,10 @@ export const ROUTE_ACCESS = {
   "/announcements": { key: "platform.announcements", level: "view" },
   "/announcements/new": { key: "platform.announcements", level: "operate", scope: "team" },
   "/approvals": { key: "platform.approval_inbox", level: "view" },
+  // GET /chat/threads (chat/router.py).
+  "/chat": { key: "hr.employees", level: "view", scope: "own" },
+  // GET /assets (hr/asset_router.py).
+  "/assets": { key: "hr.employees", level: "view", scope: "company" },
 
   "/settings": {
     roles: COMPANY_ROLES,
