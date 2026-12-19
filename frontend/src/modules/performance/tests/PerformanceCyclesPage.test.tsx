@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { PerformanceCyclesPage } from "../pages/PerformanceCyclesPage";
 import * as api from "../api";
 import * as hrApi from "../../hr/api";
@@ -62,11 +63,14 @@ const mockPips: api.PerformancePIP[] = [
   },
 ];
 
-function renderComponent() {
+// The page reads ?template_id (package 4), so it renders inside a router as in the app.
+function renderComponent(entry = "/performance") {
   return render(
-    <ToastProvider>
-      <PerformanceCyclesPage />
-    </ToastProvider>
+    <MemoryRouter initialEntries={[entry]}>
+      <ToastProvider>
+        <PerformanceCyclesPage />
+      </ToastProvider>
+    </MemoryRouter>
   );
 }
 
@@ -119,6 +123,17 @@ describe("PerformanceCyclesPage (6.1 Appraisal Cycles & 6.4 PIPs)", () => {
       pages: 1,
       has_next: false,
     });
+  });
+
+  it("package 4: ?template_id asks the server for that template's cycles only", async () => {
+    renderComponent("/performance?template_id=tpl-9");
+    await waitFor(() =>
+      expect(api.listPerformanceCycles).toHaveBeenCalledWith(undefined, 1, 20, "tpl-9")
+    );
+    expect(
+      await screen.findByText(/Showing the cycles that use one appraisal template/)
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Show all cycles" })).toHaveAttribute("href", "/performance");
   });
 
   it("renders cycle list and performance report card", async () => {

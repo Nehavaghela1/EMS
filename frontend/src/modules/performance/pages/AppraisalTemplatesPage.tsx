@@ -1,19 +1,18 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Card,
   DataTable,
-  Drawer,
   EmptyState,
-  FormRow,
-  PageHeader,
   PageShell,
   Toggle,
   type DataTableColumn,
 } from "../../../shared/ui";
+import { Can } from "../../../app/Can";
+import { parseApiError } from "../../../shared/api/errors";
 import {
-  createAppraisalTemplate,
   createMultiRaterType,
   deleteAppraisalTemplate,
   duplicateAppraisalTemplate,
@@ -21,111 +20,122 @@ import {
   listMultiRaterTypes,
   type AppraisalTemplate,
 } from "../templateApi";
+import { TemplateWizard } from "../components/TemplateWizard";
 
-const WIZARD_STEPS = [
-  { id: 1, label: "1. Template Basics", ready: true },
-  { id: 2, label: "2. Self Review", ready: true },
-  { id: 3, label: "3. Multi-Rater", ready: true },
-  { id: 4, label: "4. Manager Review", ready: true },
-  { id: 5, label: "5. Ratings & Bands", ready: true },
-  { id: 6, label: "6. Weights & Norm", ready: true },
-  { id: 7, label: "7. Publish", ready: true },
-];
+const CONFIGURE = { k: "performance.cycles", level: "configure", scope: "company" } as const;
 
+function reviewTypes(t: AppraisalTemplate): string {
+  return [
+    t.includes_self_review && "Self",
+    t.includes_multi_rater && "Multi-rater",
+    t.includes_manager_review && "Manager",
+    t.includes_normalization && "Normalization",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Appraisal templates (PERFORMANCE_SPEC section 2). The navbar already names
+ * the page, so there is no page heading here (Rule A2). */
 export function AppraisalTemplatesPage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"templates" | "rater_types">("templates");
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [step, setStep] = useState(1);
-
-  const [name, setName] = useState("");
-  const [desc, setDesc] = useState("");
-  const [incSelf, setIncSelf] = useState(true);
-  const [incMr, setIncMr] = useState(false);
-  const [incMgr, setIncMgr] = useState(true);
-  const [weightsEnabled, setWeightsEnabled] = useState(false);
-  const [publishMode, setPublishMode] = useState<"manual" | "automatic">("manual");
-  const [allowFeedback, setAllowFeedback] = useState(false);
-
+  const [wizard, setWizard] = useState<{ open: boolean; id: string | null }>({
+    open: false,
+    id: null,
+  });
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  // Stable on purpose: the shared Drawer refocuses whenever onClose changes.
+  const closeWizard = useCallback(() => setWizard({ open: false, id: null }), []);
   const [typeName, setTypeName] = useState("");
   const [noDecline, setNoDecline] = useState(false);
+  const [typeError, setTypeError] = useState<string | null>(null);
 
   const templatesQuery = useQuery({
     queryKey: ["performance", "templates"],
     queryFn: listAppraisalTemplates,
   });
-
   const typesQuery = useQuery({
     queryKey: ["performance", "multi-rater-types"],
     queryFn: listMultiRaterTypes,
+    enabled: tab === "rater_types",
   });
 
-  const createMut = useMutation({
-    mutationFn: () =>
-      createAppraisalTemplate({
-        name,
-        description: desc || null,
-        includes_self_review: incSelf,
-        includes_multi_rater: incMr,
-        includes_manager_review: incMgr,
-        weights_enabled: weightsEnabled,
-        publish_mode: publishMode,
-        allow_employee_feedback: allowFeedback,
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["performance", "templates"] });
-      setWizardOpen(false);
-      setName("");
-      setDesc("");
-      setStep(1);
-    },
-  });
-
+  const refresh = () => qc.invalidateQueries({ queryKey: ["performance", "templates"] });
   const dupMut = useMutation({
     mutationFn: duplicateAppraisalTemplate,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["performance", "templates"] }),
+    onSuccess: refresh,
+    onError: (err, id) => setRowError({ id, message: parseApiError(err).message }),
   });
-
   const delMut = useMutation({
     mutationFn: deleteAppraisalTemplate,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["performance", "templates"] }),
+    onSuccess: refresh,
+    onError: (err, id) => setRowError({ id, message: parseApiError(err).message }),
   });
-
   const addTypeMut = useMutation({
-    mutationFn: () =>
-      createMultiRaterType({ name: typeName, disable_decline_rating: noDecline }),
+    mutationFn: () => createMultiRaterType({ name: typeName, disable_decline_rating: noDecline }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["performance", "multi-rater-types"] });
+      void qc.invalidateQueries({ queryKey: ["performance", "multi-rater-types"] });
       setTypeName("");
       setNoDecline(false);
+      setTypeError(null);
     },
+    onError: (err) => setTypeError(parseApiError(err).message),
   });
 
   const columns: DataTableColumn<AppraisalTemplate>[] = [
-    { key: "name", header: "Template", render: (t) => <span className="font-semibold">{t.name}</span> },
     {
-      key: "reviews",
-      header: "Review Types",
+      key: "name",
+      header: "Template",
+      render: (t) => (
+        <button
+          type="button"
+          className="font-semibold text-primary bg-transparent border-0 p-0 cursor-pointer"
+          onClick={() => setWizard({ open: true, id: t.id })}
+        >
+          {t.name}
+        </button>
+      ),
+    },
+    { key: "reviews", header: "Review types", render: reviewTypes },
+    {
+      key: "cycles",
+      header: "Cycles",
+      // Rule A6: a count opens what it counts.
       render: (t) =>
-        [
-          t.includes_self_review && "Self",
-          t.includes_multi_rater && "Multi-Rater",
-          t.includes_manager_review && "Manager",
-        ]
-          .filter(Boolean)
-          .join(", "),
+        t.cycle_count > 0 ? (
+          <Link
+            to={`/performance?template_id=${t.id}`}
+            aria-label={`${t.cycle_count} cycle(s) use ${t.name}`}
+          >
+            {t.cycle_count}
+          </Link>
+        ) : (
+          "0"
+        ),
     },
     {
       key: "actions",
       header: "Actions",
       render: (t) => (
-        <div className="flex gap-2">
-          <Button size="sm" variant="secondary" onClick={() => dupMut.mutate(t.id)}>
-            Duplicate
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => delMut.mutate(t.id)}>
-            Delete
-          </Button>
+        <div className="flex flex-col gap-1">
+          <div className="flex gap-2">
+            <Can {...CONFIGURE}>
+              <Button size="sm" variant="secondary" onClick={() => dupMut.mutate(t.id)}>
+                Duplicate
+              </Button>
+              {t.cycle_count === 0 ? (
+                <Button size="sm" variant="secondary" onClick={() => delMut.mutate(t.id)}>
+                  Delete
+                </Button>
+              ) : null}
+            </Can>
+          </div>
+          {rowError?.id === t.id ? (
+            <p role="alert" className="text-caption text-danger m-0">
+              {rowError.message}
+            </p>
+          ) : null}
         </div>
       ),
     },
@@ -136,187 +146,96 @@ export function AppraisalTemplatesPage() {
 
   return (
     <PageShell>
-      <PageHeader
-        title="Appraisal Templates"
-        description="Configure reusable appraisal templates and multi-rater types."
-        actions={
-          <Button variant="primary" onClick={() => setWizardOpen(true)}>
-            New Template
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div role="tablist" aria-label="Appraisal setup" className="flex gap-2">
+          <Button
+            role="tab"
+            aria-selected={tab === "templates"}
+            variant={tab === "templates" ? "primary" : "secondary"}
+            onClick={() => setTab("templates")}
+          >
+            Templates
           </Button>
-        }
-      />
-
-      <div className="flex gap-2 mb-4">
-        <Button
-          variant={tab === "templates" ? "primary" : "secondary"}
-          onClick={() => setTab("templates")}
-        >
-          Templates
-        </Button>
-        <Button
-          variant={tab === "rater_types" ? "primary" : "secondary"}
-          onClick={() => setTab("rater_types")}
-        >
-          Multi-Rater Types
-        </Button>
+          <Button
+            role="tab"
+            aria-selected={tab === "rater_types"}
+            variant={tab === "rater_types" ? "primary" : "secondary"}
+            onClick={() => setTab("rater_types")}
+          >
+            Multi-rater types
+          </Button>
+        </div>
+        {tab === "templates" ? (
+          <Can {...CONFIGURE}>
+            <Button variant="primary" onClick={() => setWizard({ open: true, id: null })}>
+              New template
+            </Button>
+          </Can>
+        ) : null}
       </div>
 
       {tab === "templates" ? (
         <Card>
-          {templates.length === 0 ? (
-            <EmptyState title="No templates yet" description="Create your first appraisal template." />
+          {templatesQuery.isLoading ? (
+            <p role="status">Loading templates…</p>
+          ) : templatesQuery.isError ? (
+            <p role="alert">{parseApiError(templatesQuery.error).message}</p>
+          ) : templates.length === 0 ? (
+            <EmptyState title="No templates yet" description="No appraisal template has been created." />
           ) : (
-            <DataTable<AppraisalTemplate>
-              columns={columns}
-              rows={templates}
-              rowKey={(t) => t.id}
-            />
+            <DataTable<AppraisalTemplate> columns={columns} rows={templates} rowKey={(t) => t.id} />
           )}
         </Card>
       ) : (
         <Card>
           <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap gap-3 items-end">
-              <input
-                type="text"
-                placeholder="New rater type name..."
-                value={typeName}
-                onChange={(e) => setTypeName(e.target.value)}
-                className="rounded-md border border-border bg-surface px-3 py-2 text-body"
-              />
-              <Toggle
-                checked={noDecline}
-                onChange={setNoDecline}
-                label="Disable decline"
-              />
-              <Button
-                variant="primary"
-                onClick={() => addTypeMut.mutate()}
-                disabled={!typeName.trim()}
-              >
-                Add Type
-              </Button>
-            </div>
-            <div className="flex flex-col gap-2">
+            <Can {...CONFIGURE}>
+              <div className="flex flex-wrap gap-3 items-end">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="rater-type-name" className="text-label">
+                    New rater type
+                  </label>
+                  <input
+                    id="rater-type-name"
+                    type="text"
+                    value={typeName}
+                    onChange={(e) => setTypeName(e.target.value)}
+                    className="rounded-md border border-border bg-surface px-3 py-2 text-body"
+                  />
+                  {typeError ? (
+                    <p role="alert" className="text-caption text-danger m-0">
+                      {typeError}
+                    </p>
+                  ) : null}
+                </div>
+                <Toggle checked={noDecline} onChange={setNoDecline} label="Raters cannot decline" />
+                <Button variant="primary" onClick={() => addTypeMut.mutate()} disabled={!typeName.trim()}>
+                  Add type
+                </Button>
+              </div>
+            </Can>
+            <ul aria-label="Multi-rater types" className="flex flex-col gap-2 m-0 p-0 list-none">
               {raterTypes.map((rt) => (
-                <div
+                <li
                   key={rt.id}
                   className="flex items-center justify-between p-3 rounded-md border border-border"
                 >
                   <span className="font-medium text-text-primary">{rt.name}</span>
                   <span className="text-xs text-text-secondary">
-                    {rt.disable_decline_rating ? "Decline disabled" : "Decline allowed"}
+                    {rt.disable_decline_rating ? "Cannot decline" : "Can decline"}
                   </span>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         </Card>
       )}
 
-      <Drawer open={wizardOpen} onClose={() => setWizardOpen(false)} title="Appraisal Template Wizard">
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1 border-b border-border pb-3">
-            {WIZARD_STEPS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                disabled={!s.ready}
-                onClick={() => s.ready && setStep(s.id)}
-                className={`text-left text-xs px-2 py-1 rounded ${
-                  step === s.id
-                    ? "bg-primary-subtle text-primary font-semibold"
-                    : s.ready
-                    ? "text-text-primary hover:bg-surface-muted"
-                    : "text-text-secondary opacity-60 cursor-not-allowed"
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-
-          {step === 1 && (
-            <div className="flex flex-col gap-3">
-              <FormRow label="Template Name" required>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-md border border-border bg-surface px-3 py-2 text-body"
-                />
-              </FormRow>
-              <FormRow label="Description">
-                <input
-                  type="text"
-                  value={desc}
-                  onChange={(e) => setDesc(e.target.value)}
-                  className="w-full rounded-md border border-border bg-surface px-3 py-2 text-body"
-                />
-              </FormRow>
-            </div>
-          )}
-
-          {step === 2 && (
-            <Toggle checked={incSelf} onChange={setIncSelf} label="Include Self Review" />
-          )}
-          {step === 3 && (
-            <Toggle checked={incMr} onChange={setIncMr} label="Include Multi-Rater (360)" />
-          )}
-          {step === 4 && (
-            <Toggle checked={incMgr} onChange={setIncMgr} label="Include Manager Review" />
-          )}
-          {step === 5 && (
-            <p className="text-xs text-text-secondary m-0">
-              Rating bands and decimal precision are configured per template.
-            </p>
-          )}
-          {step === 6 && (
-            <Toggle
-              checked={weightsEnabled}
-              onChange={setWeightsEnabled}
-              label="Enable weighted module scoring (must total 100%)"
-            />
-          )}
-          {step === 7 && (
-            <div className="flex flex-col gap-3">
-              <Toggle
-                checked={publishMode === "automatic"}
-                onChange={(v) => setPublishMode(v ? "automatic" : "manual")}
-                label="Automatic publish on cycle completion"
-              />
-              <Toggle
-                checked={allowFeedback}
-                onChange={setAllowFeedback}
-                label="Allow employee feedback on published appraisal"
-              />
-            </div>
-          )}
-
-          <div className="flex justify-between pt-2">
-            <Button
-              variant="secondary"
-              disabled={step <= 1}
-              onClick={() => setStep((s) => Math.max(1, s - 1))}
-            >
-              Back
-            </Button>
-            {step < 7 ? (
-              <Button variant="primary" onClick={() => setStep((s) => s + 1)}>
-                Next
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                disabled={!name.trim() || createMut.isPending}
-                onClick={() => createMut.mutate()}
-              >
-                Save Template
-              </Button>
-            )}
-          </div>
-        </div>
-      </Drawer>
+      <TemplateWizard
+        open={wizard.open}
+        templateId={wizard.id}
+        onClose={closeWizard}
+      />
     </PageShell>
   );
 }
