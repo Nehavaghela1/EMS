@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
+from app.modules.identity.models import User
 from app.modules.payroll.models import (
     PayrollAdjustment,
     PayrollBonus,
@@ -26,6 +27,7 @@ from app.modules.payroll.models import (
     PayrollRunUnlock,
     StatutoryConfig,
 )
+from app.modules.platform.service import AuditService
 
 STEP_KEYS = [
     "leaves_attendance",
@@ -78,6 +80,27 @@ class PayrunStepsService:
     def _get_statutory_config(self, company_id: UUID) -> StatutoryConfig | None:
         stmt = select(StatutoryConfig).where(StatutoryConfig.company_id == company_id)
         return (self.db.execute(stmt)).scalar_one_or_none()
+
+    def _audit(
+        self,
+        company_id: UUID,
+        actor_id: UUID | None,
+        action: str,
+        entity_type: str,
+        entity_id: UUID,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """One audit row inside the caller's transaction. Details are ids, actions and
+        statuses only: never a reason, comment or amount."""
+        actor = self.db.get(User, actor_id) if actor_id else None
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=actor,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            details=details,
+        )
 
     def _is_period_finalized(self, company_id: UUID, year: int, month: int) -> bool:
         stmt = select(PayrollRun).where(
@@ -194,6 +217,15 @@ class PayrunStepsService:
             )
             self.db.add(row)
 
+        self.db.flush()
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.lop_summary_saved",
+            "payroll_lop_summary",
+            row.id,
+            {"employee_id": str(employee_id), "period": f"{period_year}-{period_month:02d}"},
+        )
         self.db.commit()
         self.db.refresh(row)
         return row
@@ -244,6 +276,19 @@ class PayrunStepsService:
             created_by=actor_id,
         )
         self.db.add(row)
+        self.db.flush()
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.lop_reversal_created",
+            "payroll_lop_reversal",
+            row.id,
+            {
+                "employee_id": str(employee_id),
+                "period": f"{period_year}-{period_month:02d}",
+                "source_period": f"{source_period_year}-{source_period_month:02d}",
+            },
+        )
         self.db.commit()
         self.db.refresh(row)
         return row
@@ -288,6 +333,14 @@ class PayrunStepsService:
         self.db.add(row)
         self.db.flush()
         self._sync_bonus_pay_line(row, actor_id)
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.bonus_created",
+            "payroll_bonus",
+            row.id,
+            {"employee_id": str(employee_id), "payout_month": payout_date.strftime("%Y-%m")},
+        )
         self.db.commit()
         self.db.refresh(row)
         return row
@@ -372,6 +425,14 @@ class PayrunStepsService:
             raise ValidationError(f"Invalid pay_action: {pay_action}")
 
         self._sync_bonus_pay_line(bonus, actor_id)
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.bonus_action_applied",
+            "payroll_bonus",
+            bonus.id,
+            {"pay_action": pay_action, "status": bonus.status},
+        )
         self.db.commit()
         self.db.refresh(bonus)
         return bonus
@@ -394,6 +455,7 @@ class PayrunStepsService:
         instalment_count: int,
         remainder_action: str = "carry_forward",
         comment: str | None = None,
+        actor_id: UUID | None = None,
     ) -> PayrollDeductionRecovery:
         self._require_employee(company_id, employee_id)
         total = _q2(Decimal(total_amount))
@@ -415,6 +477,15 @@ class PayrunStepsService:
             floor_adjusted=False,
         )
         self.db.add(row)
+        self.db.flush()
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.recovery_created",
+            "payroll_deduction_recovery",
+            row.id,
+            {"employee_id": str(employee_id), "instalment_count": instalment_count},
+        )
         self.db.commit()
         self.db.refresh(row)
         return row
@@ -471,6 +542,14 @@ class PayrunStepsService:
                     created_by=actor_id,
                 )
             )
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.recovery_instalment_taken",
+            "payroll_deduction_recovery",
+            rec.id,
+            {"month": month.strftime("%Y-%m"), "floor_adjusted": rec.floor_adjusted},
+        )
         self.db.commit()
         self.db.refresh(rec)
         return rec, actual_deducted
@@ -494,14 +573,32 @@ class PayrunStepsService:
         requires_approval = cfg.unlock_requires_approval if cfg else False
 
         if unlock_window == "never":
-            raise ConflictError("Unlock refused by company policy: unlock_window is 'never'.")
+            self._refuse_unlock(
+                company_id,
+                actor_id,
+                run_id,
+                "policy_never",
+                ConflictError("Unlock refused by company policy: unlock_window is 'never'."),
+            )
 
         if unlock_window == "until_paid":
             if run.status == PayrollRunStatus.paid:
-                raise ConflictError("Unlock refused: a payment batch has already been marked paid.")
+                self._refuse_unlock(
+                    company_id,
+                    actor_id,
+                    run_id,
+                    "paid",
+                    ConflictError("Unlock refused: a payment batch has already been marked paid."),
+                )
 
         if not reason or not reason.strip():
-            raise ValidationError("A non-empty reason is required to unlock a payroll run.")
+            self._refuse_unlock(
+                company_id,
+                actor_id,
+                run_id,
+                "no_reason",
+                ValidationError("A non-empty reason is required to unlock a payroll run."),
+            )
 
         now = utcnow()
         if requires_approval:
@@ -513,6 +610,15 @@ class PayrunStepsService:
                 status="pending",
             )
             self.db.add(unlock)
+            self.db.flush()
+            self._audit(
+                company_id,
+                actor_id,
+                "payroll.run_unlock_requested",
+                "payroll_run",
+                run_id,
+                {"outcome": "pending_approval", "unlock_id": str(unlock.id)},
+            )
             self.db.commit()
             self.db.refresh(unlock)
             return unlock, 202
@@ -529,9 +635,34 @@ class PayrunStepsService:
         )
         self.db.add(unlock)
         run.status = PayrollRunStatus.draft
+        self.db.flush()
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.run_unlocked",
+            "payroll_run",
+            run_id,
+            {"outcome": "unlocked", "unlock_id": str(unlock.id)},
+        )
         self.db.commit()
         self.db.refresh(unlock)
         return unlock, 200
+
+    def _refuse_unlock(
+        self, company_id: UUID, actor_id: UUID, run_id: UUID, outcome: str, error: Exception
+    ) -> None:
+        """8.5: every unlock outcome is audited, refusals included, so the refusal row is
+        committed on its own before the error goes back to the caller."""
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.run_unlock_refused",
+            "payroll_run",
+            run_id,
+            {"outcome": outcome},
+        )
+        self.db.commit()
+        raise error
 
     # ── Steps & Country-driven Step 6 (8.7, 8.8) ─────────────────────────────
 
@@ -604,6 +735,15 @@ class PayrunStepsService:
                 completed_at=now,
             )
             self.db.add(row)
+        self.db.flush()
+        self._audit(
+            company_id,
+            actor_id,
+            "payroll.run_step_completed",
+            "payroll_run",
+            run_id,
+            {"step_key": step_key},
+        )
         self.db.commit()
         self.db.refresh(row)
         return row

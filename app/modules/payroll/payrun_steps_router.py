@@ -239,6 +239,7 @@ def create_recovery(
         instalment_count=body.instalment_count,
         remainder_action=body.remainder_action,
         comment=body.comment,
+        actor_id=user.id,
     )
 
 
