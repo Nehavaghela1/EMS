@@ -2,69 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_tenant_db, require_permission
 from app.modules.identity.models import PermissionLevel, PermissionScope, User
+from app.modules.payroll.payrun_steps_schemas import (
+    BonusActionIn,
+    BonusCreateIn,
+    LopReversalIn,
+    LopSummaryIn,
+    RecoveryCreateIn,
+    UnlockIn,
+)
 from app.modules.payroll.payrun_steps_service import PayrunStepsService
 
 payrun_steps_router = APIRouter(prefix="/payroll", tags=["payroll-steps"])
-
-
-class LopSummaryIn(BaseModel):
-    period_year: int
-    period_month: int
-    employee_id: UUID
-    actual_lop_days: Decimal
-    lop_adjustment_days: Decimal | None = None
-    comment: str | None = None
-
-
-class LopReversalIn(BaseModel):
-    period_year: int
-    period_month: int
-    source_period_year: int
-    source_period_month: int
-    employee_id: UUID
-    reversed_days: Decimal
-    comment: str
-
-
-class BonusCreateIn(BaseModel):
-    employee_id: UUID
-    payout_date: date
-    bonus_type: str
-    amount: Decimal
-    comment: str | None = None
-
-
-class BonusActionIn(BaseModel):
-    pay_action: str
-    partial_amount: Decimal | None = None
-    partial_percent: Decimal | None = None
-    remainder_action: str | None = None
-    comment: str | None = None
-
-
-class RecoveryCreateIn(BaseModel):
-    employee_id: UUID
-    origin_type: str
-    origin_id: str
-    total_amount: Decimal
-    instalment_count: int
-    remainder_action: str = "carry_forward"
-    comment: str | None = None
-
-
-class UnlockIn(BaseModel):
-    reason: str = ""
 
 
 @payrun_steps_router.get("/lop-summaries")

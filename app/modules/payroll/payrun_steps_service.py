@@ -1,4 +1,7 @@
-"""Package 8: Six-step pay run service layer."""
+"""Six-step pay run business rules (package 8).
+
+No SQL (PayrunStepsRepository), no HTTP. Raises AppError subclasses only and owns
+the commit (Spec 6.6, 6.7)."""
 
 from __future__ import annotations
 
@@ -7,13 +10,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.core.time import utcnow
-from app.modules.hr.models import Employee
-from app.modules.identity.models import User
 from app.modules.payroll.models import (
     PayrollAdjustment,
     PayrollBonus,
@@ -21,12 +21,12 @@ from app.modules.payroll.models import (
     PayrollLopReversal,
     PayrollLopSummary,
     PayrollRun,
-    PayrollRunPayment,
     PayrollRunStatus,
     PayrollRunStep,
     PayrollRunUnlock,
     StatutoryConfig,
 )
+from app.modules.payroll.payrun_steps_repository import PayrunStepsRepository
 from app.modules.platform.repository import AuditRepository
 from app.modules.platform.service import AuditService
 
@@ -55,13 +55,10 @@ class PayrunStepsService:
 
     def __init__(self, db: Session):
         self.db = db
+        self.repo = PayrunStepsRepository(db)
 
     def _get_run_or_404(self, company_id: UUID, run_id: UUID) -> PayrollRun:
-        stmt = select(PayrollRun).where(
-            PayrollRun.id == run_id,
-            PayrollRun.company_id == company_id,
-        )
-        run = (self.db.execute(stmt)).scalar_one_or_none()
+        run = self.repo.get_run(company_id, run_id)
         if not run:
             raise NotFoundError(f"PayrollRun {run_id} not found")
         return run
@@ -70,17 +67,11 @@ class PayrunStepsService:
         """404 unless the employee belongs to this company. A foreign key alone does not
         stop a row being attached to another company's employee: Postgres checks foreign
         keys without RLS."""
-        stmt = select(Employee.id).where(
-            Employee.id == employee_id,
-            Employee.company_id == company_id,
-            Employee.deleted_at.is_(None),
-        )
-        if self.db.execute(stmt).scalar_one_or_none() is None:
+        if not self.repo.employee_exists(company_id, employee_id):
             raise NotFoundError("Employee not found")
 
     def _get_statutory_config(self, company_id: UUID) -> StatutoryConfig | None:
-        stmt = select(StatutoryConfig).where(StatutoryConfig.company_id == company_id)
-        return (self.db.execute(stmt)).scalar_one_or_none()
+        return self.repo.get_statutory_config(company_id)
 
     def _audit(
         self,
@@ -93,7 +84,7 @@ class PayrunStepsService:
     ) -> None:
         """One audit row inside the caller's transaction. Details are ids, actions and
         statuses only: never a reason, comment or amount."""
-        actor = self.db.get(User, actor_id) if actor_id else None
+        actor = self.repo.get_user(actor_id) if actor_id else None
         AuditService(self.db).record(
             company_id=company_id,
             actor=actor,
@@ -104,24 +95,12 @@ class PayrunStepsService:
         )
 
     def _is_period_finalized(self, company_id: UUID, year: int, month: int) -> bool:
-        stmt = select(PayrollRun).where(
-            PayrollRun.company_id == company_id,
-            PayrollRun.year == year,
-            PayrollRun.month == month,
-            PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
-            PayrollRun.deleted_at.is_(None),
-        )
-        return self.db.execute(stmt.limit(1)).first() is not None
+        return self.repo.has_finalized_run(company_id, year, month)
 
     # ── One record for this month's pay (L48) ────────────────────────────────
 
     def _plan_lines(self, company_id: UUID, *, bonus_id: UUID) -> list[PayrollAdjustment]:
-        stmt = select(PayrollAdjustment).where(
-            PayrollAdjustment.company_id == company_id,
-            PayrollAdjustment.bonus_id == bonus_id,
-            PayrollAdjustment.deleted_at.is_(None),
-        )
-        return list(self.db.execute(stmt).scalars().all())
+        return self.repo.bonus_lines(company_id, bonus_id)
 
     def _sync_bonus_pay_line(self, bonus: PayrollBonus, actor_id: UUID | None) -> None:
         """Make the bonus's pay line match its plan: one pending earning in the payout
@@ -135,7 +114,7 @@ class PayrunStepsService:
             "partially_paid": bonus.paid_amount,
         }.get(bonus.pay_action, Decimal("0.00"))
         if due > Decimal("0"):
-            self.db.add(
+            self.repo.add(
                 PayrollAdjustment(
                     company_id=bonus.company_id,
                     employee_id=bonus.employee_id,
@@ -156,12 +135,7 @@ class PayrunStepsService:
     def list_lop_summaries(
         self, company_id: UUID, year: int, month: int
     ) -> list[PayrollLopSummary]:
-        stmt = select(PayrollLopSummary).where(
-            PayrollLopSummary.company_id == company_id,
-            PayrollLopSummary.period_year == year,
-            PayrollLopSummary.period_month == month,
-        )
-        return list((self.db.execute(stmt)).scalars().all())
+        return self.repo.list_lop_summaries(company_id, year, month)
 
     def upsert_lop_summary(
         self,
@@ -186,13 +160,7 @@ class PayrunStepsService:
         if final_lop < Decimal("0"):
             raise ValidationError("Final LOP days cannot be negative.")
 
-        stmt = select(PayrollLopSummary).where(
-            PayrollLopSummary.company_id == company_id,
-            PayrollLopSummary.period_year == period_year,
-            PayrollLopSummary.period_month == period_month,
-            PayrollLopSummary.employee_id == employee_id,
-        )
-        existing = (self.db.execute(stmt)).scalar_one_or_none()
+        existing = self.repo.get_lop_summary(company_id, period_year, period_month, employee_id)
         if existing:
             existing.actual_lop_days = _q2(Decimal(actual_lop_days))
             existing.lop_adjustment_days = (
@@ -216,9 +184,9 @@ class PayrunStepsService:
                 comment=comment.strip() if comment else None,
                 updated_by=actor_id,
             )
-            self.db.add(row)
+            self.repo.add(row)
 
-        self.db.flush()
+        self.repo.flush()
         self._audit(
             company_id,
             actor_id,
@@ -228,7 +196,7 @@ class PayrunStepsService:
             {"employee_id": str(employee_id), "period": f"{period_year}-{period_month:02d}"},
         )
         self.db.commit()
-        self.db.refresh(row)
+        self.repo.refresh(row)
         return row
 
     # ── LOP Reversal ─────────────────────────────────────────────────────────
@@ -236,12 +204,7 @@ class PayrunStepsService:
     def list_lop_reversals(
         self, company_id: UUID, year: int, month: int
     ) -> list[PayrollLopReversal]:
-        stmt = select(PayrollLopReversal).where(
-            PayrollLopReversal.company_id == company_id,
-            PayrollLopReversal.period_year == year,
-            PayrollLopReversal.period_month == month,
-        )
-        return list((self.db.execute(stmt)).scalars().all())
+        return self.repo.list_lop_reversals(company_id, year, month)
 
     def create_lop_reversal(
         self,
@@ -276,8 +239,8 @@ class PayrunStepsService:
             comment=comment.strip(),
             created_by=actor_id,
         )
-        self.db.add(row)
-        self.db.flush()
+        self.repo.add(row)
+        self.repo.flush()
         self._audit(
             company_id,
             actor_id,
@@ -291,7 +254,7 @@ class PayrunStepsService:
             },
         )
         self.db.commit()
-        self.db.refresh(row)
+        self.repo.refresh(row)
         return row
 
     # ── Bonuses ──────────────────────────────────────────────────────────────
@@ -299,11 +262,7 @@ class PayrunStepsService:
     def list_bonuses(
         self, company_id: UUID, year: int | None = None, month: int | None = None
     ) -> list[PayrollBonus]:
-        stmt = select(PayrollBonus).where(PayrollBonus.company_id == company_id)
-        rows = list((self.db.execute(stmt)).scalars().all())
-        if year is not None and month is not None:
-            rows = [r for r in rows if r.payout_date.year == year and r.payout_date.month == month]
-        return rows
+        return self.repo.list_bonuses(company_id, year, month)
 
     def create_bonus(
         self,
@@ -331,8 +290,8 @@ class PayrunStepsService:
             carried_forward_amount=Decimal("0.00"),
             status="pending",
         )
-        self.db.add(row)
-        self.db.flush()
+        self.repo.add(row)
+        self.repo.flush()
         self._sync_bonus_pay_line(row, actor_id)
         self._audit(
             company_id,
@@ -343,7 +302,7 @@ class PayrunStepsService:
             {"employee_id": str(employee_id), "payout_month": payout_date.strftime("%Y-%m")},
         )
         self.db.commit()
-        self.db.refresh(row)
+        self.repo.refresh(row)
         return row
 
     def apply_bonus_action(
@@ -357,11 +316,7 @@ class PayrunStepsService:
         comment: str | None = None,
         actor_id: UUID | None = None,
     ) -> PayrollBonus:
-        stmt = select(PayrollBonus).where(
-            PayrollBonus.id == bonus_id,
-            PayrollBonus.company_id == company_id,
-        )
-        bonus = (self.db.execute(stmt)).scalar_one_or_none()
+        bonus = self.repo.get_bonus(company_id, bonus_id)
         if not bonus:
             raise NotFoundError(f"PayrollBonus {bonus_id} not found")
         if any(
@@ -416,8 +371,8 @@ class PayrunStepsService:
                     status="pending",
                     source_bonus_id=bonus.id,
                 )
-                self.db.add(next_bonus)
-                self.db.flush()
+                self.repo.add(next_bonus)
+                self.repo.flush()
                 self._sync_bonus_pay_line(next_bonus, actor_id)
             else:
                 bonus.carried_forward_amount = Decimal("0.00")
@@ -435,16 +390,13 @@ class PayrunStepsService:
             {"pay_action": pay_action, "status": bonus.status},
         )
         self.db.commit()
-        self.db.refresh(bonus)
+        self.repo.refresh(bonus)
         return bonus
 
     # ── Deduction Recoveries ─────────────────────────────────────────────────
 
     def list_recoveries(self, company_id: UUID) -> list[PayrollDeductionRecovery]:
-        stmt = select(PayrollDeductionRecovery).where(
-            PayrollDeductionRecovery.company_id == company_id
-        )
-        return list((self.db.execute(stmt)).scalars().all())
+        return self.repo.list_recoveries(company_id)
 
     def create_recovery(
         self,
@@ -477,8 +429,8 @@ class PayrunStepsService:
             comment=comment,
             floor_adjusted=False,
         )
-        self.db.add(row)
-        self.db.flush()
+        self.repo.add(row)
+        self.repo.flush()
         self._audit(
             company_id,
             actor_id,
@@ -488,7 +440,7 @@ class PayrunStepsService:
             {"employee_id": str(employee_id), "instalment_count": instalment_count},
         )
         self.db.commit()
-        self.db.refresh(row)
+        self.repo.refresh(row)
         return row
 
     def apply_recovery_instalment(
@@ -506,11 +458,7 @@ class PayrunStepsService:
         month = month.replace(day=1)
         if self._is_period_finalized(company_id, month.year, month.month):
             raise ConflictError("Cannot add a recovery to a finalized period.")
-        stmt = select(PayrollDeductionRecovery).where(
-            PayrollDeductionRecovery.id == recovery_id,
-            PayrollDeductionRecovery.company_id == company_id,
-        )
-        rec = (self.db.execute(stmt)).scalar_one_or_none()
+        rec = self.repo.get_recovery(company_id, recovery_id)
         if not rec:
             raise NotFoundError(f"PayrollDeductionRecovery {recovery_id} not found")
 
@@ -527,7 +475,7 @@ class PayrunStepsService:
         rec.recovered_to_date = _q2(rec.recovered_to_date + actual_deducted)
         rec.outstanding = _q2(rec.outstanding - actual_deducted)
         if actual_deducted > Decimal("0"):
-            self.db.add(
+            self.repo.add(
                 PayrollAdjustment(
                     company_id=company_id,
                     employee_id=rec.employee_id,
@@ -552,7 +500,7 @@ class PayrunStepsService:
             {"month": month.strftime("%Y-%m"), "floor_adjusted": rec.floor_adjusted},
         )
         self.db.commit()
-        self.db.refresh(rec)
+        self.repo.refresh(rec)
         return rec, actual_deducted
 
     # ── Unlock Policy (8.5) ──────────────────────────────────────────────────
@@ -624,8 +572,8 @@ class PayrunStepsService:
                 reason=reason.strip(),
                 status="pending",
             )
-            self.db.add(unlock)
-            self.db.flush()
+            self.repo.add(unlock)
+            self.repo.flush()
             self._audit(
                 company_id,
                 actor_id,
@@ -635,7 +583,7 @@ class PayrunStepsService:
                 {"outcome": "pending_approval", "unlock_id": str(unlock.id)},
             )
             self.db.commit()
-            self.db.refresh(unlock)
+            self.repo.refresh(unlock)
             return unlock, 202
 
         unlock = PayrollRunUnlock(
@@ -648,9 +596,9 @@ class PayrunStepsService:
             approved_at=now,
             unlocked_at=now,
         )
-        self.db.add(unlock)
+        self.repo.add(unlock)
         run.status = PayrollRunStatus.draft
-        self.db.flush()
+        self.repo.flush()
         self._audit(
             company_id,
             actor_id,
@@ -660,7 +608,7 @@ class PayrunStepsService:
             {"outcome": "unlocked", "unlock_id": str(unlock.id)},
         )
         self.db.commit()
-        self.db.refresh(unlock)
+        self.repo.refresh(unlock)
         return unlock, 200
 
     def _refuse_unlock(
@@ -697,11 +645,7 @@ class PayrunStepsService:
         cfg = self._get_statutory_config(company_id)
         step6_components = self._get_step6_components(cfg)
 
-        stmt = select(PayrollRunStep).where(
-            PayrollRunStep.company_id == company_id,
-            PayrollRunStep.run_id == run_id,
-        )
-        existing = {s.step_key: s for s in (self.db.execute(stmt)).scalars().all()}
+        existing = {s.step_key: s for s in self.repo.list_steps(company_id, run_id)}
 
         steps = []
         for key in STEP_KEYS:
@@ -729,12 +673,7 @@ class PayrunStepsService:
             raise ValidationError(f"Unknown step_key: {step_key}")
         self._get_run_or_404(company_id, run_id)
 
-        stmt = select(PayrollRunStep).where(
-            PayrollRunStep.company_id == company_id,
-            PayrollRunStep.run_id == run_id,
-            PayrollRunStep.step_key == step_key,
-        )
-        row = (self.db.execute(stmt)).scalar_one_or_none()
+        row = self.repo.get_step(company_id, run_id, step_key)
         now = utcnow()
         if row:
             row.completed = True
@@ -749,8 +688,8 @@ class PayrunStepsService:
                 completed_by=actor_id,
                 completed_at=now,
             )
-            self.db.add(row)
-        self.db.flush()
+            self.repo.add(row)
+        self.repo.flush()
         self._audit(
             company_id,
             actor_id,
@@ -760,18 +699,14 @@ class PayrunStepsService:
             {"step_key": step_key},
         )
         self.db.commit()
-        self.db.refresh(row)
+        self.repo.refresh(row)
         return row
 
     # ── Net Salary Review & Compare Drawer (8.6) ─────────────────────────────
 
     def get_net_salary_review(self, company_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
         run = self._get_run_or_404(company_id, run_id)
-        stmt = select(PayrollRunPayment).where(
-            PayrollRunPayment.company_id == company_id,
-            PayrollRunPayment.payroll_run_id == run_id,
-        )
-        payments = list((self.db.execute(stmt)).scalars().all())
+        payments = self.repo.list_run_payments(company_id, run_id)
         results = []
         for p in payments:
             curr_gross = _q2(Decimal(p.amount or 0))
@@ -799,12 +734,7 @@ class PayrunStepsService:
         self, company_id: UUID, run_id: UUID, employee_id: UUID
     ) -> list[dict[str, Any]]:
         self._get_run_or_404(company_id, run_id)
-        stmt = select(PayrollRunPayment).where(
-            PayrollRunPayment.company_id == company_id,
-            PayrollRunPayment.payroll_run_id == run_id,
-            PayrollRunPayment.employee_id == employee_id,
-        )
-        p = (self.db.execute(stmt)).scalar_one_or_none()
+        p = self.repo.get_run_payment(company_id, run_id, employee_id)
         if not p:
             raise NotFoundError(f"PayrollRunPayment for employee {employee_id} not found")
         gross = _q2(Decimal(p.amount or 0))
