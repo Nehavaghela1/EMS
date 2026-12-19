@@ -253,6 +253,18 @@ def complete_run_step(
     return svc.complete_step(user.company_id, user.id, run_id, step_key)
 
 
+@payrun_steps_router.get("/runs/{run_id}/summary")
+def get_run_summary(
+    run_id: UUID,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)),
+    ],
+):
+    return PayrunStepsService(db).get_run_summary(user.company_id, run_id)
+
+
 @payrun_steps_router.get("/runs/{run_id}/net-salary-review")
 def get_net_salary_review(
     run_id: UUID,

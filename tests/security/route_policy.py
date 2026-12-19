@@ -275,6 +275,7 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/runs/{run_id}/unlock"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/payroll/runs/{run_id}/steps"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{run_id}/steps/{step_key}/complete"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/summary"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{run_id}/net-salary-review"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{run_id}/compare/{employee_id}"): ROLES(UserRole.hr_admin),
     # WP37: rotations, assignments and day overrides are HR level; reads follow GET /shifts

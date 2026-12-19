@@ -232,6 +232,14 @@ class PayrunStepsRepository:
         )
         return self.db.execute(stmt).scalars().first()
 
+    def employees_by_ids(
+        self, company_id: uuid.UUID, ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, Employee]:
+        if not ids:
+            return {}
+        stmt = select(Employee).where(Employee.company_id == company_id, Employee.id.in_(ids))
+        return {e.id: e for e in self.db.execute(stmt).scalars().all()}
+
     def previous_finalized_run(
         self, company_id: uuid.UUID, year: int, month: int
     ) -> PayrollRun | None:

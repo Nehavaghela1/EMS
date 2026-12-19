@@ -5,6 +5,7 @@ the commit (Spec 6.6, 6.7)."""
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -785,6 +786,55 @@ class PayrunStepsService:
             )
         return results
 
+    def get_run_summary(self, company_id: UUID, run_id: UUID) -> dict[str, Any]:
+        """8.9 summary band: this run's figures and the previous finalized period's."""
+        run = self._get_run_or_404(company_id, run_id)
+        prev = self.repo.previous_finalized_run(company_id, run.year, run.month)
+        return {
+            "current": self._period_figures(company_id, run),
+            "previous": self._period_figures(company_id, prev) if prev else None,
+        }
+
+    def _period_figures(self, company_id: UUID, run: PayrollRun) -> dict[str, Any]:
+        """Processed = items not on hold. Total Payroll Cost = Employee Deposit (net pay)
+        + Total Deductions + Total Contributions (employer), each from the pay items."""
+        items = self.repo.list_run_items(company_id, run.id)
+        people = self.repo.employees_by_ids(company_id, [i.employee_id for i in items])
+        first = date(run.year, run.month, 1)
+        days = monthrange(run.year, run.month)[1]
+        last = date(run.year, run.month, days)
+        deposit = _q2(sum((Decimal(i.net_salary) for i in items), Decimal("0")))
+        deductions = _q2(sum((Decimal(i.total_deductions) for i in items), Decimal("0")))
+        ded_lines = _line_totals(i.deductions_json for i in items)
+        con_lines = _line_totals(i.employer_contributions_json for i in items)
+        contributions = _q2(sum((a for _, a in con_lines), Decimal("0")))
+        joiners = sum(
+            1 for i in items if (e := people.get(i.employee_id)) and first <= e.hire_date <= last
+        )
+        leavers = sum(
+            1
+            for i in items
+            if (e := people.get(i.employee_id))
+            and e.last_working_date is not None
+            and first <= e.last_working_date <= last
+        )
+        return {
+            "year": run.year,
+            "month": run.month,
+            "employees": len(items),
+            "joiners": joiners,
+            "leavers": leavers,
+            "calendar_days": days,
+            "processed": sum(1 for i in items if not i.on_hold),
+            "total": len(items),
+            "employee_deposit": str(deposit),
+            "total_deductions": str(deductions),
+            "total_contributions": str(contributions),
+            "total_payroll_cost": str(_q2(deposit + deductions + contributions)),
+            "deduction_lines": [{"name": n, "amount": str(a)} for n, a in ded_lines],
+            "contribution_lines": [{"name": n, "amount": str(a)} for n, a in con_lines],
+        }
+
     def get_employee_compare(
         self, company_id: UUID, run_id: UUID, employee_id: UUID
     ) -> list[dict[str, Any]]:
@@ -803,6 +853,15 @@ _KINDS = (
     ("deduction", "deductions_json"),
     ("contribution", "employer_contributions_json"),
 )
+
+
+def _line_totals(groups: Any) -> list[tuple[str, Decimal]]:
+    """Sum pay lines by name across employees, first-seen order."""
+    totals: dict[str, Decimal] = {}
+    for lines in groups:
+        for ln in lines or []:
+            totals[ln["name"]] = totals.get(ln["name"], Decimal("0")) + Decimal(str(ln["amount"]))
+    return [(name, _q2(amount)) for name, amount in totals.items()]
 
 
 def _recovery_label(rec: PayrollDeductionRecovery) -> str:
