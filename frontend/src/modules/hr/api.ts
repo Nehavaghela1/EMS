@@ -485,6 +485,24 @@ export async function getFnFSettlement(employeeId: string): Promise<FnFSettlemen
   return data;
 }
 
+/** People in a notice period whose full and final settlement is not released yet. */
+export interface FnFCase {
+  id: string;
+  employee_code: string;
+  name: string;
+  department_name: string | null;
+  last_working_date: string | null;
+  separation_type: string | null;
+  it_clearance: boolean;
+  hr_clearance: boolean;
+  finance_clearance: boolean;
+}
+
+export async function listFnFCases(): Promise<FnFCase[]> {
+  const { data } = await apiClient.get<{ items: FnFCase[] }>("/employees/fnf-cases", { params: { limit: 100 } });
+  return data.items;
+}
+
 export async function updateFnFClearance(employeeId: string, input: FnFClearanceInput): Promise<FnFSettlement> {
   const { data } = await apiClient.put<FnFSettlement>(`/employees/${employeeId}/fnf/clearance`, input);
   return data;
@@ -989,5 +1007,20 @@ export async function writeFieldOrder(
   items: { kind: "standard" | "custom"; key: string; section: string }[],
 ): Promise<EmployeeFieldLayout> {
   const { data } = await apiClient.put<EmployeeFieldLayout>("/employee-fields/order", { items });
+  return data;
+}
+
+/** GET /employees/reports/attrition — exits in a date range, by reason (hr.attrition_report). */
+export interface AttritionReport {
+  date_from: string;
+  date_to: string;
+  total: number;
+  by_reason: Array<{ code: string | null; label: string; kind: string | null; count: number }>;
+}
+
+export async function getAttritionReport(dateFrom: string, dateTo: string): Promise<AttritionReport> {
+  const { data } = await apiClient.get<AttritionReport>("/employees/reports/attrition", {
+    params: { date_from: dateFrom, date_to: dateTo },
+  });
   return data;
 }

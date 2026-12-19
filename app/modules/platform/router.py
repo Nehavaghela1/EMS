@@ -46,10 +46,16 @@ from app.modules.platform.schemas import (
     ApprovalInboxItem,
     AuditLogExportRequest,
     AuditLogResponse,
+    CalendarEventCreate,
+    CalendarEventOut,
+    CalendarEventUpdate,
     CompanyActivityStats,
     CompanyMonthlyPayrollStats,
     CompanyStatsItem,
+    DashboardLayoutIn,
+    DashboardLayoutOut,
     DashboardResponse,
+    DashboardType,
     EmployeeDocumentResponse,
     FileUploadResponse,
     GlobalSearchResponse,
@@ -91,6 +97,8 @@ from app.modules.platform.service import (
     ApprovalFlowService,
     ApprovalInboxService,
     AuditService,
+    CalendarService,
+    DashboardLayoutService,
     DashboardService,
     EmployeeDocumentService,
     FileService,
@@ -1324,6 +1332,104 @@ def delete_saved_view(
     user: User = Depends(_saved_views_guard(PermissionLevel.operate)),
 ):
     SavedViewService(db).delete_view(user, view_id)
+    return Response(status_code=204)
+
+
+# --- Dashboard layouts (package UI-03) ---
+
+dashboard_layouts_router = APIRouter(prefix="/dashboard-layouts", tags=["Dashboard layouts"])
+
+
+def _layouts_guard(level: PermissionLevel):
+    return require_permission("platform.dashboard_layouts", level, PermissionScope.own)
+
+
+@dashboard_layouts_router.get("/{dashboard_type}", response_model=DashboardLayoutOut)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_dashboard_layout(
+    request: Request,
+    dashboard_type: DashboardType,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_layouts_guard(PermissionLevel.view)),
+):
+    return DashboardLayoutService(db).get_layout(user, dashboard_type)
+
+
+@dashboard_layouts_router.put("/{dashboard_type}", response_model=DashboardLayoutOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def save_dashboard_layout(
+    request: Request,
+    dashboard_type: DashboardType,
+    data: DashboardLayoutIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_layouts_guard(PermissionLevel.operate)),
+):
+    return DashboardLayoutService(db).save_layout(user, dashboard_type, data)
+
+
+# --- Calendar (package UI-03) ---
+
+calendar_router = APIRouter(prefix="/calendar-events", tags=["Calendar"])
+
+
+def _calendar_guard(level: PermissionLevel):
+    return require_permission("platform.calendar", level, PermissionScope.own)
+
+
+@calendar_router.get("", response_model=list[CalendarEventOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def list_calendar_events(
+    request: Request,
+    date_from: date = Query(alias="from"),
+    date_to: date = Query(alias="to"),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_calendar_guard(PermissionLevel.view)),
+):
+    return CalendarService(db).list_events(user, date_from, date_to)
+
+
+@calendar_router.get("/reminders", response_model=list[CalendarEventOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def pending_calendar_reminders(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_calendar_guard(PermissionLevel.view)),
+):
+    return CalendarService(db).pending_reminders(user)
+
+
+@calendar_router.post("", response_model=CalendarEventOut, status_code=201)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def create_calendar_event(
+    request: Request,
+    data: CalendarEventCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_calendar_guard(PermissionLevel.operate)),
+):
+    return CalendarService(db).create(user, data)
+
+
+@calendar_router.patch("/{event_id}", response_model=CalendarEventOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def update_calendar_event(
+    request: Request,
+    event_id: uuid.UUID,
+    data: CalendarEventUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_calendar_guard(PermissionLevel.operate)),
+):
+    return CalendarService(db).update(user, event_id, data)
+
+
+@calendar_router.delete("/{event_id}", status_code=204)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def delete_calendar_event(
+    request: Request,
+    event_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_calendar_guard(PermissionLevel.operate)),
+):
+    CalendarService(db).delete(user, event_id)
     return Response(status_code=204)
 
 

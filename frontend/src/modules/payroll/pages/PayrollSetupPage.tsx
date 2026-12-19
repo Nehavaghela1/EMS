@@ -11,16 +11,12 @@ import {
   listSupportedRegions,
   getStatutoryConfig,
   updateStatutoryConfig,
-  listPtSlabs,
-  listTaxSlabs,
   type SalaryStructureListItem,
   type SalaryComponentInput,
   type StructureSuggestion,
   type ComponentRounding,
   type RegionStateItem,
   type StatutoryConfig,
-  type PtSlab,
-  type TaxSlab,
 } from "../api";
 import {
   listEmployees,
@@ -37,6 +33,7 @@ import { parseApiError } from "../../../shared/api/errors";
 import { formatDate } from "../../../shared/utils/date";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { useMoney } from "../../../shared/hooks/useMoney";
+import { PtSlabPanel, TaxSlabPanel } from "../components/SlabPanels";
 
 const SUPPORTED_COUNTRIES = [
   { code: "IN", name: "India" },
@@ -202,8 +199,6 @@ export function PayrollSetupPage() {
   const [savingStat, setSavingStat] = useState(false);
 
   // Slabs state
-  const [ptSlabs, setPtSlabs] = useState<PtSlab[]>([]);
-  const [taxSlabs, setTaxSlabs] = useState<TaxSlab[]>([]);
 
   useEffect(() => {
     if (structuresAccess.canView) fetchStructures();
@@ -214,10 +209,6 @@ export function PayrollSetupPage() {
   useEffect(() => {
     if (activeTab === "statutory") {
       fetchStatutoryConfig();
-    } else if (activeTab === "pt_slabs") {
-      listPtSlabs("Gujarat").then(setPtSlabs);
-    } else if (activeTab === "tax_slabs") {
-      listTaxSlabs("IN", "2026-2027", "new").then(setTaxSlabs);
     }
   }, [activeTab]);
 
@@ -664,7 +655,7 @@ export function PayrollSetupPage() {
         </div>
 
         {/* 2-Column Structured Layout (Form on Left / Allocation Visualizer on Right) */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", gap: "2rem", alignItems: "start", maxWidth: "1280px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", gap: "2rem", alignItems: "start", width: "100%" }}>
           {/* Left Column: Form Details & Components */}
           <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
             {/* Basic Info Card */}
@@ -1329,7 +1320,7 @@ export function PayrollSetupPage() {
 
       {/* Tab 2: Statutory Config */}
       {activeTab === "statutory" && (
-        <div style={{ background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0", padding: "2rem", maxWidth: "760px", boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)" }}>
+        <div style={{ background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0", padding: "2rem", boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)" }}>
           {loadingStat || !statConfig ? (
             <p>Loading statutory configuration…</p>
           ) : !statutoryAccess.canConfigure ? (
@@ -1677,66 +1668,9 @@ export function PayrollSetupPage() {
       )}
 
       {/* Tab 3: PT Slabs */}
-      {activeTab === "pt_slabs" && (
-        <div style={{ background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)" }}>
-          <div style={{ padding: "1.25rem 1.5rem", borderBottom: "1px solid #f1f5f9" }}>
-            <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Professional Tax Slabs (Gujarat)</h3>
-            <p style={{ margin: "2px 0 0", fontSize: "0.78rem", color: "#64748b" }}>Applicable state statutory tax schedules.</p>
-          </div>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid #e2e8f0", color: "#64748b", fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "left", background: "#f8fafc" }}>
-                <th style={{ padding: "12px 16px" }}>MONTHLY INCOME RANGE</th>
-                <th style={{ padding: "12px 16px" }}>MONTHLY TAX ({mark})</th>
-                <th style={{ padding: "12px 16px" }}>REMARKS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ptSlabs.map((s) => (
-                <tr key={s.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                  <td style={{ padding: "14px 16px", color: "#0f172a", fontWeight: 600 }}>
-                    {money(s.income_min, "auto")} {s.income_max ? `- ${money(s.income_max, "auto")}` : "and above"}
-                  </td>
-                  <td style={{ padding: "14px 16px", fontWeight: 700, color: "#2563eb" }}>{money(s.monthly_amount)}</td>
-                  <td style={{ padding: "14px 16px", color: "#64748b" }}>{s.source_note || "Standard Gujarat PT Schedule"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {activeTab === "pt_slabs" && <PtSlabPanel />}
 
-      {/* Tab 4: Tax Slabs */}
-      {activeTab === "tax_slabs" && (
-        <div style={{ background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)" }}>
-          <div style={{ padding: "1.25rem 1.5rem", borderBottom: "1px solid #f1f5f9" }}>
-            <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>Income Tax Slabs (FY 2026-27 / New Regime 115BAC)</h3>
-            <p style={{ margin: "2px 0 0", fontSize: "0.78rem", color: "#64748b" }}>Source: Income Tax Portal FY 2026-27 (Confirmed unchanged from Budget 2026).</p>
-          </div>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid #e2e8f0", color: "#64748b", fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "left", background: "#f8fafc" }}>
-                <th style={{ padding: "12px 16px" }}>INCOME SLAB</th>
-                <th style={{ padding: "12px 16px" }}>TAX RATE</th>
-                <th style={{ padding: "12px 16px" }}>CESS</th>
-                <th style={{ padding: "12px 16px" }}>CITATION</th>
-              </tr>
-            </thead>
-            <tbody>
-              {taxSlabs.map((s) => (
-                <tr key={s.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                  <td style={{ padding: "14px 16px", fontWeight: 600, color: "#0f172a" }}>
-                    {money(s.min_income, "auto")} {s.max_income ? `- ${money(s.max_income, "auto")}` : "and above"}
-                  </td>
-                  <td style={{ padding: "14px 16px", fontWeight: 700, color: "#0f172a" }}>{s.rate_percent}%</td>
-                  <td style={{ padding: "14px 16px", color: "#475569" }}>{s.cess_percent}%</td>
-                  <td style={{ padding: "14px 16px", color: "#64748b", fontSize: "0.78rem" }}>{s.source_note || "IT Portal"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {activeTab === "tax_slabs" && <TaxSlabPanel />}
 
       {/* Polished Assign Salary Modal */}
       {showAssignModal && (

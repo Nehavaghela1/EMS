@@ -340,9 +340,29 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
         },
     ),
     "hr.asset_recovery": (
-        "Waive company asset recovery or override F&F asset deductions",
+        "Override F&F asset deductions",
         {
             UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    # Package 6: HR or a department head may assign, decide a recovery or waive one only
+    # when the owner grants it. Nobody but the owner holds these by default.
+    "hr.asset_assign": (
+        "Assign company assets and take them back",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "hr.asset_damage_recovery": (
+        "Decide the recovery for a damaged asset",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "hr.asset_waive": (
+        "Waive the recovery for a damaged asset",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
     "payroll.overtime": (
@@ -526,6 +546,24 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
             UserRole.manager: (PermissionLevel.view, PermissionScope.company),
             UserRole.employee: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
+    "platform.calendar": (
+        "Own calendar notes, tasks and reminders",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
+    "platform.dashboard_layouts": (
+        "Own dashboard arrangement",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
         },
     ),
     "platform.saved_views": (

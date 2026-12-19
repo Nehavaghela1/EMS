@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   fetchTimeEntries, createTimeEntry, approveRejectTimeEntry,
   fetchProjects, fetchTasks
@@ -17,7 +18,11 @@ export function TimesheetsPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"log" | "approval">("log");
+  // The Team sub-navbar opens the approval queue directly (?tab=approval, package UI-03).
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab") === "approval" ? "approval" : "log";
+  const [activeTab, setActiveTab] = useState<"log" | "approval">(tabParam);
+  useEffect(() => setActiveTab(tabParam), [tabParam]);
 
   // Form State with 3 Modes: duration, range, stopwatch
   const [timeInputMode, setTimeInputMode] = useState<"duration" | "range" | "stopwatch">("duration");

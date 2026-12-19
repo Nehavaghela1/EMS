@@ -4,6 +4,8 @@ import { type CompanyResponse } from "../../identity/api";
 import { DocumentShell } from "./DocumentShell";
 import { DocumentActions } from "./DocumentActions";
 import { triggerBlobDownload } from "../utils";
+import { fileNameOf, printPdf } from "../printUtils";
+import { parseApiError } from "../../../shared/api/errors";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import { useAuth } from "../../../app/auth-context";
 
@@ -28,19 +30,32 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
   const [downloading, setDownloading] = useState(false);
   if (!isOpen) return null;
 
+  // Package 5: Download saves the server's PDF; Print prints that same PDF. A failure
+  // is shown, never turned into a print dialog.
+  const [error, setError] = useState<string | null>(null);
+  const pdf = () => downloadMyTaxWorksheetPdf(worksheet?.month ?? 0, worksheet?.year ?? year);
+
   const handleDownload = async () => {
     setDownloading(true);
+    setError(null);
     try {
-      const m = worksheet?.month || 10;
-      const y = worksheet?.year || year || 2026;
-      const blob = await downloadMyTaxWorksheetPdf(m, y);
+      const blob = await pdf();
       const cleanMonth = monthName.replace(String(year), "").trim();
       const periodStr = `${cleanMonth}_${year}`.trim();
-      triggerBlobDownload(blob, `Tax_Worksheet_${periodStr || "Document"}.pdf`);
-    } catch {
-      window.print();
+      triggerBlobDownload(blob, fileNameOf(blob, `Tax_Worksheet_${periodStr || "Document"}.pdf`));
+    } catch (err) {
+      setError(parseApiError(err).message);
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handlePrint = async () => {
+    setError(null);
+    try {
+      printPdf(await pdf());
+    } catch (err) {
+      setError(parseApiError(err).message);
     }
   };
 
@@ -103,8 +118,7 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
             <DocumentActions
               onDownload={handleDownload}
               isDownloading={downloading}
-              documentElement={contentRef.current}
-              documentTitle={`Tax_Worksheet_${monthName}_${year}`}
+              onPrint={() => void handlePrint()}
             />
             <button
               type="button"
@@ -128,6 +142,11 @@ export const TaxWorksheetModal: React.FC<TaxWorksheetModalProps> = ({
           </div>
         </div>
 
+        {error && (
+          <p role="alert" className="alert alert-error no-print" style={{ margin: "8px 16px" }}>
+            {error}
+          </p>
+        )}
         {/* Modal Printable Content */}
         <div
           ref={contentRef}

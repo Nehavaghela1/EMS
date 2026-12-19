@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -119,6 +120,22 @@ describe("C4: a 403 response", () => {
   });
 });
 
+describe("Package 5 fix 1: /payroll opens the structure first", () => {
+  it("someone who may see structures lands on the structure page", async () => {
+    mockUser = makeUser("owner");
+    renderApp("/payroll");
+
+    expect(await screen.findByTestId("where")).toHaveTextContent(/^\/payroll\/setup$/);
+  });
+
+  it("someone who may only see their payslip lands on it", async () => {
+    mockUser = makeUser("employee", { "payroll.payslips": g("view", "own") });
+    renderApp("/payroll");
+
+    expect(await screen.findByTestId("where")).toHaveTextContent(/^\/payroll\/payslip$/);
+  });
+});
+
 describe("C2: a route the user cannot open", () => {
   it("shows the access message in place and does not redirect", async () => {
     mockUser = makeUser("employee", { "payroll.payslips": g("view", "own") });
@@ -140,10 +157,17 @@ describe("C2: a route the user cannot open", () => {
 });
 
 describe("C2: navigation follows the matrix", () => {
-  /** The Payroll section opens itself on a payroll screen. */
+  /** The Payroll section opens itself on a payroll screen. Since package UI-03 its
+   * pages sit under scope tabs (My Space, Team, Organization): every link on screen,
+   * after opening each tab in turn. */
   async function payrollLinks() {
-    await screen.findByRole("link", { name: "Salary Details" });
-    return screen.queryAllByRole("link").map((l) => l.getAttribute("href"));
+    await screen.findByRole("link", { name: "My payslips" });
+    const hrefs = new Set(screen.queryAllByRole("link").map((l) => l.getAttribute("href")));
+    for (const tab of screen.queryAllByRole("tab").map((t) => t.textContent ?? "")) {
+      await userEvent.click(screen.getByRole("tab", { name: tab }));
+      for (const l of screen.queryAllByRole("link")) hrefs.add(l.getAttribute("href"));
+    }
+    return [...hrefs];
   }
 
   it("a user without the key does not see the Pay Runs link", async () => {

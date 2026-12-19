@@ -260,6 +260,9 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/adjustments"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/payroll/adjustments/{adjustment_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/readiness"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/validations"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/validations/refresh"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/validations/{validation_id}/override"): ROLES(UserRole.hr_admin),
     # WP37: rotations, assignments and day overrides are HR level; reads follow GET /shifts
     # (the roster narrows to own / team rows in the service).
     ("GET", "/api/v1/shifts/rotations"): AUTHENTICATED,
@@ -425,13 +428,12 @@ POLICY: dict[tuple[str, str], Any] = {
         UserRole.hr_admin, UserRole.owner
     ),
     ("GET", "/api/v1/employees/{employee_id}/fnf"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/employees/fnf-cases"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/assets"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/assets"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/assets/{asset_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
-    ("POST", "/api/v1/assets/{asset_id}/issue"): ROLES(UserRole.hr_admin, UserRole.owner),
-    ("POST", "/api/v1/assets/assignments/{assignment_id}/return"): ROLES(
-        UserRole.hr_admin, UserRole.owner
-    ),
+    ("POST", "/api/v1/assets/{asset_id}/issue"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/return"): ROLES(UserRole.owner),
     ("POST", "/api/v1/assets/assignments/{assignment_id}/waive"): ROLES(UserRole.owner),
     ("POST", "/api/v1/assets/assignments/{assignment_id}/fnf-override"): ROLES(UserRole.owner),
     ("GET", "/api/v1/assets/employees/{employee_id}"): ROLES(
@@ -446,6 +448,32 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/assets/checklist-items/suppressions"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    # Package 6
+    ("GET", "/api/v1/assets/categories"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/assets/categories"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/assets/categories/{category_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/assets/heads"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/my"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/my/returns"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/submit-return"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/returns/inbox"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("POST", "/api/v1/assets/returns/{return_id}/respond"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/damages"): ROLES(UserRole.owner),
+    ("GET", "/api/v1/assets/damages/{damage_id}"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/assets/damages/{damage_id}/charge"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/assets/damages/{damage_id}/waive"): ROLES(UserRole.owner),
     ("GET", "/api/v1/performance/kras"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/performance/kras"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("DELETE", "/api/v1/performance/kras/{kra_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
@@ -764,6 +792,13 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/saved-views"): AUTHENTICATED,
     ("PATCH", "/api/v1/saved-views/{view_id}"): AUTHENTICATED,
     ("DELETE", "/api/v1/saved-views/{view_id}"): AUTHENTICATED,
+    ("GET", "/api/v1/dashboard-layouts/{dashboard_type}"): AUTHENTICATED,
+    ("PUT", "/api/v1/dashboard-layouts/{dashboard_type}"): AUTHENTICATED,
+    ("GET", "/api/v1/calendar-events"): AUTHENTICATED,
+    ("GET", "/api/v1/calendar-events/reminders"): AUTHENTICATED,
+    ("POST", "/api/v1/calendar-events"): AUTHENTICATED,
+    ("PATCH", "/api/v1/calendar-events/{event_id}"): AUTHENTICATED,
+    ("DELETE", "/api/v1/calendar-events/{event_id}"): AUTHENTICATED,
     ("GET", "/api/v1/performance/templates"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/performance/templates"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/performance/templates/{template_id}"): ROLES(

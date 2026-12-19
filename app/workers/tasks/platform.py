@@ -240,3 +240,23 @@ def run_approval_turnaround_task() -> dict[str, int]:
         raise
     finally:
         db.close()
+
+
+@celery_app.task(name="app.workers.tasks.platform.sweep_calendar_reminders_task")
+def sweep_calendar_reminders_task() -> dict[str, int]:
+    """Every minute (package UI-03): fire calendar reminders whose time has come. Each
+    is marked ``reminded_at`` in the same commit as its notification, so it fires once.
+    Runs over every company."""
+    from app.modules.platform.service import CalendarService
+
+    db = get_task_db_session()
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        fired = CalendarService(db).sweep_due()
+        db.commit()
+        return {"fired": fired}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

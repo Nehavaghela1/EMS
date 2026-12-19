@@ -1049,6 +1049,54 @@ class PayrollReadiness(BaseModel):
     checks: list[ReadinessCheck]
 
 
+# --- The run gate's validation log (package 5) ---
+
+
+class PayrollValidationOut(BaseModel):
+    """One finding: a sentence naming the employee and what it blocks, and what to open
+    to fix it. An overridden finding stays in the log, marked."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    period_year: int
+    period_month: int
+    run_type: str
+    run_id: uuid.UUID | None
+    severity: Literal["error", "warning"]
+    code: str
+    message: str
+    employee_id: uuid.UUID | None
+    entity_type: str | None
+    entity_id: uuid.UUID | None
+    is_overridable: bool
+    overridden_by: uuid.UUID | None
+    overridden_at: datetime | None
+    override_reason: str | None
+
+
+class PayrollValidationLog(BaseModel):
+    month: int
+    year: int
+    run_type: Literal["regular", "off_cycle"]
+    # True when no error is open (every error fixed or overridden): the run may go on.
+    can_run: bool
+    findings: list[PayrollValidationOut]
+
+
+class PayrollValidationOverrideIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("An override needs a reason.")
+        return v.strip()
+
+
 # --- One-off pay lines (phase 8, package 8.3) ---
 
 EARNING_CATEGORIES = ("bonus", "arrears", "other_earning")

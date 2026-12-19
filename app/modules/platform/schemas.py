@@ -1,6 +1,6 @@
 import unicodedata
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
@@ -559,6 +559,13 @@ class ApprovalDecisionIn(BaseModel):
     approve: bool
     comment: str | None = Field(default=None, max_length=500)
 
+    @model_validator(mode="after")
+    def _reject_needs_reason(self) -> Self:
+        # A rejection reaches the requester with its reason (package UI-03, Rule A7).
+        if not self.approve and not (self.comment or "").strip():
+            raise ValueError("A rejection needs a reason.")
+        return self
+
 
 class ApprovalDecisionOut(BaseModel):
     id: uuid.UUID
@@ -795,5 +802,109 @@ class SavedViewOut(BaseModel):
     shares: list[SavedViewShareOut]
     created_by: uuid.UUID
     is_mine: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+# --- Dashboard layouts and calendar (package UI-03) ---
+
+DashboardType = Literal["employee", "manager", "hr", "owner"]
+CalendarEventKind = Literal["note", "task", "reminder", "meeting", "deadline"]
+MAX_DASHBOARD_CARDS = 40
+
+CardId = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40, pattern=r"^[a-z_]+$")
+]
+
+
+class DashboardCardIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: CardId
+    visible: bool = True
+
+
+class DashboardLayoutIn(BaseModel):
+    """The whole arrangement, in display order. Replaces what was stored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cards: list[DashboardCardIn] = Field(max_length=MAX_DASHBOARD_CARDS)
+
+    @field_validator("cards")
+    @classmethod
+    def _unique(cls, v: list[DashboardCardIn]) -> list[DashboardCardIn]:
+        ids = [c.id for c in v]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each card may appear once.")
+        return v
+
+
+class DashboardCardOut(BaseModel):
+    id: str
+    visible: bool
+
+
+class DashboardLayoutOut(BaseModel):
+    dashboard_type: str
+    # Empty when the user never saved one: the page draws its own default order.
+    cards: list[DashboardCardOut]
+    updated_at: datetime | None
+
+
+EventTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+EventNotes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+
+
+class CalendarEventCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: EventTitle
+    notes: EventNotes | None = None
+    event_date: date
+    event_time: time | None = None
+    kind: CalendarEventKind
+    remind_at: datetime | None = None
+
+    @field_validator("remind_at")
+    @classmethod
+    def _aware(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("remind_at must carry a time zone.")
+        return v.astimezone(UTC) if v is not None else None
+
+
+class CalendarEventUpdate(BaseModel):
+    """Every field optional; ``null`` clears notes, event_time or remind_at. A new
+    ``remind_at`` arms the reminder again."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: EventTitle | None = None
+    notes: EventNotes | None = None
+    event_date: date | None = None
+    event_time: time | None = None
+    kind: CalendarEventKind | None = None
+    remind_at: datetime | None = None
+
+    @field_validator("remind_at")
+    @classmethod
+    def _aware(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("remind_at must carry a time zone.")
+        return v.astimezone(UTC) if v is not None else None
+
+
+class CalendarEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    notes: str | None
+    event_date: date
+    event_time: time | None
+    kind: str
+    remind_at: datetime | None
+    reminded_at: datetime | None
     created_at: datetime
     updated_at: datetime

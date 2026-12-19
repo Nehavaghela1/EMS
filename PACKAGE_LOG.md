@@ -23,6 +23,28 @@ Known problems left open:
 - Dev DB ems_pro holds unmerged performance-template tables, so `alembic check` must run against ems_pro_test.
 - CompanyBranding/Lifecycle/Privacy/ProfileSelfEdit pages are not routed anywhere; headers left as they are.
 
+## Package 3 — Navigation and dashboards
+Branch: feat/ui-03-nav-dashboards     Cut from: main (package 2 merged as PR #178)
+Status: pushed with known flake (2 full runs: run 1 also failed my notification-link test, fixed in 0f5e5cf; DB recreated before run 2)
+Commits: 3a174cc scope tabs + sub-navbars · 654389a role dashboards, approval cards, layouts, calendar tables · be98193 calendar + reminders · d111b62 spec 10.2n · 0f5e5cf link test accepts ?query · (this log)
+Suite: 1 failed, 3414 passed, 1 skipped (failure = test_locale_date_format, EPF 2026-11-01)
+
+New shared code others must use, not rebuild:
+- frontend/src/app/moduleNav.ts — MODULE_NAV: every module's my/team/org links with their grant; add new pages HERE (old AppLayout strip is hidden where ScopeNav shows)
+- frontend/src/app/ScopeNav.tsx + useCan.ts grantScope() — scope tabs and sub-navbar
+- frontend/src/modules/platform/components/{ApprovalCard,PendingApprovals,DashboardGrid,CalendarView,ReminderWatcher}.tsx
+- frontend/src/modules/platform/dashboards/{Employee,Team,Hr,Owner}Dashboard.tsx; platform/api.ts layout + calendar clients
+- Backend: /dashboard-layouts/{type}, /calendar-events (+/reminders); keys platform.dashboard_layouts, platform.calendar; beat sweep-calendar-reminders-every-minute
+
+Decisions the next package inherits:
+- Home links are /dashboard?space=my|team|org&tab=...; a rejection from an inbox card needs a reason (ApprovalDecisionIn).
+- Dashboard cards show only server-computed figures; a card with no backend data is left out, not faked.
+
+Known problems left open:
+- Migrations a7d4e2c9b1f3, f9c4d2e1a3b7, f8b3c1d4e5a6, fb2c3d4e5f6a compare app.is_platform_admin to 'true', but the app sets 'on': the platform bypass does not work on those tables. Use app.db.rls.enable_rls in new migrations.
+- Package 3 (b8e3f1a2c4d5) and package 4 (fa1b2c3d4e5f) both chain off a7d4e2c9b1f3: whichever merges second must re-chain its down_revision.
+- No data yet for: who's out, expiring documents, headcount by location/type, cycle completion %, open positions, clearance as an approval.
+
 ## Package 4 — Appraisal template
 Branch: feat/perf-04-appraisal-template     Cut from: main 92890a1 (depends only on package 1)
 Status: pushed with known flake (1 full run; frontend steps run by hand: lint clean, build ok, vitest 629 passed + 3 todo)
@@ -45,3 +67,44 @@ Known problems left open:
 - moduleNav.ts (package 3) needs "Appraisal templates" and "My appraisal" entries once both are merged.
 - Migration fa1b2c3d4e5f chains off a7d4e2c9b1f3 like package 3 b8e3f1a2c4d5: whichever merges second re-chains.
 - CI on push did not start; dispatched run 50447227501.
+
+## Package 5 — Payroll (validation log, F&F worklist, payroll screen fixes)
+Branch: feat/payroll-05-run-wizard     Cut from: feat/ui-03-nav-dashboards (package 3 not merged, so stacked)
+Status: stopped — NOT pushed (run 3 red on tests/integration/test_migration_scratch_database.py, see BLOCKERS B6); package 6 stacks on it and carries it
+Commits: d5f58bd validation log + overrides, F&F worklist · 5535074 validation screen, payroll screen fixes · 596b9fc fnf-cases in ADDED map · f4a0ffd gate settings on screen, B1 route list · (this log)
+Suite: run 3 = 1 failed, 3428 passed, 1 skipped (scratch-DB drop: "permission denied to terminate process", superuser-owned session); run 2 = 3 failed (EPF flake + 2 mine, fixed in f4a0ffd). An earlier attempt died at alembic check (ems_pro_test missing after the drop), no tests ran, not counted.
+Six-step wizard NOT built (B2, waits for Neha); prompt section 4 settings NOT built (B3).
+
+New shared code others must use, not rebuild:
+- frontend/src/modules/payroll/components/ValidationLog.tsx — pay-run validation log with overrides
+- frontend/src/modules/payroll/pages/FnFPage.tsx (/payroll/fnf) + hr/api.ts listFnFCases — GET /employees/fnf-cases
+- frontend/src/modules/payroll/printUtils.ts printPdf(blob) / fileNameOf(blob) — print a server PDF, never window.print()
+- frontend/src/modules/payroll/components/SlabPanels.tsx — PT/tax slab panels filtered by the data's state/country/year
+
+Decisions the next package inherits:
+- Validation log is keyed by pay period, run_id nullable (B2). New gate settings start as "warn".
+- /payroll lands on the first openable of setup, run, payslip (router.tsx PayrollHome).
+
+Known problems left open:
+- tests/db_tools.py drop_database can fail when a superuser-owned session sits on the scratch DB (B6).
+
+## Package 6 — Assets (categories, depreciation, return and damage flow)
+Branch: feat/assets-06-lifecycle     Cut from: feat/payroll-05-run-wizard (5 not pushed, B6) — this branch carries package 5
+Status: pushed with known flake (1 full run)
+Commits: 2c253fb categories, depreciation, return/damage flow (migration e7b3c9a1d5f2 ← d2a6c8e4f1b9) · 34dd47e asset screens, clearance switch-off, Drawer focus fix · db30268 merge of package 5 · (this log)
+Suite: 1 failed, 3462 passed, 1 skipped (failure = test_locale_date_format, EPF 2026-11-01)
+
+New shared code others must use, not rebuild:
+- app/modules/hr/asset_lifecycle.py valuation()/months_between() — straight-line depreciation, whole months, ROUND_HALF_UP
+- app/modules/hr/asset_repository.py + asset_lifecycle.AssetLifecycleService — returns, damage, recovery (salary via PayrollAdjustment, F&F via assignment.recovery_amount)
+- frontend/src/modules/hr/pages/AssetLifecyclePages.tsx — My assets, Approvals, Categories, Damage, Depreciation; components/ClearanceAssetsCard.tsx
+- frontend/src/shared/ui/Drawer.tsx now reads onClose through a ref: inline onClose closures no longer steal focus while typing
+- tests/db_tools.py drop_database ends client backends only (B6 fix)
+
+Decisions the next package inherits:
+- Keys hr.asset_assign, hr.asset_damage_recovery, hr.asset_waive: owner only by default. Waive moved from hr.asset_recovery to hr.asset_waive.
+- Proposed recovery = full depreciated value (B5); a leaver is recovered in F&F, a stayer by salary (enforced, 422 otherwise).
+- An unknown category string auto-creates a category; RLS on assets/asset_assignments/department_checklist_suppressions now uses the 'on' flag.
+
+Known problems left open:
+- "Request an asset", "Team assets", org "Assignments" not built (B4). Return photos are FileObjects: a head may not open them via the generic link.

@@ -600,6 +600,18 @@ class ClearanceQueueItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class FnFCaseResponse(BaseModel):
+    id: uuid.UUID
+    employee_code: str
+    name: str
+    department_name: str | None = None
+    last_working_date: date | None = None
+    separation_type: str | None = None
+    it_clearance: bool = False
+    hr_clearance: bool = False
+    finance_clearance: bool = False
+
+
 class FnFHRClearanceResponse(BaseModel):
     employee_id: uuid.UUID
     employee_name: str

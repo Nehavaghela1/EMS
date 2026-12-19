@@ -112,7 +112,19 @@ export function LeavePage() {
     }
   }
 
-  const [statusFilter, setStatusFilter] = useState<LeaveStatus | "">("");
+  // The Team sub-navbar opens "Approvals" (?status=pending) and "Team on leave"
+  // (?status=approved) on this screen (package UI-03).
+  const statusParam = searchParams.get("status");
+  const urlStatus: LeaveStatus | "" =
+    statusParam === "pending" || statusParam === "approved" || statusParam === "rejected" || statusParam === "cancelled"
+      ? statusParam
+      : "";
+  const [statusFilter, setStatusFilter] = useState<LeaveStatus | "">(urlStatus);
+  useEffect(() => setStatusFilter(urlStatus), [urlStatus]);
+  // Arriving at a different employee filter from the sub-navbar replaces the current one.
+  useEffect(() => {
+    setFilterEmployee(employeeIdParam ? { id: employeeIdParam, name: employeeNameParam || "Selected Employee" } : null);
+  }, [employeeIdParam, employeeNameParam]);
   const { page, limit, setPage } = usePagination();
   const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const leavesQuery = useQuery({

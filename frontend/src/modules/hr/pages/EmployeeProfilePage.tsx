@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CareerHistoryCard } from "../components/CareerHistoryCard";
 import { ClearanceChecklistCard } from "../components/ClearanceChecklistCard";
+import { ClearanceAssetsCard } from "../components/ClearanceAssetsCard";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
@@ -1096,7 +1097,18 @@ export function EmployeeProfilePage() {
                     },
                   ]
                 : []),
-            ].map((tab) => (
+            ]
+              // Package 5 fix 10: a tab is drawn only when its own request is allowed, so a
+              // click never ends in the 403 access popup. Salary: own record with an own
+              // grant, anyone else's with a company grant. Payslips: company grant only
+              // (GET /payroll/payslips/{id}); people see their own under My payslips.
+              .filter((tab) => {
+                const own = user?.employee?.id === e.id;
+                if (tab.id === "salary") return canGrant(user, "payroll.salary", "view", own ? "own" : "company");
+                if (tab.id === "payslips") return canGrant(user, "payroll.payslips", "view", "company");
+                return true;
+              })
+              .map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -4325,6 +4337,7 @@ function ResignationAndFnFCard({
                 )}
               </div>
             </div>
+            <ClearanceAssetsCard employeeId={employee.id} />
             <ClearanceChecklistCard employeeId={employee.id} />
           </div>
 

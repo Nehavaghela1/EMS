@@ -1447,7 +1447,7 @@ export function PayrollRunPage() {
 
       {/* VIEW 1: RUN PAYROLL TAB (Screen 1) */}
       {subTab === "run_payroll" && (
-        <div style={{ maxWidth: "1080px" }}>
+        <div style={{ width: "100%" }}>
           {/* Zoho Payouts Orange Soft Banner (Screen 1) */}
           <div
             style={{

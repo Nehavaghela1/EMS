@@ -50,6 +50,7 @@ export const ROUTE_ACCESS = {
   "/payroll/reimbursements": { key: "payroll.reimbursements", level: "view" },
   "/payroll/raises": { key: "payroll.raises", level: "view", scope: "team" },
   "/payroll/inputs": { key: "payroll.adjustments", level: "view", scope: "company" },
+  "/payroll/fnf": { key: "hr.fnf", level: "view", scope: "company" },
 
   "/performance": { key: "performance.pips", level: "view", scope: "team" },
   "/performance/goals": { key: "performance.goals", level: "view" },
@@ -76,6 +77,16 @@ export const ROUTE_ACCESS = {
   "/chat": { key: "hr.employees", level: "view", scope: "own" },
   // GET /assets (hr/asset_router.py).
   "/assets": { key: "hr.employees", level: "view", scope: "company" },
+  // GET /assets/my, /assets/my/returns, /assets/heads (asset_router.py, package 6).
+  "/assets/my": { key: "hr.employees", level: "view", scope: "own" },
+  // GET /assets/returns/inbox: any employee may be a department head a return is handed to.
+  "/assets/approvals": { key: "hr.employees", level: "view", scope: "own" },
+  // GET /assets/categories.
+  "/assets/categories": { key: "hr.employees", level: "view", scope: "company" },
+  // GET /assets/damages.
+  "/assets/damage": { key: "hr.asset_damage_recovery", level: "view", scope: "company" },
+  // GET /assets (valuation per asset).
+  "/assets/depreciation": { key: "hr.employees", level: "view", scope: "company" },
 
   "/settings": {
     roles: COMPANY_ROLES,

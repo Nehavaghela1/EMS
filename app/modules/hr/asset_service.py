@@ -2,11 +2,11 @@ import uuid
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import ConflictError, NotFoundError
 from app.modules.hr.asset_schemas import (
     AssetAssignmentResponse,
     AssetCreate,
@@ -18,6 +18,7 @@ from app.modules.hr.asset_schemas import (
     AssetWaiveRequest,
 )
 from app.modules.hr.models import Asset, AssetAssignment, Employee
+from app.modules.identity.models import User
 from app.modules.platform.service import AuditService
 
 _TWO_DP = Decimal("0.01")
@@ -53,6 +54,15 @@ class AssetService:
             resp.asset_category = asset.category
         resp.effective_recovery_amount = effective_recovery_amount(a)
         return resp
+
+    def _asset_resp(self, company_id: uuid.UUID, asset: Asset) -> AssetResponse:
+        from app.modules.hr.asset_lifecycle import AssetLifecycleService
+
+        item = AssetResponse.model_validate(asset)
+        item.category_name, item.valuation = AssetLifecycleService(self.db).values_of(
+            company_id, [asset]
+        )[asset.id]
+        return item
 
     def list_assets(
         self,
@@ -92,9 +102,13 @@ class AssetService:
             for row in open_rows:
                 open_map[row.asset_id] = row
 
+        from app.modules.hr.asset_lifecycle import AssetLifecycleService
+
+        values = AssetLifecycleService(self.db).values_of(company_id, assets)
         result: list[AssetResponse] = []
         for asset in assets:
             item = AssetResponse.model_validate(asset)
+            item.category_name, item.valuation = values[asset.id]
             open_row = open_map.get(asset.id)
             if open_row is not None:
                 item.open_assignment = self._to_assignment_resp(open_row, asset)
@@ -110,15 +124,21 @@ class AssetService:
             )
         )
         if asset is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+            raise NotFoundError("Asset not found.")
         return asset
 
     def create_asset(self, company_id: uuid.UUID, data: AssetCreate) -> AssetResponse:
+        from app.modules.hr.asset_lifecycle import AssetLifecycleService
+
+        cat = AssetLifecycleService(self.db).resolve_category(
+            company_id, data.category_id, data.category
+        )
         asset = Asset(
             company_id=company_id,
             asset_code=data.asset_code.strip(),
             name=data.name.strip(),
-            category=data.category.strip(),
+            category=cat.name,
+            category_id=cat.id,
             purchase_date=data.purchase_date,
             purchase_amount=_q2(data.purchase_amount),
             warranty_expiry=data.warranty_expiry,
@@ -132,21 +152,24 @@ class AssetService:
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Asset code already exists in this company",
-            ) from exc
+            raise ConflictError("Asset code already exists in this company.") from exc
         self.db.refresh(asset)
-        return AssetResponse.model_validate(asset)
+        return self._asset_resp(company_id, asset)
 
     def update_asset(
         self, company_id: uuid.UUID, asset_id: uuid.UUID, data: AssetUpdate
     ) -> AssetResponse:
         asset = self.get_asset(company_id, asset_id)
+        if data.category_id is not None or data.category is not None:
+            from app.modules.hr.asset_lifecycle import AssetLifecycleService
+
+            cat = AssetLifecycleService(self.db).resolve_category(
+                company_id, data.category_id, data.category
+            )
+            asset.category, asset.category_id = cat.name, cat.id
         for field in (
             "asset_code",
             "name",
-            "category",
             "purchase_date",
             "warranty_expiry",
             "condition",
@@ -163,12 +186,9 @@ class AssetService:
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Asset code already exists in this company",
-            ) from exc
+            raise ConflictError("Asset code already exists in this company.") from exc
         self.db.refresh(asset)
-        return AssetResponse.model_validate(asset)
+        return self._asset_resp(company_id, asset)
 
     def issue_asset(
         self,
@@ -176,6 +196,7 @@ class AssetService:
         asset_id: uuid.UUID,
         data: AssetIssueRequest,
         actor_id: uuid.UUID,
+        actor: User | None = None,
     ) -> AssetAssignmentResponse:
         asset = self.get_asset(company_id, asset_id)
         emp = self.db.scalar(
@@ -186,7 +207,11 @@ class AssetService:
             )
         )
         if emp is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
+            raise NotFoundError("Employee not found.")
+        if actor is not None:
+            from app.modules.hr.asset_lifecycle import AssetLifecycleService
+
+            AssetLifecycleService(self.db).check_assign_reach(actor, emp)
 
         assignment = AssetAssignment(
             company_id=company_id,
@@ -203,10 +228,7 @@ class AssetService:
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Asset already has an open assignment",
-            ) from exc
+            raise ConflictError("Asset already has an open assignment.") from exc
         self.db.refresh(assignment)
         return self._to_assignment_resp(assignment, asset)
 
@@ -221,9 +243,7 @@ class AssetService:
             )
         )
         if row is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Asset assignment not found"
-            )
+            raise NotFoundError("Asset assignment not found.")
         asset = self.get_asset(company_id, row.asset_id)
         return row, asset
 
@@ -233,8 +253,16 @@ class AssetService:
         assignment_id: uuid.UUID,
         data: AssetReturnRequest,
         actor_id: uuid.UUID,
+        actor: User | None = None,
     ) -> AssetAssignmentResponse:
         assignment, asset = self._get_assignment(company_id, assignment_id)
+        if actor is not None:
+            from app.modules.hr.asset_lifecycle import AssetLifecycleService
+
+            holder = self.db.get(Employee, assignment.employee_id)
+            if holder is None:
+                raise NotFoundError("Asset assignment not found.")
+            AssetLifecycleService(self.db).check_assign_reach(actor, holder)
         assignment.returned_on = data.returned_on or datetime.now(UTC).date()
         assignment.outcome = data.outcome
         assignment.condition_in = data.condition_in or assignment.condition_out
@@ -312,6 +340,19 @@ class AssetService:
         self.db.commit()
         self.db.refresh(assignment)
         return self._to_assignment_resp(assignment, asset)
+
+    def list_my_assignments(self, actor: User) -> list[AssetAssignmentResponse]:
+        """The items the signed-in person holds or held."""
+        me = self.db.scalar(
+            select(Employee).where(
+                Employee.user_id == actor.id,
+                Employee.company_id == actor.company_id,
+                Employee.deleted_at.is_(None),
+            )
+        )
+        if me is None:
+            return []
+        return self.list_employee_assignments(actor.company_id, me.id)
 
     def list_employee_assignments(
         self,

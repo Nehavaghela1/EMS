@@ -500,6 +500,41 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
+    # Package 5: further run-gate checks. They start as warnings so a company's runs
+    # behave as before until it chooses to block on them.
+    SettingSpec(
+        key="payroll.gate_missing_bank_details",
+        section="payroll_gate",
+        label="Employees with no active bank account to pay into",
+        description="Before a payroll run: block it, warn, or do not check.",
+        type=SettingType.choice,
+        default="warn",
+        choices=("block", "warn", "off"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="payroll.gate_previous_run_open",
+        section="payroll_gate",
+        label="An earlier run for the same month that is not approved or paid",
+        description="Before a payroll run: block it, warn, or do not check.",
+        type=SettingType.choice,
+        default="warn",
+        choices=("block", "warn", "off"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="payroll.gate_statutory_rates_missing",
+        section="payroll_gate",
+        label="Statutory rates missing for the month",
+        description="Before a payroll run: block it, warn, or do not check.",
+        type=SettingType.choice,
+        default="warn",
+        choices=("block", "warn", "off"),
+        permission="payroll.runs",
+        change_level=PermissionLevel.operate,
+    ),
     # -- phase 6 (offboarding): exit reasons -----------------------------------
     SettingSpec(
         key="hr.exit_reasons",

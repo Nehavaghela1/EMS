@@ -10,6 +10,9 @@ import { CompanyLogo } from "../shared/components/CompanyLogo";
 import { visibleNav, groupForPath } from "../modules/settings/layout/settingsNav";
 import { allows, canOpen, type RouteRule } from "./routeAccess";
 import { canGrant } from "./useCan";
+import { ScopeNav } from "./ScopeNav";
+import { ReminderWatcher } from "../modules/platform/components/ReminderWatcher";
+import { hasScopeNav } from "./moduleNav";
 
 /** A menu link shows when its screen opens (routeAccess.ts). `need` asks more for
  * this entry; `unless` hides it from those who pass that rule. */
@@ -86,7 +89,14 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     id: "assets",
     label: "Assets",
-    to: "/assets",
+    children: [
+      { to: "/assets/my", label: "My assets" },
+      { to: "/assets/approvals", label: "Approvals" },
+      { to: "/assets", label: "Register" },
+      { to: "/assets/categories", label: "Categories" },
+      { to: "/assets/damage", label: "Damage" },
+      { to: "/assets/depreciation", label: "Depreciation" },
+    ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -138,12 +148,13 @@ export const NAV_SECTIONS: NavSection[] = [
     id: "payroll",
     label: "Payroll",
     children: [
+      { to: "/payroll/setup", label: "Payroll Setup" },
+      { to: "/payroll/run", label: "Pay Runs" },
       { to: "/payroll/payslip", label: "Salary Details" },
       { to: "/payroll/documents", label: "Documents" },
-      { to: "/payroll/run", label: "Pay Runs" },
-      { to: "/payroll/setup", label: "Payroll Setup" },
       { to: "/payroll/raises", label: "Raises" },
       { to: "/payroll/reimbursements", label: "Reimbursements" },
+      { to: "/payroll/fnf", label: "F&F" },
     ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -476,7 +487,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
     if (secId === "settings") {
       return activeSettingsGroup?.title === childLabel;
     }
-    if (childTo === "/dashboard" || childTo === "/performance" || childTo === "/admin") {
+    if (
+      childTo === "/dashboard" ||
+      childTo === "/performance" ||
+      childTo === "/admin" ||
+      childTo === "/assets"
+    ) {
       return location.pathname === childTo;
     }
     return location.pathname.startsWith(childTo);
@@ -495,6 +511,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
     }))
     .filter((sec) => sec.to || (sec.children && sec.children.length > 0));
 
+
+  const scopeNavShown = hasScopeNav(user, location.pathname);
 
   // Determine the currently active top-level section for the top module sub-navbar
   const activeSection = visibleSections.find((sec) => {
@@ -2018,8 +2036,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        {/* Top Module Sub-Navbar (shown when active module has sub-pages, except Settings which has its own) */}
-        {activeSection && activeSection.id !== "settings" && activeSection.children && activeSection.children.length > 0 && (
+        {/* Top Module Sub-Navbar (shown when active module has sub-pages, except Settings which has its own,
+            and except modules that draw the scope navbar: ScopeNav, package UI-03) */}
+        {activeSection && activeSection.id !== "settings" && !scopeNavShown && activeSection.children && activeSection.children.length > 0 && (
           <div
             style={{
               display: "flex",
@@ -2058,6 +2077,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
         <main className="main" style={{ flex: 1, minWidth: 0, padding: "1.5rem 2rem", background: "var(--color-bg)", overflowY: "auto" }}>
           <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
+            <ScopeNav />
+            <ReminderWatcher />
             {children}
           </div>
         </main>

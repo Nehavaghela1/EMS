@@ -57,6 +57,9 @@ from app.modules.payroll.schemas import (
     PayrollRunCreateRequest,
     PayrollRunDetailResponse,
     PayrollRunResponse,
+    PayrollValidationLog,
+    PayrollValidationOut,
+    PayrollValidationOverrideIn,
     PtSlabPutRequest,
     PtSlabResponse,
     RaiseProposalCreate,
@@ -99,6 +102,7 @@ from app.modules.payroll.service import (
     PayrollLetterService,
     PayrollReadinessService,
     PayrollRunService,
+    PayrollValidationService,
     PayslipService,
     PtSlabService,
     RaiseService,
@@ -675,6 +679,76 @@ def payroll_run_readiness(
 ):
     """Phase 8 (8.1): what must be cleared before a run for this month."""
     return PayrollReadinessService(db).check(user.company_id, month, year)
+
+
+def _validation_log(
+    db: Session, company_id: uuid.UUID, month: int, year: int, run_type: str, refresh: bool
+) -> PayrollValidationLog:
+    service = PayrollValidationService(db)
+    rows = (
+        service.refresh(company_id, year, month, run_type)
+        if refresh
+        else service.log(company_id, year, month, run_type)
+    )
+    findings = [PayrollValidationOut.model_validate(r) for r in rows]
+    return PayrollValidationLog(
+        month=month,
+        year=year,
+        run_type=run_type,  # type: ignore[arg-type]  # validated by the Query Literal
+        can_run=service.can_run(rows),
+        findings=findings,
+    )
+
+
+@payroll_runs_router.get("/validations", response_model=PayrollValidationLog)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def payroll_run_validation_log(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    run_type: Literal["regular", "off_cycle"] = Query("regular"),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """Package 5: the validation log of the period as last written."""
+    return _validation_log(db, user.company_id, month, year, run_type, refresh=False)
+
+
+@payroll_runs_router.post("/validations/refresh", response_model=PayrollValidationLog)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def refresh_payroll_run_validations(
+    request: Request,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    run_type: Literal["regular", "off_cycle"] = Query("regular"),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """Package 5: run every check now and write every finding at once."""
+    return _validation_log(db, user.company_id, month, year, run_type, refresh=True)
+
+
+@payroll_runs_router.post(
+    "/validations/{validation_id}/override", response_model=PayrollValidationOut
+)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def override_payroll_run_validation(
+    request: Request,
+    validation_id: uuid.UUID,
+    data: PayrollValidationOverrideIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """Package 5: proceed past an overridable finding; who and why are recorded and the
+    finding stays in the log, marked overridden."""
+    row = PayrollValidationService(db).override(user.company_id, validation_id, data.reason, user)
+    return PayrollValidationOut.model_validate(row)
 
 
 @payroll_runs_router.get("", response_model=Page[PayrollRunResponse])
