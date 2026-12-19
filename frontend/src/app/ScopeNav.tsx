@@ -1,10 +1,10 @@
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "./auth-context";
 import {
-  SCOPE_LABELS,
   SCOPE_ORDER,
   activeItem,
   moduleForPath,
+  scopeLabel,
   visibleScopeItems,
   type NavScope,
   type ResolvedItem,
@@ -62,13 +62,13 @@ export function ScopeNav() {
                 textDecoration: "none",
               }}
             >
-              {SCOPE_LABELS[s]}
+              {scopeLabel(mod, s)}
             </Link>
           );
         })}
       </div>
       <ul
-        aria-label={`${SCOPE_LABELS[activeScope]} items`}
+        aria-label={`${scopeLabel(mod, activeScope)} items`}
         style={{
           display: "flex",
           flexWrap: "wrap",

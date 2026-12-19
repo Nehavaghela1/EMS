@@ -75,19 +75,27 @@ describe("ScopeNav", () => {
     mockUser = null;
   });
 
-  it("1. a user whose grants reach only their own record sees My Space and no Team tab", () => {
+  it("1. a user whose grants reach only their own record sees only their own scope", () => {
     mockUser = person("employee", withScope("employee", "own"));
     renderAt("/dashboard");
-    expect(tabNames()).toEqual(["My Space"]);
-    expect(screen.queryByRole("tab", { name: "Team" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Organization" })).toBeNull();
+    expect(tabNames()).toEqual(["My Day"]);
+    expect(screen.queryByRole("tab", { name: "My Team" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Company" })).toBeNull();
   });
 
-  it("2. a user whose grants reach their team sees My Space and Team, no Organization", () => {
+  it("2. a user whose grants reach their team sees their own and team scopes, not company", () => {
     mockUser = person("manager", withScope("manager", "team"));
     renderAt("/dashboard");
-    expect(tabNames()).toEqual(["My Space", "Team"]);
-    expect(screen.queryByRole("tab", { name: "Organization" })).toBeNull();
+    expect(tabNames()).toEqual(["My Day", "My Team"]);
+    expect(screen.queryByRole("tab", { name: "Company" })).toBeNull();
+  });
+
+  it("9A B1: scope tabs name what is inside them, per module", () => {
+    mockUser = person("hr_admin", DEFAULT_GRANTS.hr_admin);
+    renderAt("/payroll/run");
+    expect(tabNames()).toEqual(["My Pay", "Company Payroll"]);
+    expect(screen.getByRole("link", { name: "Salary Structures" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Payroll Inputs" })).toBeInTheDocument();
   });
 
   it("3. Team carries its own items, not My Space's: switching tabs changes the sub-navbar", async () => {
@@ -96,13 +104,13 @@ describe("ScopeNav", () => {
     const mine = itemNames();
     expect(mine).toEqual(["Overview", "Dashboard", "Calendar"]);
 
-    await userEvent.click(screen.getByRole("tab", { name: "Team" }));
+    await userEvent.click(screen.getByRole("tab", { name: "My Team" }));
     expect(screen.getByTestId("where").textContent).toBe("/dashboard?space=team&tab=overview");
     const team = itemNames();
     expect(team).toContain("Team overview");
     expect(team).toContain("Team calendar");
     expect(team.filter((label) => mine.includes(label))).toEqual([]);
-    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "My Team" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("3. for every module and every default role, no address appears under two scopes", () => {
@@ -129,8 +137,8 @@ describe("ScopeNav", () => {
       "time_leave.shift_assignments": { level: "view", scope: "team", mode: "default" },
     } as Grants);
     renderAt("/attendance");
-    expect(tabNames()).toEqual(["My Space", "Team"]);
-    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(tabNames()).toEqual(["My Attendance", "Team Attendance"]);
+    expect(screen.getByRole("tab", { name: "Team Attendance" })).toHaveAttribute("aria-selected", "true");
     // "Team shifts" and "Team roster" pass the grant check but not the screen's rule.
     expect(itemNames()).toEqual(["Team attendance"]);
     expect(screen.queryByRole("link", { name: "Team roster" })).toBeNull();
@@ -140,7 +148,7 @@ describe("ScopeNav", () => {
   it("marks the page on screen as current, with the most specific address winning", () => {
     mockUser = person("manager", DEFAULT_GRANTS.manager);
     renderAt("/leaves?status=pending");
-    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Team Leave" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Team on leave" })).not.toHaveAttribute("aria-current");
   });
