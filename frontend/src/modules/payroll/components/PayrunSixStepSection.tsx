@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { PayrunSixStepShell } from "./PayrunSixStepShell";
+import { PayrunSummaryBand } from "./PayrunSummaryBand";
 import { completeRunStep, fetchRunSteps, unlockPayrollRun } from "../api/payrunSteps";
 import { getPayrollReadiness, refreshPayrollValidationLog, type PayrollRun } from "../api";
 import { useCan } from "../../../app/useCan";
@@ -34,6 +35,7 @@ export function PayrunSixStepSection({
   const [completed, setCompleted] = useState<string[]>([]);
   const [components, setComponents] = useState<string[] | undefined>(undefined);
   const [abortMessage, setAbortMessage] = useState<string | null>(null);
+  const [summaryKey, setSummaryKey] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -65,6 +67,7 @@ export function PayrunSixStepSection({
     try {
       await refreshPayrollValidationLog(run.month, run.year);
       await onRunChanged(run.id);
+      setSummaryKey((k) => k + 1);
       notify("Preview refreshed.", "success");
     } catch (err) {
       notify(parseApiError(err).message, "error");
@@ -111,6 +114,7 @@ export function PayrunSixStepSection({
           {abortMessage}
         </div>
       )}
+      <PayrunSummaryBand runId={run.id} reloadKey={summaryKey} />
       <PayrunSixStepShell
         periodLabel={periodLabel}
         isFinalized={isFinalized}

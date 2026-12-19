@@ -847,4 +847,54 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
       "/employees/emp-1",
     );
   });
+
+  it("8b F2: the summary band shows the cost equation, last period and the breakdown", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    const period = (over: Partial<stepsApi.RunPeriodFigures>): stepsApi.RunPeriodFigures => ({
+      year: 2026,
+      month: 11,
+      employees: 3,
+      joiners: 1,
+      leavers: 1,
+      calendar_days: 30,
+      processed: 2,
+      total: 3,
+      employee_deposit: "86200.00",
+      total_deductions: "3800.00",
+      total_contributions: "3600.00",
+      total_payroll_cost: "93600.00",
+      deduction_lines: [
+        { name: "PF", amount: "3600.00" },
+        { name: "PT", amount: "200.00" },
+      ],
+      contribution_lines: [{ name: "Employer PF", amount: "3600.00" }],
+      ...over,
+    });
+    vi.mocked(stepsApi.fetchRunSummary).mockResolvedValue({
+      current: period({}),
+      previous: period({ month: 10, employees: 1, total_payroll_cost: "41800.00" }),
+    });
+
+    await openRun();
+
+    const band = await screen.findByRole("region", { name: "Pay run summary" });
+    expect(stepsApi.fetchRunSummary).toHaveBeenCalledWith("run-1");
+    expect(within(band).getByText("Calendar Days")).toBeInTheDocument();
+    expect(within(band).getByText("2 / 3")).toBeInTheDocument();
+    expect(within(band).getByLabelText("Joiners")).toHaveTextContent("1");
+    expect(within(band).getByLabelText("Leavers")).toHaveTextContent("1");
+    const equation = within(band).getByLabelText("Total Payroll Cost equation");
+    expect(equation).toHaveTextContent(
+      /Total Payroll Cost.*93,600.*=.*Employee Deposit.*86,200.*\+.*Total Deductions.*3,800.*\+.*Total Contributions.*3,600/,
+    );
+    const cost = within(band).getByLabelText("Total Payroll Cost last period");
+    expect(cost).toHaveTextContent(/41,800/);
+    expect(cost).toHaveAttribute("data-trend", "up");
+
+    await userEvent.click(within(band).getByRole("button", { name: "Breakdown of Total Deductions" }));
+    const list = within(band).getByRole("list", { name: "Total Deductions breakdown" });
+    expect(within(list).getByText("PT")).toBeInTheDocument();
+    expect(within(list).getByText(/3,600/)).toBeInTheDocument();
+  });
 });

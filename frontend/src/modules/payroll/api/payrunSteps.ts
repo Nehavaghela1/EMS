@@ -111,3 +111,36 @@ export async function listRecoveries() {
   return data;
 }
 
+
+export interface RunLineTotal {
+  name: string;
+  amount: string;
+}
+
+export interface RunPeriodFigures {
+  year: number;
+  month: number;
+  employees: number;
+  joiners: number;
+  leavers: number;
+  calendar_days: number;
+  processed: number;
+  total: number;
+  employee_deposit: string;
+  total_deductions: string;
+  total_contributions: string;
+  total_payroll_cost: string;
+  deduction_lines: RunLineTotal[];
+  contribution_lines: RunLineTotal[];
+}
+
+export interface RunSummary {
+  current: RunPeriodFigures;
+  previous: RunPeriodFigures | null;
+}
+
+/** 8.9 summary band: this run and the previous finalized period (F2). */
+export async function fetchRunSummary(runId: string): Promise<RunSummary> {
+  const { data } = await apiClient.get<RunSummary>(`/payroll/runs/${runId}/summary`);
+  return data;
+}
