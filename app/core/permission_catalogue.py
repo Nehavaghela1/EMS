@@ -307,8 +307,10 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
     "payroll.runs": (
         "Payroll runs and their approval",
         {
-            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
-            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            # configure = may TRY to unlock a finalized run (8.5, package 8b). Whether the
+            # unlock succeeds is the company's unlock_window setting, not this grant.
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
     "payroll.adjustments": (

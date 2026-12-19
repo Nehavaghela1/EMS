@@ -79,7 +79,8 @@ def test_R4_no_row_falls_back_to_the_catalogue_default(db: Session, company_a: T
         db, company_id=company_a.company_id, role=UserRole.hr_admin, key=KEY
     )
     assert grant.level is catalogue_default(KEY, UserRole.hr_admin).level
-    assert grant.level is PermissionLevel.operate
+    # configure since package 8b: HR may try to unlock a run (unlock_window decides)
+    assert grant.level is PermissionLevel.configure
 
 
 def test_R5_a_stored_row_wins_over_the_default(db: Session, company_a: TenantContext):

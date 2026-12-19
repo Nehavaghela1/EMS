@@ -272,7 +272,7 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/bonuses/{bonus_id}/action"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/recoveries"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/recoveries"): ROLES(UserRole.hr_admin),
-    ("POST", "/api/v1/payroll/runs/{run_id}/unlock"): AUTHENTICATED,
+    ("POST", "/api/v1/payroll/runs/{run_id}/unlock"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("GET", "/api/v1/payroll/runs/{run_id}/steps"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{run_id}/steps/{step_key}/complete"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{run_id}/net-salary-review"): ROLES(UserRole.hr_admin),

@@ -27,6 +27,7 @@ from app.modules.payroll.models import (
     PayrollRunUnlock,
     StatutoryConfig,
 )
+from app.modules.platform.repository import AuditRepository
 from app.modules.platform.service import AuditService
 
 STEP_KEYS = [
@@ -589,6 +590,20 @@ class PayrunStepsService:
                     run_id,
                     "paid",
                     ConflictError("Unlock refused: a payment batch has already been marked paid."),
+                )
+            # send_payslips records the release only as its PAYSLIPS_EMAILED audit row.
+            # A statutory filing check belongs here too once filings exist (BLOCKERS B10).
+            if AuditRepository(self.db).exists_for_entity(
+                company_id, "PAYSLIPS_EMAILED", "payroll_run", run_id
+            ):
+                self._refuse_unlock(
+                    company_id,
+                    actor_id,
+                    run_id,
+                    "payslips_released",
+                    ConflictError(
+                        "Unlock refused: payslips for this run have already been released."
+                    ),
                 )
 
         if not reason or not reason.strip():
