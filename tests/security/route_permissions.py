@@ -203,9 +203,6 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/employees/{employee_id}/fnf"): RouteRequirement(
         "hr.fnf", PermissionLevel.view, PermissionScope.company
     ),
-    ("GET", "/api/v1/employees/fnf-cases"): RouteRequirement(
-        "hr.fnf", PermissionLevel.view, PermissionScope.company
-    ),
     ("PUT", "/api/v1/employees/{employee_id}/fnf/clearance"): RouteRequirement(
         "hr.clearance", PermissionLevel.operate, PermissionScope.team
     ),
@@ -991,6 +988,9 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("GET", "/api/v1/payroll/runs/readiness"): RouteRequirement(
         "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/employees/fnf-cases"): RouteRequirement(
+        "hr.fnf", PermissionLevel.view, PermissionScope.company
     ),
     ("GET", "/api/v1/payroll/runs/validations"): RouteRequirement(
         "payroll.runs", PermissionLevel.operate, PermissionScope.company
