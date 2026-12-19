@@ -80,8 +80,9 @@ def create_performance_cycle(
     request: Request,
     data: PerformanceCycleCreateRequest,
     db: Session = Depends(get_tenant_db),
+    # 9A F: creating a cycle is running one (operate); changing its settings is configure.
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission("performance.cycles", PermissionLevel.operate, PermissionScope.company)
     ),
 ):
     service = PerformanceService(db)
@@ -110,6 +111,10 @@ def update_performance_cycle(
 _CONFIGURE_CYCLES = require_permission(
     "performance.cycles", PermissionLevel.configure, PermissionScope.company
 )
+# 9A F: the question bank is template work, granted apart from running cycles.
+_CONFIGURE_TEMPLATES = require_permission(
+    "performance.templates", PermissionLevel.configure, PermissionScope.company
+)
 
 
 @performance_router.get("/questions", response_model=list[QuestionOut])
@@ -125,7 +130,7 @@ def list_performance_questions(
 def create_performance_question(
     data: QuestionCreate,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(_CONFIGURE_CYCLES),
+    user: User = Depends(_CONFIGURE_TEMPLATES),
 ):
     question = PerformanceConfigService(db).create_question(user.company_id, data, user)
     return QuestionOut.model_validate(question)
@@ -135,7 +140,7 @@ def create_performance_question(
 def reorder_performance_questions(
     data: QuestionOrder,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(_CONFIGURE_CYCLES),
+    user: User = Depends(_CONFIGURE_TEMPLATES),
 ):
     questions = PerformanceConfigService(db).reorder_questions(user.company_id, data.ids, user)
     return [QuestionOut.model_validate(q) for q in questions]
@@ -146,7 +151,7 @@ def update_performance_question(
     question_id: uuid.UUID,
     data: QuestionUpdate,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(_CONFIGURE_CYCLES),
+    user: User = Depends(_CONFIGURE_TEMPLATES),
 ):
     question = PerformanceConfigService(db).update_question(
         user.company_id, question_id, data, user
@@ -158,7 +163,7 @@ def update_performance_question(
 def delete_performance_question(
     question_id: uuid.UUID,
     db: Session = Depends(get_tenant_db),
-    user: User = Depends(_CONFIGURE_CYCLES),
+    user: User = Depends(_CONFIGURE_TEMPLATES),
 ):
     PerformanceConfigService(db).delete_question(user.company_id, question_id, user)
 

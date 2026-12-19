@@ -482,6 +482,21 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "performance.templates": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.multirater": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.publish": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
     "performance.goals": {
       "level": "operate",
       "mode": "default",
@@ -1203,6 +1218,21 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "performance.cycles": {
       "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.templates": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.multirater": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.publish": {
+      "level": "operate",
       "mode": "default",
       "scope": "company"
     },
