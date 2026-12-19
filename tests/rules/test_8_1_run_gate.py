@@ -107,6 +107,9 @@ def test_G1_every_check_listed(client, company_a):
         "exits_without_fnf": "warn",
         "missing_salary": "warn",
         "auto_lines": "warn",
+        "missing_bank_details": "warn",
+        "previous_run_open": "warn",
+        "statutory_rates_missing": "warn",
     }
 
 

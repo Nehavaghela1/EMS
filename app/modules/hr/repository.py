@@ -574,6 +574,28 @@ class EmployeeRepository:
         results = self.db.execute(stmt).all()
         return [(row[0], row[1]) for row in results], total
 
+    def list_fnf_cases(
+        self, company_id: uuid.UUID, page: int = 1, limit: int = 50
+    ) -> tuple[list[tuple[Employee, str | None]], int]:
+        """People in a notice period: an approved exit (resignation or termination) whose
+        full and final settlement is not released yet, earliest last working day first."""
+        conditions = [
+            Employee.company_id == company_id,
+            Employee.resignation_status == ResignationStatus.approved,
+            Employee.fnf_settled_at.is_(None),
+            Employee.deleted_at.is_(None),
+        ]
+        total = self.db.scalar(select(func.count(Employee.id)).where(*conditions)) or 0
+        stmt = (
+            select(Employee, Department.name)
+            .outerjoin(Department, Employee.department_id == Department.id)
+            .where(*conditions)
+            .order_by(Employee.last_working_date.asc().nulls_last(), Employee.created_at.desc())
+            .offset((page - 1) * limit)
+            .limit(limit)
+        )
+        return [(row[0], row[1]) for row in self.db.execute(stmt).all()], total
+
     def count_by_company(self, company_id: uuid.UUID) -> int:
         return (
             self.db.scalar(

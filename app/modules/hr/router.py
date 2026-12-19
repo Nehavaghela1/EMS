@@ -70,6 +70,7 @@ from app.modules.hr.schemas import (
     ExitReasonOut,
     FieldOrderWrite,
     FieldSectionsWrite,
+    FnFCaseResponse,
     FnFClearanceUpdateRequest,
     FnFFinanceClearanceResponse,
     FnFHRClearanceResponse,
@@ -724,6 +725,29 @@ def get_clearance_queue(
     pages = (total + limit - 1) // limit if total and limit > 0 else 0
     return Page(
         items=[ClearanceQueueItemResponse.model_validate(i) for i in items],
+        page=page,
+        limit=limit,
+        total=total,
+        pages=pages,
+        has_next=page < pages,
+    )
+
+
+@employees_router.get("/fnf-cases", response_model=Page[FnFCaseResponse])
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def list_fnf_cases(
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("hr.fnf", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    items, total = EmployeeService(db).list_fnf_cases(user.company_id, page=page, limit=limit)
+    pages = (total + limit - 1) // limit if total else 0
+    return Page(
+        items=[FnFCaseResponse.model_validate(i) for i in items],
         page=page,
         limit=limit,
         total=total,

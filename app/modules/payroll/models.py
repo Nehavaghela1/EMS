@@ -1092,3 +1092,59 @@ class EmployeePfSettings(TenantBase):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class PayrollRunValidation(TenantBase):
+    """RLS: Yes. Package 5: the payroll run validation log. One row per finding of the
+    run gate for a pay period, every finding at once, each a sentence that names the
+    employee and what it blocks. An overridable error can be overridden (who, when, why)
+    and stays in the log marked overridden. ``run_id`` is filled in when the run for the
+    period is created (BLOCKERS B2: keyed by period until the run wizard is confirmed)."""
+
+    __tablename__ = "payroll_run_validations"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "period_year",
+            "period_month",
+            "run_type",
+            "fingerprint",
+            name="uq_payroll_run_validations_finding",
+        ),
+        CheckConstraint(
+            "severity IN ('error', 'warning')", name="ck_payroll_run_validations_severity"
+        ),
+        CheckConstraint(
+            "run_type IN ('regular', 'off_cycle')", name="ck_payroll_run_validations_run_type"
+        ),
+        Index(
+            "ix_payroll_run_validations_period",
+            "company_id",
+            "period_year",
+            "period_month",
+        ),
+    )
+
+    period_year: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    period_month: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    run_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="CASCADE"), nullable=True
+    )
+    severity: Mapped[str] = mapped_column(String(10), nullable=False)
+    code: Mapped[str] = mapped_column(String(60), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(200), nullable=False)
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="SET NULL"), nullable=True
+    )
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    is_overridable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    overridden_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    overridden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
