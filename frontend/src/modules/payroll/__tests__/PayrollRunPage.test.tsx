@@ -2,6 +2,8 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PayrollRunPage } from "../pages/PayrollRunPage";
 import * as payrollApi from "../api";
+import * as stepsApi from "../api/payrunSteps";
+import userEvent from "@testing-library/user-event";
 import * as hrApi from "../../hr/api";
 import * as identityApi from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
@@ -11,6 +13,7 @@ import { defaultGrants } from "../../../test-utils/defaultGrants";
 import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api");
+vi.mock("../api/payrunSteps");
 vi.mock("../../hr/api");
 vi.mock("../../identity/api");
 
@@ -641,5 +644,100 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     await waitFor(() => {
       expect(relockMock).toHaveBeenCalledWith("run-paid-1", "Corrections completed, sealing again");
     });
+  });
+
+  // Package 8b F1: the six-step shell is the run detail's working area (spec 8.9).
+  const STEP_KEYS = [
+    "leaves_attendance",
+    "new_joinees_exits",
+    "bonus_revisions_overtime",
+    "reimbursement_adhoc",
+    "holds_arrears",
+    "statutory_overrides",
+  ];
+  function stepsResponse(runId: string, done: string[]): stepsApi.RunStepsResponse {
+    return {
+      run_id: runId,
+      statutory_components: ["PT", "EPF", "ESI"],
+      steps: STEP_KEYS.map((key) => ({
+        step_key: key,
+        completed: done.includes(key),
+        completed_by: null,
+        completed_at: null,
+        sub_steps: null,
+      })),
+    };
+  }
+
+  async function openRun() {
+    renderPage();
+    const view = await screen.findByRole("button", { name: /View & Process Pay Run/i });
+    await userEvent.click(view);
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+  }
+
+  it("8b F1: an open run shows the six steps read from the server", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(
+      stepsResponse("run-1", ["leaves_attendance"]),
+    );
+
+    await openRun();
+
+    expect(await screen.findByText("Progress: 1 of 6 steps completed")).toBeInTheDocument();
+    expect(stepsApi.fetchRunSteps).toHaveBeenCalledWith("run-1");
+    expect(screen.getByText("Override (PT, EPF, ESI)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finalize Payroll" })).toBeDisabled();
+  });
+
+  it("8b F1: Finalize is refused while readiness checks fail, and approves once ready", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", STEP_KEYS));
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValueOnce({
+      month: 11,
+      year: 2026,
+      ready: false,
+      checks: [],
+    });
+    vi.mocked(payrollApi.approvePayrollRun).mockResolvedValue({
+      ...mockRuns[0],
+      status: "approved",
+    });
+
+    await openRun();
+    const finalize = await screen.findByRole("button", { name: "Finalize Payroll" });
+    await waitFor(() => expect(finalize).toBeEnabled());
+
+    await userEvent.click(finalize);
+    expect(await screen.findByText(/Payroll finalization aborted/i)).toBeInTheDocument();
+    expect(payrollApi.approvePayrollRun).not.toHaveBeenCalled();
+
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValueOnce({
+      month: 11,
+      year: 2026,
+      ready: true,
+      checks: [],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Finalize Payroll" }));
+    await waitFor(() => expect(payrollApi.approvePayrollRun).toHaveBeenCalledWith("run-1"));
+  });
+
+  it("8b F1: a finalized run collapses and Unlock sends the reason", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
+      ...mockRunDetail,
+      run: { ...mockRunDetail.run, status: "approved" },
+    });
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", STEP_KEYS));
+    vi.mocked(stepsApi.unlockPayrollRun).mockResolvedValue({ status: "approved" });
+
+    await openRun();
+
+    expect(await screen.findByText("FINALIZED")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    await userEvent.type(screen.getByLabelText("Unlock reason"), "Wrong LOP for two people");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm Unlock" }));
+    await waitFor(() =>
+      expect(stepsApi.unlockPayrollRun).toHaveBeenCalledWith("run-1", "Wrong LOP for two people"),
+    );
   });
 });

@@ -25,6 +25,7 @@ import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
+import { PayrunSixStepSection } from "../components/PayrunSixStepSection";
 import { canGrant } from "../../../app/useCan";
 import { useMoney } from "../../../shared/hooks/useMoney";
 
@@ -573,6 +574,14 @@ export function PayrollRunPage() {
             </div>
           </div>
         </div>
+
+        {/* Package 8b F1 (spec 8.9): the six-step pay run is this screen's working area */}
+        <PayrunSixStepSection
+          run={r}
+          onApprove={handleApproveRun}
+          onRunChanged={handleViewDetail}
+          onReviewAll={() => notify("Review all employees opens in the next build step.", "info")}
+        />
 
         {/* Attendance Lock / Unlock Banner for Paid Runs */}
         {isPaid && (
