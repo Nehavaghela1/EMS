@@ -14,6 +14,7 @@ from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, Va
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.payroll.models import (
+    PayrollAdjustment,
     PayrollBonus,
     PayrollDeductionRecovery,
     PayrollLopReversal,
@@ -83,9 +84,48 @@ class PayrunStepsService:
             PayrollRun.company_id == company_id,
             PayrollRun.year == year,
             PayrollRun.month == month,
-            PayrollRun.status == PayrollRunStatus.approved,
+            PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+            PayrollRun.deleted_at.is_(None),
         )
-        return (self.db.execute(stmt)).scalar_one_or_none() is not None
+        return self.db.execute(stmt.limit(1)).first() is not None
+
+    # ── One record for this month's pay (L48) ────────────────────────────────
+
+    def _plan_lines(self, company_id: UUID, *, bonus_id: UUID) -> list[PayrollAdjustment]:
+        stmt = select(PayrollAdjustment).where(
+            PayrollAdjustment.company_id == company_id,
+            PayrollAdjustment.bonus_id == bonus_id,
+            PayrollAdjustment.deleted_at.is_(None),
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
+    def _sync_bonus_pay_line(self, bonus: PayrollBonus, actor_id: UUID | None) -> None:
+        """Make the bonus's pay line match its plan: one pending earning in the payout
+        month for what payroll pays (all of it for "pay", the paid part for
+        "partially_paid"), none otherwise. A line a run already took in is never
+        touched; the caller refuses the change before getting here."""
+        for line in self._plan_lines(bonus.company_id, bonus_id=bonus.id):
+            line.deleted_at = utcnow()
+        due = {
+            "pay": bonus.amount,
+            "partially_paid": bonus.paid_amount,
+        }.get(bonus.pay_action, Decimal("0.00"))
+        if due > Decimal("0"):
+            self.db.add(
+                PayrollAdjustment(
+                    company_id=bonus.company_id,
+                    employee_id=bonus.employee_id,
+                    month=bonus.payout_date.replace(day=1),
+                    kind="earning",
+                    category="bonus",
+                    label=bonus.bonus_type[:100],
+                    amount=_q2(due),
+                    taxable=True,
+                    status="pending",
+                    bonus_id=bonus.id,
+                    created_by=actor_id,
+                )
+            )
 
     # ── LOP Summary ──────────────────────────────────────────────────────────
 
@@ -227,6 +267,7 @@ class PayrunStepsService:
         bonus_type: str,
         amount: Decimal,
         comment: str | None = None,
+        actor_id: UUID | None = None,
     ) -> PayrollBonus:
         self._require_employee(company_id, employee_id)
         amt = _q2(Decimal(amount))
@@ -245,6 +286,8 @@ class PayrunStepsService:
             status="pending",
         )
         self.db.add(row)
+        self.db.flush()
+        self._sync_bonus_pay_line(row, actor_id)
         self.db.commit()
         self.db.refresh(row)
         return row
@@ -258,6 +301,7 @@ class PayrunStepsService:
         partial_percent: Decimal | None = None,
         remainder_action: str | None = None,
         comment: str | None = None,
+        actor_id: UUID | None = None,
     ) -> PayrollBonus:
         stmt = select(PayrollBonus).where(
             PayrollBonus.id == bonus_id,
@@ -266,6 +310,10 @@ class PayrunStepsService:
         bonus = (self.db.execute(stmt)).scalar_one_or_none()
         if not bonus:
             raise NotFoundError(f"PayrollBonus {bonus_id} not found")
+        if any(
+            line.status != "pending" for line in self._plan_lines(company_id, bonus_id=bonus.id)
+        ):
+            raise ConflictError("This bonus is already in a payroll run and cannot be changed.")
 
         bonus.pay_action = pay_action
         if comment is not None:
@@ -315,12 +363,15 @@ class PayrunStepsService:
                     source_bonus_id=bonus.id,
                 )
                 self.db.add(next_bonus)
+                self.db.flush()
+                self._sync_bonus_pay_line(next_bonus, actor_id)
             else:
                 bonus.carried_forward_amount = Decimal("0.00")
                 bonus.status = "paid"
         else:
             raise ValidationError(f"Invalid pay_action: {pay_action}")
 
+        self._sync_bonus_pay_line(bonus, actor_id)
         self.db.commit()
         self.db.refresh(bonus)
         return bonus
@@ -373,7 +424,16 @@ class PayrunStepsService:
         company_id: UUID,
         recovery_id: UUID,
         employee_net_pay: Decimal,
+        month: date,
+        run_id: UUID | None = None,
+        actor_id: UUID | None = None,
     ) -> tuple[PayrollDeductionRecovery, Decimal]:
+        """Take this month's instalment, capped so net pay stays at the company's floor,
+        and write it as one deduction line in payroll_adjustments (the plan only keeps
+        the schedule). Nothing is written when nothing is taken."""
+        month = month.replace(day=1)
+        if self._is_period_finalized(company_id, month.year, month.month):
+            raise ConflictError("Cannot add a recovery to a finalized period.")
         stmt = select(PayrollDeductionRecovery).where(
             PayrollDeductionRecovery.id == recovery_id,
             PayrollDeductionRecovery.company_id == company_id,
@@ -391,8 +451,26 @@ class PayrunStepsService:
         if actual_deducted < planned:
             rec.floor_adjusted = True
 
+        actual_deducted = _q2(actual_deducted)
         rec.recovered_to_date = _q2(rec.recovered_to_date + actual_deducted)
         rec.outstanding = _q2(rec.outstanding - actual_deducted)
+        if actual_deducted > Decimal("0"):
+            self.db.add(
+                PayrollAdjustment(
+                    company_id=company_id,
+                    employee_id=rec.employee_id,
+                    month=month,
+                    kind="deduction",
+                    category="recovery",
+                    label=f"Recovery {rec.origin_type} {rec.origin_id}"[:100],
+                    amount=actual_deducted,
+                    taxable=False,
+                    status="included" if run_id else "pending",
+                    payroll_run_id=run_id,
+                    recovery_id=rec.id,
+                    created_by=actor_id,
+                )
+            )
         self.db.commit()
         self.db.refresh(rec)
         return rec, actual_deducted

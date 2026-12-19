@@ -812,6 +812,8 @@ class PayrollAdjustment(TenantBase):
         CheckConstraint("amount > 0", name="ck_payroll_adjustments_amount_positive"),
         Index("ix_payroll_adjustments_company_month", "company_id", "month"),
         Index("ix_payroll_adjustments_employee", "employee_id"),
+        Index("ix_payroll_adjustments_bonus", "bonus_id"),
+        Index("ix_payroll_adjustments_recovery", "recovery_id"),
     )
 
     employee_id: Mapped[uuid.UUID] = mapped_column(
@@ -845,6 +847,24 @@ class PayrollAdjustment(TenantBase):
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Package 8b (L48): the plan this line pays out. A plan holds the schedule; the money
+    # in a month's pay is always this row.
+    bonus_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "payroll_bonuses.id", ondelete="SET NULL", name="fk_payroll_adjustments_bonus_id"
+        ),
+        nullable=True,
+    )
+    recovery_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "payroll_deduction_recoveries.id",
+            ondelete="SET NULL",
+            name="fk_payroll_adjustments_recovery_id",
+        ),
+        nullable=True,
     )
 
 

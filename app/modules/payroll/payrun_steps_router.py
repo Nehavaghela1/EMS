@@ -177,6 +177,7 @@ def create_bonus(
         bonus_type=body.bonus_type,
         amount=body.amount,
         comment=body.comment,
+        actor_id=user.id,
     )
 
 
@@ -201,6 +202,7 @@ def apply_bonus_action(
         partial_percent=body.partial_percent,
         remainder_action=body.remainder_action,
         comment=body.comment,
+        actor_id=user.id,
     )
 
 
