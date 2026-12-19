@@ -805,8 +805,9 @@ class PayrunStepsService:
         last = date(run.year, run.month, days)
         deposit = _q2(sum((Decimal(i.net_salary) for i in items), Decimal("0")))
         deductions = _q2(sum((Decimal(i.total_deductions) for i in items), Decimal("0")))
-        ded_lines = _line_totals(i.deductions_json for i in items)
-        con_lines = _line_totals(i.employer_contributions_json for i in items)
+        configured = self._get_step6_components(self._get_statutory_config(company_id))
+        ded_lines = _component_totals(configured, (i.deductions_json for i in items))
+        con_lines = _component_totals(configured, (i.employer_contributions_json for i in items))
         contributions = _q2(sum((a for _, a in con_lines), Decimal("0")))
         joiners = sum(
             1 for i in items if (e := people.get(i.employee_id)) and first <= e.hire_date <= last
@@ -855,13 +856,21 @@ _KINDS = (
 )
 
 
-def _line_totals(groups: Any) -> list[tuple[str, Decimal]]:
-    """Sum pay lines by name across employees, first-seen order."""
-    totals: dict[str, Decimal] = {}
+def _component_totals(configured: list[str], groups: Any) -> list[tuple[str, Decimal]]:
+    """P16: one line per configured statutory component (a pay line belongs to the
+    component its code starts with: EPF_EE, EPF_ER -> EPF; PT; TDS), then "Other" for
+    every line that belongs to none. Never a fixed list."""
+    totals: dict[str, Decimal] = {c: Decimal("0") for c in configured}
+    other = Decimal("0")
     for lines in groups:
         for ln in lines or []:
-            totals[ln["name"]] = totals.get(ln["name"], Decimal("0")) + Decimal(str(ln["amount"]))
-    return [(name, _q2(amount)) for name, amount in totals.items()]
+            component = str(ln.get("code", "")).split("_", 1)[0]
+            amount = Decimal(str(ln["amount"]))
+            if component in totals:
+                totals[component] += amount
+            else:
+                other += amount
+    return [(c, _q2(a)) for c, a in totals.items()] + [("Other", _q2(other))]
 
 
 def _recovery_label(rec: PayrollDeductionRecovery) -> str:

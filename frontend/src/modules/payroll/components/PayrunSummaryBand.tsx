@@ -8,8 +8,8 @@ type MoneyKey = "employee_deposit" | "total_deductions" | "total_contributions" 
 /**
  * Package 8b F2 (spec 8.9): employees with joiner/leaver arrows, calendar days, processed
  * x / y, and Total Payroll Cost = Employee Deposit + Total Deductions + Total
- * Contributions, each with last period's figure beneath (green when lower, red when
- * higher). Deductions and contributions open their breakdown by pay line (8.8).
+ * Contributions, each with last period's figure beneath (P15: green when this period
+ * went up, red when it went down). Deductions and contributions open their breakdown by pay line (8.8).
  */
 export function PayrunSummaryBand({ runId, reloadKey = 0 }: { runId: string; reloadKey?: number }) {
   const { money } = useMoney();
@@ -67,7 +67,7 @@ export function PayrunSummaryBand({ runId, reloadKey = 0 }: { runId: string; rel
           <span
             aria-label={`${label} last period`}
             data-trend={trend}
-            className={`text-xs ${trend === "up" ? "text-rose-600" : trend === "down" ? "text-emerald-600" : "text-slate-500"}`}
+            className={`text-xs ${trend === "up" ? "text-emerald-600" : trend === "down" ? "text-rose-600" : "text-slate-500"}`}
           >
             {money(before)}
           </span>

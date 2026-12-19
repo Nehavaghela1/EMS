@@ -891,6 +891,8 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     const cost = within(band).getByLabelText("Total Payroll Cost last period");
     expect(cost).toHaveTextContent(/41,800/);
     expect(cost).toHaveAttribute("data-trend", "up");
+    // P15: previous figures are green when this period went up, red when it went down.
+    expect(cost).toHaveClass("text-emerald-600");
 
     await userEvent.click(within(band).getByRole("button", { name: "Breakdown of Total Deductions" }));
     const list = within(band).getByRole("list", { name: "Total Deductions breakdown" });

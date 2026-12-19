@@ -70,9 +70,9 @@ def _item(db, t, run_id, emp_id, *, gross, deductions, contributions, on_hold=Fa
             net_salary=Decimal(gross) - ded,
             employer_cost=Decimal(gross) + con,
             earnings_json=[{"code": "BASIC", "name": "Basic", "amount": gross}],
-            deductions_json=[{"code": n.upper(), "name": n, "amount": a} for n, a in deductions],
+            deductions_json=[{"code": c, "name": c, "amount": a} for c, a in deductions],
             employer_contributions_json=[
-                {"code": n.upper(), "name": n, "amount": a} for n, a in contributions
+                {"code": c, "name": c, "amount": a} for c, a in contributions
             ],
             working_days=Decimal("30"),
             present_days=Decimal("30"),
@@ -96,8 +96,8 @@ def test_summary_band_figures_and_the_equation(
         prev,
         old,
         gross="40000.00",
-        deductions=[("PF", "1800.00")],
-        contributions=[("Employer PF", "1800.00")],
+        deductions=[("EPF_EE", "1800.00")],
+        contributions=[("EPF_ER", "1800.00")],
     )
     _item(
         db,
@@ -105,8 +105,8 @@ def test_summary_band_figures_and_the_equation(
         cur,
         old,
         gross="40000.00",
-        deductions=[("PF", "1800.00"), ("PT", "200.00")],
-        contributions=[("Employer PF", "1800.00")],
+        deductions=[("EPF_EE", "1800.00"), ("PT", "200.00"), ("ADJ_RECOVERY", "100.00")],
+        contributions=[("EPF_ER", "1800.00")],
     )
     _item(
         db,
@@ -114,8 +114,8 @@ def test_summary_band_figures_and_the_equation(
         cur,
         joiner,
         gross="30000.00",
-        deductions=[("PF", "1800.00")],
-        contributions=[("Employer PF", "1800.00")],
+        deductions=[("EPF_EE", "1800.00")],
+        contributions=[("EPF_ER", "1800.00")],
     )
     _item(
         db, company_a, cur, leaver, gross="20000.00", deductions=[], contributions=[], on_hold=True
@@ -128,18 +128,26 @@ def test_summary_band_figures_and_the_equation(
     assert (now["employees"], now["joiners"], now["leavers"]) == (3, 1, 1)
     assert now["calendar_days"] == 30
     assert (now["processed"], now["total"]) == (2, 3)
-    assert now["employee_deposit"] == "86200.00"
-    assert now["total_deductions"] == "3800.00"
+    assert now["employee_deposit"] == "86100.00"
+    assert now["total_deductions"] == "3900.00"
     assert now["total_contributions"] == "3600.00"
     assert now["total_payroll_cost"] == "93600.00"
     assert Decimal(now["total_payroll_cost"]) == Decimal(now["employee_deposit"]) + Decimal(
         now["total_deductions"]
     ) + Decimal(now["total_contributions"])
-    assert now["deduction_lines"] == [
-        {"name": "PF", "amount": "3600.00"},
-        {"name": "PT", "amount": "200.00"},
+    # P16: the lines are the company's configured statutory components plus "Other".
+    configured = client.get(f"{API}/runs/{cur}/steps", headers=company_a.hr_headers).json()[
+        "statutory_components"
     ]
-    assert now["contribution_lines"] == [{"name": "Employer PF", "amount": "3600.00"}]
+    assert "EPF" in configured and "PT" in configured
+    expected_ded = {c: "0.00" for c in configured} | {"EPF": "3600.00", "PT": "200.00"}
+    assert now["deduction_lines"] == [
+        {"name": c, "amount": expected_ded[c]} for c in configured
+    ] + [{"name": "Other", "amount": "100.00"}]
+    expected_con = {c: "0.00" for c in configured} | {"EPF": "3600.00"}
+    assert now["contribution_lines"] == [
+        {"name": c, "amount": expected_con[c]} for c in configured
+    ] + [{"name": "Other", "amount": "0.00"}]
 
     before = body["previous"]
     assert before["year"] == 2026 and before["month"] == 10
