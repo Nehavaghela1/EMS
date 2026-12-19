@@ -31,6 +31,7 @@ from app.modules.payroll.models import (
     ReimbursementStatus,
     StatutoryConfig,
 )
+from app.modules.platform.models import AuditLog
 from app.modules.time_leave.models import (
     Attendance,
     AttendanceStatus,
@@ -446,3 +447,26 @@ class PayrunStepsRepository:
     def leave_type_names(self, company_id: uuid.UUID) -> dict[uuid.UUID, str]:
         stmt = select(LeaveType.id, LeaveType.name).where(LeaveType.company_id == company_id)
         return {row[0]: row[1] for row in self.db.execute(stmt).all()}
+
+    # Activity rail (F7, P19) ----------------------------------------------------
+
+    def run_audit_rows(
+        self, company_id: uuid.UUID, run_id: uuid.UUID, limit: int
+    ) -> list[AuditLog]:
+        stmt = (
+            select(AuditLog)
+            .where(AuditLog.company_id == company_id, AuditLog.entity_id == run_id)
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+            .limit(limit)
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
+    def employees_by_user_ids(
+        self, company_id: uuid.UUID, user_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, Employee]:
+        if not user_ids:
+            return {}
+        stmt = select(Employee).where(
+            Employee.company_id == company_id, Employee.user_id.in_(user_ids)
+        )
+        return {e.user_id: e for e in self.db.execute(stmt).scalars().all() if e.user_id}

@@ -1,18 +1,37 @@
 import { useCallback, useEffect, useState } from "react";
 import { PayrunSixStepShell } from "./PayrunSixStepShell";
 import { PayrunSummaryBand } from "./PayrunSummaryBand";
+import { PayrunActivityRail } from "./PayrunActivityRail";
 import {
   completeRunStep,
   fetchRunSteps,
   previewPayrollRun,
+  recordFinalizeAborted,
   unlockPayrollRun,
 } from "../api/payrunSteps";
-import { getPayrollReadiness, refreshPayrollValidationLog, type PayrollRun } from "../api";
+import {
+  getPayrollReadiness,
+  refreshPayrollValidationLog,
+  type PayrollRun,
+} from "../api";
 import { useCan } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 
-const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const MONTHS = [
+  "JAN",
+  "FEB",
+  "MAR",
+  "APR",
+  "MAY",
+  "JUN",
+  "JUL",
+  "AUG",
+  "SEP",
+  "OCT",
+  "NOV",
+  "DEC",
+];
 
 export interface PayrunSixStepSectionProps {
   run: PayrollRun;
@@ -63,6 +82,7 @@ export function PayrunSixStepSection({
     try {
       await completeRunStep(run.id, stepKey);
       await load();
+      setSummaryKey((k) => k + 1);
     } catch (err) {
       notify(parseApiError(err).message, "error");
     }
@@ -85,6 +105,13 @@ export function PayrunSixStepSection({
     try {
       const readiness = await getPayrollReadiness(run.month, run.year);
       if (!readiness.ready) {
+        // P19: the aborted attempt is kept so the activity rail shows it in red.
+        try {
+          await recordFinalizeAborted(run.id);
+        } catch {
+          // Recording the attempt must never hide the abort message itself.
+        }
+        setSummaryKey((k) => k + 1);
         setAbortMessage(
           "Payroll finalization aborted. Fix the items under Review all employees → " +
             "Unprocessed Salaries, then finalize again.",
@@ -101,7 +128,9 @@ export function PayrunSixStepSection({
     try {
       const res = await unlockPayrollRun(run.id, reason);
       notify(
-        res.status === "pending" ? "Unlock request sent for approval." : "Payroll unlocked.",
+        res.status === "pending"
+          ? "Unlock request sent for approval."
+          : "Payroll unlocked.",
         "success",
       );
       await onRunChanged(run.id);
@@ -121,22 +150,27 @@ export function PayrunSixStepSection({
         </div>
       )}
       <PayrunSummaryBand runId={run.id} reloadKey={summaryKey} />
-      <PayrunSixStepShell
-        periodLabel={periodLabel}
-        runId={run.id}
-        period={{ year: run.year, month: run.month }}
-        isFinalized={isFinalized}
-        finalizedAt={run.approved_at ? run.approved_at.slice(0, 10) : null}
-        canOperate={canOperate}
-        canConfigure={canConfigure}
-        statutoryComponents={components}
-        completedStepKeys={completed}
-        onCompleteStep={handleCompleteStep}
-        onPreview={handlePreview}
-        onReviewAll={onReviewAll}
-        onFinalize={handleFinalize}
-        onUnlock={handleUnlock}
-      />
+      <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
+        <div className="space-y-4">
+          <PayrunSixStepShell
+            periodLabel={periodLabel}
+            runId={run.id}
+            period={{ year: run.year, month: run.month }}
+            isFinalized={isFinalized}
+            finalizedAt={run.approved_at ? run.approved_at.slice(0, 10) : null}
+            canOperate={canOperate}
+            canConfigure={canConfigure}
+            statutoryComponents={components}
+            completedStepKeys={completed}
+            onCompleteStep={handleCompleteStep}
+            onPreview={handlePreview}
+            onReviewAll={onReviewAll}
+            onFinalize={handleFinalize}
+            onUnlock={handleUnlock}
+          />
+        </div>
+        <PayrunActivityRail runId={run.id} reloadKey={summaryKey} />
+      </div>
     </section>
   );
 }

@@ -176,3 +176,24 @@ export async function fetchStepRecords(runId: string, stepKey: string): Promise<
   );
   return data;
 }
+
+/** 8b F7 (P19): one entry of the run's activity rail, newest first. */
+export interface RunActivity {
+  id: string;
+  action: string;
+  label: string;
+  step_key: string | null;
+  actor_name: string;
+  at: string;
+  /** Refused or aborted: shown in red. */
+  alert: boolean;
+}
+
+export async function fetchRunActivity(runId: string): Promise<RunActivity[]> {
+  const { data } = await apiClient.get<RunActivity[]>(`/payroll/runs/${runId}/activity`);
+  return data;
+}
+
+export async function recordFinalizeAborted(runId: string): Promise<void> {
+  await apiClient.post(`/payroll/runs/${runId}/finalize-aborted`);
+}

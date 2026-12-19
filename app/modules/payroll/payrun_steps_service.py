@@ -850,6 +850,43 @@ class PayrunStepsService:
             "contribution_lines": [{"name": n, "amount": str(a)} for n, a in con_lines],
         }
 
+    # ── Activity rail (F7, P19) ──────────────────────────────────────────────
+
+    def run_activity(self, company_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
+        """Who did what to this run and when, newest first, from the audit log. Refused
+        and aborted actions are flagged so the rail shows them in red."""
+        self._get_run_or_404(company_id, run_id)
+        rows = self.repo.run_audit_rows(company_id, run_id, _ACTIVITY_LIMIT)
+        people = self.repo.employees_by_user_ids(
+            company_id, list({r.actor_user_id for r in rows if r.actor_user_id})
+        )
+        name_of = company_name_formatter(self.db, company_id)
+        out = []
+        for row in rows:
+            emp = people.get(row.actor_user_id) if row.actor_user_id else None
+            details = row.details or {}
+            out.append(
+                {
+                    "id": str(row.id),
+                    "action": row.action,
+                    "label": _ACTIVITY_LABELS.get(row.action, row.action),
+                    "step_key": details.get("step_key"),
+                    "actor_name": name_of(emp) if emp else (row.actor_email or "System"),
+                    "at": row.created_at.isoformat(),
+                    "alert": row.action in _ALERT_ACTIONS,
+                }
+            )
+        return out
+
+    def record_finalize_aborted(self, company_id: UUID, actor_id: UUID, run_id: UUID) -> None:
+        """P40: Finalize was pressed while readiness checks still failed. The attempt is
+        kept so the rail can show it in red."""
+        run = self._get_run_or_404(company_id, run_id)
+        self._audit(
+            company_id, actor_id, "payroll.run_finalize_aborted", "payroll_run", run.id, None
+        )
+        self.db.commit()
+
     # ── Step records (F6, spec 8.10, PAYRUN_SPEC P21–P39) ─────────────────────
 
     def step_records(self, company_id: UUID, run_id: UUID, step_key: str) -> dict[str, Any]:
@@ -1208,6 +1245,20 @@ def _component_totals(configured: list[str], groups: Any) -> list[tuple[str, Dec
             else:
                 other += amount
     return [(c, _q2(a)) for c, a in totals.items()] + [("Other", _q2(other))]
+
+
+_ACTIVITY_LIMIT = 100
+_ACTIVITY_LABELS = {
+    "PAYROLL_RUN_CREATED": "Started the pay run",
+    "PAYROLL_RUN_PREVIEWED": "Ran Preview Run Payroll",
+    "PAYROLL_RUN_APPROVED": "Finalized payroll",
+    "payroll.run_step_completed": "Completed a step",
+    "payroll.run_unlocked": "Unlocked the pay run",
+    "payroll.run_unlock_requested": "Requested an unlock",
+    "payroll.run_unlock_refused": "Unlock refused",
+    "payroll.run_finalize_aborted": "Payroll finalization aborted",
+}
+_ALERT_ACTIONS = {"payroll.run_unlock_refused", "payroll.run_finalize_aborted"}
 
 
 def _adjustment_rows(rows: Any) -> list[dict[str, Any]]:

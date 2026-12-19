@@ -789,6 +789,51 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     );
   });
 
+  it("8b F7: the activity rail lists the run's history and an aborted finalize in red", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", STEP_KEYS));
+    vi.mocked(stepsApi.recordFinalizeAborted).mockResolvedValue();
+    vi.mocked(stepsApi.fetchRunActivity).mockResolvedValue([
+      {
+        id: "a-2",
+        action: "payroll.run_finalize_aborted",
+        label: "Payroll finalization aborted",
+        step_key: null,
+        actor_name: "Neha Shah",
+        at: "2026-12-20T04:00:00Z",
+        alert: true,
+      },
+      {
+        id: "a-1",
+        action: "payroll.run_step_completed",
+        label: "Completed a step",
+        step_key: "leaves_attendance",
+        actor_name: "Neha Shah",
+        at: "2026-12-20T03:00:00Z",
+        alert: false,
+      },
+    ]);
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      ready: false,
+      checks: [],
+    });
+
+    await openRun();
+    const rail = await screen.findByRole("complementary", { name: "Pay run activity" });
+    const items = await within(rail).findAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Payroll finalization aborted");
+    expect(items[0]).toHaveAttribute("data-alert", "true");
+    expect(items[1]).toHaveTextContent("Completed a step: Leaves, Attendance & Daily Wages");
+    expect(items[1]).toHaveAttribute("data-alert", "false");
+
+    const finalize = await screen.findByRole("button", { name: "Finalize Payroll" });
+    await waitFor(() => expect(finalize).toBeEnabled());
+    await userEvent.click(finalize);
+    await waitFor(() => expect(stepsApi.recordFinalizeAborted).toHaveBeenCalledWith("run-1"));
+  });
+
   it("8b F1: a finalized run collapses and Unlock sends the reason", async () => {
     vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
       ...mockRunDetail,

@@ -251,6 +251,35 @@ def get_step_records(
     return PayrunStepsService(db).step_records(user.company_id, run_id, step_key)
 
 
+@payrun_steps_router.get("/runs/{run_id}/activity")
+def get_run_activity(
+    run_id: UUID,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)),
+    ],
+):
+    """F7 (P19): the run's activity rail, newest first."""
+    return PayrunStepsService(db).run_activity(user.company_id, run_id)
+
+
+@payrun_steps_router.post("/runs/{run_id}/finalize-aborted", status_code=204)
+def record_finalize_aborted(
+    run_id: UUID,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(
+            require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+        ),
+    ],
+) -> Response:
+    """P40: keep an aborted Finalize attempt for the activity rail."""
+    PayrunStepsService(db).record_finalize_aborted(user.company_id, user.id, run_id)
+    return Response(status_code=204)
+
+
 @payrun_steps_router.post("/runs/{run_id}/steps/{step_key}/complete")
 def complete_run_step(
     run_id: UUID,
