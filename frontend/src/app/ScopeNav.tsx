@@ -38,7 +38,7 @@ export function ScopeNav() {
   const activeScope: NavScope = current?.scope ?? scopes[0];
 
   return (
-    <nav aria-label={`${mod.label} sections`} className="scope-nav" style={{ marginBottom: "1rem" }}>
+    <nav aria-label={`${mod.label} sections`} className="scope-nav" style={{ flexShrink: 0 }}>
       <div
         role="tablist"
         aria-label="Scope"
@@ -46,8 +46,7 @@ export function ScopeNav() {
           display: "flex",
           gap: "0.25rem",
           background: "#1e293b",
-          padding: "0 0.75rem",
-          borderRadius: "8px 8px 0 0",
+          padding: "0 2rem",
         }}
       >
         {scopes.map((s) => {
@@ -81,7 +80,7 @@ export function ScopeNav() {
           gap: "0.25rem",
           listStyle: "none",
           margin: 0,
-          padding: "0 0.75rem",
+          padding: "0 2rem",
           background: "var(--color-surface, #ffffff)",
           borderBottom: "1px solid var(--color-border, #e2e8f0)",
         }}

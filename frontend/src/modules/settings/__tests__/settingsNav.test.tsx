@@ -246,3 +246,14 @@ describe("work prompt 23: configuration filed where people look", () => {
     expect(labels(makeOwner())).toEqual(expect.arrayContaining(["Leave types", "Shifts"]));
   });
 });
+
+describe("9A D1: the scope navbar sits flush under the top bar", () => {
+  it("is drawn outside <main>, so main's padding never opens a gap above it", () => {
+    mockUser = makeEmployee({ "payroll.payslips": { level: "view", scope: "own" } });
+    renderWithRouter(<AppLayout><p>page body</p></AppLayout>, "/payroll/payslip");
+    const scopeNav = screen.getByRole("navigation", { name: "Payroll sections" });
+    const main = screen.getByRole("main");
+    expect(main.contains(scopeNav)).toBe(false);
+    expect(main).toHaveTextContent("page body");
+  });
+});

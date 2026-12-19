@@ -2081,9 +2081,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         )}
 
+        {/* 9A D1: the scope navbar sits flush under the top bar, where the legacy
+            sub-navbar sits. Inside <main> it inherited main's top padding, which was
+            the blank band between the main navbar and the sub-navbar on every module
+            drawn with ScopeNav. */}
+        <ScopeNav />
+
         <main className="main" style={{ flex: 1, minWidth: 0, padding: "1.5rem 2rem", background: "var(--color-bg)", overflowY: "auto" }}>
           <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
-            <ScopeNav />
             <ReminderWatcher />
             <ChatStreamWatcher />
             {children}
