@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { PayrunSixStepShell } from "./PayrunSixStepShell";
 import { PayrunSummaryBand } from "./PayrunSummaryBand";
-import { completeRunStep, fetchRunSteps, unlockPayrollRun } from "../api/payrunSteps";
+import {
+  completeRunStep,
+  fetchRunSteps,
+  previewPayrollRun,
+  unlockPayrollRun,
+} from "../api/payrunSteps";
 import { getPayrollReadiness, refreshPayrollValidationLog, type PayrollRun } from "../api";
 import { useCan } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
@@ -65,6 +70,7 @@ export function PayrunSixStepSection({
 
   async function handlePreview() {
     try {
+      await previewPayrollRun(run.id);
       await refreshPayrollValidationLog(run.month, run.year);
       await onRunChanged(run.id);
       setSummaryKey((k) => k + 1);

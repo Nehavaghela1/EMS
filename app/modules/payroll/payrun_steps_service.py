@@ -495,6 +495,19 @@ class PayrunStepsService:
                 taken.append((_recovery_label(rec), amount))
         return taken
 
+    def give_back_instalment(self, row: PayrollAdjustment) -> None:
+        """F5: a run that is deleted or worked out again returns the instalment it took:
+        the plan's recovered and outstanding figures go back and the line is removed, so
+        the next working-out sizes the instalment against the net pay it really sees.
+        No commit: the caller's transaction owns it."""
+        if row.recovery_id is None:
+            return
+        rec = self.repo.get_recovery(row.company_id, row.recovery_id)
+        if rec is not None:
+            rec.recovered_to_date = _q2(rec.recovered_to_date - row.amount)
+            rec.outstanding = _q2(rec.outstanding + row.amount)
+        self.repo.delete(row)
+
     def _net_pay_floor(self, company_id: UUID) -> Decimal:
         cfg = self._get_statutory_config(company_id)
         return Decimal(cfg.min_net_pay_floor) if cfg else Decimal("0.00")

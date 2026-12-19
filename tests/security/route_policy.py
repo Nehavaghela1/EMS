@@ -671,6 +671,7 @@ POLICY: dict[tuple[str, str], Any] = {
     ("DELETE", "/api/v1/payroll/runs/{id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{id}"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/approve"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{id}/preview"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/unlock-attendance"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),

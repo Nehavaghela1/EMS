@@ -119,6 +119,8 @@ COMPANY_ROUTES = {
     ("DELETE", f"{P}/adjustments/{{adjustment_id}}"),
     ("GET", f"{P}/runs/{{id}}"),
     ("POST", f"{P}/runs/{{id}}/approve"),
+    ("POST", f"{P}/runs/{{id}}/preview"),
+    ("GET", f"{P}/runs/{{run_id}}/summary"),
     ("POST", f"{P}/runs/{{id}}/unlock-attendance"),
     ("POST", f"{P}/runs/{{id}}/lock-attendance"),
     ("POST", f"{P}/runs/{{id}}/send-payslips"),

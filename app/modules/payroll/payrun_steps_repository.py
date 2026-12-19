@@ -36,6 +36,9 @@ class PayrunStepsRepository:
     def add(self, row: object) -> None:
         self.db.add(row)
 
+    def delete(self, row: object) -> None:
+        self.db.delete(row)
+
     def flush(self) -> None:
         self.db.flush()
 

@@ -841,6 +841,21 @@ def approve_payroll_run(
     return PayrollRunResponse.model_validate(run)
 
 
+@payroll_runs_router.post("/{id}/preview", response_model=PayrollRunResponse)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def preview_payroll_run(
+    request: Request,
+    id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+    ),
+):
+    """8.11 Preview Run Payroll: work a draft run out again in place."""
+    run = PayrollRunService(db).preview_run(user.company_id, id, user)
+    return PayrollRunResponse.model_validate(run)
+
+
 @payroll_runs_router.post("/{id}/send-payslips", response_model=SendPayslipsResponse)
 @limiter.limit("10/minute", key_func=get_user_or_ip_key)
 def send_payroll_run_payslips(

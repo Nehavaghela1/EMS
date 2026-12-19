@@ -809,6 +809,13 @@ class PayrollItemRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def delete_for_run(self, run: PayrollRun) -> None:
+        """F5: remove a run's items so it can be worked out again in place."""
+        for item in list(run.items):
+            self.db.delete(item)
+        self.db.flush()
+        self.db.expire(run, ["items"])
+
     def released_items_from(
         self, employee_id: uuid.UUID, company_id: uuid.UUID, year: int, month: int
     ) -> list[tuple[int, int, PayrollItem]]:

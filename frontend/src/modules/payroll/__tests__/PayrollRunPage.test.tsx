@@ -725,6 +725,27 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     await waitFor(() => expect(payrollApi.approvePayrollRun).toHaveBeenCalledWith("run-1"));
   });
 
+  it("8b F5: Preview Run Payroll works the run out again, then reloads it", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.previewPayrollRun).mockResolvedValue({ id: "run-1", status: "draft" });
+    vi.mocked(payrollApi.refreshPayrollValidationLog).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      run_type: "regular",
+      can_run: true,
+      findings: [],
+    });
+
+    await openRun();
+    vi.mocked(payrollApi.getPayrollRunDetail).mockClear();
+    await userEvent.click(await screen.findByRole("button", { name: "Preview Run Payroll" }));
+
+    await waitFor(() => expect(stepsApi.previewPayrollRun).toHaveBeenCalledWith("run-1"));
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+    expect(await screen.findByText("Preview refreshed.")).toBeInTheDocument();
+  });
+
   it("8b F1: a finalized run collapses and Unlock sends the reason", async () => {
     vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
       ...mockRunDetail,

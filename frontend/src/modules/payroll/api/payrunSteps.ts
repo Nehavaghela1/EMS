@@ -144,3 +144,11 @@ export async function fetchRunSummary(runId: string): Promise<RunSummary> {
   const { data } = await apiClient.get<RunSummary>(`/payroll/runs/${runId}/summary`);
   return data;
 }
+
+/** 8b F5: Preview Run Payroll works the draft run out again in place (same run id). */
+export async function previewPayrollRun(runId: string): Promise<{ id: string; status: string }> {
+  const { data } = await apiClient.post<{ id: string; status: string }>(
+    `/payroll/runs/${runId}/preview`,
+  );
+  return data;
+}
