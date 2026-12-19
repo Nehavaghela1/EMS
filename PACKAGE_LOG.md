@@ -22,3 +22,25 @@ Known problems left open:
 - test_locale_date_format fails on a FRESHLY CREATED ems_pro_test too (no EPF rate in force on 2026-11-01), not only after test_5_4; seed data gap, pre-existing.
 - Dev DB ems_pro holds unmerged performance-template tables, so `alembic check` must run against ems_pro_test.
 - CompanyBranding/Lifecycle/Privacy/ProfileSelfEdit pages are not routed anywhere; headers left as they are.
+
+## Package 3 — Navigation and dashboards
+Branch: feat/ui-03-nav-dashboards     Cut from: main (package 2 merged as PR #178)
+Status: pushed with known flake (2 full runs: run 1 also failed my notification-link test, fixed in 0f5e5cf; DB recreated before run 2)
+Commits: 3a174cc scope tabs + sub-navbars · 654389a role dashboards, approval cards, layouts, calendar tables · be98193 calendar + reminders · d111b62 spec 10.2n · 0f5e5cf link test accepts ?query · (this log)
+Suite: 1 failed, 3414 passed, 1 skipped (failure = test_locale_date_format, EPF 2026-11-01)
+
+New shared code others must use, not rebuild:
+- frontend/src/app/moduleNav.ts — MODULE_NAV: every module's my/team/org links with their grant; add new pages HERE (old AppLayout strip is hidden where ScopeNav shows)
+- frontend/src/app/ScopeNav.tsx + useCan.ts grantScope() — scope tabs and sub-navbar
+- frontend/src/modules/platform/components/{ApprovalCard,PendingApprovals,DashboardGrid,CalendarView,ReminderWatcher}.tsx
+- frontend/src/modules/platform/dashboards/{Employee,Team,Hr,Owner}Dashboard.tsx; platform/api.ts layout + calendar clients
+- Backend: /dashboard-layouts/{type}, /calendar-events (+/reminders); keys platform.dashboard_layouts, platform.calendar; beat sweep-calendar-reminders-every-minute
+
+Decisions the next package inherits:
+- Home links are /dashboard?space=my|team|org&tab=...; a rejection from an inbox card needs a reason (ApprovalDecisionIn).
+- Dashboard cards show only server-computed figures; a card with no backend data is left out, not faked.
+
+Known problems left open:
+- Migrations a7d4e2c9b1f3, f9c4d2e1a3b7, f8b3c1d4e5a6, fb2c3d4e5f6a compare app.is_platform_admin to 'true', but the app sets 'on': the platform bypass does not work on those tables. Use app.db.rls.enable_rls in new migrations.
+- Package 3 (b8e3f1a2c4d5) and package 4 (fa1b2c3d4e5f) both chain off a7d4e2c9b1f3: whichever merges second must re-chain its down_revision.
+- No data yet for: who's out, expiring documents, headcount by location/type, cycle completion %, open positions, clearance as an approval.
