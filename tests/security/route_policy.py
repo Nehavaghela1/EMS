@@ -799,4 +799,61 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/calendar-events"): AUTHENTICATED,
     ("PATCH", "/api/v1/calendar-events/{event_id}"): AUTHENTICATED,
     ("DELETE", "/api/v1/calendar-events/{event_id}"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/templates"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/templates"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/templates/{template_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/templates/{template_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("DELETE", "/api/v1/performance/templates/{template_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/templates/{template_id}/duplicate"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/templates/{template_id}/sections"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/templates/{template_id}/sections"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/templates/{template_id}/reviewer-levels"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/templates/{template_id}/reviewer-levels"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/templates/{template_id}/rating-bands"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/templates/{template_id}/rating-bands"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/templates/{template_id}/weights"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/templates/{template_id}/weights"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/multi-rater-types"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/multi-rater-types"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/performance/multi-rater-types/{type_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("DELETE", "/api/v1/performance/multi-rater-types/{type_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/cycles/{cycle_id}/raters"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/cycles/{cycle_id}/raters"): AUTHENTICATED,
+    ("DELETE", "/api/v1/performance/raters/{rater_assignment_id}"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/raters/{rater_assignment_id}/decline"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/my-appraisal"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/templates/{template_id}/calculate-score"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/cycles/{cycle_id}/publish"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
 }

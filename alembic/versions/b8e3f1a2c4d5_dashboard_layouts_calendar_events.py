@@ -1,7 +1,7 @@
 """dashboard layouts and calendar events
 
 Revision ID: b8e3f1a2c4d5
-Revises: a7d4e2c9b1f3
+Revises: c9e1d4a7b2f3
 Create Date: 2026-12-18 16:00:00.000000
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 from app.db.rls import enable_rls
 
 revision: str = "b8e3f1a2c4d5"
-down_revision: str | Sequence[str] | None = "a7d4e2c9b1f3"
+down_revision: str | Sequence[str] | None = "c9e1d4a7b2f3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -80,6 +80,8 @@ import {
   AssetDepreciationPage,
   MyAssetsPage,
 } from "../modules/hr/pages/AssetLifecyclePages";
+import { AppraisalTemplatesPage } from "../modules/performance/pages/AppraisalTemplatesPage";
+import { MyAppraisalPage } from "../modules/performance/pages/MyAppraisalPage";
 import { EvalMethodsPage } from "../modules/performance/pages/EvalMethodsPage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
@@ -695,6 +697,22 @@ export function AppRouter() {
         element={
           <Protected path="/performance/eval-methods">
             <EvalMethodsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/templates"
+        element={
+          <Protected path="/performance/templates">
+            <AppraisalTemplatesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/my-appraisal"
+        element={
+          <Protected path="/performance/my-appraisal">
+            <MyAppraisalPage />
           </Protected>
         }
       />

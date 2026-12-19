@@ -60,6 +60,7 @@ class PerformanceCycleResponse(BaseModel):
     self_review_deadline: date | None
     manager_review_deadline: date | None
     group_id: uuid.UUID | None = None
+    template_id: uuid.UUID | None = None
     rating_scale: str = "one_to_five"
     self_review_enabled: bool = True
     reviewers: str = "both"

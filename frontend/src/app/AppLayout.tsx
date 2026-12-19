@@ -172,6 +172,8 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: "/performance/goals", label: "My Goals" },
       { to: "/performance/team-goals", label: "Team Goals" },
       { to: "/performance/reviews", label: "Team Reviews" },
+      { to: "/performance/templates", label: "Appraisal Templates" },
+      { to: "/performance/my-appraisal", label: "My Appraisal" },
     ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
