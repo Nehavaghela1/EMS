@@ -966,6 +966,11 @@ class Asset(TenantBase):
     asset_code: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     category: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Package 6: the category as a record. The string above stays one release for the
+    # backfill; new code reads category_id.
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("asset_categories.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     purchase_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     purchase_amount: Mapped[Decimal | None] = mapped_column(SANumeric(12, 2), nullable=True)
     warranty_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -1027,3 +1032,110 @@ class DepartmentChecklistSuppression(TenantBase):
         nullable=False,
         index=True,
     )
+
+
+class AssetCategory(TenantBase):
+    """RLS: Yes. An asset category the company defines (package 6), with the straight-line
+    depreciation rate its items lose each year. No rate set means no depreciation."""
+
+    __tablename__ = "asset_categories"
+    __table_args__ = (
+        UniqueConstraint("company_id", "code", name="uq_asset_categories_company_code"),
+        UniqueConstraint("company_id", "name", name="uq_asset_categories_company_name"),
+        CheckConstraint(
+            "depreciation_rate_percent IS NULL OR (depreciation_rate_percent >= 0"
+            " AND depreciation_rate_percent <= 100)",
+            name="ck_asset_categories_rate",
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    code: Mapped[str] = mapped_column(String(30), nullable=False)
+    depreciation_rate_percent: Mapped[Decimal | None] = mapped_column(
+        SANumeric(5, 2), nullable=True
+    )
+    useful_life_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class AssetReturn(TenantBase):
+    """RLS: Yes. An employee hands an item back to a head they choose (package 6, 5.1);
+    the head approves (received) or rejects (not received, reason required)."""
+
+    __tablename__ = "asset_returns"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('submitted', 'approved', 'rejected')", name="ck_asset_returns_status"
+        ),
+    )
+
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("asset_assignments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    submitted_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    submitted_to_head: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    condition_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="submitted")
+    responded_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    response_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AssetDamage(TenantBase):
+    """RLS: Yes. Damage found on a return (package 6, 5.3-5.4). The level above decides:
+    charge (the proposal is the depreciated value; an override needs a reason) or waive,
+    and where a charge is recovered: salary deduction or F&F."""
+
+    __tablename__ = "asset_damages"
+    __table_args__ = (
+        CheckConstraint(
+            "defect_level IN ('minor', 'moderate', 'major', 'beyond_repair')",
+            name="ck_asset_damages_defect_level",
+        ),
+        CheckConstraint(
+            "recovery_mode IS NULL OR recovery_mode IN ('salary_deduction', 'fnf', 'waived')",
+            name="ck_asset_damages_recovery_mode",
+        ),
+    )
+
+    return_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("asset_returns.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    defect_level: Mapped[str] = mapped_column(String(20), nullable=False)
+    detail: Mapped[str] = mapped_column(Text, nullable=False)
+    assessed_value: Mapped[Decimal] = mapped_column(SANumeric(12, 2), nullable=False)
+    proposed_recovery: Mapped[Decimal] = mapped_column(SANumeric(12, 2), nullable=False)
+    final_recovery: Mapped[Decimal | None] = mapped_column(SANumeric(12, 2), nullable=True)
+    override_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recovery_mode: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    payroll_adjustment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("payroll_adjustments.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class AssetPhoto(TenantBase):
+    """RLS: Yes. A photograph attached at one stage of a return (package 6)."""
+
+    __tablename__ = "asset_photos"
+    __table_args__ = (
+        CheckConstraint(
+            "stage IN ('submission', 'approval', 'rejection', 'damage')",
+            name="ck_asset_photos_stage",
+        ),
+    )
+
+    return_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("asset_returns.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    stage: Mapped[str] = mapped_column(String(20), nullable=False)
+    file_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

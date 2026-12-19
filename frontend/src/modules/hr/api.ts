@@ -485,6 +485,24 @@ export async function getFnFSettlement(employeeId: string): Promise<FnFSettlemen
   return data;
 }
 
+/** People in a notice period whose full and final settlement is not released yet. */
+export interface FnFCase {
+  id: string;
+  employee_code: string;
+  name: string;
+  department_name: string | null;
+  last_working_date: string | null;
+  separation_type: string | null;
+  it_clearance: boolean;
+  hr_clearance: boolean;
+  finance_clearance: boolean;
+}
+
+export async function listFnFCases(): Promise<FnFCase[]> {
+  const { data } = await apiClient.get<{ items: FnFCase[] }>("/employees/fnf-cases", { params: { limit: 100 } });
+  return data.items;
+}
+
 export async function updateFnFClearance(employeeId: string, input: FnFClearanceInput): Promise<FnFSettlement> {
   const { data } = await apiClient.put<FnFSettlement>(`/employees/${employeeId}/fnf/clearance`, input);
   return data;

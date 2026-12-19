@@ -2796,6 +2796,28 @@ class EmployeeService:
             raise ForbiddenError("You do not have permission to view full-and-final settlement.")
         return self._calculate_fnf(company_id, employee_id)
 
+    def list_fnf_cases(
+        self, company_id: uuid.UUID, page: int = 1, limit: int = 50
+    ) -> tuple[list[dict[str, Any]], int]:
+        """The full and final settlement worklist: only people in a notice period."""
+        rows, total = self.repo.list_fnf_cases(company_id, page=page, limit=min(limit, 100))
+        name_of = company_name_formatter(self.db, company_id)
+        items = [
+            {
+                "id": emp.id,
+                "employee_code": emp.employee_code,
+                "name": name_of(emp),
+                "department_name": dept_name,
+                "last_working_date": emp.last_working_date,
+                "separation_type": emp.separation_type,
+                "it_clearance": emp.it_clearance,
+                "hr_clearance": emp.hr_clearance,
+                "finance_clearance": emp.finance_clearance,
+            }
+            for emp, dept_name in rows
+        ]
+        return items, total
+
     def list_clearance_queue(
         self,
         company_id: uuid.UUID,

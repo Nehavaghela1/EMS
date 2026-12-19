@@ -23,6 +23,7 @@ from app.modules.payroll.models import (
     PayrollRunPayment,
     PayrollRunStatus,
     PayrollRunType,
+    PayrollRunValidation,
     PtSlab,
     Reimbursement,
     ReimbursementStatus,
@@ -1258,8 +1259,8 @@ class PayrollRunPaymentRepository:
 
 class PayrollReadinessRepository:
     """The payroll run gate's checks (phase 8, package 8.1). Queries only; each returns
-    (employee id, employee, detail) rows for the month. The service writes the name in the
-    company's ``locale.name_display`` order."""
+    (employee id, employee, detail, id of the record behind it) rows for the month. The
+    service writes the name in the company's ``locale.name_display`` order."""
 
     LIMIT = 500
 
@@ -1281,7 +1282,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, e, f"{lv.start_date} to {lv.end_date}") for lv, e in rows]
+        return [(e.id, e, f"{lv.start_date} to {lv.end_date}", lv.id) for lv, e in rows]
 
     def pending_regularizations(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         from app.modules.time_leave.models import (
@@ -1305,7 +1306,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, e, str(a.date)) for a, e in rows]
+        return [(e.id, e, str(a.date), a.id) for a, e in rows]
 
     def unresolved_attendance(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         from app.modules.time_leave.models import Attendance, AttendanceStatus
@@ -1324,7 +1325,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, e, f"{a.date}: {a.status.value}") for a, e in rows]
+        return [(e.id, e, f"{a.date}: {a.status.value}", a.id) for a, e in rows]
 
     def attendance_not_settled(self, company_id: uuid.UUID, start: date) -> bool:
         from app.modules.time_leave.models import AttendancePolicy, AttendanceSettlement
@@ -1357,7 +1358,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, e, f"{r.expense_date}: {r.amount}") for r, e in rows]
+        return [(e.id, e, f"{r.expense_date}: {r.amount}", r.id) for r, e in rows]
 
     def exits_without_fnf(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         from app.modules.hr.models import ResignationStatus
@@ -1374,7 +1375,7 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, e, f"last day {e.last_working_date}") for e in rows]
+        return [(e.id, e, f"last day {e.last_working_date}", e.id) for e in rows]
 
     def missing_salary(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
         has_salary = (
@@ -1403,7 +1404,103 @@ class PayrollReadinessRepository:
             )
             .limit(self.LIMIT)
         ).all()
-        return [(e.id, e, "no salary") for e in rows]
+        return [(e.id, e, "no salary", e.id) for e in rows]
+
+    def _payable(self, company_id: uuid.UUID, start: date, end: date) -> list[Any]:
+        """Who a run for the month pays: employed in the month, salaried."""
+        return [
+            Employee.company_id == company_id,
+            Employee.deleted_at.is_(None),
+            Employee.hire_date <= end,
+            or_(Employee.last_working_date.is_(None), Employee.last_working_date >= start),
+            or_(Employee.is_active.is_(True), Employee.last_working_date >= start),
+            Employee.employment_type.not_in([EmploymentType.contract, EmploymentType.freelancer]),
+        ]
+
+    def missing_bank_details(self, company_id: uuid.UUID, start: date, end: date) -> list[tuple]:
+        """Package 5: payable people with no active bank account to pay into."""
+        has_account = (
+            select(EmployeeBankAccount.id)
+            .where(
+                EmployeeBankAccount.employee_id == Employee.id,
+                EmployeeBankAccount.is_active.is_(True),
+            )
+            .exists()
+        )
+        rows = self.db.scalars(
+            select(Employee)
+            .where(*self._payable(company_id, start, end), ~has_account)
+            .limit(self.LIMIT)
+        ).all()
+        return [(e.id, e, "no bank account", e.id) for e in rows]
+
+    def open_runs(self, company_id: uuid.UUID, month: int, year: int) -> list[PayrollRun]:
+        """Package 5: earlier runs for the same month that are not approved or paid."""
+        return list(
+            self.db.scalars(
+                select(PayrollRun).where(
+                    PayrollRun.company_id == company_id,
+                    PayrollRun.deleted_at.is_(None),
+                    PayrollRun.month == month,
+                    PayrollRun.year == year,
+                    PayrollRun.status.not_in([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+                )
+            ).all()
+        )
+
+    def employees(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> dict[uuid.UUID, Employee]:
+        if not ids:
+            return {}
+        rows = self.db.scalars(
+            select(Employee).where(Employee.company_id == company_id, Employee.id.in_(ids))
+        ).all()
+        return {e.id: e for e in rows}
+
+
+class PayrollRunValidationRepository:
+    """Package 5: the run gate's validation log. Queries only; never commits."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def for_period(
+        self, company_id: uuid.UUID, year: int, month: int, run_type: str
+    ) -> list[PayrollRunValidation]:
+        return list(
+            self.db.scalars(
+                select(PayrollRunValidation)
+                .where(
+                    PayrollRunValidation.company_id == company_id,
+                    PayrollRunValidation.period_year == year,
+                    PayrollRunValidation.period_month == month,
+                    PayrollRunValidation.run_type == run_type,
+                    PayrollRunValidation.deleted_at.is_(None),
+                )
+                .order_by(
+                    PayrollRunValidation.severity.asc(),
+                    PayrollRunValidation.code.asc(),
+                    PayrollRunValidation.message.asc(),
+                )
+            ).all()
+        )
+
+    def get(self, company_id: uuid.UUID, validation_id: uuid.UUID) -> PayrollRunValidation | None:
+        return self.db.scalar(
+            select(PayrollRunValidation).where(
+                PayrollRunValidation.id == validation_id,
+                PayrollRunValidation.company_id == company_id,
+                PayrollRunValidation.deleted_at.is_(None),
+            )
+        )
+
+    def add(self, row: PayrollRunValidation) -> None:
+        self.db.add(row)
+
+    def delete(self, row: PayrollRunValidation) -> None:
+        self.db.delete(row)
+
+    def flush(self) -> None:
+        self.db.flush()
 
 
 class PayrollAdjustmentRepository:

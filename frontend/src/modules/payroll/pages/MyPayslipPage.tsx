@@ -20,7 +20,6 @@ import {
   type SalaryCertificateResponse,
 } from "../api";
 import { getMyCompany, type CompanyResponse } from "../../identity/api";
-import { getFnFSettlement, type FnFSettlement } from "../../hr/api";
 import { useAuth } from "../../../app/auth-context";
 import { useCan } from "../../../app/useCan";
 import { useCanEdit } from "../../../app/useCanEdit";
@@ -31,7 +30,7 @@ import { DocumentShell } from "../components/DocumentShell";
 import { DocumentActions } from "../components/DocumentActions";
 import { CATEGORICAL_PALETTE } from "../../../shared/utils/palette";
 import { formatMonthYear, formatShortMonthYear, triggerBlobDownload } from "../utils";
-import { printCleanPayslip } from "../printUtils";
+import { fileNameOf, printPdf } from "../printUtils";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import { PayrollPortalBanner } from "../components/PayrollLetters";
 
@@ -39,18 +38,16 @@ type SalarySubTab = "structure" | "payslips" | "annual_earnings" | "bank_details
 
 export function MyPayslipPage() {
   const { user } = useAuth();
-  const { money, mark, locale } = useMoney();
+  const { money, mark } = useMoney();
   // WP34: the branch code (India: IFSC) only where the country has one; its name is the pack's.
   const branchLabel = user?.locale ? user.locale.branch_code_label ?? null : "Branch code";
 
   // Own-scope self-service grants, one per endpoint family:
   // payslips (GET /payroll/payslips/me, /letters/portal), statements (tax worksheet,
-  // annual earnings, salary certificate), bank account (GET view; PUT and reveal operate),
-  // and the separation statement (GET /employees/{id}/fnf, hr.fnf view company).
+  // annual earnings, salary certificate), bank account (GET view; PUT and reveal operate).
   const canPayslips = useCan("payroll.payslips", "view");
   const canStatements = useCan("payroll.statements", "view");
   const bankAccess = useCanEdit("payroll.bank_accounts");
-  const canFnF = useCan("hr.fnf", "view", "company");
 
   // Navigation state
   const [chosenSubTab, setSalarySubTab] = useState<SalarySubTab>("payslips");
@@ -64,11 +61,9 @@ export function MyPayslipPage() {
   const salarySubTab: SalarySubTab | undefined = subTabAllowed[chosenSubTab]
     ? chosenSubTab
     : (Object.keys(subTabAllowed) as SalarySubTab[]).find((t) => subTabAllowed[t]);
-  const [legacyActiveTab, setLegacyActiveTab] = useState<"payslips" | "fnf" | "bank">("payslips");
 
   // Data states
   const [payslips, setPayslips] = useState<PayrollItem[]>([]);
-  const [fnfData, setFnfData] = useState<FnFSettlement | null>(null);
   const [company, setCompany] = useState<CompanyResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [, setLoadError] = useState<string | null>(null);
@@ -130,10 +125,7 @@ export function MyPayslipPage() {
       })();
     }
     if (bankAccess.canView) fetchBankAccount();
-    if (user?.employee?.id && canFnF) {
-      fetchFnF();
-    }
-  }, [user?.employee?.id, canPayslips, bankAccess.canView, canFnF]);
+  }, [user?.employee?.id, canPayslips, bankAccess.canView]);
 
   useEffect(() => {
     if (!canStatements) return;
@@ -189,16 +181,6 @@ export function MyPayslipPage() {
       setLoadError(parseApiError(err).message);
     } finally {
       setLoading(false);
-    }
-  }
-
-  async function fetchFnF() {
-    if (!user?.employee?.id) return;
-    try {
-      const fnf = await getFnFSettlement(user.employee.id);
-      setFnfData(fnf);
-    } catch {
-      setFnfData(null);
     }
   }
 
@@ -287,54 +269,62 @@ export function MyPayslipPage() {
 
   const payslipDetailRef = useRef<HTMLDivElement>(null);
 
-  const handlePrint = () => {
-    if (selectedPayslip) {
-      printCleanPayslip(selectedPayslip, user?.employee as any, company, locale);
-    } else {
-      window.print();
+  // Package 5, fixes 6–8: Print and Download are separate. Each fetches the PDF the
+  // server renders from the saved document template; Print prints it from a hidden
+  // frame (no tab left behind), Download saves it under the server's file name. A
+  // failure says so; it never falls back to the browser's print dialog.
+  const [docError, setDocError] = useState<string | null>(null);
+  const empSlug = user?.employee
+    ? `${user.employee.first_name}_${user.employee.last_name || ""}`.trim()
+    : "Employee";
+
+  async function withPdf(load: () => Promise<Blob>, use: (blob: Blob) => void) {
+    setDocError(null);
+    try {
+      use(await load());
+    } catch (err) {
+      setDocError(parseApiError(err).message);
     }
+  }
+
+  const payslipPdf = (item: PayrollItem) => () => downloadMyPayslipPdf(item.id);
+  const taxWorksheetPdf = (item: PayrollItem) => () => {
+    const { month, year } = getMonthNumberAndYear(item);
+    return downloadMyTaxWorksheetPdf(month, year);
+  };
+
+  const handlePrint = () => {
+    if (selectedPayslip) void withPdf(payslipPdf(selectedPayslip), printPdf);
   };
 
   const handleDownloadPayslip = async () => {
     if (!selectedPayslip) return;
-    try {
-      const blob = await downloadMyPayslipPdf(selectedPayslip.id);
-      const empName = user?.employee
-        ? `${user.employee.first_name}_${user.employee.last_name || ""}`.trim()
-        : "Employee";
-      const label = formatMonthYear(selectedPayslip).replace(/\s+/g, "_");
-      triggerBlobDownload(blob, `Payslip_${empName}_${label}.pdf`);
-    } catch {
-      window.print();
-    }
+    const label = formatMonthYear(selectedPayslip).replace(/\s+/g, "_");
+    await withPdf(payslipPdf(selectedPayslip), (blob) =>
+      triggerBlobDownload(blob, fileNameOf(blob, `Payslip_${empSlug}_${label}.pdf`)),
+    );
+  };
+
+  const handlePrintTaxWorksheet = () => {
+    if (selectedPayslip) void withPdf(taxWorksheetPdf(selectedPayslip), printPdf);
   };
 
   const handleDownloadTaxWorksheet = async () => {
     if (!selectedPayslip) return;
-    try {
-      const m = selectedPayslip.month || 10;
-      const y = selectedPayslip.year || 2026;
-      const blob = await downloadMyTaxWorksheetPdf(m, y);
-      const empName = user?.employee
-        ? `${user.employee.first_name}_${user.employee.last_name || ""}`.trim()
-        : "Employee";
-      const label = formatMonthYear(selectedPayslip).replace(/\s+/g, "_");
-      triggerBlobDownload(blob, `Tax_Worksheet_${empName}_${label}.pdf`);
-    } catch {
-      window.print();
-    }
+    const label = formatMonthYear(selectedPayslip).replace(/\s+/g, "_");
+    await withPdf(taxWorksheetPdf(selectedPayslip), (blob) =>
+      triggerBlobDownload(blob, fileNameOf(blob, `Tax_Worksheet_${empSlug}_${label}.pdf`)),
+    );
+  };
+
+  const handlePrintSalaryCertificate = () => {
+    void withPdf(downloadMySalaryCertificatePdf, printPdf);
   };
 
   const handleDownloadSalaryCertificate = async () => {
-    try {
-      const blob = await downloadMySalaryCertificatePdf();
-      const empName = user?.employee
-        ? `${user.employee.first_name}_${user.employee.last_name || ""}`.trim()
-        : "Employee";
-      triggerBlobDownload(blob, `Salary_Certificate_${empName}.pdf`);
-    } catch {
-      window.print();
-    }
+    await withPdf(downloadMySalaryCertificatePdf, (blob) =>
+      triggerBlobDownload(blob, fileNameOf(blob, `Salary_Certificate_${empSlug}.pdf`)),
+    );
   };
 
   const handleExportAnnualEarnings = async () => {
@@ -443,7 +433,6 @@ export function MyPayslipPage() {
     return { segments, circumference, total };
   }, [selectedPayslip]);
 
-  const hasSeparationOrFnF = !!fnfData;
   const grossPay = latestPayslip ? Number(latestPayslip.gross_salary) : 0;
   const reimbursementAmt = latestPayslip ? Number(latestPayslip.reimbursement_amount || 0) : 0;
 
@@ -520,6 +509,11 @@ export function MyPayslipPage() {
       </div>
 
       <PayrollPortalBanner portal={portal} />
+      {docError && (
+        <p role="alert" className="alert alert-error">
+          {docError}
+        </p>
+      )}
 
       {/* Main Workspace Body */}
       <main style={{ flex: 1, position: "relative" }}>
@@ -538,7 +532,6 @@ export function MyPayslipPage() {
             type="button"
             onClick={() => {
               setSalarySubTab("structure");
-              setLegacyActiveTab("payslips");
             }}
             style={{
               background: "none",
@@ -560,7 +553,6 @@ export function MyPayslipPage() {
             type="button"
             onClick={() => {
               setSalarySubTab("payslips");
-              setLegacyActiveTab("payslips");
             }}
             style={{
               background: "none",
@@ -582,7 +574,6 @@ export function MyPayslipPage() {
             type="button"
             onClick={() => {
               setSalarySubTab("annual_earnings");
-              setLegacyActiveTab("payslips");
             }}
             style={{
               background: "none",
@@ -604,7 +595,6 @@ export function MyPayslipPage() {
             type="button"
             onClick={() => {
               setSalarySubTab("bank_details");
-              setLegacyActiveTab("bank");
             }}
             style={{
               background: "none",
@@ -626,7 +616,6 @@ export function MyPayslipPage() {
               type="button"
               onClick={() => {
                 setSalarySubTab("salary_certificate");
-                setLegacyActiveTab("payslips");
               }}
               style={{
                 background: "none",
@@ -643,26 +632,6 @@ export function MyPayslipPage() {
             </button>
           )}
 
-          {hasSeparationOrFnF && (
-            <button
-              type="button"
-              onClick={() => {
-                setLegacyActiveTab("fnf");
-              }}
-              style={{
-                background: "none",
-                border: "none",
-                borderBottom: legacyActiveTab === "fnf" ? "2.5px solid #059669" : "2.5px solid transparent",
-                color: legacyActiveTab === "fnf" ? "#059669" : "#64748b",
-                fontWeight: legacyActiveTab === "fnf" ? 600 : 500,
-                fontSize: "0.95rem",
-                paddingBottom: "10px",
-                cursor: "pointer",
-              }}
-            >
-              FnF Statement
-            </button>
-          )}
         </div>
 
         {/* Sub-tab 1: Salary Structure */}
@@ -1382,8 +1351,7 @@ export function MyPayslipPage() {
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "14px" }}>
                               <DocumentActions
                                 onDownload={handleDownloadTaxWorksheet}
-                                onPrint={handlePrint}
-                                documentTitle={`Tax_Worksheet_${getMonthYearLabel(selectedPayslip, 0)}`}
+                                onPrint={handlePrintTaxWorksheet}
                               />
                               <button
                                 type="button"
@@ -1447,9 +1415,7 @@ export function MyPayslipPage() {
 
               <DocumentActions
                 onDownload={handleExportAnnualEarnings}
-                onPrint={handlePrint}
                 downloadLabel="Download Excel"
-                printLabel="Print Report"
                 isDownloading={isExportingAnnual}
               />
             </div>
@@ -1858,7 +1824,7 @@ export function MyPayslipPage() {
 
               <DocumentActions
                 onDownload={handleDownloadSalaryCertificate}
-                onPrint={handlePrint}
+                onPrint={handlePrintSalaryCertificate}
                 downloadLabel="Download"
                 printLabel="Print"
               />

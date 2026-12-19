@@ -989,6 +989,18 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/payroll/runs/readiness"): RouteRequirement(
         "payroll.runs", PermissionLevel.operate, PermissionScope.company
     ),
+    ("GET", "/api/v1/employees/fnf-cases"): RouteRequirement(
+        "hr.fnf", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/validations"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/validations/refresh"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/validations/{validation_id}/override"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
     ("GET", "/api/v1/payroll/adjustments"): RouteRequirement(
         "payroll.adjustments", PermissionLevel.view, PermissionScope.company
     ),
@@ -1180,13 +1192,13 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
         "hr.employees", PermissionLevel.operate, PermissionScope.company
     ),
     ("POST", "/api/v1/assets/{asset_id}/issue"): RouteRequirement(
-        "hr.employees", PermissionLevel.operate, PermissionScope.company
+        "hr.asset_assign", PermissionLevel.operate, PermissionScope.team
     ),
     ("POST", "/api/v1/assets/assignments/{assignment_id}/return"): RouteRequirement(
-        "hr.employees", PermissionLevel.operate, PermissionScope.company
+        "hr.asset_assign", PermissionLevel.operate, PermissionScope.team
     ),
     ("POST", "/api/v1/assets/assignments/{assignment_id}/waive"): RouteRequirement(
-        "hr.asset_recovery", PermissionLevel.operate, PermissionScope.company
+        "hr.asset_waive", PermissionLevel.operate, PermissionScope.company
     ),
     ("POST", "/api/v1/assets/assignments/{assignment_id}/fnf-override"): RouteRequirement(
         "hr.asset_recovery", PermissionLevel.operate, PermissionScope.company
@@ -1202,6 +1214,46 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("GET", "/api/v1/assets/checklist-items/suppressions"): RouteRequirement(
         "hr.employees", PermissionLevel.view, PermissionScope.company
+    ),
+    # Package 6: categories, the return and damage flow.
+    ("GET", "/api/v1/assets/categories"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets/categories"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/assets/categories/{category_id}"): RouteRequirement(
+        "hr.employees", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/assets/heads"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/assets/my"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/assets/my/returns"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/submit-return"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/assets/returns/inbox"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/assets/returns/{return_id}/respond"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/assets/damages"): RouteRequirement(
+        "hr.asset_damage_recovery", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/assets/damages/{damage_id}"): RouteRequirement(
+        "hr.asset_damage_recovery", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets/damages/{damage_id}/charge"): RouteRequirement(
+        "hr.asset_damage_recovery", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/assets/damages/{damage_id}/waive"): RouteRequirement(
+        "hr.asset_waive", PermissionLevel.operate, PermissionScope.company
     ),
     ("GET", "/api/v1/performance/kras"): RouteRequirement(
         "performance.cycles", PermissionLevel.view, PermissionScope.company

@@ -97,6 +97,7 @@ from app.modules.payroll.models import (
     PayrollRun,
     PayrollRunStatus,
     PayrollRunType,
+    PayrollRunValidation,
     PercentageOf,
     PtSlab,
     Reimbursement,
@@ -1924,10 +1925,22 @@ def _wage_rule_override(settings: Any) -> bool | None:
     return None
 
 
+@dataclass(frozen=True)
+class GateFinding:
+    """One thing the run gate found, before it is written to the validation log."""
+
+    code: str
+    employee_id: uuid.UUID | None
+    employee: Any
+    detail: str
+    entity_id: uuid.UUID | None
+
+
 class PayrollReadinessService:
     """The payroll run gate (phase 8, package 8.1): what must be cleared before a run.
     Each check's severity is a company setting (``payroll.gate_<check>``): block, warn
-    or off. A run is refused (409) while any blocking check finds something."""
+    or off. A run is refused (409) while any blocking check finds something that has not
+    been overridden (package 5: the validation log)."""
 
     CHECKS = (
         "pending_leaves",
@@ -1938,6 +1951,9 @@ class PayrollReadinessService:
         "exits_without_fnf",
         "missing_salary",
         "auto_lines",
+        "missing_bank_details",
+        "previous_run_open",
+        "statutory_rates_missing",
     )
     SHOWN = 20
 
@@ -1947,71 +1963,311 @@ class PayrollReadinessService:
         self.db = db
         self.repo = PayrollReadinessRepository(db)
 
-    def check(self, company_id: uuid.UUID, month: int, year: int) -> PayrollReadiness:
-        from app.core.settings_catalogue import SETTINGS
+    def severities(self, company_id: uuid.UUID) -> dict[str, str]:
         from app.modules.identity.service import SettingsService
 
+        settings_service = SettingsService(self.db)
+        return {
+            key: str(settings_service.value(company_id, f"payroll.gate_{key}"))
+            for key in self.CHECKS
+        }
+
+    def _rows(
+        self, key: str, company_id: uuid.UUID, month: int, year: int, start: date, end: date
+    ) -> list[tuple]:
+        """(employee id, employee or name, detail, id of the record behind it) rows."""
+        if key == "pending_leaves":
+            return self.repo.pending_leaves(company_id, start, end)
+        if key == "pending_regularizations":
+            return self.repo.pending_regularizations(company_id, start, end)
+        if key == "attendance_not_settled":
+            if self.repo.attendance_not_settled(company_id, start):
+                return [(None, None, f"Settle {month}/{year} on the Policies screen.", None)]
+            return []
+        if key == "unresolved_attendance":
+            return self.repo.unresolved_attendance(company_id, start, end)
+        if key == "pending_reimbursements":
+            return self.repo.pending_reimbursements(company_id, end)
+        if key == "exits_without_fnf":
+            return self.repo.exits_without_fnf(company_id, start, end)
+        if key == "missing_salary":
+            return self.repo.missing_salary(company_id, start, end)
+        if key == "missing_bank_details":
+            return self.repo.missing_bank_details(company_id, start, end)
+        if key == "previous_run_open":
+            return [
+                (None, None, f"{r.run_type.value} run {r.status.value}", r.id)
+                for r in self.repo.open_runs(company_id, month, year)
+            ]
+        if key == "statutory_rates_missing":
+            return self._missing_rates(company_id, month, year)
+        if key == "auto_lines":
+            return [
+                (r["employee_id"], r["employee_name"], r["detail"], r["employee_id"])
+                for r in PayrollRunService(self.db).work_out_auto_lines(
+                    company_id, year, month, write=False
+                )
+            ]
+        return []
+
+    def _missing_rates(self, company_id: uuid.UUID, month: int, year: int) -> list[tuple]:
+        """The same lookup the run makes, done early so it is listed with the rest. A
+        company whose statutory settings were never opened is skipped: the run creates
+        them with the country's defaults."""
+        run_service = PayrollRunService(self.db)
+        config = run_service.statutory_service.repo.get_by_company(company_id)
+        if config is None:
+            return []
+        country = run_service.statutory_service.company_country(company_id)
+        try:
+            run_service._rates_for_month(
+                config, PayrollRunCreateRequest(month=month, year=year), country
+            )
+        except MissingRateError as exc:
+            return [(None, None, exc.message, None)]
+        return []
+
+    def findings(
+        self, company_id: uuid.UUID, month: int, year: int, severities: dict[str, str]
+    ) -> list[GateFinding]:
         start = date(year, month, 1)
         end = date(year, month, monthrange(year, month)[1])
-        settings_service = SettingsService(self.db)
+        found: list[GateFinding] = []
+        for key in self.CHECKS:
+            if severities[key] == "off":
+                continue
+            for eid, emp, detail, entity_id in self._rows(key, company_id, month, year, start, end):
+                found.append(GateFinding(key, eid, emp, detail, entity_id))
+        return found
+
+    def check(self, company_id: uuid.UUID, month: int, year: int) -> PayrollReadiness:
+        from app.core.settings_catalogue import SETTINGS
+
+        severities = self.severities(company_id)
+        found = self.findings(company_id, month, year, severities)
         name_of = company_name_formatter(self.db, company_id)
         checks: list[ReadinessCheck] = []
         for key in self.CHECKS:
-            setting = f"payroll.gate_{key}"
-            severity = settings_service.value(company_id, setting)
-            rows: list[tuple] = []
-            if severity != "off":
-                if key == "pending_leaves":
-                    rows = self.repo.pending_leaves(company_id, start, end)
-                elif key == "pending_regularizations":
-                    rows = self.repo.pending_regularizations(company_id, start, end)
-                elif key == "attendance_not_settled":
-                    if self.repo.attendance_not_settled(company_id, start):
-                        rows = [(None, None, f"Settle {month}/{year} on the Policies screen.")]
-                elif key == "unresolved_attendance":
-                    rows = self.repo.unresolved_attendance(company_id, start, end)
-                elif key == "pending_reimbursements":
-                    rows = self.repo.pending_reimbursements(company_id, end)
-                elif key == "exits_without_fnf":
-                    rows = self.repo.exits_without_fnf(company_id, start, end)
-                elif key == "missing_salary":
-                    rows = self.repo.missing_salary(company_id, start, end)
-                elif key == "auto_lines":
-                    rows = [
-                        (r["employee_id"], r["employee_name"], r["detail"])
-                        for r in PayrollRunService(self.db).work_out_auto_lines(
-                            company_id, year, month, write=False
-                        )
-                    ]
+            rows = [f for f in found if f.code == key]
             checks.append(
                 ReadinessCheck(
                     key=key,
-                    label=SETTINGS[setting].label,
-                    severity=severity,
+                    label=SETTINGS[f"payroll.gate_{key}"].label,
+                    severity=severities[key],  # type: ignore[arg-type]  # a choice setting
                     count=len(rows),
                     items=[
                         ReadinessItem(
-                            employee_id=i,
-                            employee_name=n if n is None or isinstance(n, str) else name_of(n),
-                            detail=d,
+                            employee_id=f.employee_id,
+                            employee_name=(
+                                f.employee
+                                if f.employee is None or isinstance(f.employee, str)
+                                else name_of(f.employee)
+                            ),
+                            detail=f.detail,
                         )
-                        for i, n, d in rows[: self.SHOWN]
+                        for f in rows[: self.SHOWN]
                     ],
                 )
             )
         ready = not any(c.severity == "block" and c.count for c in checks)
         return PayrollReadiness(month=month, year=year, ready=ready, checks=checks)
 
-    def require_ready(self, company_id: uuid.UUID, month: int, year: int) -> None:
-        result = self.check(company_id, month, year)
-        if not result.ready:
-            blocking = [c for c in result.checks if c.severity == "block" and c.count]
+    def require_ready(
+        self, company_id: uuid.UUID, month: int, year: int, run_type: str = "regular"
+    ) -> None:
+        """Refresh the validation log for the period and refuse while any error in it is
+        open (neither fixed nor overridden)."""
+        from app.core.settings_catalogue import SETTINGS
+
+        rows = PayrollValidationService(self.db).refresh(company_id, year, month, run_type)
+        open_errors = [r for r in rows if r.severity == "error" and r.overridden_at is None]
+        if not PayrollValidationService.can_run(rows):
+            counts: dict[str, int] = {}
+            for r in open_errors:
+                counts[r.code] = counts.get(r.code, 0) + 1
+            blocking = [k for k in self.CHECKS if k in counts]
             raise ConflictError(
                 "The payroll run is blocked: "
-                + "; ".join(f"{c.label} ({c.count})" for c in blocking)
+                + "; ".join(
+                    f"{SETTINGS[f'payroll.gate_{k}'].label} ({counts[k]})" for k in blocking
+                )
                 + ".",
-                details={"checks": [c.key for c in blocking]},
+                details={"checks": blocking},
             )
+
+
+# Package 5: what each check's finding links to, and the sentence it writes. Every
+# sentence names the employee (code and name) and what the problem blocks.
+_FINDING_ENTITY: dict[str, str] = {
+    "pending_leaves": "leave",
+    "pending_regularizations": "attendance",
+    "unresolved_attendance": "attendance",
+    "attendance_not_settled": "attendance_settlement",
+    "pending_reimbursements": "reimbursement",
+    "exits_without_fnf": "employee",
+    "missing_salary": "employee",
+    "missing_bank_details": "employee",
+    "auto_lines": "employee",
+    "previous_run_open": "payroll_run",
+    "statutory_rates_missing": "statutory_rate",
+}
+
+_FINDING_SENTENCE: dict[str, str] = {
+    "pending_leaves": "{who} has a leave request ({detail}) still waiting for a decision, "
+    "so loss of pay for the month cannot be worked out.",
+    "pending_regularizations": "{who} has an attendance correction for {detail} still waiting "
+    "for a decision, so the days paid cannot be worked out.",
+    "unresolved_attendance": "{who} has a day left unresolved ({detail}), so that day may be "
+    "paid wrongly.",
+    "attendance_not_settled": "The month's attendance penalties are not settled, so penalty "
+    "days cannot be charged. {detail}",
+    "pending_reimbursements": "{who} has a reimbursement claim ({detail}) still waiting for a "
+    "decision, so it will not be paid in this run.",
+    "exits_without_fnf": "{who} is leaving ({detail}) and the full and final is not settled, "
+    "so their final pay is not worked out yet.",
+    "missing_salary": "{who} has no salary structure assigned, so gross cannot be computed.",
+    "missing_bank_details": "{who} has no active bank account, so the salary cannot be paid "
+    "into one.",
+    "auto_lines": "{who}: {detail} was worked out by the system and will be added to the run.",
+    "previous_run_open": "An earlier payroll run for the month is not approved or paid "
+    "({detail}), so a second run may pay twice.",
+    "statutory_rates_missing": "{detail} Statutory deductions cannot be computed until it is "
+    "added.",
+}
+
+# A finding the business may override (proceed without fixing): the item is picked up
+# later (next month's run, the full and final, a correction) and the run's own figures
+# stay right. Findings that change what this run computes are never overridable.
+OVERRIDABLE_CHECKS = frozenset(
+    {
+        "unresolved_attendance",
+        "pending_reimbursements",
+        "exits_without_fnf",
+        "auto_lines",
+        "missing_bank_details",
+    }
+)
+
+
+class PayrollValidationService:
+    """Package 5: the run gate's validation log for one pay period. Every finding is
+    written at once; a fixed finding leaves the log; an overridden one stays, marked."""
+
+    def __init__(self, db: Session):
+        from app.modules.payroll.repository import (
+            PayrollReadinessRepository,
+            PayrollRunValidationRepository,
+        )
+
+        self.db = db
+        self.repo = PayrollRunValidationRepository(db)
+        self.readiness_repo = PayrollReadinessRepository(db)
+        self.audit = AuditService(db)
+
+    def _sentence(self, f: GateFinding, people: dict[uuid.UUID, Employee], name_of: Any) -> str:
+        who = "An employee"
+        emp = people.get(f.employee_id) if f.employee_id else None
+        if emp is not None:
+            who = f"Employee {emp.employee_code} ({name_of(emp)})"
+        elif isinstance(f.employee, str):
+            who = f.employee
+        return _FINDING_SENTENCE[f.code].format(who=who, detail=f.detail).strip()
+
+    def refresh(
+        self, company_id: uuid.UUID, year: int, month: int, run_type: str
+    ) -> list[PayrollRunValidation]:
+        """Run every check and write every finding: new ones are added, ones still found
+        are updated (an override is kept), fixed ones leave the log unless overridden."""
+        readiness = PayrollReadinessService(self.db)
+        severities = readiness.severities(company_id)
+        found = readiness.findings(company_id, month, year, severities)
+        people = self.readiness_repo.employees(
+            company_id, {f.employee_id for f in found if f.employee_id}
+        )
+        name_of = company_name_formatter(self.db, company_id)
+        existing = {
+            r.fingerprint: r for r in self.repo.for_period(company_id, year, month, run_type)
+        }
+        seen: set[str] = set()
+        for f in found:
+            fingerprint = f"{f.code}:{f.entity_id or f.employee_id or '-'}:{f.detail}"[:200]
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            severity = "error" if severities[f.code] == "block" else "warning"
+            row = existing.get(fingerprint)
+            if row is None:
+                row = PayrollRunValidation(
+                    company_id=company_id,
+                    period_year=year,
+                    period_month=month,
+                    run_type=run_type,
+                    fingerprint=fingerprint,
+                    code=f.code,
+                )
+                self.repo.add(row)
+            row.severity = severity
+            row.message = self._sentence(f, people, name_of)
+            row.employee_id = f.employee_id
+            row.entity_type = _FINDING_ENTITY[f.code]
+            row.entity_id = f.entity_id
+            row.is_overridable = f.code in OVERRIDABLE_CHECKS
+        for fingerprint, row in existing.items():
+            if fingerprint not in seen and row.overridden_at is None:
+                self.repo.delete(row)
+        self.db.commit()
+        return self.repo.for_period(company_id, year, month, run_type)
+
+    def log(
+        self, company_id: uuid.UUID, year: int, month: int, run_type: str
+    ) -> list[PayrollRunValidation]:
+        return self.repo.for_period(company_id, year, month, run_type)
+
+    @staticmethod
+    def can_run(rows: list[PayrollRunValidation]) -> bool:
+        """The run may go on only when no error is open (fixed or overridden)."""
+        return not any(r.severity == "error" and r.overridden_at is None for r in rows)
+
+    def override(
+        self, company_id: uuid.UUID, validation_id: uuid.UUID, reason: str, actor: User
+    ) -> PayrollRunValidation:
+        row = self.repo.get(company_id, validation_id)
+        if row is None:
+            raise NotFoundError("Validation finding not found.")
+        if not row.is_overridable:
+            raise ConflictError(
+                "This finding cannot be overridden; fix it before the run.",
+                details={"code": row.code},
+            )
+        if row.overridden_at is not None:
+            raise ConflictError("This finding is already overridden.")
+        row.overridden_by = actor.id
+        row.overridden_at = utcnow()
+        row.override_reason = reason.strip()
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="payroll.validation_overridden",
+            entity_type="payroll_run_validation",
+            entity_id=row.id,
+            details={
+                "code": row.code,
+                "period": f"{row.period_month}/{row.period_year}",
+                "run_type": row.run_type,
+            },
+        )
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def attach_run(
+        self, company_id: uuid.UUID, year: int, month: int, run_type: str, run_id: uuid.UUID
+    ) -> None:
+        """The run for the period now exists: its log rows point at it (no commit; the
+        run's own commit saves both)."""
+        for row in self.repo.for_period(company_id, year, month, run_type):
+            if row.run_id is None:
+                row.run_id = run_id
 
 
 class PayrollRunService:
@@ -2077,7 +2333,9 @@ class PayrollRunService:
             raise ConflictError(f"Payroll rules for {country_name(country)} are not available yet")
 
         # 8.1: the run gate. Every blocking check must be clear.
-        PayrollReadinessService(self.db).require_ready(company_id, data.month, data.year)
+        PayrollReadinessService(self.db).require_ready(
+            company_id, data.month, data.year, data.run_type
+        )
         # 8.7 / 8.8: the lines the system works out are made before the run takes them in.
         self.work_out_auto_lines(company_id, data.year, data.month, write=True)
 
@@ -2111,6 +2369,9 @@ class PayrollRunService:
                 idempotency_key=idempotency_key,
                 run_by=actor.id,
                 pay_date=self._pay_date(company_id, data.year, data.month),
+            )
+            PayrollValidationService(self.db).attach_run(
+                company_id, data.year, data.month, data.run_type, run.id
             )
         except IntegrityError:
             self.db.rollback()

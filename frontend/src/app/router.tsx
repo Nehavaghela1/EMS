@@ -66,12 +66,20 @@ import {
   SignInPolicySettings,
 } from "../modules/settings/pages/ModuleSettingsPages";
 import { RaisesPage } from "../modules/payroll/pages/RaisesPage";
+import { FnFPage } from "../modules/payroll/pages/FnFPage";
 import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
 import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
 import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
 import { ChatPage } from "../modules/chat/pages/ChatPage";
 import { AssetsPage } from "../modules/hr/pages/AssetsPage";
+import {
+  AssetApprovalsPage,
+  AssetCategoriesPage,
+  AssetDamagePage,
+  AssetDepreciationPage,
+  MyAssetsPage,
+} from "../modules/hr/pages/AssetLifecyclePages";
 import { EvalMethodsPage } from "../modules/performance/pages/EvalMethodsPage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
@@ -86,7 +94,7 @@ import { RequireAuth } from "../shared/components/RequireAuth";
 import { AccessGuard } from "../shared/components/AccessGuard";
 import { PublicOnly } from "../shared/components/PublicOnly";
 import { NotFoundPage } from "../shared/components/NotFoundPage";
-import { ROUTE_ACCESS, type RoutePath } from "./routeAccess";
+import { ROUTE_ACCESS, canOpen, type RoutePath } from "./routeAccess";
 import { AppLayout } from "./AppLayout";
 
 import { useAuth } from "./auth-context";
@@ -111,6 +119,20 @@ function Protected({ path, children }: { path: RoutePath; children: ReactNode })
  * seeing a form for a session they already have. */
 function Public({ children }: { children: ReactNode }) {
   return <PublicOnly>{children}</PublicOnly>;
+}
+
+/** `/payroll` opens on the payroll structure first (package 5, fix 1); someone who may
+ * not open it lands on the next payroll screen they can, ending at their own payslip. */
+const PAYROLL_LANDING = ["/payroll/setup", "/payroll/run", "/payroll/payslip"] as const;
+
+function PayrollHome() {
+  const { user } = useAuth();
+  const to = PAYROLL_LANDING.find((p) => canOpen(user, p)) ?? "/payroll/payslip";
+  return (
+    <RequireAuth>
+      <Navigate to={to} replace />
+    </RequireAuth>
+  );
 }
 
 function RoleDefaultRedirect() {
@@ -276,6 +298,15 @@ export function AppRouter() {
         }
       />
 
+      <Route path="/payroll" element={<PayrollHome />} />
+      <Route
+        path="/payroll/fnf"
+        element={
+          <Protected path="/payroll/fnf">
+            <FnFPage />
+          </Protected>
+        }
+      />
       <Route
         path="/payroll/setup"
         element={
@@ -616,6 +647,46 @@ export function AppRouter() {
         element={
           <Protected path="/assets">
             <AssetsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/my"
+        element={
+          <Protected path="/assets/my">
+            <MyAssetsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/approvals"
+        element={
+          <Protected path="/assets/approvals">
+            <AssetApprovalsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/categories"
+        element={
+          <Protected path="/assets/categories">
+            <AssetCategoriesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/damage"
+        element={
+          <Protected path="/assets/damage">
+            <AssetDamagePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/depreciation"
+        element={
+          <Protected path="/assets/depreciation">
+            <AssetDepreciationPage />
           </Protected>
         }
       />

@@ -171,6 +171,7 @@ export const MODULE_NAV: ModuleNav[] = [
         { label: "Statements", to: "/payroll/documents", need: need("payroll.statements", "view", ORG) },
         { label: "Raises", to: "/payroll/raises", need: need("payroll.raises", "view", ORG) },
         { label: "Reimbursements", to: "/payroll/reimbursements", need: need("payroll.reimbursements", "view", ORG) },
+        { label: "F&F", to: "/payroll/fnf", need: need("hr.fnf", "view", ORG) },
       ],
     },
   },
@@ -208,9 +209,16 @@ export const MODULE_NAV: ModuleNav[] = [
     label: "Assets",
     paths: ["/assets"],
     items: {
-      my: [],
-      team: [],
-      org: [{ label: "Register", to: "/assets", need: need("hr.employees", "view", ORG) }],
+      // "Request an asset", "Team assets" and an org "Assignments" list have no backend
+      // yet (BLOCKERS B4): under Rule 14 they are not drawn.
+      my: [{ label: "My assets", to: "/assets/my", need: need("hr.employees", "view", OWN) }],
+      team: [{ label: "Approvals", to: "/assets/approvals", need: need("hr.employees", "view", OWN) }],
+      org: [
+        { label: "Register", to: "/assets", need: need("hr.employees", "view", ORG) },
+        { label: "Categories", to: "/assets/categories", need: need("hr.employees", "view", ORG) },
+        { label: "Damage", to: "/assets/damage", need: need("hr.asset_damage_recovery", "view", ORG) },
+        { label: "Depreciation", to: "/assets/depreciation", need: need("hr.employees", "view", ORG) },
+      ],
     },
   },
   {
@@ -234,7 +242,7 @@ export const NOT_BUILT_YET: Record<string, Partial<Record<NavScope, string[]>>> 
   },
   leave: { my: ["Apply", "My balance", "My requests"], team: ["Team balances"], org: ["Leave reports"] },
   attendance: { my: ["Regularize"], team: ["Approvals"], org: ["Rotation", "Penalties"] },
-  payroll: { my: ["My tax declarations"], team: ["Team reimbursements"], org: ["F&F"] },
+  payroll: { my: ["My tax declarations"], team: ["Team reimbursements"], org: [] },
   performance: {
     my: ["My appraisal", "My feedback"],
     team: ["My ratings to give", "Team summary"],

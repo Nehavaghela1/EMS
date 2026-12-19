@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EmployeeProfilePage } from "../pages/EmployeeProfilePage";
 import * as AuthContextModule from "../../../app/auth-context";
 import * as HrApi from "../api";
+import * as PayrollApi from "../../payroll/api";
 import * as TimeLeaveApi from "../../time_leave/api";
 import * as ToastContextModule from "../../../app/toast-context";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
@@ -362,5 +363,30 @@ describe("Sub-feature 2.3: Profile & Editing Frontend", () => {
       );
       expect(screen.getByText(new RegExp(`No leave requests found for ${currentYear - 1}`, "i"))).toBeInTheDocument();
     });
+  });
+
+  // Package 5 fix 10: a payroll tab whose request would be refused is not drawn, so a
+  // click never ends in the red access popup.
+  it("an employee on their own profile gets no Payslips tab and asks for no payslips", async () => {
+    renderProfile(selfEmployeeUser);
+
+    await screen.findByRole("heading", { level: 1, name: /Alice Smith/i });
+    expect(screen.queryByRole("button", { name: /Payslips & Forms/ })).not.toBeInTheDocument();
+    expect(PayrollApi.listEmployeePayslips).not.toHaveBeenCalled();
+  });
+
+  it("another employee gets neither payroll tab on a colleague's profile", async () => {
+    renderProfile(otherEmployeeUser);
+
+    await screen.findByRole("heading", { level: 1, name: /Alice Smith/i });
+    expect(screen.queryByRole("button", { name: /Salary Details/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Payslips & Forms/ })).not.toBeInTheDocument();
+  });
+
+  it("HR with company grants sees both payroll tabs", async () => {
+    renderProfile(hrUser);
+
+    expect(await screen.findByRole("button", { name: /Salary Details/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Payslips & Forms/ })).toBeInTheDocument();
   });
 });

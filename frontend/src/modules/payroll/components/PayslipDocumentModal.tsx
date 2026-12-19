@@ -4,6 +4,8 @@ import { type Employee } from "../../hr/api";
 import { type CompanyResponse } from "../../identity/api";
 import { DocumentActions } from "./DocumentActions";
 import { triggerBlobDownload } from "../utils";
+import { fileNameOf, printPdf } from "../printUtils";
+import { parseApiError } from "../../../shared/api/errors";
 import { PayslipDocument } from "./PayslipDocument";
 
 interface PayslipDocumentModalProps {
@@ -32,20 +34,30 @@ export const PayslipDocumentModal: React.FC<PayslipDocumentModalProps> = ({
   const contentRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
 
+  // Package 5: Download saves the server's PDF (built from the saved payslip template);
+  // Print prints that same PDF. A failure is shown, never turned into a print dialog.
+  const [error, setError] = useState<string | null>(null);
+
   const handleDownload = async () => {
     setDownloading(true);
+    setError(null);
     try {
       const blob = await downloadMyPayslipPdf(item.id);
       const periodStr = cleanPeriod.replace(/\s+/g, "_");
-      triggerBlobDownload(
-        blob,
-        `Payslip_${empName.replace(/\s+/g, "_")}_${periodStr}.pdf`
-      );
-    } catch {
-      // Fallback
-      window.print();
+      triggerBlobDownload(blob, fileNameOf(blob, `Payslip_${empName.replace(/\s+/g, "_")}_${periodStr}.pdf`));
+    } catch (err) {
+      setError(parseApiError(err).message);
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handlePrint = async () => {
+    setError(null);
+    try {
+      printPdf(await downloadMyPayslipPdf(item.id));
+    } catch (err) {
+      setError(parseApiError(err).message);
     }
   };
 
@@ -104,8 +116,7 @@ export const PayslipDocumentModal: React.FC<PayslipDocumentModalProps> = ({
             <DocumentActions
               onDownload={handleDownload}
               isDownloading={downloading}
-              documentElement={contentRef.current}
-              documentTitle={`Payslip_${empName}_${cleanPeriod}`}
+              onPrint={() => void handlePrint()}
             />
             <button
               type="button"
@@ -131,6 +142,11 @@ export const PayslipDocumentModal: React.FC<PayslipDocumentModalProps> = ({
           </div>
         </div>
 
+        {error && (
+          <p role="alert" className="alert alert-error no-print" style={{ margin: "8px 16px" }}>
+            {error}
+          </p>
+        )}
         {/* Modal Printable Content */}
         <div
           ref={contentRef}
