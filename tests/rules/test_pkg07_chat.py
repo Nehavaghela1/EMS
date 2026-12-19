@@ -11,6 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import event_stream
+from app.core.permission_catalogue import PermissionLevel, PermissionScope
+from app.core.permissions import effective_permission
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
 from app.db.rls import bind_tenant_to_session, elevate_tenant_context
@@ -212,30 +214,61 @@ def test_4b_mentioning_someone_outside_the_thread_is_refused(
     assert r.status_code == 422
 
 
-def test_5_picker_for_a_team_scoped_user_stays_inside_the_team(
-    client: TestClient, db: Session, company_a: TenantContext
+def test_5_an_own_scoped_employee_reaches_every_active_colleague_and_nobody_else(
+    client: TestClient, db: Session, company_a: TenantContext, company_b: TenantContext
 ):
+    """B7 (Neha): chat is company-wide. Directory scope does not narrow it; another
+    company's people are never reachable; a deactivated colleague is not offered."""
+    stranger = _person(db, company_b.company_id, UserRole.employee)
+    stranger_key = (str(stranger.emp.id), stranger.emp.last_name)
+    # Setting up company B moved the shared test session to B; work as A from here.
     cid = company_a.company_id
-    home, away, far = _dept(db, cid, "Home"), _dept(db, cid, "Away"), _dept(db, cid, "Far")
-    boss = _person(db, cid, UserRole.manager, home.id)
-    report = _person(db, cid, UserRole.employee, away.id, manager_id=boss.emp.id)
-    peer = _person(db, cid, UserRole.employee, home.id)
-    outsider = _person(db, cid, UserRole.employee, far.id)
+    bind_tenant_to_session(db, company_id=cid, is_platform_admin=False)
+    home, far = _dept(db, cid, "Home"), _dept(db, cid, "Far")
+    me = _person(db, cid, UserRole.employee, home.id)
+    grant = effective_permission(db, company_id=cid, role=UserRole.employee, key="hr.employees")
+    assert (grant.level, grant.scope) == (PermissionLevel.view, PermissionScope.own)
 
-    seen = {p["employee_id"] for p in client.get(f"{C}/people", headers=boss.h).json()}
-    assert str(report.emp.id) in seen and str(peer.emp.id) in seen
-    assert str(outsider.emp.id) not in seen
+    boss_elsewhere = _person(db, cid, UserRole.manager, far.id)
+    no_department = _person(db, cid, UserRole.employee)
+    gone = _person(db, cid, UserRole.employee, far.id)
+    with elevate_tenant_context(db):
+        gone.emp.is_active = False
+        db.commit()
 
-    # The picker's search cannot widen it either.
-    named = client.get(f"{C}/people", params={"q": outsider.emp.last_name}, headers=boss.h)
-    assert named.json() == []
-    # And a chat cannot be started with them.
+    # Large companies: ask by name so the picker's page size cannot hide anyone.
+    def found(key: tuple[str, str]) -> bool:
+        emp_id, last_name = key
+        r = client.get(f"{C}/people", params={"q": last_name}, headers=me.h)
+        assert r.status_code == 200, r.text
+        return emp_id in {x["employee_id"] for x in r.json()}
+
+    def key_of(p: Person) -> tuple[str, str]:
+        return (str(p.emp.id), p.emp.last_name)
+
+    assert found(key_of(boss_elsewhere)) and found(key_of(no_department))
+    assert not found(key_of(gone))
+    assert not found(stranger_key)
+
+    for colleague in (boss_elsewhere, no_department):
+        r = client.post(
+            f"{C}/threads",
+            json={"kind": "direct", "member_employee_ids": [str(colleague.emp.id)]},
+            headers=me.h,
+        )
+        assert r.status_code == 201, r.text
     r = client.post(
         f"{C}/threads",
-        json={"kind": "direct", "member_employee_ids": [str(outsider.emp.id)]},
-        headers=boss.h,
+        json={"kind": "direct", "member_employee_ids": [str(gone.emp.id)]},
+        headers=me.h,
     )
     assert r.status_code == 403
+    r = client.post(
+        f"{C}/threads",
+        json={"kind": "direct", "member_employee_ids": [stranger_key[0]]},
+        headers=me.h,
+    )
+    assert r.status_code == 404
 
 
 def test_6_unread_after_reading_part_and_all(client: TestClient, pair: dict):

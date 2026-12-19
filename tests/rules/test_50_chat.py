@@ -138,9 +138,10 @@ def test_C3_scope_enforcement(client: TestClient, db: Session, company_a: Tenant
     _, h1 = _make_emp_user(db, company_a.company_id, "SCOPE-1", dept_id=d1_id)
     e2, _ = _make_emp_user(db, company_a.company_id, "SCOPE-2", dept_id=d2_id)
 
+    # B7 (Neha): chat is company-wide, so another department is reachable.
     r = client.post(
         "/api/v1/chat/threads",
         json={"kind": "direct", "member_employee_ids": [str(e2.id)]},
         headers=h1,
     )
-    assert r.status_code == 403
+    assert r.status_code == 201, r.text

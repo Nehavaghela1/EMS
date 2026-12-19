@@ -1,10 +1,10 @@
 """Chat business rules (package 7 rebuild). Queries live in ``repository``; this owns
 every commit. Events are pushed only after the commit that makes them true.
 
-Who may chat with whom follows the caller's ``hr.employees`` grant (the directory
-scope): company reach → everyone; team or department reach → own department, own manager
-and direct reports; own reach → own department and own manager. A message body never
-appears in an error or an audit row.
+Anyone may chat with any active employee of their own company (B7): the
+``hr.employees`` grant governs the directory, not chat. Another company's people and
+threads are never reachable (404). A message body never appears in an error or an
+audit row.
 """
 
 from __future__ import annotations
@@ -20,8 +20,6 @@ from sqlalchemy.orm import Session
 
 from app.core import event_stream
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from app.core.permission_catalogue import PermissionScope
-from app.core.permissions import effective_permission
 from app.core.time import utcnow
 from app.modules.chat.models import (
     ChatAttachment,
@@ -97,19 +95,14 @@ class ChatService:
         return self._me(user.company_id, user).id
 
     def _reach(self, user: User, me: Employee) -> list:
-        grant = effective_permission(
-            self.db, company_id=me.company_id, role=user.role, key="hr.employees"
-        )
-        return self.repo.reach_filter(
-            me,
-            whole_company=grant.scope == PermissionScope.company,
-            reports=grant.scope
-            in (PermissionScope.team, PermissionScope.department, PermissionScope.location),
-        )
+        """Chat is company-wide (B7): every active employee of the caller's own company,
+        whatever the caller's ``hr.employees`` scope. That scope still governs the
+        directory itself, not chat."""
+        return self.repo.reach_filter()
 
     def people(self, user: User, q: str | None) -> list[ChatPerson]:
-        """The colleague picker (new chat and @ mentions): only people the caller's
-        directory reach covers."""
+        """The colleague picker (new chat and @ mentions): every active colleague in the
+        caller's company."""
         me = self._me(user.company_id, user)
         term = (q or "").strip()[:100] or None
         rows = self.repo.people(
@@ -176,9 +169,7 @@ class ChatService:
         reach = self._reach(user, me)
         for t in targets:
             if not self.repo.in_reach(company_id, reach, t.id):
-                raise ForbiddenError(
-                    "You can only start a chat with people your directory access covers."
-                )
+                raise ForbiddenError("You can only start a chat with active colleagues.")
 
         now = utcnow()
         pair_key: str | None = None

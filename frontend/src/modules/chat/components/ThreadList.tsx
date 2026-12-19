@@ -16,8 +16,8 @@ export function threadFace(thread: ChatThreadItem, myId: string | null): ChatPer
 
 /**
  * Left column: the person's conversations with unread counts, searchable, and a "New
- * chat" search that offers only colleagues their directory access covers (GET
- * /chat/people decides that, not this page).
+ * chat" search over every active colleague in the company (GET /chat/people decides
+ * who, not this page).
  */
 export function ThreadList({
   threads,

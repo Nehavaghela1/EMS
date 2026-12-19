@@ -54,26 +54,10 @@ class ChatRepository:
             ).all()
         )
 
-    def reach_filter(
-        self,
-        me: Employee,
-        *,
-        whole_company: bool,
-        reports: bool,
-    ) -> list:
-        """The WHERE clauses for the people ``me`` may chat with. Each wider reach adds to
-        the narrower one: own department and own manager; then also direct reports;
-        then everyone."""
-        if whole_company:
-            return []
-        parts = [Employee.id == me.id]
-        if me.reporting_manager_id is not None:
-            parts.append(Employee.id == me.reporting_manager_id)
-        if me.department_id is not None:
-            parts.append(Employee.department_id == me.department_id)
-        if reports:
-            parts.append(Employee.reporting_manager_id == me.id)
-        return [or_(*parts)]
+    def reach_filter(self) -> list:
+        """The WHERE clauses, beyond the company, for the people anyone may chat with:
+        every active employee. Every query that takes ``reach`` also filters by company."""
+        return [Employee.is_active.is_(True)]
 
     def people(
         self,
