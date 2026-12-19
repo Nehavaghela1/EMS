@@ -26,6 +26,7 @@ import { parseApiError } from "../../../shared/api/errors";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
 import { PayrunSixStepSection } from "../components/PayrunSixStepSection";
+import { ReviewAllEmployeesModal } from "../components/ReviewAllEmployeesModal";
 import { canGrant } from "../../../app/useCan";
 import { useMoney } from "../../../shared/hooks/useMoney";
 
@@ -86,6 +87,14 @@ export function PayrollRunPage() {
     }
     return map;
   }, [employees]);
+  const employeeNames = useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const emp of employees) {
+      names[emp.id] = [emp.first_name, emp.last_name].filter(Boolean).join(" ");
+    }
+    return names;
+  }, [employees]);
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   useEffect(() => {
     fetchRuns();
@@ -580,7 +589,15 @@ export function PayrollRunPage() {
           run={r}
           onApprove={handleApproveRun}
           onRunChanged={handleViewDetail}
-          onReviewAll={() => notify("Review all employees opens in the next build step.", "info")}
+          onReviewAll={() => setReviewOpen(true)}
+        />
+        <ReviewAllEmployeesModal
+          open={reviewOpen}
+          runId={r.id}
+          year={r.year}
+          month={r.month}
+          names={employeeNames}
+          onClose={() => setReviewOpen(false)}
         />
 
         {/* Attendance Lock / Unlock Banner for Paid Runs */}

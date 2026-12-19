@@ -1,5 +1,6 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { PayrollRunPage } from "../pages/PayrollRunPage";
 import * as payrollApi from "../api";
 import * as stepsApi from "../api/payrunSteps";
@@ -107,9 +108,11 @@ const mockRunDetail: payrollApi.PayrollRunDetail = {
 
 function renderPage() {
   return render(
-    <ToastProvider>
-      <PayrollRunPage />
-    </ToastProvider>
+    <MemoryRouter>
+      <ToastProvider>
+        <PayrollRunPage />
+      </ToastProvider>
+    </MemoryRouter>
   );
 }
 
@@ -738,6 +741,110 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     await userEvent.click(screen.getByRole("button", { name: "Confirm Unlock" }));
     await waitFor(() =>
       expect(stepsApi.unlockPayrollRun).toHaveBeenCalledWith("run-1", "Wrong LOP for two people"),
+    );
+  });
+
+  it("8b F4: Review all employees shows the net salary review and the compare drawer", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      ready: true,
+      checks: [],
+    });
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.fetchNetSalaryReview).mockResolvedValue([
+      {
+        employee_id: "emp-1",
+        previous_gross: "50000.00",
+        previous_payable_days: "28.0",
+        previous_lop_days: "2.0",
+        current_gross: "55000.00",
+        current_payable_days: "30.0",
+        current_lop_days: "0.0",
+        percent_change: "10.00",
+        reasons: ["Loss of pay days", "Yearly Bonus"],
+        period_year: 2026,
+        period_month: 11,
+      },
+    ]);
+    vi.mocked(stepsApi.fetchEmployeeCompare).mockResolvedValue([
+      {
+        name: "Yearly Bonus",
+        kind: "earning",
+        previous_amount: "0.00",
+        current_amount: "5000.00",
+        change: "5000.00",
+        change_percent: "100.00",
+      },
+    ]);
+
+    await openRun();
+    await userEvent.click(await screen.findByRole("button", { name: "Review all employees" }));
+
+    const dialog = await screen.findByRole("dialog", { name: /Review all employees/i });
+    expect(stepsApi.fetchNetSalaryReview).toHaveBeenCalledWith("run-1");
+    expect(await within(dialog).findByText("Loss of pay days, Yearly Bonus")).toBeInTheDocument();
+    expect(within(dialog).getByText("10.00%")).toBeInTheDocument();
+    expect(within(dialog).getByText(/OCT-2026/)).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "View Detail" }));
+    await waitFor(() =>
+      expect(stepsApi.fetchEmployeeCompare).toHaveBeenCalledWith("run-1", "emp-1"),
+    );
+    const drawer = await screen.findByRole("dialog", { name: /COMPARE — Rahul/ });
+    expect(within(drawer).getByText("Yearly Bonus")).toBeInTheDocument();
+    expect(within(drawer).getByText("100.00%")).toBeInTheDocument();
+  });
+
+  it("8b F4: Unprocessed Salaries lists blocked employees with links that open the fix", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.fetchNetSalaryReview).mockResolvedValue([]);
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      ready: false,
+      checks: [
+        {
+          key: "missing_bank_details",
+          label: "Bank details missing",
+          severity: "block",
+          count: 1,
+          items: [{ employee_id: "emp-1", employee_name: "Rahul Sharma", detail: "No bank account" }],
+        },
+        {
+          key: "missing_salary",
+          label: "No salary assigned",
+          severity: "block",
+          count: 1,
+          items: [{ employee_id: "emp-1", employee_name: "Rahul Sharma", detail: "No salary" }],
+        },
+        {
+          key: "pending_leaves",
+          label: "Pending leaves",
+          severity: "off",
+          count: 1,
+          items: [{ employee_id: "emp-2", employee_name: "Pooja", detail: "ignored" }],
+        },
+      ],
+    });
+
+    await openRun();
+    await userEvent.click(await screen.findByRole("button", { name: "Review all employees" }));
+    const dialog = await screen.findByRole("dialog", { name: /Review all employees/i });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    expect(await within(dialog).findByText("Rahul Sharma")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Pooja")).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "2 Warnings" }));
+    expect(within(dialog).getByRole("link", { name: "Add bank details" })).toHaveAttribute(
+      "href",
+      "/employees/emp-1",
+    );
+    expect(within(dialog).getByRole("link", { name: "Add salary" })).toHaveAttribute(
+      "href",
+      "/employees/emp-1",
     );
   });
 });
