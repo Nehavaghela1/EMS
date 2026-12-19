@@ -136,6 +136,12 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     ],
   },
   {
+    id: "chat",
+    title: "Chat",
+    description: "How long chat history is kept, and how large an attachment may be.",
+    keys: ["chat.retention_days", "chat.attachment_max_mb"],
+  },
+  {
     id: "payroll_portal",
     title: "Employee payroll portal",
     description:

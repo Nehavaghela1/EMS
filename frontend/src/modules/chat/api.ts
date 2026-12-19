@@ -1,5 +1,21 @@
 import { apiClient } from "../../app/api-client";
 
+/** Someone the signed-in person may chat with. The avatar is their employee profile photo. */
+export interface ChatPerson {
+  employee_id: string;
+  name: string;
+  avatar_url: string | null;
+}
+
+export interface ChatAttachment {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  /** The chat link route; it answers with a short-lived signed download URL. */
+  file_url: string;
+}
+
 export interface ChatThreadItem {
   id: string;
   kind: "direct" | "group";
@@ -9,6 +25,9 @@ export interface ChatThreadItem {
   unread_count: number;
   last_message_preview: string | null;
   member_employee_ids: string[];
+  members: ChatPerson[];
+  last_read_message_id: string | null;
+  last_read_at: string | null;
 }
 
 export interface ChatMessageItem {
@@ -16,10 +35,13 @@ export interface ChatMessageItem {
   thread_id: string;
   sender_employee_id: string;
   sender_name: string | null;
+  sender_avatar_url: string | null;
   body: string;
   is_deleted: boolean;
   created_at: string;
   edited_at: string | null;
+  attachments: ChatAttachment[];
+  mention_employee_ids: string[];
 }
 
 export async function listChatThreads(): Promise<ChatThreadItem[]> {
@@ -32,6 +54,13 @@ export async function getChatUnreadCount(): Promise<number> {
   return data.unread_count;
 }
 
+export async function listChatPeople(q?: string): Promise<ChatPerson[]> {
+  const { data } = await apiClient.get<ChatPerson[]>("/chat/people", {
+    params: q ? { q } : undefined,
+  });
+  return data;
+}
+
 export async function createChatThread(payload: {
   kind: "direct" | "group";
   name?: string | null;
@@ -42,19 +71,68 @@ export async function createChatThread(payload: {
 }
 
 export async function listChatMessages(threadId: string): Promise<ChatMessageItem[]> {
-  const { data } = await apiClient.get<ChatMessageItem[]>(
-    `/chat/threads/${threadId}/messages`
-  );
+  const { data } = await apiClient.get<ChatMessageItem[]>(`/chat/threads/${threadId}/messages`);
   return data;
 }
 
 export async function sendChatMessage(
   threadId: string,
-  body: string
+  payload: { body: string; mention_employee_ids?: string[]; files?: File[] },
 ): Promise<ChatMessageItem> {
+  const files = payload.files ?? [];
+  if (files.length === 0) {
+    const { data } = await apiClient.post<ChatMessageItem>(`/chat/threads/${threadId}/messages`, {
+      body: payload.body,
+      mention_employee_ids: payload.mention_employee_ids ?? [],
+    });
+    return data;
+  }
+  const form = new FormData();
+  form.append("body", payload.body);
+  for (const id of payload.mention_employee_ids ?? []) form.append("mention_employee_ids", id);
+  for (const f of files) form.append("files", f);
   const { data } = await apiClient.post<ChatMessageItem>(
-    `/chat/threads/${threadId}/messages`,
-    { body }
+    `/chat/threads/${threadId}/messages/upload`,
+    form,
   );
   return data;
+}
+
+export async function editChatMessage(
+  threadId: string,
+  messageId: string,
+  body: string,
+): Promise<ChatMessageItem> {
+  const { data } = await apiClient.put<ChatMessageItem>(
+    `/chat/threads/${threadId}/messages/${messageId}`,
+    { body },
+  );
+  return data;
+}
+
+export async function deleteChatMessage(
+  threadId: string,
+  messageId: string,
+): Promise<ChatMessageItem> {
+  const { data } = await apiClient.delete<ChatMessageItem>(
+    `/chat/threads/${threadId}/messages/${messageId}`,
+  );
+  return data;
+}
+
+export async function markChatRead(threadId: string, messageId?: string): Promise<number> {
+  const { data } = await apiClient.post<{ unread_count: number }>(`/chat/threads/${threadId}/read`, {
+    message_id: messageId ?? null,
+  });
+  return data.unread_count;
+}
+
+export async function sendTyping(threadId: string): Promise<void> {
+  await apiClient.post(`/chat/threads/${threadId}/typing`);
+}
+
+/** `file_url` is relative to the API base (e.g. /chat/attachments/{id}/link). */
+export async function getAttachmentLink(fileUrl: string): Promise<string> {
+  const { data } = await apiClient.get<{ url: string }>(fileUrl);
+  return data.url;
 }
