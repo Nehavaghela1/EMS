@@ -2987,6 +2987,34 @@ class PayrollRunService:
                     details={"employee_id": str(emp.id)},
                 )
 
+            # B9 (package 8b): each open recovery plan takes this month's instalment,
+            # capped at the company's net-pay floor, as one payroll_adjustments line in
+            # this run's transaction; the payslip is worked out again with it.
+            from app.modules.payroll.payrun_steps_service import PayrunStepsService
+
+            instalments = PayrunStepsService(self.db).take_run_instalments(
+                company_id,
+                emp.id,
+                payslip_out.net_salary + project_hours_pay,
+                month_start,
+                run.id,
+                run.run_by,
+            )
+            if instalments:
+                payslip_in = dataclasses.replace(
+                    payslip_in,
+                    one_off_deductions=[
+                        *one_off_deductions,
+                        *(
+                            OneOffLine(
+                                code="ADJ_RECOVERY", name=label, amount=amount, taxable=False
+                            )
+                            for label, amount in instalments
+                        ),
+                    ],
+                )
+                payslip_out = calculate_payslip(payslip_in)
+
             # ── Build snapshot JSON ──────────────────────────────────────────
             # earnings_json: only salary components from the structure.
             # For hourly employees, add the PROJECT_HOURS line as a base-pay

@@ -5,6 +5,7 @@ filters on company_id explicitly as well as relying on RLS.
 """
 
 import uuid
+from datetime import date
 
 from sqlalchemy import extract, select
 from sqlalchemy.orm import Session
@@ -159,6 +160,37 @@ class PayrunStepsRepository:
             PayrollDeductionRecovery.company_id == company_id,
         )
         return self.db.execute(stmt).scalar_one_or_none()
+
+    def open_recoveries_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[PayrollDeductionRecovery]:
+        """The employee's plans with something still to recover, oldest first."""
+        stmt = (
+            select(PayrollDeductionRecovery)
+            .where(
+                PayrollDeductionRecovery.company_id == company_id,
+                PayrollDeductionRecovery.employee_id == employee_id,
+                PayrollDeductionRecovery.outstanding > 0,
+                PayrollDeductionRecovery.deleted_at.is_(None),
+            )
+            .order_by(PayrollDeductionRecovery.created_at)
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
+    def recovery_line_exists(
+        self, company_id: uuid.UUID, recovery_id: uuid.UUID, month: date
+    ) -> bool:
+        stmt = (
+            select(PayrollAdjustment.id)
+            .where(
+                PayrollAdjustment.company_id == company_id,
+                PayrollAdjustment.recovery_id == recovery_id,
+                PayrollAdjustment.month == month,
+                PayrollAdjustment.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+        return self.db.execute(stmt).first() is not None
 
     # Steps -------------------------------------------------------------------
 

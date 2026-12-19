@@ -462,29 +462,69 @@ class PayrunStepsService:
         rec = self.repo.get_recovery(company_id, recovery_id)
         if not rec:
             raise NotFoundError(f"PayrollDeductionRecovery {recovery_id} not found")
+        floor = self._net_pay_floor(company_id)
+        taken = self._take_instalment(rec, employee_net_pay, floor, month, run_id, actor_id)
+        self.db.commit()
+        self.repo.refresh(rec)
+        return rec, taken
 
+    def take_run_instalments(
+        self,
+        company_id: UUID,
+        employee_id: UUID,
+        net_pay: Decimal,
+        month: date,
+        run_id: UUID,
+        actor_id: UUID | None,
+    ) -> list[tuple[str, Decimal]]:
+        """B9: called by the pay run for one employee, inside the run's own transaction
+        (never commits). Each open plan without a line for this month takes one
+        instalment; net pay falls by each amount taken, so later plans see the floor
+        that is really left. Returns (label, amount) for every line written."""
+        month = month.replace(day=1)
+        floor = self._net_pay_floor(company_id)
+        remaining = Decimal(net_pay)
+        taken: list[tuple[str, Decimal]] = []
+        for rec in self.repo.open_recoveries_for(company_id, employee_id):
+            if self.repo.recovery_line_exists(company_id, rec.id, month):
+                continue
+            amount = self._take_instalment(rec, remaining, floor, month, run_id, actor_id)
+            if amount > 0:
+                remaining -= amount
+                taken.append((_recovery_label(rec), amount))
+        return taken
+
+    def _net_pay_floor(self, company_id: UUID) -> Decimal:
         cfg = self._get_statutory_config(company_id)
-        floor = cfg.min_net_pay_floor if cfg else Decimal("0.00")
+        return Decimal(cfg.min_net_pay_floor) if cfg else Decimal("0.00")
 
+    def _take_instalment(
+        self,
+        rec: PayrollDeductionRecovery,
+        net_pay: Decimal,
+        floor: Decimal,
+        month: date,
+        run_id: UUID | None,
+        actor_id: UUID | None,
+    ) -> Decimal:
+        """Size and record one instalment; no commit. Returns the amount taken."""
         planned = min(rec.instalment_amount, rec.outstanding)
-        max_allowed = max(Decimal("0.00"), _q2(Decimal(employee_net_pay) - Decimal(floor)))
-        actual_deducted = min(planned, max_allowed)
-        if actual_deducted < planned:
+        max_allowed = max(Decimal("0.00"), _q2(Decimal(net_pay) - floor))
+        taken = _q2(min(planned, max_allowed))
+        if taken < planned:
             rec.floor_adjusted = True
-
-        actual_deducted = _q2(actual_deducted)
-        rec.recovered_to_date = _q2(rec.recovered_to_date + actual_deducted)
-        rec.outstanding = _q2(rec.outstanding - actual_deducted)
-        if actual_deducted > Decimal("0"):
+        rec.recovered_to_date = _q2(rec.recovered_to_date + taken)
+        rec.outstanding = _q2(rec.outstanding - taken)
+        if taken > Decimal("0"):
             self.repo.add(
                 PayrollAdjustment(
-                    company_id=company_id,
+                    company_id=rec.company_id,
                     employee_id=rec.employee_id,
                     month=month,
                     kind="deduction",
                     category="recovery",
-                    label=f"Recovery {rec.origin_type} {rec.origin_id}"[:100],
-                    amount=actual_deducted,
+                    label=_recovery_label(rec),
+                    amount=taken,
                     taxable=False,
                     status="included" if run_id else "pending",
                     payroll_run_id=run_id,
@@ -493,16 +533,14 @@ class PayrunStepsService:
                 )
             )
         self._audit(
-            company_id,
+            rec.company_id,
             actor_id,
             "payroll.recovery_instalment_taken",
             "payroll_deduction_recovery",
             rec.id,
             {"month": month.strftime("%Y-%m"), "floor_adjusted": rec.floor_adjusted},
         )
-        self.db.commit()
-        self.repo.refresh(rec)
-        return rec, actual_deducted
+        return taken
 
     # ── Unlock Policy (8.5) ──────────────────────────────────────────────────
 
@@ -765,6 +803,10 @@ _KINDS = (
     ("deduction", "deductions_json"),
     ("contribution", "employer_contributions_json"),
 )
+
+
+def _recovery_label(rec: PayrollDeductionRecovery) -> str:
+    return f"Recovery {rec.origin_type} {rec.origin_id}"[:100]
 
 
 def _payable(item: PayrollItem) -> Decimal:
