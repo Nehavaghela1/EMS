@@ -145,6 +145,10 @@ COMPANY_ROUTES = {
     ("GET", f"{P}/tax-worksheet/me/pdf"),
     ("GET", f"{P}/tax-worksheet/{{employee_id}}"),
     ("GET", f"{P}/tax-worksheet/{{employee_id}}/pdf"),
+    # Package 5: the pay-run validation log.
+    ("GET", f"{P}/runs/validations"),
+    ("POST", f"{P}/runs/validations/refresh"),
+    ("POST", f"{P}/runs/validations/{{validation_id}}/override"),
 }
 
 
