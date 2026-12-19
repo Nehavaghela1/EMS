@@ -64,3 +64,24 @@ Decisions the next package inherits:
 
 Known problems left open:
 - tests/db_tools.py drop_database can fail when a superuser-owned session sits on the scratch DB (B6).
+
+## Package 6 — Assets (categories, depreciation, return and damage flow)
+Branch: feat/assets-06-lifecycle     Cut from: feat/payroll-05-run-wizard (5 not pushed, B6) — this branch carries package 5
+Status: pushed with known flake (1 full run)
+Commits: 2c253fb categories, depreciation, return/damage flow (migration e7b3c9a1d5f2 ← d2a6c8e4f1b9) · 34dd47e asset screens, clearance switch-off, Drawer focus fix · db30268 merge of package 5 · (this log)
+Suite: 1 failed, 3462 passed, 1 skipped (failure = test_locale_date_format, EPF 2026-11-01)
+
+New shared code others must use, not rebuild:
+- app/modules/hr/asset_lifecycle.py valuation()/months_between() — straight-line depreciation, whole months, ROUND_HALF_UP
+- app/modules/hr/asset_repository.py + asset_lifecycle.AssetLifecycleService — returns, damage, recovery (salary via PayrollAdjustment, F&F via assignment.recovery_amount)
+- frontend/src/modules/hr/pages/AssetLifecyclePages.tsx — My assets, Approvals, Categories, Damage, Depreciation; components/ClearanceAssetsCard.tsx
+- frontend/src/shared/ui/Drawer.tsx now reads onClose through a ref: inline onClose closures no longer steal focus while typing
+- tests/db_tools.py drop_database ends client backends only (B6 fix)
+
+Decisions the next package inherits:
+- Keys hr.asset_assign, hr.asset_damage_recovery, hr.asset_waive: owner only by default. Waive moved from hr.asset_recovery to hr.asset_waive.
+- Proposed recovery = full depreciated value (B5); a leaver is recovered in F&F, a stayer by salary (enforced, 422 otherwise).
+- An unknown category string auto-creates a category; RLS on assets/asset_assignments/department_checklist_suppressions now uses the 'on' flag.
+
+Known problems left open:
+- "Request an asset", "Team assets", org "Assignments" not built (B4). Return photos are FileObjects: a head may not open them via the generic link.
