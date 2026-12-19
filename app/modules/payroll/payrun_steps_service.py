@@ -1,0 +1,584 @@
+"""Package 8: Six-step pay run service layer."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.modules.payroll.models import (
+    PayrollBonus,
+    PayrollDeductionRecovery,
+    PayrollLopReversal,
+    PayrollLopSummary,
+    PayrollRun,
+    PayrollRunPayment,
+    PayrollRunStatus,
+    PayrollRunStep,
+    PayrollRunUnlock,
+    StatutoryConfig,
+)
+
+STEP_KEYS = [
+    "leaves_attendance",
+    "new_joinees_exits",
+    "bonus_revisions_overtime",
+    "reimbursement_adhoc",
+    "holds_arrears",
+    "statutory_overrides",
+]
+
+
+def _q2(val: Decimal) -> Decimal:
+    return val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _next_month(d: date) -> date:
+    if d.month == 12:
+        return date(d.year + 1, 1, min(d.day, 28))
+    return date(d.year, d.month + 1, min(d.day, 28))
+
+
+class PayrunStepsService:
+    """Service for Package 8 six-step pay run operations."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def _get_run_or_404(self, company_id: UUID, run_id: UUID) -> PayrollRun:
+        stmt = select(PayrollRun).where(
+            PayrollRun.id == run_id,
+            PayrollRun.company_id == company_id,
+        )
+        run = (self.db.execute(stmt)).scalar_one_or_none()
+        if not run:
+            raise NotFoundError(f"PayrollRun {run_id} not found")
+        return run
+
+    def _get_statutory_config(self, company_id: UUID) -> StatutoryConfig | None:
+        stmt = select(StatutoryConfig).where(StatutoryConfig.company_id == company_id)
+        return (self.db.execute(stmt)).scalar_one_or_none()
+
+    def _is_period_finalized(self, company_id: UUID, year: int, month: int) -> bool:
+        stmt = select(PayrollRun).where(
+            PayrollRun.company_id == company_id,
+            PayrollRun.year == year,
+            PayrollRun.month == month,
+            PayrollRun.status == PayrollRunStatus.approved,
+        )
+        return (self.db.execute(stmt)).scalar_one_or_none() is not None
+
+    # ── LOP Summary ──────────────────────────────────────────────────────────
+
+    def list_lop_summaries(
+        self, company_id: UUID, year: int, month: int
+    ) -> list[PayrollLopSummary]:
+        stmt = select(PayrollLopSummary).where(
+            PayrollLopSummary.company_id == company_id,
+            PayrollLopSummary.period_year == year,
+            PayrollLopSummary.period_month == month,
+        )
+        return list((self.db.execute(stmt)).scalars().all())
+
+    def upsert_lop_summary(
+        self,
+        company_id: UUID,
+        actor_id: UUID,
+        period_year: int,
+        period_month: int,
+        employee_id: UUID,
+        actual_lop_days: Decimal,
+        lop_adjustment_days: Decimal | None,
+        comment: str | None,
+    ) -> PayrollLopSummary:
+        if self._is_period_finalized(company_id, period_year, period_month):
+            raise ConflictError("Cannot modify LOP summary on a finalized period.")
+
+        if lop_adjustment_days is not None and not (comment and comment.strip()):
+            raise ValidationError("Comment is required when setting an LOP adjustment.")
+
+        adj = lop_adjustment_days or Decimal("0")
+        final_lop = _q2(Decimal(actual_lop_days) + Decimal(adj))
+        if final_lop < Decimal("0"):
+            raise ValidationError("Final LOP days cannot be negative.")
+
+        stmt = select(PayrollLopSummary).where(
+            PayrollLopSummary.company_id == company_id,
+            PayrollLopSummary.period_year == period_year,
+            PayrollLopSummary.period_month == period_month,
+            PayrollLopSummary.employee_id == employee_id,
+        )
+        existing = (self.db.execute(stmt)).scalar_one_or_none()
+        if existing:
+            existing.actual_lop_days = _q2(Decimal(actual_lop_days))
+            existing.lop_adjustment_days = (
+                _q2(Decimal(lop_adjustment_days)) if lop_adjustment_days is not None else None
+            )
+            existing.final_lop_days = final_lop
+            existing.comment = comment.strip() if comment else None
+            existing.updated_by = actor_id
+            row = existing
+        else:
+            row = PayrollLopSummary(
+                company_id=company_id,
+                period_year=period_year,
+                period_month=period_month,
+                employee_id=employee_id,
+                actual_lop_days=_q2(Decimal(actual_lop_days)),
+                lop_adjustment_days=_q2(Decimal(lop_adjustment_days))
+                if lop_adjustment_days is not None
+                else None,
+                final_lop_days=final_lop,
+                comment=comment.strip() if comment else None,
+                updated_by=actor_id,
+            )
+            self.db.add(row)
+
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    # ── LOP Reversal ─────────────────────────────────────────────────────────
+
+    def list_lop_reversals(
+        self, company_id: UUID, year: int, month: int
+    ) -> list[PayrollLopReversal]:
+        stmt = select(PayrollLopReversal).where(
+            PayrollLopReversal.company_id == company_id,
+            PayrollLopReversal.period_year == year,
+            PayrollLopReversal.period_month == month,
+        )
+        return list((self.db.execute(stmt)).scalars().all())
+
+    def create_lop_reversal(
+        self,
+        company_id: UUID,
+        actor_id: UUID,
+        period_year: int,
+        period_month: int,
+        source_period_year: int,
+        source_period_month: int,
+        employee_id: UUID,
+        reversed_days: Decimal,
+        comment: str,
+    ) -> PayrollLopReversal:
+        if not comment or not comment.strip():
+            raise ValidationError("Comment is required for LOP reversal.")
+        if Decimal(reversed_days) <= Decimal("0"):
+            raise ValidationError("Reversed days must be positive.")
+        if not self._is_period_finalized(company_id, source_period_year, source_period_month):
+            raise ConflictError(
+                f"Source period {source_period_year}-{source_period_month:02d} was never finalized."
+            )
+
+        row = PayrollLopReversal(
+            company_id=company_id,
+            period_year=period_year,
+            period_month=period_month,
+            source_period_year=source_period_year,
+            source_period_month=source_period_month,
+            employee_id=employee_id,
+            reversed_days=_q2(Decimal(reversed_days)),
+            comment=comment.strip(),
+            created_by=actor_id,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    # ── Bonuses ──────────────────────────────────────────────────────────────
+
+    def list_bonuses(
+        self, company_id: UUID, year: int | None = None, month: int | None = None
+    ) -> list[PayrollBonus]:
+        stmt = select(PayrollBonus).where(PayrollBonus.company_id == company_id)
+        rows = list((self.db.execute(stmt)).scalars().all())
+        if year is not None and month is not None:
+            rows = [r for r in rows if r.payout_date.year == year and r.payout_date.month == month]
+        return rows
+
+    def create_bonus(
+        self,
+        company_id: UUID,
+        employee_id: UUID,
+        payout_date: date,
+        bonus_type: str,
+        amount: Decimal,
+        comment: str | None = None,
+    ) -> PayrollBonus:
+        amt = _q2(Decimal(amount))
+        if amt <= Decimal("0"):
+            raise ValidationError("Bonus amount must be positive.")
+        row = PayrollBonus(
+            company_id=company_id,
+            employee_id=employee_id,
+            payout_date=payout_date,
+            bonus_type=bonus_type,
+            amount=amt,
+            pay_action="pay",
+            comment=comment,
+            paid_amount=Decimal("0.00"),
+            carried_forward_amount=Decimal("0.00"),
+            status="pending",
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def apply_bonus_action(
+        self,
+        company_id: UUID,
+        bonus_id: UUID,
+        pay_action: str,
+        partial_amount: Decimal | None = None,
+        partial_percent: Decimal | None = None,
+        remainder_action: str | None = None,
+        comment: str | None = None,
+    ) -> PayrollBonus:
+        stmt = select(PayrollBonus).where(
+            PayrollBonus.id == bonus_id,
+            PayrollBonus.company_id == company_id,
+        )
+        bonus = (self.db.execute(stmt)).scalar_one_or_none()
+        if not bonus:
+            raise NotFoundError(f"PayrollBonus {bonus_id} not found")
+
+        bonus.pay_action = pay_action
+        if comment is not None:
+            bonus.comment = comment
+
+        if pay_action == "pay":
+            bonus.paid_amount = bonus.amount
+            bonus.carried_forward_amount = Decimal("0.00")
+            bonus.status = "paid"
+        elif pay_action == "hold":
+            bonus.paid_amount = Decimal("0.00")
+            bonus.carried_forward_amount = Decimal("0.00")
+            bonus.status = "held"
+        elif pay_action == "void":
+            bonus.paid_amount = Decimal("0.00")
+            bonus.carried_forward_amount = Decimal("0.00")
+            bonus.status = "voided"
+        elif pay_action == "paid_outside":
+            bonus.paid_amount = bonus.amount
+            bonus.carried_forward_amount = Decimal("0.00")
+            bonus.status = "paid_outside"
+        elif pay_action == "partially_paid":
+            if partial_amount is not None:
+                paid = _q2(Decimal(partial_amount))
+            elif partial_percent is not None:
+                paid = _q2(bonus.amount * Decimal(partial_percent) / Decimal("100"))
+            else:
+                raise ValidationError("Provide either partial_amount or partial_percent.")
+            if paid < Decimal("0") or paid > bonus.amount:
+                raise ValidationError("Partial paid amount must be between 0 and bonus amount.")
+            remainder = _q2(bonus.amount - paid)
+            bonus.paid_amount = paid
+            if remainder_action == "carry_forward" and remainder > Decimal("0"):
+                bonus.carried_forward_amount = remainder
+                bonus.status = "carried_forward"
+                next_bonus = PayrollBonus(
+                    company_id=company_id,
+                    employee_id=bonus.employee_id,
+                    payout_date=_next_month(bonus.payout_date),
+                    bonus_type=f"{bonus.bonus_type} (Carry Forward)",
+                    amount=remainder,
+                    pay_action="pay",
+                    comment=f"Carried forward from {bonus.id}",
+                    paid_amount=Decimal("0.00"),
+                    carried_forward_amount=Decimal("0.00"),
+                    status="pending",
+                    source_bonus_id=bonus.id,
+                )
+                self.db.add(next_bonus)
+            else:
+                bonus.carried_forward_amount = Decimal("0.00")
+                bonus.status = "paid"
+        else:
+            raise ValidationError(f"Invalid pay_action: {pay_action}")
+
+        self.db.commit()
+        self.db.refresh(bonus)
+        return bonus
+
+    # ── Deduction Recoveries ─────────────────────────────────────────────────
+
+    def list_recoveries(self, company_id: UUID) -> list[PayrollDeductionRecovery]:
+        stmt = select(PayrollDeductionRecovery).where(
+            PayrollDeductionRecovery.company_id == company_id
+        )
+        return list((self.db.execute(stmt)).scalars().all())
+
+    def create_recovery(
+        self,
+        company_id: UUID,
+        employee_id: UUID,
+        origin_type: str,
+        origin_id: str,
+        total_amount: Decimal,
+        instalment_count: int,
+        remainder_action: str = "carry_forward",
+        comment: str | None = None,
+    ) -> PayrollDeductionRecovery:
+        total = _q2(Decimal(total_amount))
+        if total <= Decimal("0") or instalment_count <= 0:
+            raise ValidationError("Total amount and instalment count must be positive.")
+        inst = _q2(total / Decimal(instalment_count))
+        row = PayrollDeductionRecovery(
+            company_id=company_id,
+            employee_id=employee_id,
+            origin_type=origin_type,
+            origin_id=origin_id,
+            total_amount=total,
+            recovered_to_date=Decimal("0.00"),
+            outstanding=total,
+            instalment_amount=inst,
+            instalment_count=instalment_count,
+            remainder_action=remainder_action,
+            comment=comment,
+            floor_adjusted=False,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def apply_recovery_instalment(
+        self,
+        company_id: UUID,
+        recovery_id: UUID,
+        employee_net_pay: Decimal,
+    ) -> tuple[PayrollDeductionRecovery, Decimal]:
+        stmt = select(PayrollDeductionRecovery).where(
+            PayrollDeductionRecovery.id == recovery_id,
+            PayrollDeductionRecovery.company_id == company_id,
+        )
+        rec = (self.db.execute(stmt)).scalar_one_or_none()
+        if not rec:
+            raise NotFoundError(f"PayrollDeductionRecovery {recovery_id} not found")
+
+        cfg = self._get_statutory_config(company_id)
+        floor = cfg.min_net_pay_floor if cfg else Decimal("0.00")
+
+        planned = min(rec.instalment_amount, rec.outstanding)
+        max_allowed = max(Decimal("0.00"), _q2(Decimal(employee_net_pay) - Decimal(floor)))
+        actual_deducted = min(planned, max_allowed)
+        if actual_deducted < planned:
+            rec.floor_adjusted = True
+
+        rec.recovered_to_date = _q2(rec.recovered_to_date + actual_deducted)
+        rec.outstanding = _q2(rec.outstanding - actual_deducted)
+        self.db.commit()
+        self.db.refresh(rec)
+        return rec, actual_deducted
+
+    # ── Unlock Policy (8.5) ──────────────────────────────────────────────────
+
+    def unlock_run(
+        self,
+        company_id: UUID,
+        actor_id: UUID,
+        run_id: UUID,
+        reason: str,
+        has_configure_perm: bool,
+    ) -> tuple[PayrollRunUnlock, int]:
+        if not has_configure_perm:
+            raise ForbiddenError("payroll.runs configure permission is required to unlock a run.")
+
+        run = self._get_run_or_404(company_id, run_id)
+        cfg = self._get_statutory_config(company_id)
+        unlock_window = cfg.unlock_window if cfg else "until_paid"
+        requires_approval = cfg.unlock_requires_approval if cfg else False
+
+        if unlock_window == "never":
+            raise ConflictError("Unlock refused by company policy: unlock_window is 'never'.")
+
+        if unlock_window == "until_paid":
+            if run.status == PayrollRunStatus.paid:
+                raise ConflictError("Unlock refused: a payment batch has already been marked paid.")
+
+        if not reason or not reason.strip():
+            raise ValidationError("A non-empty reason is required to unlock a payroll run.")
+
+        now = datetime.now(UTC)
+        if requires_approval:
+            unlock = PayrollRunUnlock(
+                company_id=company_id,
+                run_id=run_id,
+                unlocked_by=actor_id,
+                reason=reason.strip(),
+                status="pending",
+            )
+            self.db.add(unlock)
+            self.db.commit()
+            self.db.refresh(unlock)
+            return unlock, 202
+
+        unlock = PayrollRunUnlock(
+            company_id=company_id,
+            run_id=run_id,
+            unlocked_by=actor_id,
+            reason=reason.strip(),
+            status="approved",
+            approved_by=actor_id,
+            approved_at=now,
+            unlocked_at=now,
+        )
+        self.db.add(unlock)
+        run.status = PayrollRunStatus.draft
+        self.db.commit()
+        self.db.refresh(unlock)
+        return unlock, 200
+
+    # ── Steps & Country-driven Step 6 (8.7, 8.8) ─────────────────────────────
+
+    def _get_step6_components(self, cfg: StatutoryConfig | None) -> list[str]:
+        if not cfg:
+            return ["PT", "EPF", "ESI", "TDS", "LWF"]
+        # Country-driven statutory components
+        components: list[str] = ["PT", "EPF", "ESI"]
+        if cfg.tds_enabled:
+            components.append("TDS")
+        if cfg.lwf_enabled:
+            components.append("LWF")
+        return components
+
+    def get_steps(self, company_id: UUID, run_id: UUID) -> dict[str, Any]:
+        self._get_run_or_404(company_id, run_id)
+        cfg = self._get_statutory_config(company_id)
+        step6_components = self._get_step6_components(cfg)
+
+        stmt = select(PayrollRunStep).where(
+            PayrollRunStep.company_id == company_id,
+            PayrollRunStep.run_id == run_id,
+        )
+        existing = {s.step_key: s for s in (self.db.execute(stmt)).scalars().all()}
+
+        steps = []
+        for key in STEP_KEYS:
+            row = existing.get(key)
+            completed = row.completed if row else False
+            if key == "statutory_overrides" and len(step6_components) == 0:
+                completed = True
+            steps.append(
+                {
+                    "step_key": key,
+                    "completed": completed,
+                    "completed_by": str(row.completed_by) if row and row.completed_by else None,
+                    "completed_at": row.completed_at.isoformat()
+                    if row and row.completed_at
+                    else None,
+                    "sub_steps": step6_components if key == "statutory_overrides" else None,
+                }
+            )
+        return {"run_id": str(run_id), "steps": steps, "statutory_components": step6_components}
+
+    def complete_step(
+        self, company_id: UUID, actor_id: UUID, run_id: UUID, step_key: str
+    ) -> PayrollRunStep:
+        if step_key not in STEP_KEYS:
+            raise ValidationError(f"Unknown step_key: {step_key}")
+        self._get_run_or_404(company_id, run_id)
+
+        stmt = select(PayrollRunStep).where(
+            PayrollRunStep.company_id == company_id,
+            PayrollRunStep.run_id == run_id,
+            PayrollRunStep.step_key == step_key,
+        )
+        row = (self.db.execute(stmt)).scalar_one_or_none()
+        now = datetime.now(UTC)
+        if row:
+            row.completed = True
+            row.completed_by = actor_id
+            row.completed_at = now
+        else:
+            row = PayrollRunStep(
+                company_id=company_id,
+                run_id=run_id,
+                step_key=step_key,
+                completed=True,
+                completed_by=actor_id,
+                completed_at=now,
+            )
+            self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    # ── Net Salary Review & Compare Drawer (8.6) ─────────────────────────────
+
+    def get_net_salary_review(self, company_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
+        run = self._get_run_or_404(company_id, run_id)
+        stmt = select(PayrollRunPayment).where(
+            PayrollRunPayment.company_id == company_id,
+            PayrollRunPayment.payroll_run_id == run_id,
+        )
+        payments = list((self.db.execute(stmt)).scalars().all())
+        results = []
+        for p in payments:
+            curr_gross = _q2(Decimal(p.amount or 0))
+            prev_gross = Decimal("0.00")
+            pct = Decimal("0.00")
+            reasons = ["Processed for first time"]
+            results.append(
+                {
+                    "employee_id": str(p.employee_id),
+                    "previous_gross": str(prev_gross),
+                    "previous_payable_days": "0.00",
+                    "previous_lop_days": "0.00",
+                    "current_gross": str(curr_gross),
+                    "current_payable_days": "30.00",
+                    "current_lop_days": "0.00",
+                    "percent_change": str(pct),
+                    "reasons": reasons,
+                    "period_year": run.year,
+                    "period_month": run.month,
+                }
+            )
+        return results
+
+    def get_employee_compare(
+        self, company_id: UUID, run_id: UUID, employee_id: UUID
+    ) -> list[dict[str, Any]]:
+        self._get_run_or_404(company_id, run_id)
+        stmt = select(PayrollRunPayment).where(
+            PayrollRunPayment.company_id == company_id,
+            PayrollRunPayment.payroll_run_id == run_id,
+            PayrollRunPayment.employee_id == employee_id,
+        )
+        p = (self.db.execute(stmt)).scalar_one_or_none()
+        if not p:
+            raise NotFoundError(f"PayrollRunPayment for employee {employee_id} not found")
+        gross = _q2(Decimal(p.amount or 0))
+        deductions = Decimal("0.00")
+        net = _q2(Decimal(p.amount or 0))
+        return [
+            {
+                "name": "Gross Earnings",
+                "previous_amount": "0.00",
+                "current_amount": str(gross),
+                "change": str(gross),
+                "change_percent": "100.00" if gross > 0 else "0.00",
+            },
+            {
+                "name": "Total Deductions",
+                "previous_amount": "0.00",
+                "current_amount": str(deductions),
+                "change": str(deductions),
+                "change_percent": "100.00" if deductions > 0 else "0.00",
+            },
+            {
+                "name": "Net Pay",
+                "previous_amount": "0.00",
+                "current_amount": str(net),
+                "change": str(net),
+                "change_percent": "100.00" if net > 0 else "0.00",
+            },
+        ]
