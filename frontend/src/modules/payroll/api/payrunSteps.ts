@@ -1,4 +1,4 @@
-import apiClient from '../../../shared/api/client';
+import { apiClient } from '../../../app/api-client';
 
 export interface RunStepState {
   step_key: string;

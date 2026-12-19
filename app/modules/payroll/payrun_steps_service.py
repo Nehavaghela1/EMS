@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
@@ -11,6 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.time import utcnow
+from app.modules.hr.models import Employee
 from app.modules.payroll.models import (
     PayrollBonus,
     PayrollDeductionRecovery,
@@ -60,6 +62,18 @@ class PayrunStepsService:
             raise NotFoundError(f"PayrollRun {run_id} not found")
         return run
 
+    def _require_employee(self, company_id: UUID, employee_id: UUID) -> None:
+        """404 unless the employee belongs to this company. A foreign key alone does not
+        stop a row being attached to another company's employee: Postgres checks foreign
+        keys without RLS."""
+        stmt = select(Employee.id).where(
+            Employee.id == employee_id,
+            Employee.company_id == company_id,
+            Employee.deleted_at.is_(None),
+        )
+        if self.db.execute(stmt).scalar_one_or_none() is None:
+            raise NotFoundError("Employee not found")
+
     def _get_statutory_config(self, company_id: UUID) -> StatutoryConfig | None:
         stmt = select(StatutoryConfig).where(StatutoryConfig.company_id == company_id)
         return (self.db.execute(stmt)).scalar_one_or_none()
@@ -96,6 +110,7 @@ class PayrunStepsService:
         lop_adjustment_days: Decimal | None,
         comment: str | None,
     ) -> PayrollLopSummary:
+        self._require_employee(company_id, employee_id)
         if self._is_period_finalized(company_id, period_year, period_month):
             raise ConflictError("Cannot modify LOP summary on a finalized period.")
 
@@ -167,6 +182,7 @@ class PayrunStepsService:
         reversed_days: Decimal,
         comment: str,
     ) -> PayrollLopReversal:
+        self._require_employee(company_id, employee_id)
         if not comment or not comment.strip():
             raise ValidationError("Comment is required for LOP reversal.")
         if Decimal(reversed_days) <= Decimal("0"):
@@ -212,6 +228,7 @@ class PayrunStepsService:
         amount: Decimal,
         comment: str | None = None,
     ) -> PayrollBonus:
+        self._require_employee(company_id, employee_id)
         amt = _q2(Decimal(amount))
         if amt <= Decimal("0"):
             raise ValidationError("Bonus amount must be positive.")
@@ -327,6 +344,7 @@ class PayrunStepsService:
         remainder_action: str = "carry_forward",
         comment: str | None = None,
     ) -> PayrollDeductionRecovery:
+        self._require_employee(company_id, employee_id)
         total = _q2(Decimal(total_amount))
         if total <= Decimal("0") or instalment_count <= 0:
             raise ValidationError("Total amount and instalment count must be positive.")
@@ -407,7 +425,7 @@ class PayrunStepsService:
         if not reason or not reason.strip():
             raise ValidationError("A non-empty reason is required to unlock a payroll run.")
 
-        now = datetime.now(UTC)
+        now = utcnow()
         if requires_approval:
             unlock = PayrollRunUnlock(
                 company_id=company_id,
@@ -493,7 +511,7 @@ class PayrunStepsService:
             PayrollRunStep.step_key == step_key,
         )
         row = (self.db.execute(stmt)).scalar_one_or_none()
-        now = datetime.now(UTC)
+        now = utcnow()
         if row:
             row.completed = True
             row.completed_by = actor_id
