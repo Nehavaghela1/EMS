@@ -128,3 +128,22 @@ Decisions the next package inherits:
 
 Known problems left open:
 - B7 waits for Neha's answer on whom an "own"-scope employee may chat with.
+
+## Package 8 — Six-step pay run
+Branch: feat/payrun-08-six-steps     Cut from: main (23094f4, PR #182 merged)
+Status: pushed green
+Commits: (see git log on feat/payrun-08-six-steps)
+Suite: 3543 passed, 1 skipped in 1473.34s (0:24:33)
+
+New shared code others must use, not rebuild:
+- frontend/src/shared/components/OverrideField.tsx — the override contract
+- frontend/src/shared/components/ImportWizard.tsx — 3-step Excel import
+- frontend/src/shared/components/StepGate.tsx — gated step cards (performance cycle reuses this)
+- frontend/src/modules/payroll/components/PayrunSixStepShell.tsx + PayrunStepModal.tsx — six-step pay run shell and modal
+
+Decisions the next package inherits:
+- Unlock policy lives on StatutoryConfig (unlock_window, unlock_requires_approval, min_net_pay_floor).
+- Step 6 sub-steps are driven by StatutoryConfig; empty component list auto-completes.
+
+Known problems left open:
+- none

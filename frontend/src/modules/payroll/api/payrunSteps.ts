@@ -1,0 +1,112 @@
+import apiClient from '../../../shared/api/client';
+
+export interface RunStepState {
+  step_key: string;
+  completed: boolean;
+  completed_by: string | null;
+  completed_at: string | null;
+  sub_steps: string[] | null;
+}
+
+export interface RunStepsResponse {
+  run_id: string;
+  steps: RunStepState[];
+  statutory_components: string[];
+}
+
+export interface NetSalaryReviewRow {
+  employee_id: string;
+  previous_gross: string;
+  previous_payable_days: string;
+  previous_lop_days: string;
+  current_gross: string;
+  current_payable_days: string;
+  current_lop_days: string;
+  percent_change: string;
+  reasons: string[];
+  period_year: number;
+  period_month: number;
+}
+
+export interface CompareItemRow {
+  name: string;
+  previous_amount: string;
+  current_amount: string;
+  change: string;
+  change_percent: string;
+}
+
+export async function fetchRunSteps(runId: string): Promise<RunStepsResponse> {
+  const { data } = await apiClient.get<RunStepsResponse>(`/payroll/runs/${runId}/steps`);
+  return data;
+}
+
+export async function completeRunStep(runId: string, stepKey: string): Promise<void> {
+  await apiClient.post(`/payroll/runs/${runId}/steps/${stepKey}/complete`);
+}
+
+export async function unlockPayrollRun(runId: string, reason: string): Promise<{ status: string }> {
+  const { data } = await apiClient.post<{ status: string }>(`/payroll/runs/${runId}/unlock`, {
+    reason,
+  });
+  return data;
+}
+
+export async function fetchNetSalaryReview(runId: string): Promise<NetSalaryReviewRow[]> {
+  const { data } = await apiClient.get<NetSalaryReviewRow[]>(
+    `/payroll/runs/${runId}/net-salary-review`
+  );
+  return data;
+}
+
+export async function fetchEmployeeCompare(
+  runId: string,
+  employeeId: string
+): Promise<CompareItemRow[]> {
+  const { data } = await apiClient.get<CompareItemRow[]>(
+    `/payroll/runs/${runId}/compare/${employeeId}`
+  );
+  return data;
+}
+
+export async function listLopSummaries(year: number, month: number) {
+  const { data } = await apiClient.get(`/payroll/lop-summaries`, { params: { year, month } });
+  return data;
+}
+
+export async function upsertLopSummary(payload: {
+  period_year: number;
+  period_month: number;
+  employee_id: string;
+  actual_lop_days: string;
+  lop_adjustment_days: string | null;
+  comment: string;
+}) {
+  const { data } = await apiClient.put(`/payroll/lop-summaries`, payload);
+  return data;
+}
+
+export async function listBonuses(year?: number, month?: number) {
+  const { data } = await apiClient.get(`/payroll/bonuses`, { params: { year, month } });
+  return data;
+}
+
+export async function applyBonusAction(
+  bonusId: string,
+  payload: {
+    pay_action: string;
+    partial_amount?: string;
+    partial_percent?: string;
+    remainder_action?: string;
+    comment?: string;
+  }
+) {
+  const { data } = await apiClient.post(`/payroll/bonuses/${bonusId}/action`, payload);
+  return data;
+}
+
+export async function listRecoveries() {
+  const { data } = await apiClient.get(`/payroll/recoveries`);
+  return data;
+}
+

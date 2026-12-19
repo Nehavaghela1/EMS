@@ -313,6 +313,15 @@ class StatutoryConfig(TenantBase):
     scheme_switches: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    unlock_window: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="until_paid", server_default=text("'until_paid'")
+    )
+    unlock_requires_approval: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    min_net_pay_floor: Mapped[Decimal] = mapped_column(
+        SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
+    )
     default_tax_regime: Mapped[TaxRegime] = mapped_column(
         SAEnum(TaxRegime, name="statutory_config_tax_regime"), nullable=False, default=TaxRegime.new
     )
@@ -1148,3 +1157,180 @@ class PayrollRunValidation(TenantBase):
     )
     overridden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PayrollLopSummary(TenantBase):
+    """RLS: Yes. Package 8: one row per employee per period for LOP summary and adjustment."""
+
+    __tablename__ = "payroll_lop_summaries"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "period_year",
+            "period_month",
+            "employee_id",
+            name="uq_payroll_lop_summaries_period_emp",
+        ),
+        CheckConstraint("final_lop_days >= 0", name="ck_payroll_lop_summaries_final_nonneg"),
+    )
+
+    period_year: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    period_month: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    actual_lop_days: Mapped[Decimal] = mapped_column(
+        SANumeric(8, 2), nullable=False, default=Decimal("0"), server_default=text("0")
+    )
+    lop_adjustment_days: Mapped[Decimal | None] = mapped_column(SANumeric(8, 2), nullable=True)
+    final_lop_days: Mapped[Decimal] = mapped_column(
+        SANumeric(8, 2), nullable=False, default=Decimal("0"), server_default=text("0")
+    )
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class PayrollLopReversal(TenantBase):
+    """RLS: Yes. Package 8: LOP reversal against a finalized prior period, paid forward."""
+
+    __tablename__ = "payroll_lop_reversals"
+    __table_args__ = (
+        CheckConstraint("reversed_days > 0", name="ck_payroll_lop_reversals_positive"),
+    )
+
+    period_year: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    period_month: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    source_period_year: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    source_period_month: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    reversed_days: Mapped[Decimal] = mapped_column(SANumeric(8, 2), nullable=False)
+    comment: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class PayrollBonus(TenantBase):
+    """RLS: Yes. Package 8: bonus payouts, partial pay, and carry-forward."""
+
+    __tablename__ = "payroll_bonuses"
+    __table_args__ = (
+        CheckConstraint(
+            "pay_action IN ('pay', 'hold', 'void', 'paid_outside', 'partially_paid')",
+            name="ck_payroll_bonuses_pay_action",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'paid', 'held', 'voided', 'paid_outside', 'carried_forward')",
+            name="ck_payroll_bonuses_status",
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    payout_date: Mapped[date] = mapped_column(Date, nullable=False)
+    bonus_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    pay_action: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="pay", server_default=text("'pay'")
+    )
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    paid_amount: Mapped[Decimal] = mapped_column(
+        SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
+    )
+    carried_forward_amount: Mapped[Decimal] = mapped_column(
+        SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
+    )
+    status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="pending", server_default=text("'pending'")
+    )
+    source_bonus_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("payroll_bonuses.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class PayrollDeductionRecovery(TenantBase):
+    """RLS: Yes. Package 8: deduction recovery schedule with net-pay floor enforcement."""
+
+    __tablename__ = "payroll_deduction_recoveries"
+    __table_args__ = (
+        CheckConstraint("total_amount > 0", name="ck_payroll_deduction_recoveries_total_pos"),
+        CheckConstraint(
+            "outstanding >= 0", name="ck_payroll_deduction_recoveries_outstanding_nonneg"
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    origin_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    origin_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    total_amount: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    recovered_to_date: Mapped[Decimal] = mapped_column(
+        SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
+    )
+    outstanding: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    instalment_amount: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    instalment_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    remainder_action: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="carry_forward", server_default=text("'carry_forward'")
+    )
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    floor_adjusted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+
+class PayrollRunUnlock(TenantBase):
+    """RLS: Yes. Package 8: audit record and approval state for unlocking a finalized run."""
+
+    __tablename__ = "payroll_run_unlocks"
+    __table_args__ = (
+        CheckConstraint("length(trim(reason)) > 0", name="ck_payroll_run_unlocks_reason_nonempty"),
+    )
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    unlocked_by: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="approved", server_default=text("'approved'")
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PayrollRunStep(TenantBase):
+    """RLS: Yes. Package 8: six-step pay run completion state."""
+
+    __tablename__ = "payroll_run_steps"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "run_id",
+            "step_key",
+            name="uq_payroll_run_steps_run_step",
+        ),
+    )
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    step_key: Mapped[str] = mapped_column(String(50), nullable=False)
+    completed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    completed_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
