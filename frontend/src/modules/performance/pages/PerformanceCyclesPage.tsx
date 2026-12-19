@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   listPerformanceCycles,
   createPerformanceCycle,
@@ -27,6 +28,9 @@ import { canGrant } from "../../../app/useCan";
 
 export function PerformanceCyclesPage() {
   const { notify } = useToast();
+  // Package 4: the template list links here with ?template_id= (Rule A6).
+  const [searchParams] = useSearchParams();
+  const templateFilter = searchParams.get("template_id") ?? undefined;
   const [cycles, setCycles] = useState<PerformanceCycle[]>([]);
   const [loading, setLoading] = useState(true);
   const [report, setReport] = useState<PerformanceReport | null>(null);
@@ -105,11 +109,15 @@ export function PerformanceCyclesPage() {
   const [submittingDeadlines, setSubmittingDeadlines] = useState(false);
 
   useEffect(() => {
-    fetchCycles();
     fetchReport();
     fetchPIPs();
     fetchEmployeesList();
   }, []);
+
+  useEffect(() => {
+    fetchCycles();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateFilter]);
 
   async function fetchPIPs() {
     setPipsLoading(true);
@@ -135,7 +143,7 @@ export function PerformanceCyclesPage() {
   async function fetchCycles() {
     setLoading(true);
     try {
-      const res = await listPerformanceCycles();
+      const res = await listPerformanceCycles(undefined, 1, 20, templateFilter);
       setCycles(res.items);
     } catch {
       notify("Failed to load performance cycles", "error");
@@ -630,6 +638,12 @@ export function PerformanceCyclesPage() {
 
           {/* Cycles Table */}
           <div className="card mt-4">
+            {templateFilter ? (
+              <p role="status" style={{ marginBottom: "8px" }}>
+                Showing the cycles that use one appraisal template.{" "}
+                <Link to="/performance">Show all cycles</Link>
+              </p>
+            ) : null}
             <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "12px" }}>
               <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem" }}>
                 Show

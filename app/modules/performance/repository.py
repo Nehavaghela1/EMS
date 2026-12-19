@@ -94,7 +94,11 @@ class PerformanceCycleRepository:
         return self.db.scalar(stmt)
 
     def list_cycles(
-        self, company_id: uuid.UUID, page_params: PageParams, status: CycleStatus | None = None
+        self,
+        company_id: uuid.UUID,
+        page_params: PageParams,
+        status: CycleStatus | None = None,
+        template_id: uuid.UUID | None = None,
     ) -> tuple[list[PerformanceCycle], int, int]:
         stmt = (
             select(PerformanceCycle)
@@ -107,6 +111,8 @@ class PerformanceCycleRepository:
 
         if status is not None:
             stmt = stmt.where(PerformanceCycle.status == status)
+        if template_id is not None:
+            stmt = stmt.where(PerformanceCycle.template_id == template_id)
 
         return paginate(self.db, stmt, page_params)
 

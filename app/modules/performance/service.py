@@ -438,9 +438,15 @@ class PerformanceService:
         return cycle
 
     def list_cycles(
-        self, company_id: uuid.UUID, page_params: PageParams, status: CycleStatus | None = None
+        self,
+        company_id: uuid.UUID,
+        page_params: PageParams,
+        status: CycleStatus | None = None,
+        template_id: uuid.UUID | None = None,
     ) -> tuple[list[PerformanceCycle], int, int]:
-        return self.cycle_repo.list_cycles(company_id, page_params, status=status)
+        return self.cycle_repo.list_cycles(
+            company_id, page_params, status=status, template_id=template_id
+        )
 
     # 2. Goals
     def create_goals(

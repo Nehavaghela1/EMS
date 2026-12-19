@@ -72,6 +72,8 @@ import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
 import { ChatPage } from "../modules/chat/pages/ChatPage";
 import { AssetsPage } from "../modules/hr/pages/AssetsPage";
+import { AppraisalTemplatesPage } from "../modules/performance/pages/AppraisalTemplatesPage";
+import { MyAppraisalPage } from "../modules/performance/pages/MyAppraisalPage";
 import { EvalMethodsPage } from "../modules/performance/pages/EvalMethodsPage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
@@ -624,6 +626,22 @@ export function AppRouter() {
         element={
           <Protected path="/performance/eval-methods">
             <EvalMethodsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/templates"
+        element={
+          <Protected path="/performance/templates">
+            <AppraisalTemplatesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/my-appraisal"
+        element={
+          <Protected path="/performance/my-appraisal">
+            <MyAppraisalPage />
           </Protected>
         }
       />

@@ -18,6 +18,8 @@ export interface PerformanceCycle {
   manager_review_deadline: string | null;
   /** 9.4: only this group's members take part; null = everyone. */
   group_id?: string | null;
+  /** Package 4: the appraisal template this cycle uses; null = no template. */
+  template_id?: string | null;
   created_at: string;
 }
 
@@ -127,9 +129,14 @@ export interface PerformanceReport {
 }
 
 // API Methods
-export async function listPerformanceCycles(status?: string, page = 1, limit = 20): Promise<Page<PerformanceCycle>> {
+export async function listPerformanceCycles(
+  status?: string,
+  page = 1,
+  limit = 20,
+  templateId?: string,
+): Promise<Page<PerformanceCycle>> {
   const res = await apiClient.get<Page<PerformanceCycle>>("/performance/cycles", {
-    params: { status_filter: status, page, limit },
+    params: { status_filter: status, page, limit, template_id: templateId },
   });
   return res.data;
 }
