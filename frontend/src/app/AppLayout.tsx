@@ -12,6 +12,7 @@ import { allows, canOpen, type RouteRule } from "./routeAccess";
 import { canGrant } from "./useCan";
 import { ScopeNav } from "./ScopeNav";
 import { ReminderWatcher } from "../modules/platform/components/ReminderWatcher";
+import { ChatStreamWatcher } from "../modules/chat/components/ChatStreamWatcher";
 import { hasScopeNav } from "./moduleNav";
 
 /** A menu link shows when its screen opens (routeAccess.ts). `need` asks more for
@@ -2077,6 +2078,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
             <ScopeNav />
             <ReminderWatcher />
+            <ChatStreamWatcher />
             {children}
           </div>
         </main>
