@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { PayrollRunPage } from "../pages/PayrollRunPage";
 import * as payrollApi from "../api";
@@ -898,5 +898,63 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     const list = within(band).getByRole("list", { name: "Total Deductions breakdown" });
     expect(within(list).getByText("PT")).toBeInTheDocument();
     expect(within(list).getByText(/3,600/)).toBeInTheDocument();
+  });
+
+  describe("8b F3: pay group selector and month strip", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-15T09:00:00Z"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("shows the five states, scoped to the default pay group, and opens a period's run", async () => {
+      vi.mocked(identityApi.getMyCompany).mockResolvedValue({
+        id: "cmp-1",
+        name: "Acme Pvt Ltd",
+        created_at: "2026-08-05T00:00:00Z",
+      } as unknown as identityApi.CompanyResponse);
+      vi.mocked(payrollApi.listPayrollRuns).mockResolvedValue({
+        items: [
+          mockRuns[0],
+          { ...mockRuns[0], id: "run-oct", month: 10, status: "approved" },
+        ],
+        total: 2,
+        page: 1,
+        limit: 20,
+        pages: 1,
+        has_next: false,
+      });
+      vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
+        ...mockRunDetail,
+        run: { ...mockRunDetail.run, id: "run-oct", month: 10, status: "approved" },
+      });
+      vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-oct", STEP_KEYS));
+
+      renderPage();
+
+      const selector = await screen.findByRole("combobox", { name: "Pay group" });
+      expect(selector).toHaveDisplayValue("Default pay group");
+      expect(await screen.findByText("Acme Pvt Ltd")).toBeInTheDocument();
+
+      const strip = screen.getByRole("list", { name: "Pay periods" });
+      const state = (label: string) =>
+        within(within(strip).getByRole("button", { name: new RegExp(label) })).getByTestId(
+          "period-state",
+        ).textContent;
+      expect(state("JUL 2026")).toBe("NO DATA");
+      expect(state("SEP 2026")).toBe("PENDING");
+      expect(state("OCT 2026")).toBe("COMPLETED");
+      expect(state("NOV 2026")).toBe("CURRENT");
+      expect(state("DEC 2026")).toBe("UPCOMING");
+      expect(within(strip).getByRole("button", { name: /NOV 2026/ })).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+
+      await userEvent.click(within(strip).getByRole("button", { name: /OCT 2026/ }));
+      await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-oct"));
+    });
   });
 });

@@ -27,6 +27,7 @@ import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { PayslipDocumentModal } from "../components/PayslipDocumentModal";
 import { PayrunSixStepSection } from "../components/PayrunSixStepSection";
 import { ReviewAllEmployeesModal } from "../components/ReviewAllEmployeesModal";
+import { PayPeriodStrip, payPeriods } from "../components/PayPeriodStrip";
 import { canGrant } from "../../../app/useCan";
 import { useMoney } from "../../../shared/hooks/useMoney";
 
@@ -95,6 +96,14 @@ export function PayrollRunPage() {
     return names;
   }, [employees]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [selectedPeriod, setSelectedPeriod] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() + 1 };
+  });
+  const periods = useMemo(
+    () => payPeriods(runs, company?.created_at ?? null, new Date()),
+    [runs, company],
+  );
 
   useEffect(() => {
     fetchRuns();
@@ -1435,6 +1444,30 @@ export function PayrollRunPage() {
   // MAIN PAGE VIEW (Screens 1 & 2)
   return (
     <div style={{ background: "#f8fafc", minHeight: "100vh", padding: "1.5rem 2.5rem" }}>
+      {/* Package 8b F3 (P13, P14): pay group selector and the month strip */}
+      <div className="mb-3 flex flex-col gap-0.5">
+        <label className="text-xs text-slate-500" htmlFor="pay-group">
+          Pay group
+        </label>
+        <select id="pay-group" className="w-60 rounded border border-slate-300 px-2 py-1 text-sm" defaultValue="default">
+          <option value="default">Default pay group</option>
+        </select>
+        {company && <span className="text-xs text-slate-600">{company.name}</span>}
+      </div>
+      <PayPeriodStrip
+        periods={periods}
+        selected={selectedPeriod}
+        onSelect={(p) => {
+          setSelectedPeriod({ year: p.year, month: p.month });
+          if (p.run) {
+            void handleViewDetail(p.run.id);
+          } else if (p.state === "PENDING" || p.state === "CURRENT") {
+            setRunMonth(p.month);
+            setRunYear(p.year);
+            setShowRunModal(true);
+          }
+        }}
+      />
       {/* Top Segmented Navigation: Run Payroll | Payroll History (Screens 1 & 2) */}
       <div style={{ display: "flex", gap: "2rem", borderBottom: "1px solid #e2e8f0", marginBottom: "1.5rem" }}>
         <button
