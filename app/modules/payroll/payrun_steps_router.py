@@ -237,6 +237,20 @@ def get_run_steps(
     return svc.get_steps(user.company_id, run_id)
 
 
+@payrun_steps_router.get("/runs/{run_id}/steps/{step_key}/records")
+def get_step_records(
+    run_id: UUID,
+    step_key: str,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)),
+    ],
+):
+    """F6 (8.10): the live records each sub-step of one step lists."""
+    return PayrunStepsService(db).step_records(user.company_id, run_id, step_key)
+
+
 @payrun_steps_router.post("/runs/{run_id}/steps/{step_key}/complete")
 def complete_run_step(
     run_id: UUID,

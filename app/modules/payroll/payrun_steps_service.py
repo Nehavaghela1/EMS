@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.locale import company_name_formatter
 from app.core.time import utcnow
 from app.modules.payroll.models import (
     PayrollAdjustment,
@@ -849,6 +850,329 @@ class PayrunStepsService:
             "contribution_lines": [{"name": n, "amount": str(a)} for n, a in con_lines],
         }
 
+    # ── Step records (F6, spec 8.10, PAYRUN_SPEC P21–P39) ─────────────────────
+
+    def step_records(self, company_id: UUID, run_id: UUID, step_key: str) -> dict[str, Any]:
+        """What each sub-step of one step lists, read live from the source records (L48):
+        nothing is copied into the run. Keys are the sub-step slugs; rows name the
+        employee and never carry bank or tax-identifier values."""
+        run = self._get_run_or_404(company_id, run_id)
+        if step_key not in STEP_KEYS:
+            raise NotFoundError("Step not found")
+        start = date(run.year, run.month, 1)
+        end = date(run.year, run.month, monthrange(run.year, run.month)[1])
+        build = {
+            "leaves_attendance": self._records_step1,
+            "new_joinees_exits": self._records_step2,
+            "bonus_revisions_overtime": self._records_step3,
+            "reimbursement_adhoc": self._records_step4,
+            "holds_arrears": self._records_step5,
+            "statutory_overrides": self._records_step6,
+        }[step_key]
+        sub_steps: dict[str, list[dict[str, Any]]] = build(company_id, run, start, end)
+        ids = {UUID(r["employee_id"]) for rows in sub_steps.values() for r in rows}
+        people = self.repo.employees_by_ids(company_id, list(ids))
+        managers = self.repo.employees_by_ids(
+            company_id,
+            [e.reporting_manager_id for e in people.values() if e.reporting_manager_id],
+        )
+        name_of = company_name_formatter(self.db, company_id)
+        for rows in sub_steps.values():
+            for row in rows:
+                emp = people.get(UUID(row["employee_id"]))
+                row["employee_name"] = name_of(emp) if emp else ""
+                row["employee_code"] = emp.employee_code if emp else ""
+                if "approver_name" in row and emp and emp.reporting_manager_id in managers:
+                    row["approver_name"] = name_of(managers[emp.reporting_manager_id])
+        return {"run_id": str(run.id), "step_key": step_key, "sub_steps": sub_steps}
+
+    def _records_step1(
+        self, company_id: UUID, run: PayrollRun, start: date, end: date
+    ) -> dict[str, list[dict[str, Any]]]:
+        return {
+            "leave_applied": [
+                {
+                    "id": str(leave.id),
+                    "employee_id": str(leave.employee_id),
+                    "start_date": leave.start_date.isoformat(),
+                    "end_date": leave.end_date.isoformat(),
+                    "total_days": str(leave.total_days),
+                    "leave_type": type_name,
+                    "status": leave.status.value,
+                    "approver_name": None,
+                }
+                for leave, type_name in self.repo.leaves_in(company_id, start, end)
+            ],
+            "no_attendance": [
+                {
+                    "id": str(day.id),
+                    "employee_id": str(day.employee_id),
+                    "date": day.date.isoformat(),
+                    "total_days": "1",
+                    "action": "No action taken",
+                }
+                for day in self.repo.absent_days(company_id, start, end)
+            ],
+            "lop_summary": [
+                {
+                    "id": str(row.id),
+                    "employee_id": str(row.employee_id),
+                    "actual_lop_days": str(row.actual_lop_days),
+                    "lop_adjustment_days": None
+                    if row.lop_adjustment_days is None
+                    else str(row.lop_adjustment_days),
+                    "final_lop_days": str(row.final_lop_days),
+                    "comment": row.comment,
+                }
+                for row in self.repo.list_lop_summaries(company_id, run.year, run.month)
+            ],
+            "lop_reversal": [
+                {
+                    "id": str(row.id),
+                    "employee_id": str(row.employee_id),
+                    "source_period": f"{row.source_period_year}-{row.source_period_month:02d}",
+                    "reversed_days": str(row.reversed_days),
+                    "comment": row.comment,
+                }
+                for row in self.repo.list_lop_reversals(company_id, run.year, run.month)
+            ],
+        }
+
+    def _records_step2(
+        self, company_id: UUID, run: PayrollRun, start: date, end: date
+    ) -> dict[str, list[dict[str, Any]]]:
+        items = {i.employee_id: i for i in self.repo.list_run_items(company_id, run.id)}
+        joiners = self.repo.joiners(company_id, start, end)
+        banked = self.repo.employees_with_bank_account(company_id, [e.id for e in joiners])
+
+        def pay(emp_id: UUID) -> dict[str, Any]:
+            item = items.get(emp_id)
+            return {
+                "in_run": item is not None,
+                "payable_days": str(_payable(item)) if item else None,
+                "working_days": str(item.working_days) if item else None,
+                "salary_this_month": str(_q2(Decimal(item.gross_salary))) if item else None,
+            }
+
+        return {
+            "new_joinees": [
+                {
+                    "employee_id": str(emp.id),
+                    "date_of_joining": emp.hire_date.isoformat() if emp.hire_date else None,
+                    **pay(emp.id),
+                    # P25: a missing record warns here and aborts finalization (P40).
+                    "missing_documents": [] if emp.id in banked else ["Bank account"],
+                }
+                for emp in joiners
+            ],
+            "exits": [
+                {
+                    "employee_id": str(emp.id),
+                    "last_working_date": emp.last_working_date.isoformat()
+                    if emp.last_working_date
+                    else None,
+                    "separation_type": emp.separation_type,
+                    **pay(emp.id),
+                }
+                for emp in self.repo.leavers(company_id, start, end)
+            ],
+            # P27: an F&F lands in the period it is processed with, so every unsettled
+            # leaver up to this period's end shows this period as its landing period.
+            "full_and_final": [
+                {
+                    "employee_id": str(emp.id),
+                    "last_working_date": emp.last_working_date.isoformat()
+                    if emp.last_working_date
+                    else None,
+                    "lands_in": f"{run.year}-{run.month:02d}",
+                }
+                for emp in self.repo.unsettled_leavers_to(company_id, end)
+            ],
+        }
+
+    def _records_step3(
+        self, company_id: UUID, run: PayrollRun, start: date, end: date
+    ) -> dict[str, list[dict[str, Any]]]:
+        adjustments = self.repo.adjustments_for_month(company_id, start)
+        bonuses: list[dict[str, Any]] = [
+            {
+                "id": str(b.id),
+                "source": "plan",
+                "employee_id": str(b.employee_id),
+                "payout_date": b.payout_date.isoformat(),
+                "bonus_type": b.bonus_type,
+                "amount": str(b.amount),
+                "pay_action": b.pay_action,
+                "status": b.status,
+                "comment": b.comment,
+            }
+            for b in self.repo.list_bonuses(company_id)
+            if b.payout_date <= end
+            and (b.payout_date >= start or b.status in ("pending", "held", "carried_forward"))
+        ]
+        # L48: a bonus added on the employee's pay page (no plan behind it) shows too.
+        bonuses += [
+            {
+                "id": str(a.id),
+                "source": "pay_page",
+                "employee_id": str(a.employee_id),
+                "payout_date": a.month.isoformat(),
+                "bonus_type": a.label,
+                "amount": str(a.amount),
+                "pay_action": None,
+                "status": a.status,
+                "comment": None,
+            }
+            for a in adjustments
+            if a.category == "bonus" and a.bonus_id is None
+        ]
+        revisions = []
+        for row in self.repo.salary_rows_from(company_id, start, end):
+            before = self.repo.salary_before(company_id, row.employee_id, row.effective_from)
+            if before is None:
+                continue  # a first salary is a joiner, not a revision
+            revisions.append(
+                {
+                    "employee_id": str(row.employee_id),
+                    "effective_from": row.effective_from.isoformat(),
+                    "previous_ctc": str(before.ctc),
+                    "revised_ctc": str(row.ctc),
+                    "change": str(_q2(Decimal(row.ctc) - Decimal(before.ctc))),
+                }
+            )
+        return {
+            "bonus": bonuses,
+            "salary_revision": revisions,
+            "overtime": _adjustment_rows(a for a in adjustments if a.auto_source == "overtime"),
+            "shift_allowance": _adjustment_rows(
+                a for a in adjustments if a.auto_source == "shift_pay"
+            ),
+        }
+
+    def _records_step4(
+        self, company_id: UUID, run: PayrollRun, start: date, end: date
+    ) -> dict[str, list[dict[str, Any]]]:
+        adjustments = self.repo.adjustments_for_month(company_id, start)
+        claims = [
+            {
+                "id": str(c.id),
+                "employee_id": str(c.employee_id),
+                "claim_type": c.type.value,
+                "amount": str(c.amount),
+                "status": c.status.value,
+                "expense_date": c.expense_date.isoformat(),
+                "approved_on": c.approved_at.date().isoformat() if c.approved_at else None,
+            }
+            for c in self.repo.claims_for_run(company_id, run.id, end)
+        ]
+        plans = [
+            {
+                "id": str(r.id),
+                "source": "plan",
+                "employee_id": str(r.employee_id),
+                "label": _recovery_label(r),
+                "total_amount": str(r.total_amount),
+                "instalment_amount": str(r.instalment_amount),
+                "recovered_to_date": str(r.recovered_to_date),
+                "outstanding": str(r.outstanding),
+                "remainder_action": r.remainder_action,
+                "floor_adjusted": r.floor_adjusted,
+                "comment": r.comment,
+            }
+            for r in self.repo.list_recoveries(company_id)
+            if Decimal(r.outstanding) > 0
+        ]
+        return {
+            # The claimable salary components and expense bills share one claims table;
+            # P32 lists every claim, P33 the bill-backed ones (travel, food, medical,
+            # telephone).
+            "component_claims": claims,
+            "expenses": [c for c in claims if c["claim_type"] != "other"],
+            "adhoc_payments": _adjustment_rows(
+                a
+                for a in adjustments
+                if a.kind == "earning" and a.category == "other_earning" and a.auto_source is None
+            ),
+            "adhoc_deductions": plans
+            + _adjustment_rows(
+                a
+                for a in adjustments
+                if a.kind == "deduction" and a.recovery_id is None and a.leave_balance_id is None
+            ),
+        }
+
+    def _records_step5(
+        self, company_id: UUID, run: PayrollRun, start: date, end: date
+    ) -> dict[str, list[dict[str, Any]]]:
+        adjustments = self.repo.adjustments_for_month(company_id, start)
+        reasons = {"raise_arrears": "Back-dated salary revision", "lop_correction": "LOP reversal"}
+        source = [a for a in adjustments if a.category == "arrears" or a.auto_source in reasons]
+        arrears = [
+            {**row, "arises_from": reasons.get(a.auto_source or "", "Added by HR")}
+            for a, row in zip(source, _adjustment_rows(source), strict=True)
+        ]
+        return {
+            # B12: nothing models "processing on hold" (nothing computed) apart from the
+            # payout hold below, so this sub-step lists nothing until it exists.
+            "processing_hold": [],
+            "payout_hold": [
+                {
+                    "id": str(h.id),
+                    "employee_id": str(h.employee_id),
+                    "pay_period": h.month.strftime("%Y-%m"),
+                    "reason": h.reason,
+                    "released": h.released_at is not None,
+                }
+                for h in self.repo.holds_for_month(company_id, start)
+            ],
+            "arrears": arrears,
+        }
+
+    def _records_step6(
+        self, company_id: UUID, run: PayrollRun, start: date, end: date
+    ) -> dict[str, list[dict[str, Any]]]:
+        components = self._get_step6_components(self._get_statutory_config(company_id))
+        items = {i.employee_id: i for i in self.repo.list_run_items(company_id, run.id)}
+        overrides = self.repo.statutory_overrides(company_id)
+        field = {"EPF": "pf_enabled", "ESI": "esi_enabled", "PT": "pt_enabled"}
+        out: dict[str, list[dict[str, Any]]] = {}
+        for component in components:
+            rows = []
+            for ov in overrides:
+                if component == "TDS":
+                    if ov.tax_regime is None:
+                        continue
+                    setting = f"Regime: {ov.tax_regime}"
+                else:
+                    value = getattr(ov, field[component]) if component in field else None
+                    if value is None:
+                        continue
+                    setting = "On" if value else "Off"
+                item = items.get(ov.employee_id)
+                regular = (
+                    dict(
+                        _component_totals(
+                            [component],
+                            [item.deductions_json, item.employer_contributions_json],
+                        )
+                    )[component]
+                    if item
+                    else None
+                )
+                rows.append(
+                    {
+                        "id": str(ov.id),
+                        "employee_id": str(ov.employee_id),
+                        "gross_salary": str(_q2(Decimal(item.gross_salary))) if item else None,
+                        "regular_amount": None if regular is None else str(regular),
+                        "override": setting,
+                        "override_month": f"{run.year}-{run.month:02d}",
+                        "comment": ov.note,
+                    }
+                )
+            out[component] = rows
+        return out
+
     def get_employee_compare(
         self, company_id: UUID, run_id: UUID, employee_id: UUID
     ) -> list[dict[str, Any]]:
@@ -884,6 +1208,22 @@ def _component_totals(configured: list[str], groups: Any) -> list[tuple[str, Dec
             else:
                 other += amount
     return [(c, _q2(a)) for c, a in totals.items()] + [("Other", _q2(other))]
+
+
+def _adjustment_rows(rows: Any) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": str(a.id),
+            "source": "adjustment",
+            "employee_id": str(a.employee_id),
+            "label": a.label,
+            "category": a.category,
+            "amount": str(a.amount),
+            "days": None if a.days is None else str(a.days),
+            "status": a.status,
+        }
+        for a in rows
+    ]
 
 
 def _recovery_label(rec: PayrollDeductionRecovery) -> str:

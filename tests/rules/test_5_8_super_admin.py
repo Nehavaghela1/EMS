@@ -121,6 +121,7 @@ COMPANY_ROUTES = {
     ("POST", f"{P}/runs/{{id}}/approve"),
     ("POST", f"{P}/runs/{{id}}/preview"),
     ("GET", f"{P}/runs/{{run_id}}/summary"),
+    ("GET", f"{P}/runs/{{run_id}}/steps/{{step_key}}/records"),
     ("POST", f"{P}/runs/{{id}}/unlock-attendance"),
     ("POST", f"{P}/runs/{{id}}/lock-attendance"),
     ("POST", f"{P}/runs/{{id}}/send-payslips"),
