@@ -492,6 +492,27 @@ class AppraisalTemplate(TenantBase):
     publish_outcomes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     allow_employee_feedback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
+    # Step 5 "advanced" (PERFORMANCE_SPEC 2, step 5). The three hide_score_from_*
+    # switches are independent: each hides the score from one audience only.
+    round_off_score: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    hide_score_from_appraisee: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    hide_score_from_multi_raters: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    hide_score_from_reviewers: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    include_empty_modules: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    show_rating_guideline: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
 
 class AppraisalTemplateSection(TenantBase):
     __tablename__ = "appraisal_template_sections"
@@ -516,6 +537,9 @@ class AppraisalTemplateSection(TenantBase):
     ratings_mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     comments_mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Guideline document an admin uploads for the employee (step 2): a link to a
+    # file already stored through /files.
+    guideline_document_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class AppraisalTemplateReviewerLevel(TenantBase):

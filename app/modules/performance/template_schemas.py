@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AppraisalTemplateCreate(BaseModel):
@@ -28,6 +28,12 @@ class AppraisalTemplateCreate(BaseModel):
     publish_mode: Literal["manual", "automatic"] = "manual"
     publish_outcomes: dict | None = None
     allow_employee_feedback: bool = False
+    round_off_score: bool = False
+    hide_score_from_appraisee: bool = False
+    hide_score_from_multi_raters: bool = False
+    hide_score_from_reviewers: bool = False
+    include_empty_modules: bool = True
+    show_rating_guideline: bool = False
 
 
 class AppraisalTemplateUpdate(BaseModel):
@@ -52,6 +58,12 @@ class AppraisalTemplateUpdate(BaseModel):
     publish_mode: Literal["manual", "automatic"] | None = None
     publish_outcomes: dict | None = None
     allow_employee_feedback: bool | None = None
+    round_off_score: bool | None = None
+    hide_score_from_appraisee: bool | None = None
+    hide_score_from_multi_raters: bool | None = None
+    hide_score_from_reviewers: bool | None = None
+    include_empty_modules: bool | None = None
+    show_rating_guideline: bool | None = None
 
 
 class AppraisalTemplateResponse(BaseModel):
@@ -80,7 +92,15 @@ class AppraisalTemplateResponse(BaseModel):
     publish_mode: str = "manual"
     publish_outcomes: dict | None = None
     allow_employee_feedback: bool = False
+    round_off_score: bool = False
+    hide_score_from_appraisee: bool = False
+    hide_score_from_multi_raters: bool = False
+    hide_score_from_reviewers: bool = False
+    include_empty_modules: bool = True
+    show_rating_guideline: bool = False
     created_at: datetime
+    # How many cycles use this template; a template in use is locked (structure).
+    cycle_count: int = 0
 
 
 class SectionItemIn(BaseModel):
@@ -92,6 +112,20 @@ class SectionItemIn(BaseModel):
     ratings_mandatory: bool = False
     comments_mandatory: bool = False
     display_order: int = 0
+    guideline_document_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("guideline_document_url")
+    @classmethod
+    def _guideline_link(cls, v: str | None) -> str | None:
+        # A link to a file stored through /files: a relative app path, or https.
+        if v is None or not v.strip():
+            return None
+        v = v.strip()
+        bad = any(c.isspace() or ord(c) < 32 for c in v) or "\\" in v
+        relative = v.startswith("/") and not v.startswith("//")
+        if bad or not (relative or v.startswith("https://")):
+            raise ValueError("The guideline document must be a stored file link.")
+        return v
 
 
 class SectionItemOut(SectionItemIn):
@@ -177,12 +211,23 @@ class MyAppraisalResponse(BaseModel):
     includes_manager_review: bool = False
     sections: list[SectionItemOut] = []
     multi_raters: list[ReviewRaterOut] | None = None
+    # Step 5 "show rating guideline": the bands are sent only when it is on.
+    show_rating_guideline: bool = False
+    rating_guideline: list[RatingBandOut] | None = None
+
+
+ScoreAudience = Literal["administrator", "appraisee", "multi_rater", "reviewer"]
 
 
 class ScoreCalculateRequest(BaseModel):
     scores_by_method: dict[str, Decimal]
+    # Who the score is being shown to; each hide_score_from_* switch hides it
+    # from its own audience only. The administrator always sees it.
+    audience: ScoreAudience = "administrator"
 
 
 class ScoreCalculateResponse(BaseModel):
-    final_score: Decimal
+    # None when the template hides the score from this audience.
+    final_score: Decimal | None
     band_name: str | None = None
+    score_hidden: bool = False

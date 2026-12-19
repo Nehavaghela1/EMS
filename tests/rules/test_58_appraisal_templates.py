@@ -91,7 +91,7 @@ def test_T1_T2_T3_T4_T5_T11_T12_T14_template_crud_and_rules(
             ],
             headers=company_a.hr_headers,
         ).status_code
-        == 400
+        == 422
     )
     r_sec = client.put(
         f"/api/v1/performance/templates/{tid}/sections",
@@ -122,7 +122,7 @@ def test_T1_T2_T3_T4_T5_T11_T12_T14_template_crud_and_rules(
             ],
             headers=company_a.hr_headers,
         ).status_code
-        == 400
+        == 422
     )
     assert (
         client.put(
@@ -143,7 +143,7 @@ def test_T1_T2_T3_T4_T5_T11_T12_T14_template_crud_and_rules(
             json=[{"method": "goals", "weight": "60"}],
             headers=company_a.hr_headers,
         ).status_code
-        == 400
+        == 422
     )
     assert (
         client.put(
@@ -216,7 +216,7 @@ def test_T6_T7_T8_T9_T10_T13_raters_and_my_appraisal(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     e1, h1 = _make_emp(db, company_a.company_id, "MR-1")
-    e2, _ = _make_emp(db, company_a.company_id, "MR-2")
+    e2, h2 = _make_emp(db, company_a.company_id, "MR-2")
     e3, _ = _make_emp(db, company_a.company_id, "MR-3")
 
     types = client.get("/api/v1/performance/multi-rater-types", headers=company_a.hr_headers).json()
@@ -261,7 +261,7 @@ def test_T6_T7_T8_T9_T10_T13_raters_and_my_appraisal(
             },
             headers=h1,
         ).status_code
-        == 400
+        == 422
     )
 
     # T6 & T8: add 1 rater ok, duplicate or > max rejected
@@ -287,17 +287,26 @@ def test_T6_T7_T8_T9_T10_T13_raters_and_my_appraisal(
             },
             headers=h1,
         ).status_code
-        == 400
+        == 422
     )
 
-    # T9: decline refused when disable_decline_rating=True
+    # T9: decline refused when disable_decline_rating=True (asked by the rater,
+    # the only person who may decline; anyone else gets 404).
+    assert (
+        client.post(
+            f"/api/v1/performance/raters/{rid}/decline",
+            json={"reason": "busy"},
+            headers=h2,
+        ).status_code
+        == 422
+    )
     assert (
         client.post(
             f"/api/v1/performance/raters/{rid}/decline",
             json={"reason": "busy"},
             headers=h1,
         ).status_code
-        == 400
+        == 404
     )
 
     # T13: /my-appraisal hides multi_raters when multi_rater_can_view_self_appraisal=False

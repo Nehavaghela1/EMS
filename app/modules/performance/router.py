@@ -56,12 +56,13 @@ performance_router = APIRouter(prefix="/performance", tags=["Performance Managem
 @performance_router.get("/cycles", response_model=Page[PerformanceCycleResponse])
 def list_performance_cycles(
     status_filter: CycleStatus | None = Query(default=None, alias="status_filter"),
+    template_id: uuid.UUID | None = Query(default=None),
     params: PageParams = Depends(page_params),
     db: Session = Depends(get_tenant_db),
     user: User = Depends(require_permission("performance.cycles", PermissionLevel.view)),
 ):
     service = PerformanceService(db)
-    cycles, total, pages = service.list_cycles(user.company_id, params, status_filter)
+    cycles, total, pages = service.list_cycles(user.company_id, params, status_filter, template_id)
     items = [PerformanceCycleResponse.model_validate(c) for c in cycles]
     return Page(
         items=items,
