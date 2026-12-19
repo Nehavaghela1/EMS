@@ -89,7 +89,14 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     id: "assets",
     label: "Assets",
-    to: "/assets",
+    children: [
+      { to: "/assets/my", label: "My assets" },
+      { to: "/assets/approvals", label: "Approvals" },
+      { to: "/assets", label: "Register" },
+      { to: "/assets/categories", label: "Categories" },
+      { to: "/assets/damage", label: "Damage" },
+      { to: "/assets/depreciation", label: "Depreciation" },
+    ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -478,7 +485,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
     if (secId === "settings") {
       return activeSettingsGroup?.title === childLabel;
     }
-    if (childTo === "/dashboard" || childTo === "/performance" || childTo === "/admin") {
+    if (
+      childTo === "/dashboard" ||
+      childTo === "/performance" ||
+      childTo === "/admin" ||
+      childTo === "/assets"
+    ) {
       return location.pathname === childTo;
     }
     return location.pathname.startsWith(childTo);

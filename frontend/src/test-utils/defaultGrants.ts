@@ -991,8 +991,23 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "hr.asset_assign": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.asset_damage_recovery": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.asset_recovery": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.asset_waive": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },

@@ -209,9 +209,16 @@ export const MODULE_NAV: ModuleNav[] = [
     label: "Assets",
     paths: ["/assets"],
     items: {
-      my: [],
-      team: [],
-      org: [{ label: "Register", to: "/assets", need: need("hr.employees", "view", ORG) }],
+      // "Request an asset", "Team assets" and an org "Assignments" list have no backend
+      // yet (BLOCKERS B4): under Rule 14 they are not drawn.
+      my: [{ label: "My assets", to: "/assets/my", need: need("hr.employees", "view", OWN) }],
+      team: [{ label: "Approvals", to: "/assets/approvals", need: need("hr.employees", "view", OWN) }],
+      org: [
+        { label: "Register", to: "/assets", need: need("hr.employees", "view", ORG) },
+        { label: "Categories", to: "/assets/categories", need: need("hr.employees", "view", ORG) },
+        { label: "Damage", to: "/assets/damage", need: need("hr.asset_damage_recovery", "view", ORG) },
+        { label: "Depreciation", to: "/assets/depreciation", need: need("hr.employees", "view", ORG) },
+      ],
     },
   },
   {

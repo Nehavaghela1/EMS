@@ -73,6 +73,13 @@ import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
 import { ChatPage } from "../modules/chat/pages/ChatPage";
 import { AssetsPage } from "../modules/hr/pages/AssetsPage";
+import {
+  AssetApprovalsPage,
+  AssetCategoriesPage,
+  AssetDamagePage,
+  AssetDepreciationPage,
+  MyAssetsPage,
+} from "../modules/hr/pages/AssetLifecyclePages";
 import { EvalMethodsPage } from "../modules/performance/pages/EvalMethodsPage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
@@ -640,6 +647,46 @@ export function AppRouter() {
         element={
           <Protected path="/assets">
             <AssetsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/my"
+        element={
+          <Protected path="/assets/my">
+            <MyAssetsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/approvals"
+        element={
+          <Protected path="/assets/approvals">
+            <AssetApprovalsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/categories"
+        element={
+          <Protected path="/assets/categories">
+            <AssetCategoriesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/damage"
+        element={
+          <Protected path="/assets/damage">
+            <AssetDamagePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/assets/depreciation"
+        element={
+          <Protected path="/assets/depreciation">
+            <AssetDepreciationPage />
           </Protected>
         }
       />

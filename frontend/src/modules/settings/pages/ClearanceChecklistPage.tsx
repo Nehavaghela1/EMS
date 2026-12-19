@@ -10,6 +10,11 @@ import {
   type ClearanceFunction,
   type Department,
 } from "../../hr/api";
+import {
+  listSuppressedChecklistItems,
+  suppressChecklistItem,
+  unsuppressChecklistItem,
+} from "../../hr/assetApi";
 
 /**
  * Exit clearance checklist (phase 6, offboarding). The items each clearance (IT, finance,
@@ -32,8 +37,23 @@ export function ClearanceChecklistPage() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
+  // A department may switch off a company-wide item for itself (package 6): the item stays
+  // for every other department. Switching needs operate on hr.employees (company).
+  const canSuppress = useCan("hr.employees", "operate", "company");
+  const [switchedOff, setSwitchedOff] = useState<ChecklistItem[]>([]);
+
   async function reload(deptId: string = departmentId) {
     setItems(await listChecklistItems(deptId || null));
+    if (deptId) {
+      const [ids, companyWide] = await Promise.all([
+        listSuppressedChecklistItems(deptId),
+        listChecklistItems(null),
+      ]);
+      const off = new Set(ids);
+      setSwitchedOff(companyWide.filter((i) => off.has(i.id)));
+    } else {
+      setSwitchedOff([]);
+    }
   }
 
   useEffect(() => {
@@ -115,7 +135,18 @@ export function ClearanceChecklistPage() {
                             )}
                           </span>
                           {i.inherited ? (
-                            <span className="text-xs text-slate-400">Company-wide</span>
+                            canSuppress ? (
+                              <button
+                                type="button"
+                                aria-label={`Switch off ${i.label} for this department`}
+                                onClick={() => act(() => suppressChecklistItem(i.id, departmentId))}
+                                className="text-slate-500 hover:underline"
+                              >
+                                Switch off here
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">Company-wide</span>
+                            )
                           ) : (
                             canConfigure && (
                             <button
@@ -131,6 +162,30 @@ export function ClearanceChecklistPage() {
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {switchedOff.some((i) => i.function === f.key) && (
+                    <div className="mb-2">
+                      <p className="text-xs text-slate-500 mb-1">Switched off for this department</p>
+                      <ul className="divide-y divide-slate-100 border-y border-slate-200">
+                        {switchedOff
+                          .filter((i) => i.function === f.key)
+                          .map((i) => (
+                            <li key={i.id} className="py-2 flex items-center justify-between text-sm text-slate-400">
+                              <span className="line-through">{i.label}</span>
+                              {canSuppress && (
+                                <button
+                                  type="button"
+                                  aria-label={`Switch ${i.label} back on for this department`}
+                                  onClick={() => act(() => unsuppressChecklistItem(i.id, departmentId))}
+                                  className="text-slate-500 hover:underline"
+                                >
+                                  Switch back on
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
                   )}
                   {canConfigure && (
                   <div className="flex gap-2">
