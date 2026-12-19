@@ -67,6 +67,30 @@ function grantLabel(level: PermissionLevel, scope: PermissionScope): string {
   return level === "none" ? LEVEL_LABELS.none : `${LEVEL_LABELS[level]} · ${SCOPE_LABELS[scope]}`;
 }
 
+const SCOPE_WORDS: Record<PermissionScope, string> = {
+  own: "for their own records only",
+  team: "for their team",
+  department: "for their department",
+  location: "for their location",
+  company: "for the whole company",
+};
+
+/** 9A E2: what a grant lets the role do, in plain words. */
+export function effectText(feature: string, level: PermissionLevel, scope: PermissionScope): string {
+  const what = feature.toLowerCase();
+  const whose = SCOPE_WORDS[scope];
+  switch (level) {
+    case "none":
+      return `Cannot see or change ${what}.`;
+    case "view":
+      return `Can see ${what} ${whose}; cannot add, change or set it up.`;
+    case "operate":
+      return `Can add and change ${what} ${whose}; cannot change how it is set up.`;
+    case "configure":
+      return `Can do everything with ${what} ${whose}, including how it is set up.`;
+  }
+}
+
 export function RolesPermissionsPage() {
   const [matrix, setMatrix] = useState<PermissionMatrix | null>(null);
   const [draft, setDraft] = useState<Draft>({});
@@ -76,6 +100,8 @@ export function RolesPermissionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
+  const [bulkLevel, setBulkLevel] = useState<PermissionLevel>("view");
 
   useEffect(() => {
     getPermissionMatrix()
@@ -131,6 +157,29 @@ export function RolesPermissionsPage() {
   }
 
   const changesFor = (r: CompanyRole) => changes.filter((c) => c.role === r).length;
+
+  /** 9A E4: set every editable feature of one module to one level for this role; each
+   * row can then be adjusted. A feature switched on from "No access" takes its default
+   * reach, or the whole company when its default is no access. */
+  function bulkSet(rows: PermissionRow[], level: PermissionLevel) {
+    for (const row of rows) {
+      const cell = row.cells.find((c) => c.role === role);
+      if (!cell || !cell.editable) continue;
+      const value = current(row.key, cell);
+      const scope =
+        value.level !== "none" ? value.scope : cell.default_level !== "none" ? cell.default_scope : "company";
+      edit(row.key, cell, { level, scope });
+    }
+  }
+
+  const searching = query.trim().length > 0;
+  const needle = query.trim().toLowerCase();
+  const matches = (row: PermissionRow) => {
+    const { name, detail } = featureText(row.key, row.description);
+    return [name, detail ?? "", row.key, AREAS[row.area]?.title ?? row.area]
+      .some((text) => text.toLowerCase().includes(needle));
+  };
+  const selectedArea = areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0];
 
   return (
     <PageShell>
@@ -189,28 +238,7 @@ export function RolesPermissionsPage() {
       {!matrix ? (
         !error && <p className="text-body text-text-muted m-0">Loading permissions…</p>
       ) : (
-        <>
-          <div className="flex flex-wrap gap-2" aria-label="Permission categories">
-            {areas.map(([area]) => {
-              const selected = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
-              return (
-                <Button
-                  key={area}
-                  variant={selected ? "primary" : "secondary"}
-                  size="sm"
-                  onClick={() => {
-                    setActiveArea(area);
-                    document.getElementById(`area-${area}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }}
-                >
-                  {AREAS[area]?.title ?? area}
-                </Button>
-              );
-            })}
-          </div>
-          {areas.map(([area, rows]) => {
-            const isSelectedArea = (areas.some(([a]) => a === activeArea) ? activeArea : areas[0]?.[0]) === area;
-
+        (() => {
             const columns: DataTableColumn<PermissionRow>[] = [
               {
                 key: "feature",
@@ -229,6 +257,9 @@ export function RolesPermissionsPage() {
                     <div className="flex flex-col gap-1">
                       <span className="text-body text-text-primary">{name}</span>
                       {detail && <span className="text-caption text-text-muted">{detail}</span>}
+                      <span className="text-caption text-text-secondary" data-testid={`effect-${row.key}`}>
+                        {ROLE_LABELS[cell.role]}: {effectText(name, value.level, value.scope)}
+                      </span>
                       {!atDefault && (
                         <div className="text-caption text-text-muted flex items-center gap-2">
                           <span>Default: {grantLabel(cell.default_level, cell.default_scope)}</span>
@@ -315,25 +346,87 @@ export function RolesPermissionsPage() {
               },
             ];
 
+            const forRole = (rows: PermissionRow[]) => rows.filter((r) => r.cells.some((c) => c.role === role));
+            const areaRows = forRole(areas.find(([a]) => a === selectedArea)?.[1] ?? []);
+            const found = forRole((matrix.rows ?? []).filter(matches));
+
             return (
-              <Card
-                key={area}
-                title={AREAS[area]?.title ?? area}
-                description={AREAS[area]?.description ?? ""}
-                className={isSelectedArea ? "" : "hidden"}
-              >
-                <div id={`area-${area}`}>
-                  <DataTable
-                    columns={columns}
-                    rows={rows.filter((r) => r.cells.some((c) => c.role === role))}
-                    rowKey={(r) => r.key}
-                    emptyTitle="No permissions in this category"
+              <div className="grid gap-4 md:grid-cols-[13rem_1fr]">
+                {/* 9A E1: the modules on the left, the same grouping the rail uses. */}
+                <nav aria-label="Permission modules" className="flex flex-col gap-1">
+                  <input
+                    type="search"
+                    aria-label="Search permissions"
+                    placeholder="Search all permissions"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="mb-2 border border-border-strong rounded-control px-2 py-1 text-body bg-surface text-text-primary"
                   />
-                </div>
-              </Card>
+                  {areas.map(([area]) => (
+                    <Button
+                      key={area}
+                      variant={!searching && selectedArea === area ? "primary" : "ghost"}
+                      size="sm"
+                      aria-current={!searching && selectedArea === area ? "page" : undefined}
+                      onClick={() => {
+                        setQuery("");
+                        setActiveArea(area);
+                      }}
+                    >
+                      {AREAS[area]?.title ?? area}
+                    </Button>
+                  ))}
+                </nav>
+
+                {searching ? (
+                  <Card title={`Search results for “${query.trim()}”`} description="Across every module.">
+                    <DataTable
+                      columns={columns}
+                      rows={found}
+                      rowKey={(r) => r.key}
+                      emptyTitle="No permission matches your search"
+                    />
+                  </Card>
+                ) : (
+                  <Card
+                    title={AREAS[selectedArea ?? ""]?.title ?? selectedArea ?? ""}
+                    description={AREAS[selectedArea ?? ""]?.description ?? ""}
+                  >
+                    {canEdit && areaRows.some((r) => r.cells.some((c) => c.role === role && c.editable)) && (
+                      <div className="mb-3 flex flex-wrap items-center gap-2 text-body">
+                        <label htmlFor="bulk-level">
+                          Set every {AREAS[selectedArea ?? ""]?.title ?? ""} feature for {ROLE_LABELS[role]} to
+                        </label>
+                        <select
+                          id="bulk-level"
+                          value={bulkLevel}
+                          onChange={(e) => setBulkLevel(e.target.value as PermissionLevel)}
+                          className="border border-border-strong rounded-control px-2 py-1 text-body bg-surface text-text-primary"
+                        >
+                          {LEVELS.map((l) => (
+                            <option key={l} value={l}>
+                              {LEVEL_LABELS[l]}
+                            </option>
+                          ))}
+                        </select>
+                        <Button variant="secondary" size="sm" onClick={() => bulkSet(areaRows, bulkLevel)}>
+                          Apply to all
+                        </Button>
+                      </div>
+                    )}
+                    <div id={`area-${selectedArea}`}>
+                      <DataTable
+                        columns={columns}
+                        rows={areaRows}
+                        rowKey={(r) => r.key}
+                        emptyTitle="No permissions in this category"
+                      />
+                    </div>
+                  </Card>
+                )}
+              </div>
             );
-          })}
-        </>
+          })()
       )}
     </PageShell>
   );

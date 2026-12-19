@@ -135,6 +135,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const user = userEvent.setup();
     renderPage();
     await openRole(user, "Manager");
+    await user.click(within(screen.getByRole("navigation", { name: "Permission modules" })).getByRole("button", { name: "Payroll" }));
     const row = screen.getByRole("row", { name: /pay runs/i });
     expect(within(row).getByText("Default: No access")).toBeInTheDocument();
     expect(screen.getAllByText(/^Default:/)).toHaveLength(1);
@@ -233,14 +234,46 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
 
   it("10.1b: every section uses the same column widths", async () => {
     vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const user = userEvent.setup();
     const { container } = renderPage();
     await screen.findByRole("region", { name: "Company" });
-    const widths = [...container.querySelectorAll("table")].map((tb) =>
-      [...tb.querySelectorAll("col")].map((c) => c.className).join(","),
-    );
-    expect(widths.length).toBe(2);
-    expect(new Set(widths)).toEqual(new Set(["w-1/2,w-1/4,w-1/4"]));
+    const widthsNow = () =>
+      [...container.querySelectorAll("table")].map((tb) =>
+        [...tb.querySelectorAll("col")].map((c) => c.className).join(","),
+      );
+    const company = widthsNow();
+    await user.click(within(screen.getByRole("navigation", { name: "Permission modules" })).getByRole("button", { name: "Payroll" }));
+    // 9A E1: one module at a time, every module's table laid out the same.
+    expect(company).toHaveLength(1);
+    expect(new Set([...company, ...widthsNow()])).toEqual(new Set(["w-1/2,w-1/4,w-1/4"]));
     expect(container.querySelector("table")).toHaveClass("table-fixed");
+  });
+
+  it("9A E2-E4: plain-words effect, search across modules, bulk-set a module", async () => {
+    vi.spyOn(apiModule, "getPermissionMatrix").mockResolvedValueOnce(matrix(true));
+    const user = userEvent.setup();
+    renderPage();
+    await openRole(user, "Employee");
+    const modules = screen.getByRole("navigation", { name: "Permission modules" });
+
+    // E2: the grant is said in words, and changes with the choice.
+    expect(screen.getByTestId("effect-company.locations")).toHaveTextContent(/^Employee: Can /);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Locations — Employee level" }), "none");
+    expect(screen.getByTestId("effect-company.locations")).toHaveTextContent(
+      "Employee: Cannot see or change locations.",
+    );
+
+    // E3: search finds a permission in another module without opening it.
+    await user.type(within(modules).getByRole("searchbox", { name: "Search permissions" }), "pay run");
+    expect(screen.getByRole("region", { name: /Search results/ })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Pay runs — Employee level" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Locations — Employee level" })).toBeNull();
+
+    // E4: one choice sets every editable feature of the open module.
+    await user.click(within(modules).getByRole("button", { name: "Company" }));
+    await user.selectOptions(screen.getByLabelText(/Set every Company feature for Employee to/), "view");
+    await user.click(screen.getByRole("button", { name: "Apply to all" }));
+    expect(screen.getByRole("combobox", { name: "Locations — Employee level" })).toHaveValue("view");
   });
 
   it("10.1b: a changed feature can be put back to its default", async () => {
@@ -249,6 +282,7 @@ describe("Package 1.9 / 10.1: RolesPermissionsPage, one role at a time", () => {
     const user = userEvent.setup();
     renderPage();
     await openRole(user, "Manager");
+    await user.click(within(screen.getByRole("navigation", { name: "Permission modules" })).getByRole("button", { name: "Payroll" }));
     // Pay runs is stored as a custom grant for Manager (default: No access).
     await user.click(screen.getByRole("button", { name: "Reset Pay runs — Manager to default" }));
     expect(screen.getByRole("combobox", { name: "Pay runs — Manager level" })).toHaveValue("none");
