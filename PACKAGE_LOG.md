@@ -44,3 +44,23 @@ Known problems left open:
 - Migrations a7d4e2c9b1f3, f9c4d2e1a3b7, f8b3c1d4e5a6, fb2c3d4e5f6a compare app.is_platform_admin to 'true', but the app sets 'on': the platform bypass does not work on those tables. Use app.db.rls.enable_rls in new migrations.
 - Package 3 (b8e3f1a2c4d5) and package 4 (fa1b2c3d4e5f) both chain off a7d4e2c9b1f3: whichever merges second must re-chain its down_revision.
 - No data yet for: who's out, expiring documents, headcount by location/type, cycle completion %, open positions, clearance as an approval.
+
+## Package 5 — Payroll (validation log, F&F worklist, payroll screen fixes)
+Branch: feat/payroll-05-run-wizard     Cut from: feat/ui-03-nav-dashboards (package 3 not merged, so stacked)
+Status: stopped — NOT pushed (run 3 red on tests/integration/test_migration_scratch_database.py, see BLOCKERS B6); package 6 stacks on it and carries it
+Commits: d5f58bd validation log + overrides, F&F worklist · 5535074 validation screen, payroll screen fixes · 596b9fc fnf-cases in ADDED map · f4a0ffd gate settings on screen, B1 route list · (this log)
+Suite: run 3 = 1 failed, 3428 passed, 1 skipped (scratch-DB drop: "permission denied to terminate process", superuser-owned session); run 2 = 3 failed (EPF flake + 2 mine, fixed in f4a0ffd). An earlier attempt died at alembic check (ems_pro_test missing after the drop), no tests ran, not counted.
+Six-step wizard NOT built (B2, waits for Neha); prompt section 4 settings NOT built (B3).
+
+New shared code others must use, not rebuild:
+- frontend/src/modules/payroll/components/ValidationLog.tsx — pay-run validation log with overrides
+- frontend/src/modules/payroll/pages/FnFPage.tsx (/payroll/fnf) + hr/api.ts listFnFCases — GET /employees/fnf-cases
+- frontend/src/modules/payroll/printUtils.ts printPdf(blob) / fileNameOf(blob) — print a server PDF, never window.print()
+- frontend/src/modules/payroll/components/SlabPanels.tsx — PT/tax slab panels filtered by the data's state/country/year
+
+Decisions the next package inherits:
+- Validation log is keyed by pay period, run_id nullable (B2). New gate settings start as "warn".
+- /payroll lands on the first openable of setup, run, payslip (router.tsx PayrollHome).
+
+Known problems left open:
+- tests/db_tools.py drop_database can fail when a superuser-owned session sits on the scratch DB (B6).
