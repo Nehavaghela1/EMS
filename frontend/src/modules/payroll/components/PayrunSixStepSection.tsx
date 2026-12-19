@@ -123,6 +123,8 @@ export function PayrunSixStepSection({
       <PayrunSummaryBand runId={run.id} reloadKey={summaryKey} />
       <PayrunSixStepShell
         periodLabel={periodLabel}
+        runId={run.id}
+        period={{ year: run.year, month: run.month }}
         isFinalized={isFinalized}
         finalizedAt={run.approved_at ? run.approved_at.slice(0, 10) : null}
         canOperate={canOperate}

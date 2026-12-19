@@ -746,6 +746,49 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     expect(await screen.findByText("Preview refreshed.")).toBeInTheDocument();
   });
 
+  it("8b F6: a step lists its live records and a bonus pay action is saved", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.fetchStepRecords).mockResolvedValue({
+      run_id: "run-1",
+      step_key: "bonus_revisions_overtime",
+      sub_steps: {
+        bonus: [
+          {
+            id: "b-1",
+            source: "plan",
+            employee_id: "emp-1",
+            employee_name: "Asha Rao",
+            employee_code: "E001",
+            payout_date: "2026-11-15",
+            bonus_type: "Festival",
+            amount: "5000.00",
+            pay_action: "pay",
+            status: "pending",
+            comment: null,
+          },
+        ],
+        salary_revision: [],
+        overtime: [],
+        shift_allowance: [],
+      },
+    });
+    vi.mocked(stepsApi.applyBonusAction).mockResolvedValue({});
+
+    await openRun();
+    await userEvent.click(await screen.findByText("Bonus, Salary Revisions & Overtime"));
+
+    expect(await screen.findByText("Asha Rao")).toBeInTheDocument();
+    expect(screen.getByText("Festival")).toBeInTheDocument();
+    expect(screen.getByText(/All pending bonuses to be paid/)).toBeInTheDocument();
+    expect(stepsApi.fetchStepRecords).toHaveBeenCalledWith("run-1", "bonus_revisions_overtime");
+
+    await userEvent.selectOptions(screen.getByLabelText("Pay action for Asha Rao"), "hold");
+    await waitFor(() =>
+      expect(stepsApi.applyBonusAction).toHaveBeenCalledWith("b-1", { pay_action: "hold" }),
+    );
+  });
+
   it("8b F1: a finalized run collapses and Unlock sends the reason", async () => {
     vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
       ...mockRunDetail,

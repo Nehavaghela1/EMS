@@ -1,5 +1,8 @@
-import { useState } from 'react';
-import { OverrideField } from '../../../shared/components/OverrideField';
+import { useCallback, useEffect, useState } from 'react';
+import { fetchStepRecords, type StepRecordRow } from '../api/payrunSteps';
+import { PayrunSubStepRecords, SUB_STEP_SLUGS } from './PayrunSubStepRecords';
+import { useToast } from '../../../app/toast-context';
+import { parseApiError } from '../../../shared/api/errors';
 
 export interface StepDefinition {
   key: string;
@@ -12,6 +15,9 @@ export interface PayrunStepModalProps {
   step: StepDefinition | null;
   periodLabel: string;
   readOnly?: boolean;
+  /** 8b F6: with a run, each sub-step lists its live records from the server. */
+  runId?: string;
+  period?: { year: number; month: number };
   onClose: () => void;
   onCompleteStep: (stepKey: string) => Promise<void>;
 }
@@ -21,17 +27,41 @@ export function PayrunStepModal({
   step,
   periodLabel,
   readOnly = false,
+  runId,
+  period,
   onClose,
   onCompleteStep,
 }: PayrunStepModalProps) {
+  const { notify } = useToast();
   const [subIndex, setSubIndex] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [records, setRecords] = useState<Record<string, StepRecordRow[]> | null>(null);
+  const stepKey = open && step ? step.key : null;
+
+  const loadRecords = useCallback(async () => {
+    if (!runId || !stepKey) return;
+    try {
+      const res = await fetchStepRecords(runId, stepKey);
+      setRecords(res.sub_steps);
+    } catch (err) {
+      notify(parseApiError(err).message, 'error');
+    }
+  }, [runId, stepKey, notify]);
+
+  useEffect(() => {
+    setRecords(null);
+    void loadRecords();
+  }, [loadRecords]);
 
   if (!open || !step) return null;
 
   const subSteps = step.subSteps.length > 0 ? step.subSteps : ['Review'];
   const isLast = subIndex >= subSteps.length - 1;
   const currentSubStep = subSteps[subIndex] ?? subSteps[0];
+  const currentSlug =
+    step.key === 'statutory_overrides'
+      ? currentSubStep
+      : (SUB_STEP_SLUGS[step.key]?.[subIndex] ?? '');
 
   const handleSaveAndContinue = async () => {
     if (isLast) {
@@ -91,21 +121,17 @@ export function PayrunStepModal({
 
         <div className="flex-1 overflow-y-auto p-6">
           <h3 className="mb-3 text-sm font-semibold text-slate-800">{currentSubStep}</h3>
-          {(currentSubStep === 'LOP Summary' || step.key === 'statutory_overrides') ? (
-            <OverrideField
-              label={currentSubStep}
-              systemValue="0.00"
-              overrideValue={null}
-              finalValue="0.00"
-              scope="this_period_only"
-              disabled={readOnly}
-              onSave={async () => {}}
-            />
+          {records === null ? (
+            <p className="text-sm text-slate-500">{runId ? 'Loading records…' : 'No run selected.'}</p>
           ) : (
-            <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
-              Live records for <strong>{currentSubStep}</strong> are synced automatically from
-              source modules. Review and click Save &amp; Continue.
-            </div>
+            <PayrunSubStepRecords
+              slug={currentSlug}
+              stepKey={step.key}
+              rows={records[currentSlug] ?? []}
+              period={period ?? { year: 0, month: 0 }}
+              readOnly={readOnly}
+              onChanged={loadRecords}
+            />
           )}
         </div>
 

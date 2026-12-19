@@ -1,10 +1,12 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { PayrunSixStepShell } from '../PayrunSixStepShell';
+import { ToastProvider } from '../../../../app/toast-context';
 
 describe('PayrunSixStepShell', () => {
   it('renders 6 steps, country-driven step 6, and disables Finalize until 6 of 6', () => {
     render(
+      <ToastProvider>
       <PayrunSixStepShell
         periodLabel="DEC-2026"
         isFinalized={false}
@@ -17,6 +19,7 @@ describe('PayrunSixStepShell', () => {
         onReviewAll={vi.fn()}
         onFinalize={vi.fn()}
       />
+      </ToastProvider>
     );
 
     expect(screen.getByText('Progress: 1 of 6 steps completed')).toBeInTheDocument();
@@ -27,6 +30,7 @@ describe('PayrunSixStepShell', () => {
   it('collapses to FINALIZED badge and shows Unlock for configure permission', () => {
     const onUnlock = vi.fn();
     render(
+      <ToastProvider>
       <PayrunSixStepShell
         periodLabel="DEC-2026"
         isFinalized={true}
@@ -41,6 +45,7 @@ describe('PayrunSixStepShell', () => {
         onFinalize={vi.fn()}
         onUnlock={onUnlock}
       />
+      </ToastProvider>
     );
 
     expect(screen.getByText('FINALIZED')).toBeInTheDocument();

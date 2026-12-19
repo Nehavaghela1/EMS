@@ -152,3 +152,27 @@ export async function previewPayrollRun(runId: string): Promise<{ id: string; st
   );
   return data;
 }
+
+/** 8b F6: one live row of a sub-step (spec 8.10). Every row names its employee. */
+export type StepRecordValue = string | number | boolean | null | string[];
+export interface StepRecordRow {
+  employee_id: string;
+  employee_name: string;
+  employee_code: string;
+  id?: string;
+  [field: string]: StepRecordValue | undefined;
+}
+
+export interface StepRecords {
+  run_id: string;
+  step_key: string;
+  /** Keyed by sub-step slug; step 6 is keyed by statutory component. */
+  sub_steps: Record<string, StepRecordRow[]>;
+}
+
+export async function fetchStepRecords(runId: string, stepKey: string): Promise<StepRecords> {
+  const { data } = await apiClient.get<StepRecords>(
+    `/payroll/runs/${runId}/steps/${stepKey}/records`,
+  );
+  return data;
+}
