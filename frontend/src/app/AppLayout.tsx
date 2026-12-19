@@ -13,7 +13,8 @@ import { canGrant } from "./useCan";
 import { ScopeNav } from "./ScopeNav";
 import { ReminderWatcher } from "../modules/platform/components/ReminderWatcher";
 import { ChatStreamWatcher } from "../modules/chat/components/ChatStreamWatcher";
-import { hasScopeNav } from "./moduleNav";
+import { hasScopeNav, moduleEntry, moduleForPath } from "./moduleNav";
+import { RailFlyout } from "./RailFlyout";
 
 /** A menu link shows when its screen opens (routeAccess.ts). `need` asks more for
  * this entry; `unless` hides it from those who pass that rule. */
@@ -941,11 +942,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
             const isChildActive = sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
             const isSelfActive = sec.to ? (location.pathname === sec.to || (sec.to !== "/" && location.pathname.startsWith(sec.to + "/"))) : false;
             const isSectionActive = Boolean(isSelfActive || isChildActive);
-            const targetTo = sec.to || sec.children?.[0]?.to || "/dashboard";
+            const baseTo = sec.to || sec.children?.[0]?.to || "/dashboard";
+            // 9A C1/C3: a module opens where the person was, else its first visible item.
+            const railModule = moduleForPath(baseTo.split("?")[0]);
+            const targetTo = (railModule && moduleEntry(user, railModule)) || baseTo;
 
             return (
+              <RailFlyout key={sec.id} to={baseTo} label={sec.label}>
               <NavLink
-                key={sec.id}
                 to={targetTo}
                 title={sec.label}
                 onClick={() => {
@@ -995,6 +999,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   {sec.label}
                 </span>
               </NavLink>
+              </RailFlyout>
             );
           })}
         </nav>

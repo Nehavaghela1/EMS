@@ -1,9 +1,11 @@
+import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "./auth-context";
 import {
   SCOPE_ORDER,
   activeItem,
   moduleForPath,
+  rememberModuleAddress,
   scopeLabel,
   visibleScopeItems,
   type NavScope,
@@ -20,6 +22,10 @@ export function ScopeNav() {
   const { user } = useAuth();
   const { pathname, search } = useLocation();
   const mod = moduleForPath(pathname);
+  const modId = mod?.id;
+  useEffect(() => {
+    if (modId) rememberModuleAddress(modId, `${pathname}${search}`);
+  }, [modId, pathname, search]);
   if (!mod) return null;
 
   const items = visibleScopeItems(user, mod);

@@ -306,6 +306,38 @@ export function visibleScopeItems(user: CurrentUser | null, mod: ModuleNav): Rec
   return out;
 }
 
+const LAST_KEY = (modId: string) => `ems.nav.last.${modId}`;
+
+/** 9A C3: remember, for this browser session, the last address seen in a module. */
+export function rememberModuleAddress(modId: string, address: string): void {
+  try {
+    window.sessionStorage.setItem(LAST_KEY(modId), address);
+  } catch {
+    // Storage refused (private mode): returning lands on the first item instead.
+  }
+}
+
+/**
+ * 9A C1 + C3: where opening a module lands. The address last seen in it this session
+ * when the person can still open it, else the first visible scope's first visible item.
+ * Null when nothing in the module is visible to the person.
+ */
+export function moduleEntry(user: CurrentUser | null, mod: ModuleNav): string | null {
+  const items = visibleScopeItems(user, mod);
+  const all = SCOPE_ORDER.flatMap((s) => items[s]);
+  if (all.length === 0) return null;
+  let last: string | null = null;
+  try {
+    last = window.sessionStorage.getItem(LAST_KEY(mod.id));
+  } catch {
+    last = null;
+  }
+  if (last && canOpen(user, routeOf(last)) && moduleForPath(last.split("?")[0])?.id === mod.id) {
+    return last;
+  }
+  return all[0].href;
+}
+
 /** The module whose paths contain `pathname` (the longest prefix wins). */
 export function moduleForPath(pathname: string): ModuleNav | undefined {
   let best: ModuleNav | undefined;
