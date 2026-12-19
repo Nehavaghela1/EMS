@@ -1151,11 +1151,20 @@ class ClearanceChecklistRepository:
         if department_id is None:
             stmt = stmt.where(ClearanceChecklistItem.department_id.is_(None))
         else:
+            from app.modules.hr.models import DepartmentChecklistSuppression
+
+            # Package 6: a department may switch off a company-wide item for itself only.
+            suppressed = select(DepartmentChecklistSuppression.checklist_item_id).where(
+                DepartmentChecklistSuppression.company_id == company_id,
+                DepartmentChecklistSuppression.department_id == department_id,
+                DepartmentChecklistSuppression.deleted_at.is_(None),
+            )
             stmt = stmt.where(
                 or_(
                     ClearanceChecklistItem.department_id.is_(None),
                     ClearanceChecklistItem.department_id == department_id,
-                )
+                ),
+                ClearanceChecklistItem.id.not_in(suppressed),
             )
         if function is not None:
             stmt = stmt.where(ClearanceChecklistItem.function == function)

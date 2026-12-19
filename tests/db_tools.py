@@ -135,8 +135,12 @@ def drop_database(name: str) -> None:
         with admin.connect() as conn:
             conn.execute(
                 text(
+                    # Client sessions only: an autovacuum worker on a fresh database runs
+                    # as the bootstrap superuser, cannot be terminated by this role, and
+                    # DROP DATABASE cancels it by itself (package 5 run 3, BLOCKERS B6).
                     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :n AND pid <> pg_backend_pid()"
+                    "WHERE datname = :n AND pid <> pg_backend_pid() "
+                    "AND backend_type = 'client backend'"
                 ),
                 {"n": name},
             )

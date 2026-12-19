@@ -48,9 +48,24 @@ def _make_user(db: Session, company_id: uuid.UUID, role: UserRole, email: str) -
     return u
 
 
+def _grant(db: Session, company_id: uuid.UUID, key: str) -> None:
+    """Package 6: assigning and waiving are owner-only until the owner grants them."""
+    db.add(
+        RolePermission(
+            company_id=company_id,
+            role=UserRole.hr_admin.value,
+            permission_key=key,
+            level=PermissionLevel.operate.value,
+            scope=PermissionScope.company.value,
+        )
+    )
+    db.commit()
+
+
 def test_A1_A2_clearance_blocked_until_assets_resolved(
     client: TestClient, db: Session, company_a: TenantContext
 ):
+    _grant(db, company_a.company_id, "hr.asset_assign")
     emp_no_assets = _make_emp(db, company_a.company_id, "EMP-A1")
     emp_no_assets.resignation_status = ResignationStatus.approved
     emp_no_assets.last_working_date = datetime.now(UTC).date() + timedelta(days=5)
@@ -129,6 +144,7 @@ def test_A1_A2_clearance_blocked_until_assets_resolved(
 def test_A3_one_open_assignment_enforced_by_db(
     client: TestClient, db: Session, company_a: TenantContext
 ):
+    _grant(db, company_a.company_id, "hr.asset_assign")
     emp1 = _make_emp(db, company_a.company_id, "EMP-A3-1")
     emp2 = _make_emp(db, company_a.company_id, "EMP-A3-2")
     asset = client.post(
@@ -169,6 +185,7 @@ def test_A3_one_open_assignment_enforced_by_db(
 def test_A4_A6_A7_A8_recovery_waiver_override_and_permission(
     client: TestClient, db: Session, company_a: TenantContext
 ):
+    _grant(db, company_a.company_id, "hr.asset_assign")
     emp = _make_emp(db, company_a.company_id, "EMP-A4")
     emp.resignation_status = ResignationStatus.approved
     emp.last_working_date = datetime.now(UTC).date()
@@ -194,7 +211,7 @@ def test_A4_A6_A7_A8_recovery_waiver_override_and_permission(
     assert ret.status_code == 200
     assert Decimal(ret.json()["effective_recovery_amount"]) == Decimal("250.00")
 
-    # A7: hr_admin without hr.asset_recovery cannot waive or override (403)
+    # A7: hr_admin without hr.asset_waive / hr.asset_recovery cannot waive or override (403)
     r_forbid_waive = client.post(
         f"/api/v1/assets/assignments/{asgn['id']}/waive",
         json={"reason": "test"},
@@ -209,7 +226,9 @@ def test_A4_A6_A7_A8_recovery_waiver_override_and_permission(
     )
     assert r_forbid_override.status_code == 403
 
-    # Grant hr.asset_recovery to hr_admin -> now succeeds with no code change
+    # Grant hr.asset_recovery and (package 6) hr.asset_waive to hr_admin -> now succeeds
+    # with no code change
+    _grant(db, company_a.company_id, "hr.asset_waive")
     db.add(
         RolePermission(
             company_id=company_a.company_id,

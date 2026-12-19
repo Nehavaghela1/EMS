@@ -432,10 +432,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/assets"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/assets"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("PUT", "/api/v1/assets/{asset_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
-    ("POST", "/api/v1/assets/{asset_id}/issue"): ROLES(UserRole.hr_admin, UserRole.owner),
-    ("POST", "/api/v1/assets/assignments/{assignment_id}/return"): ROLES(
-        UserRole.hr_admin, UserRole.owner
-    ),
+    ("POST", "/api/v1/assets/{asset_id}/issue"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/return"): ROLES(UserRole.owner),
     ("POST", "/api/v1/assets/assignments/{assignment_id}/waive"): ROLES(UserRole.owner),
     ("POST", "/api/v1/assets/assignments/{assignment_id}/fnf-override"): ROLES(UserRole.owner),
     ("GET", "/api/v1/assets/employees/{employee_id}"): ROLES(
@@ -450,6 +448,32 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/assets/checklist-items/suppressions"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    # Package 6
+    ("GET", "/api/v1/assets/categories"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/assets/categories"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("PUT", "/api/v1/assets/categories/{category_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/assets/heads"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/my"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/my/returns"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("POST", "/api/v1/assets/assignments/{assignment_id}/submit-return"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/returns/inbox"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("POST", "/api/v1/assets/returns/{return_id}/respond"): ROLES(
+        UserRole.hr_admin, UserRole.manager, UserRole.employee, UserRole.owner
+    ),
+    ("GET", "/api/v1/assets/damages"): ROLES(UserRole.owner),
+    ("GET", "/api/v1/assets/damages/{damage_id}"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/assets/damages/{damage_id}/charge"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/assets/damages/{damage_id}/waive"): ROLES(UserRole.owner),
     ("GET", "/api/v1/performance/kras"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("POST", "/api/v1/performance/kras"): ROLES(UserRole.hr_admin, UserRole.owner),
     ("DELETE", "/api/v1/performance/kras/{kra_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
