@@ -75,6 +75,8 @@ _EVENTS = (
     # People
     _E("probation_due_soon", "People", "A probation ends soon", ("hr",)),
     _E("calendar_reminder", "Calendar", "A calendar reminder is due", ("employee",)),
+    # Chat (package 7)
+    _E("chat_mention", "Chat", "Someone mentioned you in a chat", ("employee",)),
     _E("profile_change_approved", "People", "Profile change approved", ("employee",)),
     _E("profile_change_rejected", "People", "Profile change rejected", ("employee",)),
     _E("letter_issued", "People", "Letter issued", ("employee",)),

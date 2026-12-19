@@ -203,6 +203,36 @@ def cleanup_old_notifications_task() -> int:
         db.close()
 
 
+@celery_app.task(name="app.workers.tasks.platform.sweep_chat_retention_task")
+def sweep_chat_retention_task() -> dict[str, int]:
+    """Package 7: daily at 03:15 UTC. For each company, permanently deletes chat messages
+    older than its ``chat.retention_days`` with their attachments and mentions, and logs
+    the counts removed per company (never a message body)."""
+    from app.modules.chat.service import ChatService
+    from app.modules.identity.models import Company
+
+    db = get_task_db_session()
+    totals = {"companies": 0, "messages": 0, "attachments": 0, "mentions": 0, "files": 0}
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        company_ids = list(db.scalars(select(Company.id)).all())
+        for cid in company_ids:
+            bind_tenant_to_session(db, company_id=cid, is_platform_admin=False)
+            removed = ChatService(db).sweep_retention(cid)
+            totals["companies"] += 1
+            for key in ("messages", "attachments", "mentions", "files"):
+                totals[key] += int(removed[key])
+            if removed["messages"]:
+                logger.info(
+                    "chat_retention_swept",
+                    extra={"company_id": str(cid), **removed},
+                )
+        logger.info("chat_retention_sweep_done", extra=totals)
+        return totals
+    finally:
+        db.close()
+
+
 def get_page_fetcher() -> PageFetcher:
     """The fetcher the rate check uses. Overridable by tests, which never call a real site."""
     return OfficialPageFetcher()
