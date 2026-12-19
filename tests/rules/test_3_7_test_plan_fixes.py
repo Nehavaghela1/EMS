@@ -53,4 +53,7 @@ def test_every_hard_coded_notification_link_is_a_real_app_page() -> None:
     links |= set(re.findall(r'_PAGE_URL = "(/[^"]+)"', sources))
     assert links, "no notification links found"
     for link in links:
-        assert link in routes, f"{link} is not a frontend route"
+        # A query string picks a tab or filter on the page; the page itself
+        # (the part before "?") must be a real route.
+        page = link.split("?", 1)[0]
+        assert page in routes, f"{link} is not a frontend route"
