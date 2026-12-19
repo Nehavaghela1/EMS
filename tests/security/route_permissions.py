@@ -1345,6 +1345,25 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): RouteRequirement(
         "hr.employees", PermissionLevel.view, PermissionScope.own
     ),
+    # Package 7: chat rebuild.
+    ("GET", "/api/v1/chat/people"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/chat/threads/{thread_id}/messages/upload"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/chat/threads/{thread_id}/read"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/chat/threads/{thread_id}/typing"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/chat/attachments/{attachment_id}/link"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/chat/stream"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
     ("GET", "/api/v1/performance/templates"): RouteRequirement(
         "performance.cycles", PermissionLevel.view, PermissionScope.company
     ),

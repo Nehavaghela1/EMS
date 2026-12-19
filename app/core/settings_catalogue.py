@@ -535,6 +535,34 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
+    # -- package 7: chat ----------------------------------------------------------
+    SettingSpec(
+        key="chat.retention_days",
+        section="chat",
+        label="Keep chat messages for (days)",
+        description=(
+            "Messages older than this are deleted for good, with their attachments and"
+            " mentions, by a nightly sweep."
+        ),
+        type=SettingType.integer,
+        default=365,
+        minimum=Decimal("30"),
+        maximum=Decimal("3650"),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="chat.attachment_max_mb",
+        section="chat",
+        label="Largest chat attachment (MB)",
+        description="A file above this size is refused when it is sent.",
+        type=SettingType.integer,
+        default=10,
+        minimum=Decimal("1"),
+        maximum=Decimal("25"),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
     # -- phase 6 (offboarding): exit reasons -----------------------------------
     SettingSpec(
         key="hr.exit_reasons",

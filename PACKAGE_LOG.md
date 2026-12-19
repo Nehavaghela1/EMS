@@ -90,7 +90,7 @@ Known problems left open:
 
 ## Package 6 — Assets (categories, depreciation, return and damage flow)
 Branch: feat/assets-06-lifecycle     Cut from: feat/payroll-05-run-wizard (5 not pushed, B6) — this branch carries package 5
-Status: pushed with known flake (1 full run)
+Status: pushed with known flake (1 full run) — BUT the push carried package 5's unproven code (merge db30268) against S10; package 6 has never been gated without package 5. Pushed head 82713fb; CI dispatched as run 50454170013.
 Commits: 2c253fb categories, depreciation, return/damage flow (migration e7b3c9a1d5f2 ← d2a6c8e4f1b9) · 34dd47e asset screens, clearance switch-off, Drawer focus fix · db30268 merge of package 5 · (this log)
 Suite: 1 failed, 3462 passed, 1 skipped (failure = test_locale_date_format, EPF 2026-11-01)
 
@@ -108,3 +108,23 @@ Decisions the next package inherits:
 
 Known problems left open:
 - "Request an asset", "Team assets", org "Assignments" not built (B4). Return photos are FileObjects: a head may not open them via the generic link.
+
+## Package 7 — Chat rebuild (attachments, mentions, read state, retention, live stream)
+Branch: feat/chat-07-rebuild     Cut from: feat/assets-06-lifecycle 82713fb (carries packages 5 and 6)
+Status: run 1 = 1 failed (known flake test_locale_date_format, EPF 2026-11-01), 3493 passed, 1 skipped; scratch-DB drop test passed. Run 2 on a recreated ems_pro_test decides the push.
+Commits: d5a0362 backend (migration f4c8a2d6b1e3 ← e7b3c9a1d5f2) · 8269adc stream client, new-message popup · 626f5eb three-column chat screen · (this log)
+Checks by hand: 25 chat rule/isolation tests; 5 backend + 2 frontend mutations caught; vitest 105 files / 687 tests; build ok; lint clean.
+
+New shared code others must use, not rebuild:
+- app/core/event_stream.py — Redis pub/sub server-sent events, per user
+- app/modules/chat/repository.py — all chat queries; FileRepository.is_chat_attachment keeps chat files off the generic link
+- frontend/src/shared/stream.ts + ChatStreamWatcher (mounted in AppLayout) — one live stream per tab
+- frontend/src/shared/ui/Avatar.tsx
+
+Decisions the next package inherits:
+- New tables chat_attachments, chat_mentions, chat_reads, all with RLS.
+- Settings chat.retention_days = 365, chat.attachment_max_mb = 10; retention sweep (Celery beat) daily 03:15 UTC.
+- Notification event chat_mention. Chat reach follows the directory grant scope (B7, provisional).
+
+Known problems left open:
+- B7 waits for Neha's answer on whom an "own"-scope employee may chat with.

@@ -870,6 +870,11 @@ class FileService:
         if EmployeeDocumentRepository(self.db).is_file_attached_to_employee_document(file_id):
             raise NotFoundError("File object not found.")
 
+        # A chat attachment opens only through the chat link, for members of its thread
+        # (package 7); HR-level access to the generic link must not reach private chats.
+        if self.repo.is_chat_attachment(file_id):
+            raise NotFoundError("File object not found.")
+
         if not self.can_access(company_id, user, file_obj):
             raise NotFoundError("File object not found.")
 

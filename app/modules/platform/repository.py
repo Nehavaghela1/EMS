@@ -784,6 +784,16 @@ class FileRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def is_chat_attachment(self, file_id: uuid.UUID) -> bool:
+        from app.modules.chat.models import ChatAttachment
+
+        return (
+            self.db.query(ChatAttachment.id)
+            .filter(ChatAttachment.file_object_id == file_id)
+            .first()
+            is not None
+        )
+
     def create(
         self,
         company_id: uuid.UUID,

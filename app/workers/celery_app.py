@@ -71,6 +71,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.workers.tasks.platform.cleanup_old_notifications_task",
         "schedule": crontab(hour=2, minute=30),
     },
+    # Package 7: messages older than each company's chat.retention_days, for good.
+    "sweep-chat-retention-daily": {
+        "task": "app.workers.tasks.platform.sweep_chat_retention_task",
+        "schedule": crontab(hour=3, minute=15),
+    },
     "check-project-budget-alerts-daily": {
         "task": "app.workers.tasks.projects.check_project_budget_alerts_task",
         "schedule": crontab(hour=5, minute=0),

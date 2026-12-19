@@ -1,238 +1,203 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Button,
-  Card,
-  Drawer,
-  EmptyState,
-  FormRow,
-  PageHeader,
-  PageShell,
-  Select,
-} from "../../../shared/ui";
+import { useAuth } from "../../../app/auth-context";
+import { useCan } from "../../../app/useCan";
+import { parseApiError } from "../../../shared/api/errors";
 import {
   createChatThread,
+  deleteChatMessage,
+  editChatMessage,
   listChatMessages,
   listChatThreads,
+  markChatRead,
   sendChatMessage,
+  sendTyping,
+  type ChatMessageItem,
+  type ChatPerson,
 } from "../api";
-import { listEmployees } from "../../hr/api";
-import { useCan } from "../../../app/useCan";
+import { onChatEvent, onStreamStatus, type StreamStatus } from "../stream";
+import { Avatar } from "../components/Avatar";
+import { Composer, type Outgoing } from "../components/Composer";
+import { MemberPanel } from "../components/MemberPanel";
+import { MessageList } from "../components/MessageList";
+import { ThreadList, threadFace, threadTitle } from "../components/ThreadList";
 
+const FALLBACK_POLL_MS = 15_000;
+const TYPING_SHOWN_MS = 4000;
+
+/**
+ * Chat (package 7). Three columns: conversations, the conversation, its members. New
+ * messages, edits and typing arrive on the server-sent event stream; the page polls only
+ * while that stream is down. Every signed-in person has chat (hr.employees view own);
+ * whom they can reach is the server's decision.
+ */
 export function ChatPage() {
   const qc = useQueryClient();
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [composer, setComposer] = useState("");
-  const [newOpen, setNewOpen] = useState(false);
-  const [selectedEmpId, setSelectedEmpId] = useState("");
-  const [groupName, setGroupName] = useState("");
-  // Every /chat route is hr.employees view own. Picking a colleague also lists
-  // GET /employees, which is hr.employees view team.
+  const { user } = useAuth();
   const canChat = useCan("hr.employees", "view", "own");
-  const canListColleagues = useCan("hr.employees", "view", "team");
-  const canStartChat = canChat && canListColleagues;
+  const myId = user?.employee?.id ?? null;
+  const [params, setParams] = useSearchParams();
+  const activeId = params.get("thread");
+  const [error, setError] = useState<string | null>(null);
+  const [stream, setStream] = useState<StreamStatus>("connecting");
+  const [typing, setTyping] = useState<Record<string, number>>({});
+  // The read point when the thread was opened, for the "New messages" marker.
+  const [openedAt, setOpenedAt] = useState<{ id: string; from: string | null } | null>(null);
+  const opened = useRef<string | null>(null);
 
-  const threadsQuery = useQuery({
+  useEffect(() => onStreamStatus(setStream), []);
+  const poll = stream === "down" ? FALLBACK_POLL_MS : false;
+
+  const threads = useQuery({
     queryKey: ["chat", "threads"],
     queryFn: listChatThreads,
     enabled: canChat,
-    refetchInterval: 15000,
+    refetchInterval: poll,
   });
-
-  const messagesQuery = useQuery({
-    queryKey: ["chat", "messages", activeThreadId],
-    queryFn: () => listChatMessages(activeThreadId!),
-    enabled: canChat && Boolean(activeThreadId),
-    refetchInterval: activeThreadId ? 4000 : false,
+  const messages = useQuery({
+    queryKey: ["chat", "messages", activeId],
+    queryFn: () => listChatMessages(activeId!),
+    enabled: canChat && Boolean(activeId),
+    refetchInterval: poll,
   });
+  const active = threads.data?.find((t) => t.id === activeId) ?? null;
 
-  const employeesQuery = useQuery({
-    queryKey: ["employees", "chat-directory"],
-    queryFn: () => listEmployees({ page: 1, limit: 100 }),
-    enabled: canStartChat,
-  });
-
+  // Remember the read point once per opened thread, before reading it moves.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && activeThreadId && !newOpen) {
-        setActiveThreadId(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeThreadId, newOpen]);
+    if (!active || opened.current === active.id) return;
+    opened.current = active.id;
+    setOpenedAt({ id: active.id, from: active.last_read_at });
+  }, [active]);
 
-  const sendMut = useMutation({
-    mutationFn: () => sendChatMessage(activeThreadId!, composer.trim()),
-    onSuccess: () => {
-      setComposer("");
-      qc.invalidateQueries({ queryKey: ["chat", "messages", activeThreadId] });
+  // Opening a thread reads it; the list's counts then refresh.
+  useEffect(() => {
+    if (messages.isSuccess) {
       qc.invalidateQueries({ queryKey: ["chat", "threads"] });
       qc.invalidateQueries({ queryKey: ["chat", "unread"] });
-    },
-  });
+    }
+  }, [messages.isSuccess, messages.dataUpdatedAt, qc]);
 
-  const createMut = useMutation({
-    mutationFn: () =>
-      createChatThread({
-        kind: groupName.trim() ? "group" : "direct",
-        name: groupName.trim() || null,
-        member_employee_ids: [selectedEmpId],
+  useEffect(
+    () =>
+      onChatEvent((event) => {
+        qc.invalidateQueries({ queryKey: ["chat", "threads"] });
+        if (event.type === "chat.typing") {
+          setTyping((t) => ({ ...t, [`${event.thread_id}:${event.name}`]: Date.now() }));
+          return;
+        }
+        if (event.thread_id === activeId) {
+          qc.invalidateQueries({ queryKey: ["chat", "messages", activeId] });
+          if (event.type === "chat.message") void markChatRead(event.thread_id, event.message_id);
+        }
       }),
-    onSuccess: (thread) => {
-      qc.invalidateQueries({ queryKey: ["chat", "threads"] });
-      setNewOpen(false);
-      setSelectedEmpId("");
-      setGroupName("");
-      setActiveThreadId(thread.id);
+    [qc, activeId],
+  );
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      const now = Date.now();
+      setTyping((all) =>
+        Object.fromEntries(Object.entries(all).filter(([, at]) => now - at < TYPING_SHOWN_MS)),
+      );
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const onError = (err: unknown) => setError(parseApiError(err).message);
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["chat", "messages", activeId] });
+    qc.invalidateQueries({ queryKey: ["chat", "threads"] });
+  };
+
+  const send = useMutation({
+    mutationFn: (out: Outgoing) => sendChatMessage(activeId!, out),
+    onSuccess: () => {
+      setError(null);
+      refresh();
     },
+    onError,
+  });
+  const start = useMutation({
+    mutationFn: (p: ChatPerson) =>
+      createChatThread({ kind: "direct", member_employee_ids: [p.employee_id] }),
+    onSuccess: (t) => {
+      setError(null);
+      qc.invalidateQueries({ queryKey: ["chat", "threads"] });
+      setParams({ thread: t.id });
+    },
+    onError,
   });
 
-  const threads = threadsQuery.data ?? [];
-  const messages = messagesQuery.data ?? [];
-  const employees = employeesQuery.data?.items ?? [];
+  const members = active?.members ?? [];
+  const others = members.filter((m) => m.employee_id !== myId);
+  const typingHere = Object.keys(typing)
+    .filter((k) => k.startsWith(`${activeId}:`))
+    .map((k) => k.slice((activeId ?? "").length + 1));
+
+  if (!canChat) return null;
 
   return (
-    <PageShell>
-      <PageHeader
-        actions={
-          canStartChat ? (
-            <Button variant="primary" onClick={() => setNewOpen(true)}>
-              New Chat
-            </Button>
-          ) : undefined
-        }
+    <div className="flex h-full min-h-0 bg-bg">
+      <ThreadList
+        threads={threads.data ?? []}
+        myId={myId}
+        activeId={activeId}
+        onOpen={(id) => setParams({ thread: id })}
+        onStart={(p) => start.mutate(p)}
       />
-
-      {canChat && (
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card>
-          <div className="flex flex-col gap-2">
-            {threads.length === 0 ? (
-              <EmptyState title="No conversations" description="Start a chat with a colleague." />
-            ) : (
-              threads.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveThreadId(t.id)}
-                  className={`text-left p-3 rounded-md border transition-colors ${
-                    activeThreadId === t.id
-                      ? "border-primary bg-primary-subtle"
-                      : "border-border bg-surface hover:bg-surface-muted"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-text-primary">
-                      {t.name || (t.kind === "direct" ? "Direct Message" : "Group Chat")}
-                    </span>
-                    {t.unread_count > 0 && (
-                      <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-primary text-white">
-                        {t.unread_count}
-                      </span>
-                    )}
-                  </div>
-                  {t.last_message_preview && (
-                    <div className="text-xs text-text-secondary truncate mt-1">
-                      {t.last_message_preview}
-                    </div>
-                  )}
-                </button>
-              ))
-            )}
-          </div>
-        </Card>
-
-        <div className="md:col-span-2">
-          <Card>
-            {!activeThreadId ? (
-              <EmptyState
-                title="Select a conversation"
-                description="Choose a thread from the list or start a new chat."
+      <section aria-label="Conversation" className="flex min-w-0 flex-1 flex-col bg-surface">
+        {error && (
+          <p role="alert" className="m-0 border-b border-danger bg-danger-bg px-4 py-2 text-label text-danger">
+            {error}
+          </p>
+        )}
+        {active ? (
+          <>
+            <header className="flex items-center gap-3 border-b border-border px-4 py-3">
+              <Avatar
+                name={threadTitle(active, myId)}
+                url={threadFace(active, myId)?.avatar_url ?? null}
+                seed={threadFace(active, myId)?.employee_id ?? active.id}
               />
-            ) : (
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-2 max-h-96 overflow-y-auto">
-                  {messages.length === 0 ? (
-                    <EmptyState title="No messages yet" description="Say hello to start the thread." />
-                  ) : (
-                    messages.map((m) => (
-                      <div key={m.id} className="p-2.5 rounded-md bg-surface-muted border border-border">
-                        <div className="flex items-center justify-between text-xs text-text-secondary mb-1">
-                          <span className="font-semibold text-text-primary">
-                            {m.sender_name || "Colleague"}
-                          </span>
-                          <span>{new Date(m.created_at).toLocaleTimeString()}</span>
-                        </div>
-                        <div className={`text-sm ${m.is_deleted ? "italic text-text-secondary" : "text-text-primary"}`}>
-                          {m.body}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="flex gap-2">
-                  <textarea
-                    rows={2}
-                    placeholder="Type a message... (Enter to send, Shift+Enter for newline)"
-                    value={composer}
-                    onChange={(e) => setComposer(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        if (composer.trim()) sendMut.mutate();
-                      }
-                    }}
-                    className="flex-1 rounded-md border border-border bg-surface px-3 py-2 text-body text-text-primary"
-                  />
-                  <Button
-                    variant="primary"
-                    onClick={() => sendMut.mutate()}
-                    disabled={!composer.trim() || sendMut.isPending}
-                  >
-                    Send
-                  </Button>
-                </div>
+              <div className="min-w-0">
+                <h2 className="m-0 truncate text-section font-semibold text-text-primary">
+                  {threadTitle(active, myId)}
+                </h2>
+                <p className="m-0 text-caption text-text-muted">
+                  {active.kind === "group" ? `${members.length} members` : "Direct message"}
+                  {stream === "down" && " · reconnecting…"}
+                </p>
               </div>
-            )}
-          </Card>
-        </div>
-      </div>
-      )}
-
-      {canStartChat && (
-      <Drawer open={newOpen} onClose={() => setNewOpen(false)} title="Start a Chat">
-        <div className="flex flex-col gap-3">
-          <FormRow label="Colleague" required>
-            <Select value={selectedEmpId} onChange={(e) => setSelectedEmpId(e.target.value)}>
-              <option value="">Select colleague...</option>
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.employee_code} — {e.first_name} {e.last_name}
-                </option>
-              ))}
-            </Select>
-          </FormRow>
-          <FormRow label="Group Name (optional)">
-            <input
-              type="text"
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-              placeholder="Leave blank for direct message"
-              className="w-full rounded-md border border-border bg-surface px-3 py-2 text-body"
+            </header>
+            <MessageList
+              messages={messages.data ?? []}
+              myId={myId}
+              members={members}
+              unreadFrom={openedAt?.id === active.id ? openedAt.from : undefined}
+              typing={typingHere}
+              onEdit={(m: ChatMessageItem, body: string) =>
+                editChatMessage(active.id, m.id, body).then(refresh, onError)
+              }
+              onDelete={(m: ChatMessageItem) => {
+                deleteChatMessage(active.id, m.id).then(refresh, onError);
+              }}
             />
-          </FormRow>
-          <Button
-            variant="primary"
-            onClick={() => createMut.mutate()}
-            disabled={!selectedEmpId || createMut.isPending}
-          >
-            Start Conversation
-          </Button>
-        </div>
-      </Drawer>
-      )}
-    </PageShell>
+            <Composer
+              members={others}
+              sending={send.isPending}
+              onSend={(out) => send.mutateAsync(out)}
+              onTyping={() => void sendTyping(active.id).catch(() => undefined)}
+            />
+          </>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-text-muted">
+            <span aria-hidden="true" className="text-page-title">💬</span>
+            <p className="m-0 text-body">Pick a conversation, or start one with New chat.</p>
+          </div>
+        )}
+      </section>
+      {active && <MemberPanel members={members} myId={myId} />}
+    </div>
   );
 }
