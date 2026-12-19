@@ -15,12 +15,13 @@ from app.modules.payroll.models import (
     PayrollAdjustment,
     PayrollBonus,
     PayrollDeductionRecovery,
+    PayrollItem,
     PayrollLopReversal,
     PayrollLopSummary,
     PayrollRun,
-    PayrollRunPayment,
     PayrollRunStatus,
     PayrollRunStep,
+    PayrollRunType,
     StatutoryConfig,
 )
 
@@ -178,23 +179,41 @@ class PayrunStepsRepository:
         )
         return self.db.execute(stmt).scalar_one_or_none()
 
-    # Payments (8.6) ----------------------------------------------------------
+    # Net Salary Review and compare (8.6) ------------------------------------
 
-    def list_run_payments(
-        self, company_id: uuid.UUID, run_id: uuid.UUID
-    ) -> list[PayrollRunPayment]:
-        stmt = select(PayrollRunPayment).where(
-            PayrollRunPayment.company_id == company_id,
-            PayrollRunPayment.payroll_run_id == run_id,
+    def list_run_items(self, company_id: uuid.UUID, run_id: uuid.UUID) -> list[PayrollItem]:
+        stmt = select(PayrollItem).where(
+            PayrollItem.company_id == company_id,
+            PayrollItem.payroll_run_id == run_id,
+            PayrollItem.deleted_at.is_(None),
         )
         return list(self.db.execute(stmt).scalars().all())
 
-    def get_run_payment(
+    def get_run_item(
         self, company_id: uuid.UUID, run_id: uuid.UUID, employee_id: uuid.UUID
-    ) -> PayrollRunPayment | None:
-        stmt = select(PayrollRunPayment).where(
-            PayrollRunPayment.company_id == company_id,
-            PayrollRunPayment.payroll_run_id == run_id,
-            PayrollRunPayment.employee_id == employee_id,
+    ) -> PayrollItem | None:
+        stmt = select(PayrollItem).where(
+            PayrollItem.company_id == company_id,
+            PayrollItem.payroll_run_id == run_id,
+            PayrollItem.employee_id == employee_id,
+            PayrollItem.deleted_at.is_(None),
+        )
+        return self.db.execute(stmt).scalars().first()
+
+    def previous_finalized_run(
+        self, company_id: uuid.UUID, year: int, month: int
+    ) -> PayrollRun | None:
+        """The latest approved or paid regular run before (year, month)."""
+        stmt = (
+            select(PayrollRun)
+            .where(
+                PayrollRun.company_id == company_id,
+                PayrollRun.run_type == PayrollRunType.regular,
+                PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+                PayrollRun.deleted_at.is_(None),
+                (PayrollRun.year * 100 + PayrollRun.month) < year * 100 + month,
+            )
+            .order_by(PayrollRun.year.desc(), PayrollRun.month.desc())
+            .limit(1)
         )
         return self.db.execute(stmt).scalar_one_or_none()

@@ -18,6 +18,7 @@ from app.modules.payroll.models import (
     PayrollAdjustment,
     PayrollBonus,
     PayrollDeductionRecovery,
+    PayrollItem,
     PayrollLopReversal,
     PayrollLopSummary,
     PayrollRun,
@@ -704,25 +705,41 @@ class PayrunStepsService:
 
     # ── Net Salary Review & Compare Drawer (8.6) ─────────────────────────────
 
+    def _previous_items(self, company_id: UUID, run: PayrollRun) -> dict[UUID, PayrollItem]:
+        prev = self.repo.previous_finalized_run(company_id, run.year, run.month)
+        if prev is None:
+            return {}
+        return {i.employee_id: i for i in self.repo.list_run_items(company_id, prev.id)}
+
     def get_net_salary_review(self, company_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
+        """8.6: per employee, previous and current gross, payable days (working - LOP) and
+        LOP days, percent change, and what moved."""
         run = self._get_run_or_404(company_id, run_id)
-        payments = self.repo.list_run_payments(company_id, run_id)
+        previous = self._previous_items(company_id, run)
         results = []
-        for p in payments:
-            curr_gross = _q2(Decimal(p.amount or 0))
-            prev_gross = Decimal("0.00")
-            pct = Decimal("0.00")
-            reasons = ["Processed for first time"]
+        for cur in self.repo.list_run_items(company_id, run_id):
+            prev = previous.get(cur.employee_id)
+            curr_gross = _q2(Decimal(cur.gross_salary))
+            prev_gross = _q2(Decimal(prev.gross_salary)) if prev else Decimal("0.00")
+            if prev is None:
+                reasons = ["Processed for first time"]
+            else:
+                reasons = []
+                if Decimal(prev.lop_days) != Decimal(cur.lop_days):
+                    reasons.append("Loss of pay days")
+                reasons.extend(
+                    row["name"] for row in _compare_lines(prev, cur) if Decimal(row["change"]) != 0
+                )
             results.append(
                 {
-                    "employee_id": str(p.employee_id),
+                    "employee_id": str(cur.employee_id),
                     "previous_gross": str(prev_gross),
-                    "previous_payable_days": "0.00",
-                    "previous_lop_days": "0.00",
+                    "previous_payable_days": str(_payable(prev)) if prev else "0.0",
+                    "previous_lop_days": str(prev.lop_days) if prev else "0.0",
                     "current_gross": str(curr_gross),
-                    "current_payable_days": "30.00",
-                    "current_lop_days": "0.00",
-                    "percent_change": str(pct),
+                    "current_payable_days": str(_payable(cur)),
+                    "current_lop_days": str(cur.lop_days),
+                    "percent_change": str(_pct(prev_gross, curr_gross)),
                     "reasons": reasons,
                     "period_year": run.year,
                     "period_month": run.month,
@@ -733,33 +750,52 @@ class PayrunStepsService:
     def get_employee_compare(
         self, company_id: UUID, run_id: UUID, employee_id: UUID
     ) -> list[dict[str, Any]]:
-        self._get_run_or_404(company_id, run_id)
-        p = self.repo.get_run_payment(company_id, run_id, employee_id)
-        if not p:
-            raise NotFoundError(f"PayrollRunPayment for employee {employee_id} not found")
-        gross = _q2(Decimal(p.amount or 0))
-        deductions = Decimal("0.00")
-        net = _q2(Decimal(p.amount or 0))
-        return [
-            {
-                "name": "Gross Earnings",
-                "previous_amount": "0.00",
-                "current_amount": str(gross),
-                "change": str(gross),
-                "change_percent": "100.00" if gross > 0 else "0.00",
-            },
-            {
-                "name": "Total Deductions",
-                "previous_amount": "0.00",
-                "current_amount": str(deductions),
-                "change": str(deductions),
-                "change_percent": "100.00" if deductions > 0 else "0.00",
-            },
-            {
-                "name": "Net Pay",
-                "previous_amount": "0.00",
-                "current_amount": str(net),
-                "change": str(net),
-                "change_percent": "100.00" if net > 0 else "0.00",
-            },
-        ]
+        """8.6: one row per pay item of either period: every earning, deduction and
+        contribution, new or gone ones included."""
+        run = self._get_run_or_404(company_id, run_id)
+        cur = self.repo.get_run_item(company_id, run_id, employee_id)
+        if cur is None:
+            raise NotFoundError("Employee not found in this run")
+        prev = self._previous_items(company_id, run).get(employee_id)
+        return _compare_lines(prev, cur)
+
+
+_KINDS = (
+    ("earning", "earnings_json"),
+    ("deduction", "deductions_json"),
+    ("contribution", "employer_contributions_json"),
+)
+
+
+def _payable(item: PayrollItem) -> Decimal:
+    return Decimal(item.working_days) - Decimal(item.lop_days)
+
+
+def _pct(previous: Decimal, current: Decimal) -> Decimal:
+    if previous == 0:
+        return Decimal("100.00") if current != 0 else Decimal("0.00")
+    return _q2((current - previous) * Decimal("100") / previous)
+
+
+def _compare_lines(prev: PayrollItem | None, cur: PayrollItem) -> list[dict[str, Any]]:
+    """Every pay line of either item, matched by code: current order first, then the
+    lines only the previous period had."""
+    rows: list[dict[str, Any]] = []
+    for kind, attr in _KINDS:
+        cur_lines = {ln["code"]: ln for ln in (getattr(cur, attr) or [])}
+        prev_lines = {ln["code"]: ln for ln in (getattr(prev, attr) or [])} if prev else {}
+        for code in list(cur_lines) + [c for c in prev_lines if c not in cur_lines]:
+            line = cur_lines.get(code) or prev_lines[code]
+            p = _q2(Decimal(prev_lines[code]["amount"])) if code in prev_lines else Decimal("0.00")
+            c = _q2(Decimal(cur_lines[code]["amount"])) if code in cur_lines else Decimal("0.00")
+            rows.append(
+                {
+                    "name": line["name"],
+                    "kind": kind,
+                    "previous_amount": str(p),
+                    "current_amount": str(c),
+                    "change": str(_q2(c - p)),
+                    "change_percent": str(_pct(p, c)),
+                }
+            )
+    return rows

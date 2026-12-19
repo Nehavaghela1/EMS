@@ -30,6 +30,7 @@ export interface NetSalaryReviewRow {
 
 export interface CompareItemRow {
   name: string;
+  kind: 'earning' | 'deduction' | 'contribution';
   previous_amount: string;
   current_amount: string;
   change: string;
