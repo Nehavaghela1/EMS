@@ -72,6 +72,9 @@ class PerformanceCycle(TenantBase):
     status: Mapped[CycleStatus] = mapped_column(
         SAEnum(CycleStatus, name="cycle_status"), nullable=False, default=CycleStatus.draft
     )
+    template_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("appraisal_templates.id", ondelete="RESTRICT"), nullable=True
+    )
     self_review_deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
     manager_review_deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
     #: Phase 9 (9.4): the employees this cycle is for; None means everyone.
@@ -447,3 +450,167 @@ class PotentialBand(TenantBase):
     min_score: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
     max_score: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class AppraisalTemplate(TenantBase):
+    __tablename__ = "appraisal_templates"
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_appraisal_templates_company_name"),
+    )
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    includes_self_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    includes_multi_rater: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    includes_manager_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    includes_normalization: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Multi-rater settings
+    multi_rater_selected_by: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="employee_or_manager"
+    )
+    multi_rater_min: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    multi_rater_max: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    multi_rater_add_reportees_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    multi_rater_can_view_self_appraisal: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+
+    # Package 59 fields (created now, populated in 59)
+    rating_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    rating_decimal_places: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rating_allow_na: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    restrict_editing_final_rating: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    weights_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    normalization_distribution: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    publish_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
+    publish_outcomes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    allow_employee_feedback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # Step 5 "advanced" (PERFORMANCE_SPEC 2, step 5). The three hide_score_from_*
+    # switches are independent: each hides the score from one audience only.
+    round_off_score: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    hide_score_from_appraisee: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    hide_score_from_multi_raters: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    hide_score_from_reviewers: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    include_empty_modules: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    show_rating_guideline: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+
+class AppraisalTemplateSection(TenantBase):
+    __tablename__ = "appraisal_template_sections"
+    __table_args__ = (
+        UniqueConstraint(
+            "template_id", "review_type", "method", name="uq_template_section_type_method"
+        ),
+    )
+
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("appraisal_templates.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    review_type: Mapped[str] = mapped_column(
+        String(30), nullable=False
+    )  # self | multi_rater | manager
+    method: Mapped[str] = mapped_column(
+        String(30), nullable=False
+    )  # kra | goals | competency | review_questions
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    has_ratings: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    has_comments: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    ratings_mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    comments_mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Guideline document an admin uploads for the employee (step 2): a link to a
+    # file already stored through /files.
+    guideline_document_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class AppraisalTemplateReviewerLevel(TenantBase):
+    __tablename__ = "appraisal_template_reviewer_levels"
+    __table_args__ = (
+        UniqueConstraint("template_id", "level_order", name="uq_template_reviewer_level_order"),
+    )
+
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("appraisal_templates.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    level_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False, default="reporting_to")
+    depth: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class MultiRaterType(TenantBase):
+    __tablename__ = "multi_rater_types"
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_multi_rater_types_company_name"),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    disable_decline_rating: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ReviewRater(TenantBase):
+    __tablename__ = "review_raters"
+    __table_args__ = (
+        UniqueConstraint(
+            "cycle_id", "employee_id", "rater_id", name="uq_review_raters_cycle_emp_rater"
+        ),
+    )
+
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    rater_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    rater_type_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("multi_rater_types.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    declined_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    selected_by: Mapped[str] = mapped_column(String(20), nullable=False, default="employee")
+
+
+class RatingBand(TenantBase):
+    __tablename__ = "rating_bands"
+
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("appraisal_templates.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    min_score: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    max_score: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class AppraisalTemplateWeight(TenantBase):
+    __tablename__ = "appraisal_template_weights"
+    __table_args__ = (UniqueConstraint("template_id", "method", name="uq_template_weight_method"),)
+
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("appraisal_templates.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    method: Mapped[str] = mapped_column(String(30), nullable=False)
+    weight: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)

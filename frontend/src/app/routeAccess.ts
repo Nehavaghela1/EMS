@@ -61,6 +61,10 @@ export const ROUTE_ACCESS = {
   "/performance/review": { key: "performance.reviews", level: "view", scope: "team" },
   // GET /performance/kras, /skills, /competencies, /nine-box (eval_methods_router.py).
   "/performance/eval-methods": { key: "performance.cycles", level: "view", scope: "company" },
+  // GET /performance/templates (template_router.py).
+  "/performance/templates": { key: "performance.cycles", level: "view", scope: "company" },
+  // GET /performance/my-appraisal (template_router.py, own goals).
+  "/performance/my-appraisal": { key: "performance.goals", level: "view", scope: "own" },
 
   "/projects": { key: "projects.projects", level: "view" },
   "/projects/:id": { key: "projects.projects", level: "view" },

@@ -57,6 +57,7 @@ from app.modules.payroll.router import (
 )
 from app.modules.performance.eval_methods_router import router as eval_methods_router
 from app.modules.performance.router import performance_router
+from app.modules.performance.template_router import router as performance_templates_router
 from app.modules.platform.router import (
     announcements_router,
     approval_flows_router,
@@ -198,6 +199,7 @@ app.include_router(platform_router, prefix=settings.API_V1_PREFIX)
 app.include_router(saved_views_router, prefix=settings.API_V1_PREFIX)
 app.include_router(dashboard_layouts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(calendar_router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_templates_router, prefix=settings.API_V1_PREFIX)
 app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
 
