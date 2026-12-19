@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ValidationLog } from "../components/ValidationLog";
 import { parseApiError } from "../../../shared/api/errors";
 import { listEmployees, type Employee } from "../../hr/api";
 import { Can } from "../../../app/Can";
@@ -30,6 +31,7 @@ import {
 
 const TABS = [
   { id: "readiness", label: "Readiness" },
+  { id: "validation", label: "Validation log" },
   { id: "one_off", label: "One-off pay" },
   { id: "holds", label: "Holds" },
   { id: "overrides", label: "Statutory overrides" },
@@ -55,6 +57,7 @@ export function PayrollInputsPage() {
   // Each tab shows only when its list call passes: readiness needs runs operate.
   const allowed: Record<TabId, boolean> = {
     readiness: useCan("payroll.runs", "operate", "company"),
+    validation: useCan("payroll.runs", "operate", "company"),
     one_off: useCan("payroll.adjustments", "view", "company"),
     holds: useCan("payroll.holds", "view", "company"),
     overrides: useCan("payroll.statutory_overrides", "view", "company"),
@@ -108,13 +111,14 @@ export function PayrollInputsPage() {
           )}
         </div>
       </div>
-      <div role="tabpanel" className="px-8 py-6 flex-1 overflow-auto max-w-5xl">
+      <div role="tabpanel" className="px-8 py-6 flex-1 overflow-auto">
         {error && (
           <p role="alert" className="mb-4 text-sm text-red-700 border border-red-200 rounded-md px-4 py-3">
             {error}
           </p>
         )}
         {tab === "readiness" && <ReadinessTab period={period} onError={setError} />}
+        {tab === "validation" && <ValidationLog month={period.month} year={period.year} />}
         {tab === "one_off" && <OneOffTab period={period} employees={employees} names={names} onError={setError} />}
         {tab === "holds" && <HoldsTab period={period} employees={employees} names={names} onError={setError} />}
         {tab === "overrides" && <OverridesTab employees={employees} names={names} onError={setError} />}

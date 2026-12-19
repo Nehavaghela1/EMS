@@ -358,8 +358,9 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
     renderSetupPage("/payroll/setup?tab=pt_slabs");
 
     await waitFor(() => {
-      expect(payrollApi.listPtSlabs).toHaveBeenCalledWith("Gujarat");
-      expect(screen.getByText("Professional Tax Slabs (Gujarat)")).toBeInTheDocument();
+      // Package 5: no state is named in code; the server returns the company's states.
+      expect(payrollApi.listPtSlabs).toHaveBeenCalledWith();
+      expect(screen.getByRole("heading", { name: "Professional tax slabs" })).toBeInTheDocument();
     });
 
     expect(screen.getByText(/12,000\.01/i)).toBeInTheDocument();
@@ -370,8 +371,10 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
     renderSetupPage("/payroll/setup?tab=tax_slabs");
 
     await waitFor(() => {
-      expect(payrollApi.listTaxSlabs).toHaveBeenCalledWith("IN", "2026-2027", "new");
-      expect(screen.getByText(/Income Tax Slabs/i)).toBeInTheDocument();
+      // Package 5: the country is the company's; the year and regime are filters on screen.
+      const y = new Date().getFullYear();
+      expect(payrollApi.listTaxSlabs).toHaveBeenCalledWith("IN", `${y}-${y + 1}`, undefined);
+      expect(screen.getByRole("heading", { name: "Income tax slabs" })).toBeInTheDocument();
     });
 
     // Work prompt 34: an Indian company's screens group the Indian way, from its locale.

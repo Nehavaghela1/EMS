@@ -66,6 +66,7 @@ import {
   SignInPolicySettings,
 } from "../modules/settings/pages/ModuleSettingsPages";
 import { RaisesPage } from "../modules/payroll/pages/RaisesPage";
+import { FnFPage } from "../modules/payroll/pages/FnFPage";
 import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
 import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
 import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
@@ -86,7 +87,7 @@ import { RequireAuth } from "../shared/components/RequireAuth";
 import { AccessGuard } from "../shared/components/AccessGuard";
 import { PublicOnly } from "../shared/components/PublicOnly";
 import { NotFoundPage } from "../shared/components/NotFoundPage";
-import { ROUTE_ACCESS, type RoutePath } from "./routeAccess";
+import { ROUTE_ACCESS, canOpen, type RoutePath } from "./routeAccess";
 import { AppLayout } from "./AppLayout";
 
 import { useAuth } from "./auth-context";
@@ -111,6 +112,20 @@ function Protected({ path, children }: { path: RoutePath; children: ReactNode })
  * seeing a form for a session they already have. */
 function Public({ children }: { children: ReactNode }) {
   return <PublicOnly>{children}</PublicOnly>;
+}
+
+/** `/payroll` opens on the payroll structure first (package 5, fix 1); someone who may
+ * not open it lands on the next payroll screen they can, ending at their own payslip. */
+const PAYROLL_LANDING = ["/payroll/setup", "/payroll/run", "/payroll/payslip"] as const;
+
+function PayrollHome() {
+  const { user } = useAuth();
+  const to = PAYROLL_LANDING.find((p) => canOpen(user, p)) ?? "/payroll/payslip";
+  return (
+    <RequireAuth>
+      <Navigate to={to} replace />
+    </RequireAuth>
+  );
 }
 
 function RoleDefaultRedirect() {
@@ -276,6 +291,15 @@ export function AppRouter() {
         }
       />
 
+      <Route path="/payroll" element={<PayrollHome />} />
+      <Route
+        path="/payroll/fnf"
+        element={
+          <Protected path="/payroll/fnf">
+            <FnFPage />
+          </Protected>
+        }
+      />
       <Route
         path="/payroll/setup"
         element={

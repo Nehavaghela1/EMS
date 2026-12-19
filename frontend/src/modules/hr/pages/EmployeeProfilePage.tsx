@@ -1096,7 +1096,18 @@ export function EmployeeProfilePage() {
                     },
                   ]
                 : []),
-            ].map((tab) => (
+            ]
+              // Package 5 fix 10: a tab is drawn only when its own request is allowed, so a
+              // click never ends in the 403 access popup. Salary: own record with an own
+              // grant, anyone else's with a company grant. Payslips: company grant only
+              // (GET /payroll/payslips/{id}); people see their own under My payslips.
+              .filter((tab) => {
+                const own = user?.employee?.id === e.id;
+                if (tab.id === "salary") return canGrant(user, "payroll.salary", "view", own ? "own" : "company");
+                if (tab.id === "payslips") return canGrant(user, "payroll.payslips", "view", "company");
+                return true;
+              })
+              .map((tab) => (
               <button
                 key={tab.id}
                 type="button"

@@ -302,7 +302,7 @@ export function PlatformStatutoryPage() {
 
   const ptSlabsQuery = useQuery({
     queryKey: ["platform", "pt-slabs"],
-    queryFn: () => listPtSlabs("Gujarat"),
+    queryFn: () => listPtSlabs(),
     enabled: activeTab === "pt_slabs",
   });
 

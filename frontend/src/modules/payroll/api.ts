@@ -373,15 +373,16 @@ export async function updateStatutoryConfig(
   return res.data;
 }
 
-export async function listPtSlabs(state = "Gujarat"): Promise<PtSlab[]> {
-  const res = await apiClient.get<PtSlab[]>("/payroll/pt-slabs", { params: { state } });
+/** The PT slabs recorded for the company's states (the server picks them). */
+export async function listPtSlabs(): Promise<PtSlab[]> {
+  const res = await apiClient.get<PtSlab[]>("/payroll/pt-slabs");
   return res.data;
 }
 
 export async function listTaxSlabs(
-  country = "IN",
-  financial_year = "2026-2027",
-  regime = "new"
+  country: string,
+  financial_year: string,
+  regime?: string,
 ): Promise<TaxSlab[]> {
   const res = await apiClient.get<TaxSlab[]>("/payroll/tax-slabs", {
     params: { country, financial_year, regime },
@@ -923,26 +924,35 @@ export async function getEmployeeSalaryCertificate(employeeId: string): Promise<
   return res.data;
 }
 
+/** A PDF reply as a File named by the server (Content-Disposition), so a download
+ * keeps the server's file name; without that header the plain Blob comes back. */
+function namedPdf(res: { data: Blob; headers?: Record<string, unknown> }): Blob {
+  const header = String(res.headers?.["content-disposition"] ?? "");
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header);
+  if (!match || typeof File === "undefined") return res.data;
+  return new File([res.data], decodeURIComponent(match[1]), { type: res.data.type || "application/pdf" });
+}
+
 export async function downloadMyPayslipPdf(payrollItemId: string): Promise<Blob> {
-  const res = await apiClient.get(`/payroll/payslips/me/${payrollItemId}/pdf`, {
+  const res = await apiClient.get<Blob>(`/payroll/payslips/me/${payrollItemId}/pdf`, {
     responseType: "blob",
   });
-  return res.data;
+  return namedPdf(res);
 }
 
 export async function downloadMyTaxWorksheetPdf(month: number, year: number): Promise<Blob> {
-  const res = await apiClient.get("/payroll/tax-worksheet/me/pdf", {
+  const res = await apiClient.get<Blob>("/payroll/tax-worksheet/me/pdf", {
     params: { month, year },
     responseType: "blob",
   });
-  return res.data;
+  return namedPdf(res);
 }
 
 export async function downloadMySalaryCertificatePdf(): Promise<Blob> {
-  const res = await apiClient.get("/payroll/salary-certificate/me/pdf", {
+  const res = await apiClient.get<Blob>("/payroll/salary-certificate/me/pdf", {
     responseType: "blob",
   });
-  return res.data;
+  return namedPdf(res);
 }
 
 
@@ -965,6 +975,51 @@ export interface PayrollReadiness {
 
 export async function getPayrollReadiness(month: number, year: number): Promise<PayrollReadiness> {
   const { data } = await apiClient.get<PayrollReadiness>("/payroll/runs/readiness", { params: { month, year } });
+  return data;
+}
+
+/** Package 5: one finding of the run gate's validation log. */
+export interface PayrollValidation {
+  id: string;
+  period_year: number;
+  period_month: number;
+  run_type: "regular" | "off_cycle";
+  run_id: string | null;
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  employee_id: string | null;
+  entity_type: string | null;
+  entity_id: string | null;
+  is_overridable: boolean;
+  overridden_by: string | null;
+  overridden_at: string | null;
+  override_reason: string | null;
+}
+
+export interface PayrollValidationLog {
+  month: number;
+  year: number;
+  run_type: "regular" | "off_cycle";
+  /** Server-decided: no error is open (each fixed or overridden). */
+  can_run: boolean;
+  findings: PayrollValidation[];
+}
+
+export async function getPayrollValidationLog(month: number, year: number): Promise<PayrollValidationLog> {
+  const { data } = await apiClient.get<PayrollValidationLog>("/payroll/runs/validations", { params: { month, year } });
+  return data;
+}
+
+export async function refreshPayrollValidationLog(month: number, year: number): Promise<PayrollValidationLog> {
+  const { data } = await apiClient.post<PayrollValidationLog>("/payroll/runs/validations/refresh", null, {
+    params: { month, year },
+  });
+  return data;
+}
+
+export async function overridePayrollValidation(id: string, reason: string): Promise<PayrollValidation> {
+  const { data } = await apiClient.post<PayrollValidation>(`/payroll/runs/validations/${id}/override`, { reason });
   return data;
 }
 

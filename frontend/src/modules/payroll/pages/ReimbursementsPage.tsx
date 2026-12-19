@@ -210,7 +210,7 @@ export function ReimbursementsPage() {
   };
 
   return (
-    <div className="container">
+    <div className="w-full">
       <div className="page-header flex justify-between align-center page-header-responsive">
         <div />
         {canClaim && (

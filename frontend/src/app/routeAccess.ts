@@ -50,6 +50,7 @@ export const ROUTE_ACCESS = {
   "/payroll/reimbursements": { key: "payroll.reimbursements", level: "view" },
   "/payroll/raises": { key: "payroll.raises", level: "view", scope: "team" },
   "/payroll/inputs": { key: "payroll.adjustments", level: "view", scope: "company" },
+  "/payroll/fnf": { key: "hr.fnf", level: "view", scope: "company" },
 
   "/performance": { key: "performance.pips", level: "view", scope: "team" },
   "/performance/goals": { key: "performance.goals", level: "view" },

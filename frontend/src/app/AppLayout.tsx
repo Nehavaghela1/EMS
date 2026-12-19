@@ -141,12 +141,13 @@ export const NAV_SECTIONS: NavSection[] = [
     id: "payroll",
     label: "Payroll",
     children: [
+      { to: "/payroll/setup", label: "Payroll Setup" },
+      { to: "/payroll/run", label: "Pay Runs" },
       { to: "/payroll/payslip", label: "Salary Details" },
       { to: "/payroll/documents", label: "Documents" },
-      { to: "/payroll/run", label: "Pay Runs" },
-      { to: "/payroll/setup", label: "Payroll Setup" },
       { to: "/payroll/raises", label: "Raises" },
       { to: "/payroll/reimbursements", label: "Reimbursements" },
+      { to: "/payroll/fnf", label: "F&F" },
     ],
     icon: (active) => (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={active ? "currentColor" : "#64748b"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

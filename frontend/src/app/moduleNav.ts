@@ -171,6 +171,7 @@ export const MODULE_NAV: ModuleNav[] = [
         { label: "Statements", to: "/payroll/documents", need: need("payroll.statements", "view", ORG) },
         { label: "Raises", to: "/payroll/raises", need: need("payroll.raises", "view", ORG) },
         { label: "Reimbursements", to: "/payroll/reimbursements", need: need("payroll.reimbursements", "view", ORG) },
+        { label: "F&F", to: "/payroll/fnf", need: need("hr.fnf", "view", ORG) },
       ],
     },
   },
@@ -234,7 +235,7 @@ export const NOT_BUILT_YET: Record<string, Partial<Record<NavScope, string[]>>> 
   },
   leave: { my: ["Apply", "My balance", "My requests"], team: ["Team balances"], org: ["Leave reports"] },
   attendance: { my: ["Regularize"], team: ["Approvals"], org: ["Rotation", "Penalties"] },
-  payroll: { my: ["My tax declarations"], team: ["Team reimbursements"], org: ["F&F"] },
+  payroll: { my: ["My tax declarations"], team: ["Team reimbursements"], org: [] },
   performance: {
     my: ["My appraisal", "My feedback"],
     team: ["My ratings to give", "Team summary"],
