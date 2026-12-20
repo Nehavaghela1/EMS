@@ -37,6 +37,7 @@ import { ProjectsListPage } from "../modules/projects/pages/ProjectsListPage";
 import { ProjectDetailPage } from "../modules/projects/pages/ProjectDetailPage";
 import { TimesheetsPage } from "../modules/projects/pages/TimesheetsPage";
 import { ProjectsCorePage } from "../modules/projects/pages/ProjectsCorePage";
+import { ProjectsTimePage } from "../modules/projects/pages/ProjectsTimePage";
 import { LocationListPage } from "../modules/settings/pages/LocationListPage";
 import { LocationFormPage } from "../modules/settings/pages/LocationFormPage";
 import { RolesPermissionsPage } from "../modules/settings/pages/RolesPermissionsPage";
@@ -479,6 +480,14 @@ export function AppRouter() {
         element={
           <Protected path="/projects/:projectId/workspace">
             <ProjectsCorePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/projects/time"
+        element={
+          <Protected path="/projects/time">
+            <ProjectsTimePage />
           </Protected>
         }
       />

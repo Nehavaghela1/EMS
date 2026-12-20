@@ -857,6 +857,33 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/projects/{project_id}/summary"): AUTHENTICATED,
     ("GET", "/api/v1/projects/{project_id}/tasks"): AUTHENTICATED,
     ("POST", "/api/v1/projects/{project_id}/tasks"): AUTHENTICATED,
+    ("GET", "/api/v1/projects/time/timer"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/time/timer/start"): ROLES(
+        UserRole.owner, UserRole.hr_admin, UserRole.manager
+    ),
+    ("POST", "/api/v1/projects/time/timer/pause"): ROLES(
+        UserRole.owner, UserRole.hr_admin, UserRole.manager
+    ),
+    ("POST", "/api/v1/projects/time/timer/resume"): ROLES(
+        UserRole.owner, UserRole.hr_admin, UserRole.manager
+    ),
+    ("POST", "/api/v1/projects/time/timer/stop"): ROLES(
+        UserRole.owner, UserRole.hr_admin, UserRole.manager
+    ),
+    ("GET", "/api/v1/projects/time/weekly-grid"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/time/weekly-grid"): ROLES(
+        UserRole.owner, UserRole.hr_admin, UserRole.manager
+    ),
+    ("POST", "/api/v1/projects/time/weekly-grid/copy-previous"): ROLES(
+        UserRole.owner, UserRole.hr_admin, UserRole.manager
+    ),
+    ("GET", "/api/v1/projects/time/utilization"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("POST", "/api/v1/projects/time/utilization/rebalance"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
+    ("GET", "/api/v1/projects/time/plan-vs-actual"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("GET", "/api/v1/projects/issues"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("POST", "/api/v1/projects/issues"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("GET", "/api/v1/search"): AUTHENTICATED,
     ("GET", "/api/v1/shifts"): AUTHENTICATED,
     ("POST", "/api/v1/shifts"): ROLES(UserRole.hr_admin),
