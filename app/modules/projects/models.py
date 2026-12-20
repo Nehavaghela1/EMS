@@ -510,3 +510,95 @@ class RunningTimer(TenantBase):
     __table_args__ = (
         UniqueConstraint("company_id", "user_id", name="uq_running_timers_company_user"),
     )
+
+
+class ClientUser(TenantBase):
+    __tablename__ = "client_users"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    client_org_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    portal_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "user_id", name="uq_client_users_company_user"),
+    )
+
+
+class ClientProjectAccess(TenantBase):
+    __tablename__ = "client_project_access"
+
+    client_user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("client_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    modules_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id", "client_user_id", "project_id", name="uq_client_project_access"
+        ),
+    )
+
+
+class TaskDependency(TenantBase):
+    __tablename__ = "task_dependencies"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    predecessor_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    successor_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    dependency_type: Mapped[str] = mapped_column(String(10), nullable=False, default="FS")
+    lag_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ProjectBaseline(TenantBase):
+    __tablename__ = "project_baselines"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    snapshot_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+
+
+class ProjectWorkflowRule(TenantBase):
+    __tablename__ = "project_workflow_rules"
+
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    trigger_event: Mapped[str] = mapped_column(String(100), nullable=False)
+    conditions_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    actions_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

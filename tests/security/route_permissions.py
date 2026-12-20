@@ -773,6 +773,44 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/projects/issues"): RouteRequirement(
         "projects.projects", PermissionLevel.operate, PermissionScope.company
     ),
+    # Package 15 — Client Portal
+    ("POST", "/api/v1/projects/client-users"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/client-users/{client_user_id}/deactivate"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/client-users/{client_user_id}/projects"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/portal/projects"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/portal/projects/{project_id}/tasks"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/projects/portal/projects/{project_id}/milestones"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.own
+    ),
+    # Package 16 — Gantt & Workflow Rules
+    ("GET", "/api/v1/projects/{project_id}/gantt"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/{project_id}/dependencies"): RouteRequirement(
+        "projects.projects", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/{project_id}/baselines"): RouteRequirement(
+        "projects.projects", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/{project_id}/baselines"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/workflow-rules"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/workflow-rules"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
     ("GET", "/api/v1/companies/me/permissions"): RouteRequirement(
         "company.permissions", PermissionLevel.view, PermissionScope.company
     ),
