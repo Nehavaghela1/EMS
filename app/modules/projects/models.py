@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -16,11 +17,12 @@ from sqlalchemy import (
 from sqlalchemy import (
     Numeric as SANumeric,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utcnow
-from app.db.base import Base
+from app.db.base import Base, TenantBase
 
 
 class Project(Base):
@@ -54,6 +56,23 @@ class Project(Base):
     )
     budget_alert_100_sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    is_strict: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    visibility: Mapped[str] = mapped_column(String(20), default="public", nullable=False)
+    is_external: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    template_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("project_templates.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    layout_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("project_layouts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -149,6 +168,30 @@ class Task(Base):
         index=True,
     )
     position: Mapped[int] = mapped_column(default=0, nullable=False)
+    task_list_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("task_lists.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    completion_pct: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_external: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("project_statuses.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    recurrence_rule: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    recurrence_next_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -364,4 +407,70 @@ class ProjectMemberRate(Base):
             "employee_id",
             "effective_from",
         ),
+    )
+
+
+class ProjectStatus(TenantBase):
+    __tablename__ = "project_statuses"
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    color: Mapped[str] = mapped_column(String(20), nullable=False, default="#64748b")
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_retired: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_project_statuses_company_name"),
+        Index("idx_project_statuses_company_pos", "company_id", "position"),
+    )
+
+
+class ProjectLayout(TenantBase):
+    __tablename__ = "project_layouts"
+
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fields_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_project_layouts_company_name"),
+    )
+
+
+class ProjectTemplate(TenantBase):
+    __tablename__ = "project_templates"
+
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    default_visibility: Mapped[str] = mapped_column(String(20), nullable=False, default="public")
+    is_strict: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    layout_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("project_layouts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    task_lists_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_project_templates_company_name"),
+    )
+
+
+class TaskList(TenantBase):
+    __tablename__ = "task_lists"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_external: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    __table_args__ = (
+        Index("idx_task_lists_project_pos", "project_id", "position"),
     )
