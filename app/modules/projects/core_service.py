@@ -103,7 +103,7 @@ def compute_next_recurrence_date(
     rule: str, current_due: date | None, completed_at: date | None = None
 ) -> date:
     """Compute next occurrence date for recurring tasks (daily, weekly, monthly)."""
-    base = completed_at or current_due or date.today()
+    base = completed_at or current_due or utcnow().date()
     r = rule.lower().strip()
     if r == "daily":
         return base + timedelta(days=1)
@@ -406,10 +406,10 @@ class ProjectsCoreService:
         task.status = to_status
         if to_status == "done":
             task.completion_pct = 100
-            task.completed_at = datetime.utcnow()
+            task.completed_at = utcnow()
             if task.recurrence_rule:
                 task.recurrence_next_at = compute_next_recurrence_date(
-                    task.recurrence_rule, task.due_date, date.today()
+                    task.recurrence_rule, task.due_date, utcnow().date()
                 )
         self.db.flush()
         if task.parent_id is not None:
@@ -532,7 +532,7 @@ class ProjectsCoreService:
             q = q.filter(Task.is_external.is_(False))
         tasks = q.all()
 
-        today = date.today()
+        today = utcnow().date()
         open_by_status: dict[str, int] = {}
         by_assignee: dict[str, int] = {}
         overdue_count = 0
