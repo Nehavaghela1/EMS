@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 
-from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.modules.projects.core_service import (
     ProjectsCoreService,
     check_status_transition,
@@ -63,55 +63,58 @@ def test_box9_settings_roundtrip():
     assert updated["status_transitions"] == "restricted"
 
 
-def test_projects_core_hierarchy_n54_and_isolation(db_session, company_a, company_b):
-    svc = ProjectsCoreService(db_session)
+def test_projects_core_hierarchy_n54_and_isolation(db, company_a, company_b):
+    from app.db.rls import bind_tenant_to_session
+
+    bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
+    svc = ProjectsCoreService(db)
     proj = Project(
-        company_id=company_a.id,
+        company_id=company_a.company_id,
         name="Core Proj",
         code=f"CP-{uuid.uuid4().hex[:6]}",
         is_external=False,
     )
-    db_session.add(proj)
-    db_session.commit()
-    db_session.refresh(proj)
+    db.add(proj)
+    db.commit()
+    db.refresh(proj)
 
     # TaskList N54
-    tl_int = svc.create_task_list(company_a.id, proj.id, name="Internal List", is_external=False)
-    tl_ext = svc.create_task_list(company_a.id, proj.id, name="External List", is_external=True)
-    assert len(svc.list_task_lists(company_a.id, proj.id, include_external=True)) == 2
-    assert [t.id for t in svc.list_task_lists(company_a.id, proj.id, include_external=False)] == [
+    tl_int = svc.create_task_list(company_a.company_id, proj.id, name="Internal List", is_external=False)
+    tl_ext = svc.create_task_list(company_a.company_id, proj.id, name="External List", is_external=True)
+    assert len(svc.list_task_lists(company_a.company_id, proj.id, include_external=True)) == 2
+    assert [t.id for t in svc.list_task_lists(company_a.company_id, proj.id, include_external=False)] == [
         tl_int.id
     ]
-    assert [t.id for t in svc.list_task_lists(company_a.id, proj.id, external_only=True)] == [
+    assert [t.id for t in svc.list_task_lists(company_a.company_id, proj.id, external_only=True)] == [
         tl_ext.id
     ]
 
     # Tenant isolation: company_b gets 404
     with pytest.raises(NotFoundError):
-        svc.list_task_lists(company_b.id, proj.id)
+        svc.list_task_lists(company_b.company_id, proj.id)
     with pytest.raises(NotFoundError):
-        svc.get_project_dashboard(company_b.id, proj.id)
+        svc.get_project_dashboard(company_b.company_id, proj.id)
 
     # Subtask depth & completion_pct rollup
-    parent = svc.create_subtask(company_a.id, proj.id, None, title="Parent", task_list_id=tl_int.id)
+    parent = svc.create_subtask(company_a.company_id, proj.id, None, title="Parent", task_list_id=tl_int.id)
     c1 = svc.create_subtask(
-        company_a.id, proj.id, parent.id, title="Child 1", completion_pct=100, due_date=date(2026, 12, 31)
+        company_a.company_id, proj.id, parent.id, title="Child 1", completion_pct=100, due_date=date(2026, 12, 31)
     )
-    c2 = svc.create_subtask(
-        company_a.id, proj.id, parent.id, title="Child 2", completion_pct=0
+    svc.create_subtask(
+        company_a.company_id, proj.id, parent.id, title="Child 2", completion_pct=0
     )
-    db_session.refresh(parent)
+    db.refresh(parent)
     assert parent.completion_pct == 50
 
     # Depth limit 3 -> 4th level fails
-    update_box9_settings(company_a.id, {"subtask_depth_limit": 2})
+    update_box9_settings(company_a.company_id, {"subtask_depth_limit": 2})
     with pytest.raises(ValidationError):
-        svc.create_subtask(company_a.id, proj.id, c1.id, title="Too Deep")
+        svc.create_subtask(company_a.company_id, proj.id, c1.id, title="Too Deep")
 
     # Custom status in use cannot be deleted
-    st = svc.create_status(company_a.id, name="qa_review")
-    t_used = Task(company_id=company_a.id, project_id=proj.id, title="Used", status="qa_review", status_id=st.id)
-    db_session.add(t_used)
-    db_session.commit()
+    st = svc.create_status(company_a.company_id, name="qa_review")
+    t_used = Task(company_id=company_a.company_id, project_id=proj.id, title="Used", status="qa_review", status_id=st.id)
+    db.add(t_used)
+    db.commit()
     with pytest.raises(ConflictError):
-        svc.delete_status(company_a.id, st.id)
+        svc.delete_status(company_a.company_id, st.id)

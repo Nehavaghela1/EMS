@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core.deps import CurrentUser, get_current_user, get_db
+from app.core.dependencies import get_current_user, get_tenant_db, require_permission
+from app.modules.identity.models import PermissionLevel, PermissionScope, User
 from app.modules.projects.core_service import (
     ProjectsCoreService,
     get_box9_settings,
@@ -67,14 +68,22 @@ class TemplateCreateIn(BaseModel):
 
 
 @core_router.get("/settings")
-def get_project_settings(current_user: CurrentUser = Depends(get_current_user)) -> dict[str, Any]:
+def get_project_settings(
+    _db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.view, PermissionScope.company)
+    ),
+) -> dict[str, Any]:
     return get_box9_settings(current_user.company_id)
 
 
 @core_router.put("/settings")
 def put_project_settings(
     payload: dict[str, Any],
-    current_user: CurrentUser = Depends(get_current_user),
+    _db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.configure, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     return update_box9_settings(current_user.company_id, payload)
 
@@ -82,8 +91,10 @@ def put_project_settings(
 @core_router.get("/statuses")
 def list_project_statuses(
     include_retired: bool = Query(False),
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.view, PermissionScope.company)
+    ),
 ) -> list[dict[str, Any]]:
     items = ProjectsCoreService(db).list_statuses(
         current_user.company_id, include_retired=include_retired
@@ -105,8 +116,10 @@ def list_project_statuses(
 @core_router.post("/statuses", status_code=201)
 def create_project_status(
     body: StatusCreateIn,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.configure, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     s = ProjectsCoreService(db).create_status(
         current_user.company_id,
@@ -121,16 +134,20 @@ def create_project_status(
 @core_router.delete("/statuses/{status_id}", status_code=204)
 def delete_project_status(
     status_id: UUID,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.configure, PermissionScope.company)
+    ),
 ) -> None:
     ProjectsCoreService(db).delete_status(current_user.company_id, status_id)
 
 
 @core_router.get("/layouts")
 def list_project_layouts(
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.view, PermissionScope.company)
+    ),
 ) -> list[dict[str, Any]]:
     items = ProjectsCoreService(db).list_layouts(current_user.company_id)
     return [
@@ -142,8 +159,10 @@ def list_project_layouts(
 @core_router.post("/layouts", status_code=201)
 def create_project_layout(
     body: LayoutCreateIn,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.configure, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     l = ProjectsCoreService(db).create_layout(
         current_user.company_id,
@@ -157,8 +176,10 @@ def create_project_layout(
 @core_router.get("/layouts/{layout_id}")
 def get_project_layout(
     layout_id: UUID,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.view, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     l = ProjectsCoreService(db).get_layout(current_user.company_id, layout_id)
     return {"id": str(l.id), "name": l.name, "description": l.description, "fields_json": l.fields_json}
@@ -166,8 +187,10 @@ def get_project_layout(
 
 @core_router.get("/templates")
 def list_project_templates(
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.view, PermissionScope.company)
+    ),
 ) -> list[dict[str, Any]]:
     items = ProjectsCoreService(db).list_templates(current_user.company_id)
     return [
@@ -187,8 +210,10 @@ def list_project_templates(
 @core_router.post("/templates", status_code=201)
 def create_project_template(
     body: TemplateCreateIn,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.configure, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     t = ProjectsCoreService(db).create_template(
         current_user.company_id,
@@ -207,8 +232,10 @@ def list_task_lists(
     project_id: UUID,
     include_external: bool = Query(True),
     external_only: bool = Query(False),
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.view, PermissionScope.company)
+    ),
 ) -> list[dict[str, Any]]:
     items = ProjectsCoreService(db).list_task_lists(
         current_user.company_id,
@@ -233,8 +260,10 @@ def list_task_lists(
 def create_task_list(
     project_id: UUID,
     body: TaskListCreateIn,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.operate, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     tl = ProjectsCoreService(db).create_task_list(
         current_user.company_id,
@@ -250,8 +279,10 @@ def create_task_list(
 @core_router.delete("/task-lists/{task_list_id}", status_code=204)
 def delete_task_list(
     task_list_id: UUID,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.operate, PermissionScope.company)
+    ),
 ) -> None:
     ProjectsCoreService(db).delete_task_list(current_user.company_id, task_list_id)
 
@@ -260,8 +291,10 @@ def delete_task_list(
 def create_subtask(
     project_id: UUID,
     body: SubtaskCreateIn,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.operate, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     t = ProjectsCoreService(db).create_subtask(
         current_user.company_id,
@@ -290,8 +323,10 @@ def create_subtask(
 def transition_task_status(
     task_id: UUID,
     body: StatusTransitionIn,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.operate, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     t = ProjectsCoreService(db).transition_task_status(
         current_user.company_id, task_id, body.to_status
@@ -302,8 +337,10 @@ def transition_task_status(
 @core_router.delete("/tasks/{task_id}/hierarchy")
 def delete_task_with_hierarchy(
     task_id: UUID,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.operate, PermissionScope.company)
+    ),
 ) -> dict[str, int]:
     return ProjectsCoreService(db).delete_task_with_behavior(current_user.company_id, task_id)
 
@@ -311,8 +348,10 @@ def delete_task_with_hierarchy(
 @core_router.get("/tasks/{task_id}/timeline")
 def get_task_timeline(
     task_id: UUID,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.tasks", PermissionLevel.view, PermissionScope.company)
+    ),
 ) -> list[dict[str, Any]]:
     return ProjectsCoreService(db).get_task_timeline(current_user.company_id, task_id)
 
@@ -322,8 +361,10 @@ def get_project_dashboard_summary(
     project_id: UUID,
     include_external: bool = Query(True),
     external_only: bool = Query(False),
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_tenant_db),
+    current_user: User = Depends(
+        require_permission("projects.projects", PermissionLevel.view, PermissionScope.company)
+    ),
 ) -> dict[str, Any]:
     return ProjectsCoreService(db).get_project_dashboard(
         current_user.company_id,

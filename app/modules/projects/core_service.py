@@ -8,7 +8,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.time import utcnow
 from app.modules.platform.models import AuditLog
 from app.modules.projects.models import (
     Project,
@@ -171,6 +172,8 @@ class ProjectsCoreService:
             description=description,
             position=position,
             is_external=is_external,
+            created_at=utcnow(),
+            updated_at=utcnow(),
         )
         self.db.add(tl)
         self.db.commit()
@@ -240,7 +243,7 @@ class ProjectsCoreService:
         settings = get_box9_settings(company_id)
         if parent_id is not None:
             depth = self._get_task_depth(company_id, parent_id)
-            check_subtask_depth(depth, int(settings["subtask_depth_limit"]))
+            check_subtask_depth(depth + 1, int(settings["subtask_depth_limit"]))
         task = Task(
             company_id=company_id,
             project_id=project_id,
@@ -355,6 +358,8 @@ class ProjectsCoreService:
             color=color,
             position=position,
             is_closed=is_closed,
+            created_at=utcnow(),
+            updated_at=utcnow(),
         )
         self.db.add(st)
         self.db.commit()
@@ -437,6 +442,8 @@ class ProjectsCoreService:
             name=name.strip(),
             description=description,
             fields_json=fields_json or [],
+            created_at=utcnow(),
+            updated_at=utcnow(),
         )
         self.db.add(layout)
         self.db.commit()
@@ -486,6 +493,8 @@ class ProjectsCoreService:
             is_strict=is_strict,
             layout_id=layout_id,
             task_lists_json=task_lists_json or [],
+            created_at=utcnow(),
+            updated_at=utcnow(),
         )
         self.db.add(tpl)
         self.db.commit()

@@ -36,6 +36,7 @@ import { PerformanceSummariesPage } from "../modules/performance/pages/Performan
 import { ProjectsListPage } from "../modules/projects/pages/ProjectsListPage";
 import { ProjectDetailPage } from "../modules/projects/pages/ProjectDetailPage";
 import { TimesheetsPage } from "../modules/projects/pages/TimesheetsPage";
+import { ProjectsCorePage } from "../modules/projects/pages/ProjectsCorePage";
 import { LocationListPage } from "../modules/settings/pages/LocationListPage";
 import { LocationFormPage } from "../modules/settings/pages/LocationFormPage";
 import { RolesPermissionsPage } from "../modules/settings/pages/RolesPermissionsPage";
@@ -470,6 +471,14 @@ export function AppRouter() {
         element={
           <Protected path="/projects">
             <ProjectsListPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/projects/:projectId/workspace"
+        element={
+          <Protected path="/projects/:id">
+            <ProjectsCorePage />
           </Protected>
         }
       />
