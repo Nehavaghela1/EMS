@@ -22,8 +22,8 @@ from __future__ import annotations
 
 import enum
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import date as _date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -75,7 +75,312 @@ class SettingSpec:
     #: registry row.
     column: str | None = None
     #: Whether this setting can have per-person / per-group / per-department overrides (WP41).
+    #: The screen reads this and never guesses (S11).
     overridable: bool = False
+    #: Package 11 — every field below has a default so no entry breaks; ``box`` and
+    #: ``page`` are checked by a test and are required in practice.
+    #: Which of the Part J boxes (``SETTING_BOXES``) and which page inside it.
+    box: str = ""
+    page: str = ""
+    #: Which override scope types apply. Empty means all five.
+    override_scopes: tuple[str, ...] = ()
+    #: A choice setting may also take a value outside ``choices`` (S66), checked by
+    #: ``custom_validator``, which returns the canonical value or raises
+    #: :class:`InvalidSettingValue`.
+    allow_custom: bool = False
+    custom_validator: Callable[[SettingSpec, Any], Any] | None = field(
+        default=None, compare=False, hash=False
+    )
+    #: Per choice, one plain sentence saying what it does (S67). Required for every
+    #: ``choice`` setting, for every choice.
+    consequence: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False)
+    #: Per choice, the short name a person reads in a list.
+    choice_labels: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False)
+    #: Another key this one needs switched on (S68) and which of its values make this
+    #: one active. Empty ``depends_on_values`` means "that key is on / non-empty".
+    depends_on: str | None = None
+    depends_on_values: tuple[Any, ...] = ()
+    #: Shown only to companies in this country (ISO 3166 alpha-2), S2.
+    country: str | None = None
+    #: Changing it changes money a run computes (S13): the save shows a confirmation
+    #: and never reaches a finalized payroll period.
+    affects_pay: bool = False
+    #: A statutory configuration (S17): never carried across by import.
+    statutory: bool = False
+    #: False for values that describe this one company (its contact person, its code
+    #: prefix): exported for reference, never imported into another company.
+    portable: bool = True
+
+    @property
+    def scopes(self) -> tuple[str, ...]:
+        """The override scope types this setting accepts (all five when not narrowed)."""
+        return self.override_scopes or OVERRIDE_SCOPE_TYPES
+
+
+#: The five override scope types, most specific first (``settings_resolver.PRECEDENCE``).
+OVERRIDE_SCOPE_TYPES: tuple[str, ...] = (
+    "employee",
+    "group",
+    "department",
+    "location",
+    "employment_type",
+)
+
+
+@dataclass(frozen=True)
+class SettingBox:
+    """One tile on the settings grid (SETTINGS_SPEC Part J). Pages run from the first
+    decision a company makes to the last (S64)."""
+
+    id: str
+    name: str
+    description: str
+    pages: tuple[tuple[str, str], ...]
+
+
+#: The twenty-one boxes of SETTINGS_SPEC J4, in grid order. A box with no settings a
+#: person may see is not shown (S72); a new setting picks its box and page from here.
+SETTING_BOXES: tuple[SettingBox, ...] = (
+    SettingBox(
+        "organization",
+        "Organization",
+        "Company profile, locale, locations and the department tree.",
+        (
+            ("company_profile", "Company profile"),
+            ("locale", "Locale and formats"),
+            ("locations", "Locations"),
+            ("departments", "Departments"),
+            ("designations", "Designations, grades and employment types"),
+            ("legal_entities", "Legal entities"),
+            ("org_chart", "Org chart"),
+        ),
+    ),
+    SettingBox(
+        "people",
+        "People",
+        "Employee codes, profile self-service, privacy and groups.",
+        (
+            ("employee_codes", "Employee codes"),
+            ("employee_fields", "Employee fields"),
+            ("profile_self_service", "Profile self-service and approvals"),
+            ("privacy", "Privacy"),
+            ("groups", "Groups"),
+        ),
+    ),
+    SettingBox(
+        "onboarding",
+        "Onboarding",
+        "Pre-joining, documents, tasks, probation and induction.",
+        (
+            ("pre_joining", "Pre-joining"),
+            ("documents", "Documents checklist"),
+            ("tasks_buddy", "Tasks and buddy"),
+            ("probation", "Probation"),
+            ("induction", "Induction"),
+        ),
+    ),
+    SettingBox(
+        "offboarding",
+        "Offboarding",
+        "Exit reasons, notice periods, clearance and full and final.",
+        (
+            ("exit_and_notice", "Exit reasons and notice period"),
+            ("clearance", "Clearance checklist"),
+            ("full_and_final", "Full and final"),
+            ("rehire", "Rehire and exit interview"),
+        ),
+    ),
+    SettingBox(
+        "attendance",
+        "Attendance",
+        "Work week and hours, capture, regularization and penalties.",
+        (
+            ("work_week", "Work week and hours"),
+            ("capture", "Capture"),
+            ("regularization", "Regularization"),
+            ("penalties", "Penalties"),
+            ("location_rules", "Location rules"),
+        ),
+    ),
+    SettingBox(
+        "shift",
+        "Shift",
+        "Shift definitions, rotation, swaps and night shifts.",
+        (
+            ("definitions", "Shift definitions"),
+            ("roster", "Rotation and roster"),
+            ("swaps", "Swaps"),
+            ("night_shift", "Night shift"),
+        ),
+    ),
+    SettingBox(
+        "leave",
+        "Leave",
+        "Leave year, accrual, holidays and encashment.",
+        (
+            ("leave_types", "Leave types"),
+            ("leave_year", "Leave year"),
+            ("accrual", "Accrual and carry-forward"),
+            ("holidays", "Holidays"),
+            ("optional_holidays", "Optional holidays"),
+            ("encashment", "Encashment"),
+        ),
+    ),
+    SettingBox(
+        "timesheet",
+        "Timesheet",
+        "Entry rules, approval, billing and locking.",
+        (
+            ("entry_rules", "Entry rules"),
+            ("approval", "Approval"),
+            ("billing", "Billing"),
+            ("reminders", "Reminders and locking"),
+        ),
+    ),
+    SettingBox(
+        "projects",
+        "Projects",
+        "Project defaults, tasks, billing and the client portal.",
+        (
+            ("defaults", "Project defaults"),
+            ("tasks", "Tasks"),
+            ("billing", "Billing and rates"),
+            ("client_portal", "Client portal"),
+        ),
+    ),
+    SettingBox(
+        "payroll",
+        "Payroll",
+        "Pay basis, pay day, run checks, overtime and rounding.",
+        (
+            ("pay_basis", "Pay basis, pay day and raises"),
+            ("run_checks", "Run checks"),
+            ("structures", "Structures and statutory"),
+            ("overtime", "Overtime"),
+            ("rounding", "Rounding and limits"),
+        ),
+    ),
+    SettingBox(
+        "payroll_documents",
+        "Payroll documents",
+        "Payslips, letters and what employees see in their payroll portal.",
+        (
+            ("payslip_templates", "Payslip templates"),
+            ("letter_templates", "Letter templates"),
+            ("employee_portal", "Employee portal"),
+            ("delivery", "Delivery"),
+        ),
+    ),
+    SettingBox(
+        "performance",
+        "Performance",
+        "Cycles, rating scales, goals, reviewers and normalization.",
+        (
+            ("cycles", "Cycles"),
+            ("rating_scales", "Rating scales"),
+            ("goals", "Goals and KRA"),
+            ("competencies", "Competencies"),
+            ("reviewers", "Reviewers and anonymity"),
+            ("normalization", "Normalization and calibration"),
+        ),
+    ),
+    SettingBox(
+        "calendar",
+        "Calendar",
+        "Work calendars, company events and who sees them.",
+        (
+            ("work_calendars", "Work calendars"),
+            ("events", "Company events"),
+            ("visibility", "Visibility"),
+        ),
+    ),
+    SettingBox(
+        "assets",
+        "Assets",
+        "Asset categories, allocation and recovery.",
+        (
+            ("categories", "Categories"),
+            ("allocation", "Allocation"),
+            ("condition", "Condition and recovery"),
+        ),
+    ),
+    SettingBox(
+        "approvals",
+        "Approvals",
+        "Approval chains, delegation and escalation.",
+        (
+            ("chains", "Approval chains"),
+            ("delegation", "Delegation"),
+            ("escalation", "Escalation"),
+        ),
+    ),
+    SettingBox(
+        "notifications",
+        "Notifications",
+        "Which events notify whom, digests, quiet hours and reminders.",
+        (
+            ("events", "Events and channels"),
+            ("digests", "Digests"),
+            ("quiet_hours", "Quiet hours"),
+            ("reminders", "Reminders"),
+        ),
+    ),
+    SettingBox(
+        "documents",
+        "Documents and templates",
+        "Letter and message templates, numbering and retention.",
+        (
+            ("letter_templates", "Letter templates"),
+            ("message_templates", "Message templates"),
+            ("numbering", "Numbering"),
+            ("retention", "Retention"),
+        ),
+    ),
+    SettingBox(
+        "chat",
+        "Chat and engagement",
+        "Chat retention and attachments, groups and announcements.",
+        (
+            ("chat", "Chat"),
+            ("groups", "Groups and channels"),
+            ("announcements", "Announcements"),
+            ("appearance", "Appearance"),
+        ),
+    ),
+    SettingBox(
+        "security",
+        "Security and access",
+        "Sign-in policy, two-step verification, roles and sessions.",
+        (
+            ("sign_in", "Sign-in policy"),
+            ("two_step", "Two-step verification"),
+            ("roles", "Roles and permissions"),
+            ("sessions", "Sessions"),
+            ("audit_log", "Audit log"),
+        ),
+    ),
+    SettingBox(
+        "data",
+        "Data",
+        "Import and export, field mapping, retention and masking.",
+        (
+            ("import_export", "Import and export"),
+            ("field_mapping", "Field mapping"),
+            ("retention", "Retention and masking"),
+        ),
+    ),
+    SettingBox(
+        "support",
+        "Support",
+        "Raise a ticket and see your ticket history.",
+        (
+            ("raise_ticket", "Raise a ticket"),
+            ("history", "Ticket history"),
+        ),
+    ),
+)
+
+BOXES: Mapping[str, SettingBox] = {b.id: b for b in SETTING_BOXES}
 
 
 class InvalidSettingValue(ValueError):
@@ -83,10 +388,42 @@ class InvalidSettingValue(ValueError):
     show to the user."""
 
 
+def whole_number_between(low: int, high: int) -> Callable[[SettingSpec, Any], str]:
+    """A ``custom_validator`` for a choice whose values are whole numbers written as
+    text (for example "Round a raised salary to": 1, 10, 100, or any amount)."""
+
+    def check(spec: SettingSpec, raw: Any) -> str:
+        text = str(raw).strip() if isinstance(raw, (str, int)) and not isinstance(raw, bool) else ""
+        if not re.fullmatch(r"\d{1,9}", text):
+            raise InvalidSettingValue(f"{spec.label} must be a whole number.")
+        number = int(text)
+        if number < low or number > high:
+            raise InvalidSettingValue(f"{spec.label} must be between {low} and {high}.")
+        return str(number)
+
+    return check
+
+
+#: S67 for the eleven run-gate checks: the same three ways, the same three sentences.
+_GATE_LABELS: Mapping[str, str] = {"block": "Block the run", "warn": "Warn", "off": "Do not check"}
+_GATE_CONSEQUENCE: Mapping[str, str] = {
+    "block": "Block the run: payroll cannot be run until these are cleared.",
+    "warn": "Warn: the run goes ahead and lists these on the run screen for someone to check.",
+    "off": "Do not check: the run goes ahead without looking for these.",
+}
+_VISIBILITY_LABELS: Mapping[str, str] = {
+    "hidden": "Hidden",
+    "employee_chooses": "Each employee chooses",
+    "shown": "Shown",
+}
+
+
 _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="locale.timezone",
         section="locale",
+        box="organization",
+        page="locale",
         label="Time zone",
         description="The company's local time zone.",
         type=SettingType.timezone,
@@ -97,22 +434,37 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="locale.date_format",
         section="locale",
+        box="organization",
+        page="locale",
         label="Date format",
         description="How dates are written on screens and documents.",
         type=SettingType.choice,
         default="DD/MM/YYYY",
         choices=("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD", "DD MMM YYYY"),
+        consequence={
+            "DD/MM/YYYY": "Day first: 25 December 2026 reads 25/12/2026 everywhere.",
+            "MM/DD/YYYY": "Month first: 25 December 2026 reads 12/25/2026 everywhere.",
+            "YYYY-MM-DD": "Year first: 25 December 2026 reads 2026-12-25 everywhere.",
+            "DD MMM YYYY": "Month in words: 25 December 2026 reads 25 Dec 2026 everywhere.",
+        },
         permission="company.profile",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="locale.name_display",
         section="locale",
+        box="organization",
+        page="locale",
         label="Employee name display",
         description="The order employee names are shown in.",
         type=SettingType.choice,
         default="first_last",
         choices=("first_last", "last_first"),
+        choice_labels={"first_last": "First name first", "last_first": "Last name first"},
+        consequence={
+            "first_last": "Lists, payslips and letters show names as Priya Sharma.",
+            "last_first": "Lists, payslips and letters show names as Sharma Priya.",
+        },
         permission="company.profile",
         change_level=PermissionLevel.operate,
     ),
@@ -120,7 +472,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="attendance.weekend_days",
         section="work_week",
+        box="attendance",
+        page="work_week",
         label="Weekend days",
+        affects_pay=True,
         description="The days nobody is expected to work. Monday is 1, Sunday is 7.",
         type=SettingType.weekdays,
         default=[6, 7],
@@ -131,7 +486,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="attendance.full_day_hours",
         section="work_week",
+        box="attendance",
+        page="work_week",
         label="Full day hours",
+        affects_pay=True,
         description="Hours that make a full working day.",
         type=SettingType.decimal,
         default=Decimal("8.00"),
@@ -144,7 +502,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="attendance.half_day_hours_threshold",
         section="work_week",
+        box="attendance",
+        page="work_week",
         label="Half day threshold",
+        affects_pay=True,
         description="Fewer worked hours than this make the day a half day.",
         type=SettingType.decimal,
         default=Decimal("4.00"),
@@ -157,28 +518,46 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="attendance.pay_mode",
         section="work_week",
+        box="attendance",
+        page="work_week",
         label="Attendance pay mode",
         description="Whether pay follows the day count or the hours actually worked.",
         type=SettingType.choice,
         default="fixed",
         choices=("fixed", "hourly_prorata"),
+        choice_labels={"fixed": "Day count", "hourly_prorata": "Hours worked"},
+        consequence={
+            "fixed": "Pay follows days present; a short day counts as a full or half day.",
+            "hourly_prorata": "Pay follows the hours actually worked against the full-day hours.",
+        },
+        affects_pay=True,
         permission="company.attendance_settings",
         overridable=True,
     ),
     SettingSpec(
         key="attendance.worked_hours_basis",
         section="work_week",
+        box="attendance",
+        page="work_week",
         label="Worked hours basis",
         description="Count worked hours from punch intervals, or from first in to last out.",
         type=SettingType.choice,
         default="intervals",
         choices=("intervals", "span"),
+        choice_labels={"intervals": "Punch intervals", "span": "First in to last out"},
+        consequence={
+            "intervals": "Breaks between an out and the next in are not counted as worked.",
+            "span": "Everything from the first punch in to the last punch out counts as worked.",
+        },
+        affects_pay=True,
         permission="company.attendance_settings",
         overridable=True,
     ),
     SettingSpec(
         key="leave.year_start_month",
         section="leave_year",
+        box="leave",
+        page="leave_year",
         label="Leave year starts in",
         description="The month leave balances start again. January is 1.",
         type=SettingType.integer,
@@ -192,6 +571,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.department_code_required",
         section="departments",
+        box="organization",
+        page="departments",
         label="Every department needs a code",
         description="A department cannot be saved without a short code (for example ENG-BLR).",
         type=SettingType.boolean,
@@ -201,6 +582,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.department_max_depth",
         section="departments",
+        box="organization",
+        page="departments",
         label="Levels allowed in the department tree",
         description="1 means no sub-departments. A department cannot be placed deeper than this.",
         type=SettingType.integer,
@@ -212,17 +595,26 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.department_headcount_limit",
         section="departments",
+        box="organization",
+        page="departments",
         label="When a department is at its headcount limit",
         description="Warn: people can still be added and the department shows as over its "
         "limit. Block: adding or moving someone in is refused.",
         type=SettingType.choice,
         default="warn",
         choices=("warn", "block"),
+        choice_labels={"warn": "Warn", "block": "Block"},
+        consequence={
+            "warn": "People can still be added; the department shows as over its limit.",
+            "block": "Adding or moving someone into a full department is refused.",
+        },
         permission="hr.departments",
     ),
     SettingSpec(
         key="hr.department_head_sees_department",
         section="departments",
+        box="organization",
+        page="departments",
         label="Department heads see their whole department",
         description="The head and deputy head see attendance, leave and the shift roster of "
         "everyone in their department and its sub-departments, not only their direct reports.",
@@ -234,6 +626,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="leave.optional_holidays_per_year",
         section="holidays",
+        box="leave",
+        page="optional_holidays",
         label="Optional holidays each person may take a year",
         description="How many holidays marked optional one employee may take in a calendar "
         "year. 0 means optional holidays are shown but cannot be taken.",
@@ -246,11 +640,24 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.working_days_basis",
         section="payroll",
+        box="payroll",
+        page="pay_basis",
         label="Payroll working days basis",
         description="The days a month's salary is divided by for unpaid days.",
         type=SettingType.choice,
         default="calendar_days",
         choices=("calendar_days", "working_days", "fixed_30"),
+        choice_labels={
+            "calendar_days": "Calendar days",
+            "working_days": "Working days",
+            "fixed_30": "A fixed 30 days",
+        },
+        consequence={
+            "calendar_days": "An unpaid day costs the salary divided by the days in that month.",
+            "working_days": "An unpaid day costs the salary divided by that month's working days.",
+            "fixed_30": "An unpaid day always costs one thirtieth of the monthly salary.",
+        },
+        affects_pay=True,
         permission="payroll.structures",
         column="payroll_working_days_basis",
     ),
@@ -258,6 +665,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.profile_fields_needing_approval",
         section="profile_changes",
+        box="people",
+        page="profile_self_service",
         label="Profile fields that need approval",
         description=(
             "Changes an employee makes to these fields go to an approver instead of "
@@ -273,11 +682,22 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.raise_round_to",
         section="payroll",
+        box="payroll",
+        page="pay_basis",
         label="Round a raised salary to",
         description="A raise in percent gives a new CTC rounded half-up to this many rupees.",
         type=SettingType.choice,
         default="1",
         choices=("1", "10", "100"),
+        choice_labels={"1": "Nearest 1", "10": "Nearest 10", "100": "Nearest 100"},
+        consequence={
+            "1": "A raise gives a new CTC rounded half-up to the nearest whole amount.",
+            "10": "A raise gives a new CTC rounded half-up to the nearest 10.",
+            "100": "A raise gives a new CTC rounded half-up to the nearest 100.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 100000),
+        affects_pay=True,
         permission="payroll.structures",
         change_level=PermissionLevel.operate,
     ),
@@ -285,6 +705,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.enabled_letters",
         section="payroll_portal",
+        box="payroll_documents",
+        page="employee_portal",
         label="Letters switched on",
         description=(
             "Which payroll letters the company uses. A letter that is switched off cannot be "
@@ -298,6 +720,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.portal_documents",
         section="payroll_portal",
+        box="payroll_documents",
+        page="employee_portal",
         label="Letters employees can download themselves",
         description=(
             "Which payroll letters employees may download from My payslips. HR can always "
@@ -311,6 +735,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.portal_banner_message",
         section="payroll_portal",
+        box="payroll_documents",
+        page="employee_portal",
         label="Banner message",
         description=(
             "Shown at the top of every employee's payroll pages, for example a reminder to "
@@ -325,7 +751,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.portal_banner_until",
         section="payroll_portal",
+        box="payroll_documents",
+        page="employee_portal",
         label="Show the banner until",
+        depends_on="payroll.portal_banner_message",
         description="The last day the banner is shown. Empty means until you remove it.",
         type=SettingType.date,
         default="",
@@ -335,7 +764,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.portal_contact_name",
         section="payroll_portal",
+        box="payroll_documents",
+        page="employee_portal",
         label="Payroll contact name",
+        portable=False,
         description="Whom employees should contact with payroll questions.",
         type=SettingType.text,
         default="",
@@ -346,7 +778,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.portal_contact_email",
         section="payroll_portal",
+        box="payroll_documents",
+        page="employee_portal",
         label="Payroll contact email",
+        portable=False,
         description="Shown to employees beside the contact name.",
         type=SettingType.text,
         default="",
@@ -360,6 +795,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.pay_day_rule",
         section="payroll",
+        box="payroll",
+        page="pay_basis",
         label="Pay day",
         description=(
             "When salaries are paid: the last working day of the month, the last day of the "
@@ -368,13 +805,27 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         type=SettingType.choice,
         default="last_working_day",
         choices=("last_working_day", "last_day", "day_of_next_month"),
+        choice_labels={
+            "last_working_day": "Last working day",
+            "last_day": "Last day of the month",
+            "day_of_next_month": "A set day of the next month",
+        },
+        consequence={
+            "last_working_day": "Salaries are paid on the last working day of the month.",
+            "last_day": "Salaries are paid on the last calendar day, even on a weekend.",
+            "day_of_next_month": "Salaries are paid on the day of the next month set below.",
+        },
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.pay_day_of_month",
         section="payroll",
+        box="payroll",
+        page="pay_basis",
         label="Day of the next month",
+        depends_on="payroll.pay_day_rule",
+        depends_on_values=("day_of_next_month",),
         description="Used when the pay day is a set day of the next month.",
         type=SettingType.integer,
         default=1,
@@ -386,7 +837,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.attendance_cutoff_day",
         section="payroll",
+        box="payroll",
+        page="pay_basis",
         label="Attendance cut-off day",
+        affects_pay=True,
         description=(
             "Unpaid days after this day of the month are not cut from this month's pay; they "
             "are recovered on the next run as a loss-of-pay correction. 0 means the month end."
@@ -402,7 +856,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.lop_correction_months",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Paid months checked for loss-of-pay corrections",
+        affects_pay=True,
         description="How many paid months back a run looks for changed attendance or leave. "
         "0 switches the check off.",
         type=SettingType.integer,
@@ -415,88 +872,120 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.gate_auto_lines",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Corrections and overtime the system worked out",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_pending_leaves",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Leave requests still waiting for a decision",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="block",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_pending_regularizations",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Attendance corrections still waiting for a decision",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="block",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_attendance_not_settled",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="The month's attendance penalties not yet settled (only with attendance policies)",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="block",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_unresolved_attendance",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Days left as missed punch or awaiting a correction",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_pending_reimbursements",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Reimbursement claims still waiting for a decision",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_exits_without_fnf",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="People leaving this month whose full and final is not settled",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_missing_salary",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Employees with no salary for the month",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
@@ -505,33 +994,45 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="payroll.gate_missing_bank_details",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Employees with no active bank account to pay into",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_previous_run_open",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="An earlier run for the same month that is not approved or paid",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="payroll.gate_statutory_rates_missing",
         section="payroll_gate",
+        box="payroll",
+        page="run_checks",
         label="Statutory rates missing for the month",
         description="Before a payroll run: block it, warn, or do not check.",
         type=SettingType.choice,
         default="warn",
         choices=("block", "warn", "off"),
+        choice_labels=_GATE_LABELS,
+        consequence=_GATE_CONSEQUENCE,
         permission="payroll.runs",
         change_level=PermissionLevel.operate,
     ),
@@ -539,6 +1040,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="chat.retention_days",
         section="chat",
+        box="chat",
+        page="chat",
         label="Keep chat messages for (days)",
         description=(
             "Messages older than this are deleted for good, with their attachments and"
@@ -554,6 +1057,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="chat.attachment_max_mb",
         section="chat",
+        box="chat",
+        page="chat",
         label="Largest chat attachment (MB)",
         description="A file above this size is refused when it is sent.",
         type=SettingType.integer,
@@ -567,6 +1072,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.exit_reasons",
         section="exit",
+        box="offboarding",
+        page="exit_and_notice",
         label="Exit reasons offered",
         description="The reasons people can pick when someone resigns or is terminated.",
         type=SettingType.choices,
@@ -578,6 +1085,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.exit_reason_required",
         section="exit",
+        box="offboarding",
+        page="exit_and_notice",
         label="Exit reason required",
         description="Require a reason from the list on every resignation and termination.",
         type=SettingType.boolean,
@@ -589,12 +1098,19 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="security.mfa_policy",
         section="security",
+        box="security",
+        page="sign_in",
         label="Two-step sign-in",
         description="Optional: people may turn on an authenticator app. Required: everyone "
         "must set one up at their next sign-in.",
         type=SettingType.choice,
         default="optional",
         choices=("optional", "required"),
+        choice_labels={"optional": "Optional", "required": "Required for everyone"},
+        consequence={
+            "optional": "People may turn on an authenticator app; nobody is made to.",
+            "required": "Everyone must set up an authenticator app at their next sign-in.",
+        },
         permission="company.permissions",
         change_level=PermissionLevel.configure,
     ),
@@ -602,7 +1118,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.employee_code_prefix",
         section="employee_codes",
+        box="people",
+        page="employee_codes",
         label="Employee code prefix",
+        portable=False,
         description="Leave empty to use the company code.",
         type=SettingType.text,
         default="",
@@ -615,17 +1134,33 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="hr.employee_code_separator",
         section="employee_codes",
+        box="people",
+        page="employee_codes",
         label="Employee code separator",
         description="What goes between the prefix and the number.",
         type=SettingType.choice,
         default="-",
         choices=("-", "/", "_", "none"),
+        choice_labels={
+            "-": "Hyphen (-)",
+            "/": "Slash (/)",
+            "_": "Underscore (_)",
+            "none": "Nothing",
+        },
+        consequence={
+            "-": "Codes read like ACME-0042.",
+            "/": "Codes read like ACME/0042.",
+            "_": "Codes read like ACME_0042.",
+            "none": "Codes read like ACME0042.",
+        },
         permission="hr.employees",
         change_level=PermissionLevel.operate,
     ),
     SettingSpec(
         key="hr.employee_code_digits",
         section="employee_codes",
+        box="people",
+        page="employee_codes",
         label="Employee code digits",
         description="How many digits the number has, padded with zeros.",
         type=SettingType.integer,
@@ -639,6 +1174,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         SettingSpec(
             key=f"hr.notice_period_days_{level.lower()}",
             section="notice_period",
+            box="offboarding",
+            page="exit_and_notice",
             label=f"Notice period, {level}",
             description=f"Default notice period in days for {level} employees.",
             type=SettingType.integer,
@@ -653,17 +1190,33 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="profile.self_edit_contacts",
         section="profile",
+        box="people",
+        page="profile_self_service",
         label="Who can edit contact details",
         description="Whether employees can add or edit their own personal email and phone.",
         type=SettingType.choice,
         default="direct",
         choices=("off", "direct", "approval"),
+        choice_labels={
+            "off": "Nobody",
+            "direct": "Employee, at once",
+            "approval": "Employee, after approval",
+        },
+        consequence={
+            "off": "Employees cannot add or change their personal email or phone; HR does it.",
+            "direct": "Employees change their own email and phone; it applies at once.",
+            "approval": "Employees may change them, but each change waits for an approver.",
+        },
         permission="hr.employees",
     ),
     SettingSpec(
         key="profile.max_personal_emails",
         section="profile",
+        box="people",
+        page="profile_self_service",
         label="Maximum personal emails",
+        depends_on="profile.self_edit_contacts",
+        depends_on_values=("direct", "approval"),
         description="How many personal email addresses an employee may store.",
         type=SettingType.integer,
         default=1,
@@ -674,7 +1227,11 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="profile.max_phones",
         section="profile",
+        box="people",
+        page="profile_self_service",
         label="Maximum mobile numbers",
+        depends_on="profile.self_edit_contacts",
+        depends_on_values=("direct", "approval"),
         description="How many mobile numbers an employee may store.",
         type=SettingType.integer,
         default=1,
@@ -685,6 +1242,8 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="profile.self_editable_fields",
         section="profile",
+        box="people",
+        page="profile_self_service",
         label="Fields employees can edit",
         description="Which profile fields employees may edit themselves.",
         type=SettingType.choices,
@@ -695,17 +1254,28 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="profile.photo_updated_by",
         section="profile",
+        box="people",
+        page="profile_self_service",
         label="Who can update profile photo",
         description="Whether employees can change their own profile photo or only HR.",
         type=SettingType.choice,
         default="employee",
         choices=("employee", "hr_only"),
+        choice_labels={"employee": "The employee", "hr_only": "HR only"},
+        consequence={
+            "employee": "Employees upload their own profile photo.",
+            "hr_only": "Only HR can change a profile photo.",
+        },
         permission="hr.employees",
     ),
     SettingSpec(
         key="profile.photo_needs_approval",
         section="profile",
+        box="people",
+        page="profile_self_service",
         label="Profile photo needs approval",
+        depends_on="profile.photo_updated_by",
+        depends_on_values=("employee",),
         description="Require HR approval before a new profile photo goes live.",
         type=SettingType.boolean,
         default=False,
@@ -714,37 +1284,65 @@ _SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="privacy.birthday",
         section="privacy",
+        box="people",
+        page="privacy",
         label="Birthday visibility",
         description="Who can see employee birthdays in celebrations and directory.",
         type=SettingType.choice,
         default="employee_chooses",
         choices=("hidden", "employee_chooses", "shown"),
+        choice_labels=_VISIBILITY_LABELS,
+        consequence={
+            "hidden": "Nobody else sees it.",
+            "employee_chooses": "Each employee decides whether colleagues see it.",
+            "shown": "Colleagues see it for everyone.",
+        },
         permission="hr.employees",
     ),
     SettingSpec(
         key="privacy.work_anniversary",
         section="privacy",
+        box="people",
+        page="privacy",
         label="Work anniversary visibility",
         description="Who can see work anniversaries in celebrations and directory.",
         type=SettingType.choice,
         default="employee_chooses",
         choices=("hidden", "employee_chooses", "shown"),
+        choice_labels=_VISIBILITY_LABELS,
+        consequence={
+            "hidden": "Nobody else sees it.",
+            "employee_chooses": "Each employee decides whether colleagues see it.",
+            "shown": "Colleagues see it for everyone.",
+        },
         permission="hr.employees",
     ),
     SettingSpec(
         key="privacy.mobile_number",
         section="privacy",
+        box="people",
+        page="privacy",
         label="Mobile number visibility",
         description="Who can see employee mobile numbers in the directory.",
         type=SettingType.choice,
         default="shown",
         choices=("hidden", "employee_chooses", "shown"),
+        choice_labels=_VISIBILITY_LABELS,
+        consequence={
+            "hidden": "Nobody else sees it.",
+            "employee_chooses": "Each employee decides whether colleagues see it.",
+            "shown": "Colleagues see it for everyone.",
+        },
         permission="hr.employees",
     ),
     SettingSpec(
         key="privacy.search_by_mobile",
         section="privacy",
+        box="people",
+        page="privacy",
         label="Search by mobile number",
+        depends_on="privacy.mobile_number",
+        depends_on_values=("employee_chooses", "shown"),
         description="Allow searching employees in the directory by mobile number.",
         type=SettingType.boolean,
         default=False,
@@ -819,9 +1417,12 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
         except ValueError as exc:
             raise InvalidSettingValue(f"{spec.label} must be a date (YYYY-MM-DD).") from exc
     if t is SettingType.choice:
-        if raw not in spec.choices:
-            raise InvalidSettingValue(f"{spec.label} must be one of: {', '.join(spec.choices)}.")
-        return raw
+        if raw in spec.choices:
+            return raw
+        if spec.allow_custom and spec.custom_validator is not None:
+            # S66: a value outside the list, checked the same strict way.
+            return spec.custom_validator(spec, raw)
+        raise InvalidSettingValue(f"{spec.label} must be one of: {', '.join(spec.choices)}.")
     if t is SettingType.timezone:
         if raw not in available_timezones():
             raise InvalidSettingValue(
@@ -841,6 +1442,24 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
     if len(days) > 6:
         raise InvalidSettingValue(f"{spec.label} must leave at least one working day.")
     return days
+
+
+def shown_in_country(spec: SettingSpec, country: str | None) -> bool:
+    """S2: a country-bound setting appears only for companies in that country."""
+    return spec.country is None or (country or "").upper() == spec.country.upper()
+
+
+def import_exclusion(spec: SettingSpec) -> str | None:
+    """S17: why a setting may not be carried into another company by import, or None
+    when it may. Statutory and country-specific settings never travel: a company in
+    another state inheriting another's statutory configuration is a money bug."""
+    if spec.statutory:
+        return "Statutory settings are never imported."
+    if spec.country is not None:
+        return "Country-specific settings are never imported."
+    if not spec.portable:
+        return "This value describes one company and is not imported."
+    return None
 
 
 def to_json(spec: SettingSpec, value: Any) -> Any:
