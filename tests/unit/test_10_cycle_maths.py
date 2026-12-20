@@ -38,6 +38,8 @@ def test_final_score_unweighted_and_half_up():
     # An enabled module with no data counts as zero only when include_empty is on.
     assert final_score({"kra": D("3")}, None, ["kra", "goals"], True, 1) == D("1.5")
     assert final_score({"kra": D("3")}, None, ["kra", "goals"], False, 1) == D("3.0")
+    # Counting empty modules adds them to the scored ones; it never drops a scored one.
+    assert final_score({"kra": D("3"), "goals": D("5")}, None, ["kra", "pip"], True, 2) == D("2.67")
     # 2.25 -> 2.3, half-up, not banker's 2.2.
     assert final_score({"kra": D("2.25")}, None, ["kra"], False, 1) == D("2.3")
     assert final_score({}, None, [], True, 0) == D("0")
@@ -94,3 +96,7 @@ def test_period_problems_name_the_period_outside():
         {"process": process, "manager": {"start": "2026-05-02", "end": "2026-05-01"}}
     )
     assert backwards == ["The manager review period ends before it starts."]
+    # A one-day period is allowed, for the process and for a sub-period.
+    one_day = {"start": "2026-06-30", "end": "2026-06-30"}
+    assert period_problems({"process": process, "manager": one_day}) == []
+    assert period_problems({"process": one_day}) == []
