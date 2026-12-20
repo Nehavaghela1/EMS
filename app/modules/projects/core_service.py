@@ -1,4 +1,4 @@
-"""Projects Pass 1 core service: hierarchy, N54 isolation, statuses, layouts, templates, dashboard, and Box 9 settings."""
+"""Projects Pass 1 core service: hierarchy, N54, statuses, layouts, templates, dashboard."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from app.modules.platform.models import AuditLog
 from app.modules.projects.models import (
     Project,
     ProjectLayout,
-    ProjectMember,
     ProjectStatus,
     ProjectTemplate,
     Task,
@@ -258,9 +257,7 @@ class ProjectsCoreService:
             status=status,
             recurrence_rule=recurrence_rule,
             recurrence_next_at=(
-                compute_next_recurrence_date(recurrence_rule, due_date)
-                if recurrence_rule
-                else None
+                compute_next_recurrence_date(recurrence_rule, due_date) if recurrence_rule else None
             ),
         )
         self.db.add(task)
@@ -292,12 +289,10 @@ class ProjectsCoreService:
                 )
             curr_id = parent.parent_id
 
-    def delete_task_with_behavior(self, company_id: uuid.UUID, task_id: uuid.UUID) -> dict[str, int]:
-        task = (
-            self.db.query(Task)
-            .filter(Task.id == task_id, Task.company_id == company_id)
-            .first()
-        )
+    def delete_task_with_behavior(
+        self, company_id: uuid.UUID, task_id: uuid.UUID
+    ) -> dict[str, int]:
+        task = self.db.query(Task).filter(Task.id == task_id, Task.company_id == company_id).first()
         if not task:
             raise NotFoundError("Task not found.")
         settings = get_box9_settings(company_id)
@@ -321,7 +316,9 @@ class ProjectsCoreService:
         return {"deleted": 1, "children_affected": affected}
 
     # --- Custom Statuses ---
-    def list_statuses(self, company_id: uuid.UUID, *, include_retired: bool = False) -> list[ProjectStatus]:
+    def list_statuses(
+        self, company_id: uuid.UUID, *, include_retired: bool = False
+    ) -> list[ProjectStatus]:
         q = self.db.query(ProjectStatus).filter(
             ProjectStatus.company_id == company_id,
             ProjectStatus.deleted_at.is_(None),
@@ -387,18 +384,16 @@ class ProjectsCoreService:
             .first()
         )
         if in_use:
-            raise ConflictError("Cannot delete a status that is in use by tasks; retire it instead.")
+            raise ConflictError(
+                "Cannot delete a status that is in use by tasks; retire it instead."
+            )
         self.db.delete(st)
         self.db.commit()
 
     def transition_task_status(
         self, company_id: uuid.UUID, task_id: uuid.UUID, to_status: str
     ) -> Task:
-        task = (
-            self.db.query(Task)
-            .filter(Task.id == task_id, Task.company_id == company_id)
-            .first()
-        )
+        task = self.db.query(Task).filter(Task.id == task_id, Task.company_id == company_id).first()
         if not task:
             raise NotFoundError("Task not found.")
         settings = get_box9_settings(company_id)
@@ -433,7 +428,12 @@ class ProjectsCoreService:
         )
 
     def create_layout(
-        self, company_id: uuid.UUID, *, name: str, description: str | None = None, fields_json: list | None = None
+        self,
+        company_id: uuid.UUID,
+        *,
+        name: str,
+        description: str | None = None,
+        fields_json: list | None = None,
     ) -> ProjectLayout:
         if not name or not name.strip():
             raise ValidationError("Layout name cannot be blank.")
@@ -560,11 +560,7 @@ class ProjectsCoreService:
 
     # --- Task Status Timeline from AuditLog ---
     def get_task_timeline(self, company_id: uuid.UUID, task_id: uuid.UUID) -> list[dict[str, Any]]:
-        task = (
-            self.db.query(Task)
-            .filter(Task.id == task_id, Task.company_id == company_id)
-            .first()
-        )
+        task = self.db.query(Task).filter(Task.id == task_id, Task.company_id == company_id).first()
         if not task:
             raise NotFoundError("Task not found.")
         logs = (
@@ -582,7 +578,7 @@ class ProjectsCoreService:
             {
                 "id": str(log.id),
                 "action": log.action,
-                "actor_id": str(log.actor_id) if log.actor_id else None,
+                "actor_id": str(log.actor_user_id) if log.actor_user_id else None,
                 "created_at": log.created_at.isoformat() if log.created_at else None,
             }
             for log in logs

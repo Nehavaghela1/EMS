@@ -1,4 +1,4 @@
-"""Projects Pass 1 core routes: task lists, subtasks, statuses, layouts, templates, dashboard, settings."""
+"""Projects Pass 1 core routes: task lists, subtasks, statuses, layouts, dashboard."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user, get_tenant_db, require_permission
+from app.core.dependencies import get_tenant_db, require_permission
 from app.modules.identity.models import PermissionLevel, PermissionScope, User
 from app.modules.projects.core_service import (
     ProjectsCoreService,
@@ -151,8 +151,13 @@ def list_project_layouts(
 ) -> list[dict[str, Any]]:
     items = ProjectsCoreService(db).list_layouts(current_user.company_id)
     return [
-        {"id": str(l.id), "name": l.name, "description": l.description, "fields_json": l.fields_json}
-        for l in items
+        {
+            "id": str(layout.id),
+            "name": layout.name,
+            "description": layout.description,
+            "fields_json": layout.fields_json,
+        }
+        for layout in items
     ]
 
 
@@ -164,13 +169,13 @@ def create_project_layout(
         require_permission("projects.projects", PermissionLevel.configure, PermissionScope.company)
     ),
 ) -> dict[str, Any]:
-    l = ProjectsCoreService(db).create_layout(
+    layout = ProjectsCoreService(db).create_layout(
         current_user.company_id,
         name=body.name,
         description=body.description,
         fields_json=body.fields_json,
     )
-    return {"id": str(l.id), "name": l.name, "fields_json": l.fields_json}
+    return {"id": str(layout.id), "name": layout.name, "fields_json": layout.fields_json}
 
 
 @core_router.get("/layouts/{layout_id}")
@@ -181,8 +186,13 @@ def get_project_layout(
         require_permission("projects.projects", PermissionLevel.view, PermissionScope.company)
     ),
 ) -> dict[str, Any]:
-    l = ProjectsCoreService(db).get_layout(current_user.company_id, layout_id)
-    return {"id": str(l.id), "name": l.name, "description": l.description, "fields_json": l.fields_json}
+    layout = ProjectsCoreService(db).get_layout(current_user.company_id, layout_id)
+    return {
+        "id": str(layout.id),
+        "name": layout.name,
+        "description": layout.description,
+        "fields_json": layout.fields_json,
+    }
 
 
 @core_router.get("/templates")

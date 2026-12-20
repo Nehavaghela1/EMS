@@ -796,12 +796,22 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/projects/templates"): AUTHENTICATED,
     ("GET", "/api/v1/projects/{project_id}/task-lists"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("POST", "/api/v1/projects/{project_id}/task-lists"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("DELETE", "/api/v1/projects/task-lists/{task_list_id}"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("POST", "/api/v1/projects/{project_id}/tasks/subtask"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("POST", "/api/v1/projects/tasks/{task_id}/transition"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("DELETE", "/api/v1/projects/tasks/{task_id}/hierarchy"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("DELETE", "/api/v1/projects/task-lists/{task_list_id}"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
+    ("POST", "/api/v1/projects/{project_id}/tasks/subtask"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
+    ("POST", "/api/v1/projects/tasks/{task_id}/transition"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
+    ("DELETE", "/api/v1/projects/tasks/{task_id}/hierarchy"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
     ("GET", "/api/v1/projects/tasks/{task_id}/timeline"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("GET", "/api/v1/projects/{project_id}/dashboard-summary"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("GET", "/api/v1/projects/{project_id}/dashboard-summary"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
     ("POST", "/api/v1/projects"): ROLES(UserRole.owner, UserRole.hr_admin, UserRole.manager),
     ("DELETE", "/api/v1/projects/milestones/{milestone_id}"): AUTHENTICATED,
     ("PUT", "/api/v1/projects/milestones/{milestone_id}"): AUTHENTICATED,

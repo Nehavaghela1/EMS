@@ -471,6 +471,4 @@ class TaskList(TenantBase):
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_external: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
-    __table_args__ = (
-        Index("idx_task_lists_project_pos", "project_id", "position"),
-    )
+    __table_args__ = (Index("idx_task_lists_project_pos", "project_id", "position"),)

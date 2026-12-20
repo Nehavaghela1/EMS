@@ -1,4 +1,4 @@
-"""Tests for Package 13: Projects Pass 1 (hierarchy, N54, statuses, layouts, templates, dashboard, Box 9)."""
+"""Tests for Package 13: Projects Pass 1 (hierarchy, N54, statuses, layouts, dashboard)."""
 
 from __future__ import annotations
 
@@ -58,7 +58,9 @@ def test_box9_settings_roundtrip():
     cid = uuid.uuid4()
     s = get_box9_settings(cid)
     assert s["subtask_depth_limit"] == 3
-    updated = update_box9_settings(cid, {"subtask_depth_limit": 5, "status_transitions": "restricted"})
+    updated = update_box9_settings(
+        cid, {"subtask_depth_limit": 5, "status_transitions": "restricted"}
+    )
     assert updated["subtask_depth_limit"] == 5
     assert updated["status_transitions"] == "restricted"
 
@@ -79,15 +81,19 @@ def test_projects_core_hierarchy_n54_and_isolation(db, company_a, company_b):
     db.refresh(proj)
 
     # TaskList N54
-    tl_int = svc.create_task_list(company_a.company_id, proj.id, name="Internal List", is_external=False)
-    tl_ext = svc.create_task_list(company_a.company_id, proj.id, name="External List", is_external=True)
+    tl_int = svc.create_task_list(
+        company_a.company_id, proj.id, name="Internal List", is_external=False
+    )
+    tl_ext = svc.create_task_list(
+        company_a.company_id, proj.id, name="External List", is_external=True
+    )
     assert len(svc.list_task_lists(company_a.company_id, proj.id, include_external=True)) == 2
-    assert [t.id for t in svc.list_task_lists(company_a.company_id, proj.id, include_external=False)] == [
-        tl_int.id
-    ]
-    assert [t.id for t in svc.list_task_lists(company_a.company_id, proj.id, external_only=True)] == [
-        tl_ext.id
-    ]
+    assert [
+        t.id for t in svc.list_task_lists(company_a.company_id, proj.id, include_external=False)
+    ] == [tl_int.id]
+    assert [
+        t.id for t in svc.list_task_lists(company_a.company_id, proj.id, external_only=True)
+    ] == [tl_ext.id]
 
     # Tenant isolation: company_b gets 404
     with pytest.raises(NotFoundError):
@@ -96,13 +102,18 @@ def test_projects_core_hierarchy_n54_and_isolation(db, company_a, company_b):
         svc.get_project_dashboard(company_b.company_id, proj.id)
 
     # Subtask depth & completion_pct rollup
-    parent = svc.create_subtask(company_a.company_id, proj.id, None, title="Parent", task_list_id=tl_int.id)
+    parent = svc.create_subtask(
+        company_a.company_id, proj.id, None, title="Parent", task_list_id=tl_int.id
+    )
     c1 = svc.create_subtask(
-        company_a.company_id, proj.id, parent.id, title="Child 1", completion_pct=100, due_date=date(2026, 12, 31)
+        company_a.company_id,
+        proj.id,
+        parent.id,
+        title="Child 1",
+        completion_pct=100,
+        due_date=date(2026, 12, 31),
     )
-    svc.create_subtask(
-        company_a.company_id, proj.id, parent.id, title="Child 2", completion_pct=0
-    )
+    svc.create_subtask(company_a.company_id, proj.id, parent.id, title="Child 2", completion_pct=0)
     db.refresh(parent)
     assert parent.completion_pct == 50
 
@@ -113,7 +124,13 @@ def test_projects_core_hierarchy_n54_and_isolation(db, company_a, company_b):
 
     # Custom status in use cannot be deleted
     st = svc.create_status(company_a.company_id, name="qa_review")
-    t_used = Task(company_id=company_a.company_id, project_id=proj.id, title="Used", status="qa_review", status_id=st.id)
+    t_used = Task(
+        company_id=company_a.company_id,
+        project_id=proj.id,
+        title="Used",
+        status="qa_review",
+        status_id=st.id,
+    )
     db.add(t_used)
     db.commit()
     with pytest.raises(ConflictError):
