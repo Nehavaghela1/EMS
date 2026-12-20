@@ -66,6 +66,12 @@ export const ROUTE_ACCESS = {
   "/performance/templates": { key: "performance.templates", level: "configure", scope: "company" },
   // GET /performance/my-appraisal (template_router.py, own goals).
   "/performance/my-appraisal": { key: "performance.goals", level: "view", scope: "own" },
+  // Package 10 (cycle_router.py).
+  "/performance/appraisal-cycles": { key: "performance.cycles", level: "view", scope: "company" },
+  "/performance/appraisal-cycles/:id": { key: "performance.cycles", level: "view", scope: "company" },
+  "/performance/my-reviews": { key: "performance.reviews", level: "operate", scope: "own" },
+  "/performance/form/:cycleId/:formType/:employeeId": { key: "performance.reviews", level: "operate", scope: "own" },
+  "/performance/team": { key: "performance.reviews", level: "view", scope: "team" },
 
   "/projects": { key: "projects.projects", level: "view" },
   "/projects/:id": { key: "projects.projects", level: "view" },

@@ -196,14 +196,19 @@ export const MODULE_NAV: ModuleNav[] = [
     paths: ["/performance"],
     scopeLabels: { my: "My Performance", team: "My Team's Reviews", org: "Company Performance" },
     items: {
-      my: [{ label: "My goals", to: "/performance/goals", need: need("performance.goals", "view", ANY) }],
+      my: [
+        { label: "My goals", to: "/performance/goals", need: need("performance.goals", "view", ANY) },
+        { label: "My reviews to write", to: "/performance/my-reviews", need: need("performance.reviews", "operate", ANY) },
+      ],
       team: [
+        { label: "Team performance", to: "/performance/team", need: need("performance.reviews", "view", TEAM) },
         { label: "Team goals", to: "/performance/team-goals", need: need("performance.goals", "view", TEAM) },
         { label: "Reviews waiting", to: "/performance/reviews", need: need("performance.reviews", "view", TEAM) },
         { label: "Improvement plans", to: "/performance", need: need("performance.pips", "view", TEAM) },
       ],
       org: [
         { label: "Appraisal Cycles", to: "/performance", need: need("performance.cycles", "configure", ORG) },
+        { label: "Run cycles", to: "/performance/appraisal-cycles", need: need("performance.cycles", "view", ORG) },
         { label: "Performance Summaries", to: "/performance/summaries", need: need("performance.summaries", "view", ORG) },
         { label: "All goals", to: "/performance/team-goals", need: need("performance.goals", "view", ORG) },
         { label: "All Reviews", to: "/performance/reviews", need: need("performance.reviews", "view", ORG) },
