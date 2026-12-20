@@ -567,10 +567,14 @@ class TemplateService:
         self, company_id: uuid.UUID, cycle_id: uuid.UUID, employee_id: uuid.UUID, actor: User
     ) -> list[ReviewRaterOut]:
         self._assert_may_manage(actor, self._employee(company_id, employee_id))
-        return [
-            ReviewRaterOut.model_validate(r)
-            for r in self.repo.list_raters(company_id, cycle_id, employee_id)
-        ]
+        out = []
+        for r in self.repo.list_raters(company_id, cycle_id, employee_id):
+            row = ReviewRaterOut.model_validate(r)
+            rater = self.repo.get_employee(company_id, r.rater_id)
+            if rater is not None:
+                row.rater_name = f"{rater.first_name} {rater.last_name or ''}".strip()
+            out.append(row)
+        return out
 
     def add_rater(
         self, company_id: uuid.UUID, cycle_id: uuid.UUID, data: ReviewRaterAdd, actor: User
@@ -597,7 +601,32 @@ class TemplateService:
         else:
             selected_by = "manager"
 
-        if cycle.template_id is not None:
+        if cycle.config is not None:
+            # Package 10: a wizard cycle reads its own copy, never the template (B1).
+            mr = cycle.config.get("multi_rater", {})
+            if mr.get("selected_by") == "manager_only" and is_self:
+                raise ForbiddenError(
+                    "Only the reporting manager can choose multi-raters for this cycle."
+                )
+            rater = self._employee(company_id, data.rater_id)
+            # D2: reach bounds both modes, in the backend.
+            if mr.get("mode") == "peer" and (rater.level is None or rater.level != employee.level):
+                raise ValidationError(
+                    "Peer to peer: the rater must be at the same level as the employee.",
+                    details={"field": "rater_id"},
+                )
+            if mr.get("reach") == "department" and rater.department_id != employee.department_id:
+                raise ValidationError(
+                    "Raters must be in the employee's department for this cycle.",
+                    details={"field": "rater_id"},
+                )
+            existing = len(self.repo.list_raters(company_id, cycle_id, data.employee_id))
+            if existing >= int(mr.get("max", 0)):
+                raise ValidationError(
+                    f"No more than {mr.get('max', 0)} multi-rater(s) can be chosen.",
+                    details={"field": "rater_id"},
+                )
+        elif cycle.template_id is not None:
             t = self._get_template(company_id, cycle.template_id)
             if t.multi_rater_selected_by == "manager_only" and is_self:
                 raise ForbiddenError(

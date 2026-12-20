@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.audit_context import audit_context_var
 from app.core.cache import delete_by_prefix, get_json, set_json
 from app.core.config import settings
+from app.core.email_templates import calendar_reminder_email
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -3067,6 +3068,8 @@ class DashboardLayoutService:
 
 CALENDAR_MAX_RANGE_DAYS = 62  # a month view with its leading and trailing weeks
 CALENDAR_REMINDER_WINDOW_HOURS = 24
+# 9A H6: a reminder further ahead than this gets email by default (product default).
+CALENDAR_EMAIL_FALLBACK_LEAD = timedelta(hours=1)
 CALENDAR_SWEEP_BATCH = 500
 
 
@@ -3078,6 +3081,8 @@ class CalendarService:
     def __init__(self, db: Session):
         self.db = db
         self.repo = CalendarEventRepository(db)
+        # Emails the last sweep_due queued; the caller sends them after its commit.
+        self.outbox: list[dict[str, str]] = []
 
     def _own(self, user: User, event_id: uuid.UUID) -> CalendarEvent:
         assert user.company_id is not None
@@ -3119,6 +3124,12 @@ class CalendarService:
                 event_time=data.event_time,
                 kind=data.kind,
                 remind_at=data.remind_at,
+                email_fallback=(
+                    data.email_fallback
+                    if data.email_fallback is not None
+                    else data.remind_at is not None
+                    and data.remind_at - utcnow() > CALENDAR_EMAIL_FALLBACK_LEAD
+                ),
             )
         )
         self.db.commit()
@@ -3143,6 +3154,12 @@ class CalendarService:
         if "remind_at" in fields:
             row.remind_at = data.remind_at
             row.reminded_at = None  # a new time arms the reminder again
+        if "email_fallback" in fields:
+            if data.email_fallback is None:
+                raise ValidationError(
+                    "'email_fallback' cannot be empty.", details={"field": "email_fallback"}
+                )
+            row.email_fallback = data.email_fallback
         row.updated_at = utcnow()
         self.db.commit()
         self.db.refresh(row)
@@ -3160,6 +3177,7 @@ class CalendarService:
         SKIP LOCKED, so a reminder fires once even with two sweeps running."""
         now = now or utcnow()
         notifications = NotificationService(self.db)
+        self.outbox = []
         fired = 0
         for row in self.repo.due_all_companies(now, CALENDAR_SWEEP_BATCH):
             when = row.event_date.isoformat()
@@ -3176,6 +3194,20 @@ class CalendarService:
                 entity_id=row.id,
             )
             row.reminded_at = now
+            if row.email_fallback:
+                owner = self.db.get(User, row.owner_user_id)
+                if owner is not None and owner.is_active:
+                    subject, text_body, html_body = calendar_reminder_email(
+                        title=row.title, kind=row.kind, when=when
+                    )
+                    self.outbox.append(
+                        {
+                            "to": owner.email,
+                            "subject": subject,
+                            "text_body": text_body,
+                            "html_body": html_body,
+                        }
+                    )
             fired += 1
         self.db.flush()
         return fired

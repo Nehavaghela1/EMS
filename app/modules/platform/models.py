@@ -555,3 +555,7 @@ class CalendarEvent(TenantBase):
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 9A H6: also email the owner when the reminder fires.
+    email_fallback: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )

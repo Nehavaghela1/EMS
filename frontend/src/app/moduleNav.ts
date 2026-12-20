@@ -29,11 +29,18 @@ import { grantScope, type PermissionLevel, type PermissionScope } from "./useCan
 
 export type NavScope = "my" | "team" | "org";
 
+/** Package 9A B1: the fallback only. Each module names its scopes by what is inside
+ * them (`scopeLabels`); the keys and their permission meaning never change. */
 export const SCOPE_LABELS: Record<NavScope, string> = {
   my: "My Space",
   team: "Team",
   org: "Organization",
 };
+
+/** The label a module shows for one scope: its own name, else the fallback. */
+export function scopeLabel(mod: ModuleNav, scope: NavScope): string {
+  return mod.scopeLabels?.[scope] ?? SCOPE_LABELS[scope];
+}
 
 export const SCOPE_ORDER: NavScope[] = ["my", "team", "org"];
 
@@ -54,6 +61,8 @@ export interface ModuleNav {
   label: string;
   /** Path prefixes that belong to this module. */
   paths: string[];
+  /** 9A B1: what this module's scopes are called ("My Pay", "Team Pay", …). */
+  scopeLabels?: Partial<Record<NavScope, string>>;
   items: Record<NavScope, ScopeNavItem[]>;
 }
 
@@ -79,6 +88,7 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "home",
     label: "Home",
     paths: ["/dashboard", "/approvals", "/announcements"],
+    scopeLabels: { my: "My Day", team: "My Team", org: "Company" },
     items: {
       my: [
         { label: "Overview", to: "/dashboard?space=my&tab=overview", need: need("platform.dashboard", "view", ANY) },
@@ -101,6 +111,7 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "employees",
     label: "Employees",
     paths: ["/employees", "/exits/clearance", "/profile/changes", "/letters"],
+    scopeLabels: { my: "My Profile", team: "My Team", org: "People" },
     items: {
       my: [
         { label: "My profile", to: "/employees/:me", need: need("hr.employees", "view", ANY) },
@@ -119,6 +130,7 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "leave",
     label: "Leave",
     paths: ["/leaves", "/holidays"],
+    scopeLabels: { my: "My Leave", team: "Team Leave", org: "Company Leave" },
     items: {
       my: [{ label: "My leave", to: "/leaves?employee_id=:me&employee_name=Me", need: need("time_leave.leaves", "view", ANY) }],
       team: [
@@ -136,6 +148,7 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "attendance",
     label: "Attendance",
     paths: ["/attendance", "/shifts"],
+    scopeLabels: { my: "My Attendance", team: "Team Attendance", org: "Company Attendance" },
     items: {
       my: [
         { label: "My attendance", to: "/attendance?employee_id=:me&employee_name=Me", need: need("time_leave.attendance", "view", ANY) },
@@ -156,6 +169,7 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "payroll",
     label: "Payroll",
     paths: ["/payroll"],
+    scopeLabels: { my: "My Pay", team: "Team Pay", org: "Company Payroll" },
     items: {
       my: [
         { label: "My payslips", to: "/payroll/payslip", need: need("payroll.payslips", "view", ANY) },
@@ -165,13 +179,14 @@ export const MODULE_NAV: ModuleNav[] = [
       ],
       team: [{ label: "Team raises", to: "/payroll/raises", need: need("payroll.raises", "view", TEAM) }],
       org: [
-        { label: "Structures", to: "/payroll/setup", need: need("payroll.structures", "view", ORG) },
-        { label: "Pay run", to: "/payroll/run", need: need("payroll.runs", "view", ORG) },
-        { label: "Inputs", to: "/payroll/inputs", need: need("payroll.adjustments", "view", ORG) },
-        { label: "Statements", to: "/payroll/documents", need: need("payroll.statements", "view", ORG) },
-        { label: "Raises", to: "/payroll/raises", need: need("payroll.raises", "view", ORG) },
-        { label: "Reimbursements", to: "/payroll/reimbursements", need: need("payroll.reimbursements", "view", ORG) },
-        { label: "F&F", to: "/payroll/fnf", need: need("hr.fnf", "view", ORG) },
+        { label: "Salary Structures", to: "/payroll/setup", need: need("payroll.structures", "view", ORG) },
+        { label: "Pay Run", to: "/payroll/run", need: need("payroll.runs", "view", ORG) },
+        { label: "Payroll Dashboard", to: "/payroll/dashboard", need: need("payroll.dashboard", "view", ORG) },
+        { label: "Payroll Inputs", to: "/payroll/inputs", need: need("payroll.adjustments", "view", ORG) },
+        { label: "Pay Statements", to: "/payroll/documents", need: need("payroll.statements", "view", ORG) },
+        { label: "Salary Raises", to: "/payroll/raises", need: need("payroll.raises", "view", ORG) },
+        { label: "Reimbursement Claims", to: "/payroll/reimbursements", need: need("payroll.reimbursements", "view", ORG) },
+        { label: "Full & Final Settlements", to: "/payroll/fnf", need: need("hr.fnf", "view", ORG) },
       ],
     },
   },
@@ -179,18 +194,24 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "performance",
     label: "Performance",
     paths: ["/performance"],
+    scopeLabels: { my: "My Performance", team: "My Team's Reviews", org: "Company Performance" },
     items: {
-      my: [{ label: "My goals", to: "/performance/goals", need: need("performance.goals", "view", ANY) }],
+      my: [
+        { label: "My goals", to: "/performance/goals", need: need("performance.goals", "view", ANY) },
+        { label: "My reviews to write", to: "/performance/my-reviews", need: need("performance.reviews", "operate", ANY) },
+      ],
       team: [
+        { label: "Team performance", to: "/performance/team", need: need("performance.reviews", "view", TEAM) },
         { label: "Team goals", to: "/performance/team-goals", need: need("performance.goals", "view", TEAM) },
         { label: "Reviews waiting", to: "/performance/reviews", need: need("performance.reviews", "view", TEAM) },
         { label: "Improvement plans", to: "/performance", need: need("performance.pips", "view", TEAM) },
       ],
       org: [
-        { label: "Cycles", to: "/performance", need: need("performance.cycles", "configure", ORG) },
-        { label: "Summaries", to: "/performance/summaries", need: need("performance.summaries", "view", ORG) },
+        { label: "Appraisal Cycles", to: "/performance", need: need("performance.cycles", "configure", ORG) },
+        { label: "Run cycles", to: "/performance/appraisal-cycles", need: need("performance.cycles", "view", ORG) },
+        { label: "Performance Summaries", to: "/performance/summaries", need: need("performance.summaries", "view", ORG) },
         { label: "All goals", to: "/performance/team-goals", need: need("performance.goals", "view", ORG) },
-        { label: "Reviews", to: "/performance/reviews", need: need("performance.reviews", "view", ORG) },
+        { label: "All Reviews", to: "/performance/reviews", need: need("performance.reviews", "view", ORG) },
       ],
     },
   },
@@ -198,9 +219,10 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "timesheet",
     label: "Timesheet",
     paths: ["/timesheets"],
+    scopeLabels: { my: "My Timesheet", team: "Team Timesheets", org: "Company Timesheets" },
     items: {
       my: [{ label: "My timesheet", to: "/timesheets", need: need("projects.time_entries", "view", ANY) }],
-      team: [{ label: "Approvals", to: "/timesheets?tab=approval", need: need("projects.time_entries", "operate", TEAM_UP) }],
+      team: [{ label: "Timesheet Approvals", to: "/timesheets?tab=approval", need: need("projects.time_entries", "operate", TEAM_UP) }],
       org: [],
     },
   },
@@ -208,16 +230,17 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "assets",
     label: "Assets",
     paths: ["/assets"],
+    scopeLabels: { my: "My Assets", team: "Asset Requests", org: "Company Assets" },
     items: {
       // "Request an asset", "Team assets" and an org "Assignments" list have no backend
       // yet (BLOCKERS B4): under Rule 14 they are not drawn.
       my: [{ label: "My assets", to: "/assets/my", need: need("hr.employees", "view", OWN) }],
-      team: [{ label: "Approvals", to: "/assets/approvals", need: need("hr.employees", "view", OWN) }],
+      team: [{ label: "Asset Approvals", to: "/assets/approvals", need: need("hr.employees", "view", OWN) }],
       org: [
-        { label: "Register", to: "/assets", need: need("hr.employees", "view", ORG) },
-        { label: "Categories", to: "/assets/categories", need: need("hr.employees", "view", ORG) },
-        { label: "Damage", to: "/assets/damage", need: need("hr.asset_damage_recovery", "view", ORG) },
-        { label: "Depreciation", to: "/assets/depreciation", need: need("hr.employees", "view", ORG) },
+        { label: "Asset Register", to: "/assets", need: need("hr.employees", "view", ORG) },
+        { label: "Asset Categories", to: "/assets/categories", need: need("hr.employees", "view", ORG) },
+        { label: "Damage Recovery", to: "/assets/damage", need: need("hr.asset_damage_recovery", "view", ORG) },
+        { label: "Asset Depreciation", to: "/assets/depreciation", need: need("hr.employees", "view", ORG) },
       ],
     },
   },
@@ -225,6 +248,7 @@ export const MODULE_NAV: ModuleNav[] = [
     id: "projects",
     label: "Projects",
     paths: ["/projects"],
+    scopeLabels: { my: "My Work", team: "Team Projects", org: "All Projects" },
     items: {
       my: [{ label: "My projects", to: "/projects", need: need("projects.projects", "view", OWN) }],
       team: [{ label: "Team projects", to: "/projects", need: need("projects.projects", "view", TEAM) }],
@@ -286,6 +310,38 @@ export function visibleScopeItems(user: CurrentUser | null, mod: ModuleNav): Rec
     }
   }
   return out;
+}
+
+const LAST_KEY = (modId: string) => `ems.nav.last.${modId}`;
+
+/** 9A C3: remember, for this browser session, the last address seen in a module. */
+export function rememberModuleAddress(modId: string, address: string): void {
+  try {
+    window.sessionStorage.setItem(LAST_KEY(modId), address);
+  } catch {
+    // Storage refused (private mode): returning lands on the first item instead.
+  }
+}
+
+/**
+ * 9A C1 + C3: where opening a module lands. The address last seen in it this session
+ * when the person can still open it, else the first visible scope's first visible item.
+ * Null when nothing in the module is visible to the person.
+ */
+export function moduleEntry(user: CurrentUser | null, mod: ModuleNav): string | null {
+  const items = visibleScopeItems(user, mod);
+  const all = SCOPE_ORDER.flatMap((s) => items[s]);
+  if (all.length === 0) return null;
+  let last: string | null = null;
+  try {
+    last = window.sessionStorage.getItem(LAST_KEY(mod.id));
+  } catch {
+    last = null;
+  }
+  if (last && canOpen(user, routeOf(last)) && moduleForPath(last.split("?")[0])?.id === mod.id) {
+    return last;
+  }
+  return all[0].href;
 }
 
 /** The module whose paths contain `pathname` (the longest prefix wins). */

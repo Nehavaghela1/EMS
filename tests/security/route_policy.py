@@ -594,6 +594,10 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/employees/{employee_id}/bank-account/reveal"): AUTHENTICATED,
     ("PUT", "/api/v1/payroll/employees/{employee_id}/bank-account"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/payslips/me"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/unreleased"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/structure"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/recoveries"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/explain"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/pdf"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/payslips/{employee_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/payslips/{employee_id}/{payroll_item_id}/pdf"): ROLES(
@@ -675,6 +679,27 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/payroll/runs/{id}"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/approve"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/preview"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/outcome"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/register"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/dashboard"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/dashboard/rows"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/payslips"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/payslips/channels"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/release"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/hold"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/deliver"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/generate"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/outcome/{component}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/pending"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/batches"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): ROLES(UserRole.hr_admin),
+    ("PATCH", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}/mark-paid"): ROLES(
+        UserRole.hr_admin
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}/statement"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/unlock-attendance"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
@@ -803,6 +828,11 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/chat/threads"): AUTHENTICATED,
     ("GET", "/api/v1/chat/unread-count"): AUTHENTICATED,
     ("POST", "/api/v1/chat/threads"): AUTHENTICATED,
+    ("POST", "/api/v1/chat/threads/{thread_id}/members"): AUTHENTICATED,
+    ("DELETE", "/api/v1/chat/threads/{thread_id}/members/{employee_id}"): AUTHENTICATED,
+    ("POST", "/api/v1/chat/threads/{thread_id}/leave"): AUTHENTICATED,
+    ("GET", "/api/v1/chat/settings"): AUTHENTICATED,
+    ("PUT", "/api/v1/chat/settings"): AUTHENTICATED,
     ("GET", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
     ("POST", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
     ("PUT", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): AUTHENTICATED,
@@ -880,5 +910,87 @@ POLICY: dict[tuple[str, str], Any] = {
     ),
     ("POST", "/api/v1/performance/cycles/{cycle_id}/publish"): ROLES(
         UserRole.hr_admin, UserRole.owner
+    ),
+    # Package 10: running an appraisal cycle.
+    ("GET", "/api/v1/performance/appraisal-cycles"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/appraisal-cycles"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/appraisal-cycles/criteria-fields"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PATCH", "/api/v1/performance/appraisal-cycles/{cycle_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/submit"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/start"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/monitor"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/roster"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/roster"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("DELETE", "/api/v1/performance/appraisal-cycles/{cycle_id}/roster/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/reviewers"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/reviewers/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hike-budget"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes"): ROLES(
+        UserRole.hr_admin, UserRole.owner, UserRole.manager
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner, UserRole.manager
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/approve"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/publish"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/approvals"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-forms/{form_id}/approve"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-forms/{form_id}/return"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    # The forms: who may write which one is decided in the service (Rule 9: 404).
+    ("GET", "/api/v1/performance/my-reviews"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}"): (
+        AUTHENTICATED
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}"): (
+        AUTHENTICATED
+    ),
+    (
+        "POST",
+        "/api/v1/performance/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}/submit",
+    ): AUTHENTICATED,
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/extension-request"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/team-dashboard"): ROLES(
+        UserRole.hr_admin, UserRole.owner, UserRole.manager
     ),
 }

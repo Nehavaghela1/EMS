@@ -340,6 +340,8 @@ class StatutoryConfigResponse(BaseModel):
     lwf_employee_amount: Decimal | None
     lwf_months: list[int] | None
     tds_enabled: bool
+    payslip_release: str = "on_finalize"
+    statutory_due_days: dict[str, int] = {}
     default_tax_regime: TaxRegime
     payout_bank_name: str | None = None
     payout_account_number: str | None = None
@@ -375,6 +377,10 @@ class StatutoryConfigResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+DueComponent = Annotated[str, Field(min_length=1, max_length=20)]
+DueDay = Annotated[int, Field(ge=1, le=28)]
+
+
 class StatutoryConfigUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -393,6 +399,14 @@ class StatutoryConfigUpdateRequest(BaseModel):
     lwf_employee_amount: Decimal | None = None
     lwf_months: list[int] | None = None
     tds_enabled: bool | None = None
+    # Package 9 Part C: when employees see their payslip.
+    payslip_release: Literal["on_finalize", "manual"] | None = None
+    # Package 9 Part E: the day of the next month each component is due, set by the
+    # company (Spec 12: no statutory date is written in code). {"EPF": 15}.
+    statutory_due_days: (
+        dict[Annotated[str, Field(min_length=1, max_length=20)], Annotated[int, Field(ge=1, le=28)]]
+        | None
+    ) = None
     #: WP32: switch the country's percentage schemes on or off by key ({"gpssa": true}).
     scheme_switches: dict[str, bool] | None = None
     default_tax_regime: TaxRegime | None = None
@@ -1505,3 +1519,347 @@ class SalaryRevisionItemOut(BaseModel):
     effective_from: date
     previous_ctc: Decimal | None
     revision_reason: str | None
+
+
+# --- Package 9 Part B: payment batches ---------------------------------------------
+
+
+class PaymentBatchCreate(BaseModel):
+    """No `employee_ids` means every line still waiting to be paid ("pay all at once")."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    employee_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=5000)
+
+
+class PaymentBatchUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class PaymentBatchPendingLine(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    amount: Decimal
+
+
+class PaymentBatchPending(BaseModel):
+    """Salaries still to be batched: the total, the count, and who (to pick a batch from)."""
+
+    amount: Decimal
+    employees: int
+    lines: list[PaymentBatchPendingLine] = []
+
+
+class PaymentBatchOut(BaseModel):
+    """The company account appears as bank, last four digits and IFSC only."""
+
+    id: uuid.UUID
+    payroll_run_id: uuid.UUID
+    name: str
+    description: str | None
+    account_bank_name: str | None
+    account_last4: str | None
+    account_ifsc: str | None
+    status: str
+    total_amount: Decimal
+    employee_count: int
+    marked_paid_at: datetime | None
+    created_at: datetime
+
+
+class PaymentBatchInstruction(BaseModel):
+    """One destination bank of a batch: how much goes to it, to how many people."""
+
+    bank_name: str
+    amount: Decimal
+    employees: int
+
+
+class PaymentBatchEmployee(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    bank_name: str | None
+    account_last4: str | None
+    ifsc_code: str | None
+    amount: Decimal
+
+
+class PaymentBatchDetail(PaymentBatchOut):
+    instructions: list[PaymentBatchInstruction]
+    employees: list[PaymentBatchEmployee]
+
+
+# --- Package 9 Part A: the payroll outcome of a finalized run (P49) ----------------
+
+
+class OutcomePayables(BaseModel):
+    """What the company pays its people. Only bank transfer is modelled (BLOCKERS B16)."""
+
+    bank_transfer: Decimal
+    bank_transfer_employees: int
+    left_out_employees: int
+    left_out_amount: Decimal
+    total: Decimal
+
+
+class OutcomeTax(BaseModel):
+    amount: Decimal
+    employees: int
+
+
+class OutcomeContribution(BaseModel):
+    """One configured statutory component: never a fixed list."""
+
+    component: str
+    employee_share: Decimal
+    employer_share: Decimal
+    other_charges: Decimal
+    total: Decimal
+    employees: int
+
+
+class ContributionSummaryRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    employee_share: Decimal
+    employer_share: Decimal
+    other_charges: Decimal
+    total: Decimal
+
+
+class ContributionSummary(BaseModel):
+    """P49 "View Summary": one configured component of a finalized run, per employee."""
+
+    component: str
+    employee_share: Decimal
+    employer_share: Decimal
+    other_charges: Decimal
+    total: Decimal
+    rows: list[ContributionSummaryRow]
+
+
+class RunOutcome(BaseModel):
+    run_id: uuid.UUID
+    year: int
+    month: int
+    payables: OutcomePayables
+    tax: OutcomeTax | None
+    contributions: list[OutcomeContribution]
+
+
+# --- Package 9 Part C (P53): managing a finalized run's payslips -------------------------
+
+
+class PayslipRow(BaseModel):
+    employee_id: uuid.UUID
+    payroll_item_id: uuid.UUID
+    employee_code: str
+    name: str
+    department: str | None
+    location: str | None
+    year: int
+    month: int
+    active: bool
+    released: bool
+    held: bool
+    email_sent: bool
+
+
+class PayslipIdsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    employee_ids: list[uuid.UUID] = Field(min_length=1, max_length=5000)
+
+
+class PayslipDeliverIn(PayslipIdsIn):
+    channel: str = Field(min_length=1, max_length=20)
+
+
+class PayslipActionResult(BaseModel):
+    updated: int
+
+
+class PayslipChannelOut(BaseModel):
+    key: str
+    label: str
+
+
+class PayslipSkipped(BaseModel):
+    employee_id: uuid.UUID
+    reason: str
+
+
+class PayslipDeliveryResult(BaseModel):
+    channel: str
+    sent: int
+    skipped: list[PayslipSkipped]
+
+
+# --- Package 9 Part F (L35-L44): the employee's own payroll ------------------------------
+
+
+class MyUnreleasedMonth(BaseModel):
+    year: int
+    month: int
+
+
+class MyPayLine(BaseModel):
+    name: str
+    kind: Literal["earning", "deduction", "contribution"]
+    previous_amount: Decimal
+    current_amount: Decimal
+    change: Decimal
+
+
+class MyPayExplained(BaseModel):
+    """F2: one month of the employee's own pay and why it differs from the month before."""
+
+    payroll_item_id: uuid.UUID
+    year: int
+    month: int
+    gross: Decimal
+    total_deductions: Decimal
+    net: Decimal
+    lop_days: Decimal
+    previous_year: int | None
+    previous_month: int | None
+    previous_net: Decimal | None
+    previous_lop_days: Decimal | None
+    net_change: Decimal | None
+    lines: list[MyPayLine]
+    reasons: list[str]
+
+
+class MyStructureLine(BaseModel):
+    code: str
+    name: str
+    type: str
+    annual_amount: Decimal | None
+    monthly_amount: Decimal | None
+    note: str
+
+
+class MySalaryStructure(BaseModel):
+    structure_name: str
+    annual_ctc: Decimal
+    effective_from: date
+    lines: list[MyStructureLine]
+
+
+class MyRecoveryInstalment(BaseModel):
+    year: int
+    month: int
+    amount: Decimal
+    reduced_by_net_pay_floor: bool
+
+
+class MyRecovery(BaseModel):
+    """F4: a loan or advance being recovered from the employee's pay."""
+
+    kind: str
+    total_amount: Decimal
+    instalment_amount: Decimal
+    recovered_to_date: Decimal
+    outstanding: Decimal
+    floor_adjusted: bool
+    instalments: list[MyRecoveryInstalment]
+
+
+# --- Package 9 Part E (L22): the payroll dashboard ----------------------------------------
+
+
+class DashboardCost(BaseModel):
+    """Total Payroll Cost = gross pay + employer contributions."""
+
+    gross: Decimal
+    employer_contributions: Decimal
+    total: Decimal
+
+
+class DashboardPeriod(BaseModel):
+    run_id: uuid.UUID
+    year: int
+    month: int
+    period_start: date
+    period_end: date
+    status: str
+    steps_done: int
+    steps_total: int
+    employees_in_run: int
+    processed: int
+    eligible: int
+    cost: DashboardCost
+
+
+class DashboardWaiting(BaseModel):
+    key: str
+    label: str
+    count: int
+    link: str
+
+
+class DashboardTrendPoint(BaseModel):
+    run_id: uuid.UUID
+    year: int
+    month: int
+    total_cost: Decimal
+    headcount: int
+    cost_per_head: Decimal
+
+
+class DashboardSlice(BaseModel):
+    id: uuid.UUID | None
+    name: str
+    total_cost: Decimal
+    headcount: int
+
+
+class DashboardComponent(BaseModel):
+    component: str
+    amount: Decimal
+    employees: int
+    due_date: date | None
+    overdue: bool
+
+
+class DashboardPerson(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    on: date
+
+
+class DashboardSplit(BaseModel):
+    earnings: Decimal
+    deductions: Decimal
+    contributions: Decimal
+
+
+class PayrollDashboard(BaseModel):
+    period: DashboardPeriod | None
+    waiting: list[DashboardWaiting]
+    trend: list[DashboardTrendPoint]
+    by_department: list[DashboardSlice]
+    by_location: list[DashboardSlice]
+    split: DashboardSplit | None
+    statutory: list[DashboardComponent]
+    joiners: list[DashboardPerson]
+    leavers: list[DashboardPerson]
+
+
+class DashboardRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    department: str | None
+    location: str | None
+    gross: Decimal
+    employer_contributions: Decimal
+    total_cost: Decimal

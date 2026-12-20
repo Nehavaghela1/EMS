@@ -313,6 +313,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
+    "payroll.dashboard": (
+        "Payroll dashboard",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
     "payroll.adjustments": (
         "One-off pay: bonus, arrears and recoveries",
         {
@@ -421,6 +428,55 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
             UserRole.manager: (PermissionLevel.view, PermissionScope.team),
             UserRole.employee: (PermissionLevel.view, PermissionScope.own),
+        },
+    ),
+    # 9A F: building templates (the question bank) is a separate job from running a
+    # cycle; one HR user may hold one and not the other.
+    "performance.templates": (
+        "Review templates and their questions",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    # 9A F: setting the multi-rater rules (which rater types exist) is its own grant.
+    "performance.multirater": (
+        "Multi-rater rules",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    # 9A F: publishing a cycle's results is its own job.
+    "performance.publish": (
+        "Publish appraisal results",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    # Package 10: 9A named these three with the other four but did not add them; added
+    # here with the same names (CC_PROMPT_10 Part F).
+    "performance.assignment": (
+        "Who is in a cycle and who reviews whom",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "performance.normalization": (
+        "Normalize appraisal ratings",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "performance.hike": (
+        "Appraisal salary hikes",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
         },
     ),
     "performance.goals": (

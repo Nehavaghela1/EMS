@@ -1,10 +1,12 @@
+import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "./auth-context";
 import {
-  SCOPE_LABELS,
   SCOPE_ORDER,
   activeItem,
   moduleForPath,
+  rememberModuleAddress,
+  scopeLabel,
   visibleScopeItems,
   type NavScope,
   type ResolvedItem,
@@ -20,6 +22,10 @@ export function ScopeNav() {
   const { user } = useAuth();
   const { pathname, search } = useLocation();
   const mod = moduleForPath(pathname);
+  const modId = mod?.id;
+  useEffect(() => {
+    if (modId) rememberModuleAddress(modId, `${pathname}${search}`);
+  }, [modId, pathname, search]);
   if (!mod) return null;
 
   const items = visibleScopeItems(user, mod);
@@ -32,7 +38,7 @@ export function ScopeNav() {
   const activeScope: NavScope = current?.scope ?? scopes[0];
 
   return (
-    <nav aria-label={`${mod.label} sections`} className="scope-nav" style={{ marginBottom: "1rem" }}>
+    <nav aria-label={`${mod.label} sections`} className="scope-nav" style={{ flexShrink: 0 }}>
       <div
         role="tablist"
         aria-label="Scope"
@@ -40,8 +46,7 @@ export function ScopeNav() {
           display: "flex",
           gap: "0.25rem",
           background: "#1e293b",
-          padding: "0 0.75rem",
-          borderRadius: "8px 8px 0 0",
+          padding: "0 2rem",
         }}
       >
         {scopes.map((s) => {
@@ -62,20 +67,20 @@ export function ScopeNav() {
                 textDecoration: "none",
               }}
             >
-              {SCOPE_LABELS[s]}
+              {scopeLabel(mod, s)}
             </Link>
           );
         })}
       </div>
       <ul
-        aria-label={`${SCOPE_LABELS[activeScope]} items`}
+        aria-label={`${scopeLabel(mod, activeScope)} items`}
         style={{
           display: "flex",
           flexWrap: "wrap",
           gap: "0.25rem",
           listStyle: "none",
           margin: 0,
-          padding: "0 0.75rem",
+          padding: "0 2rem",
           background: "var(--color-surface, #ffffff)",
           borderBottom: "1px solid var(--color-border, #e2e8f0)",
         }}

@@ -25,21 +25,38 @@ export function ThreadList({
   activeId,
   onOpen,
   onStart,
+  onStartGroup,
 }: {
   threads: ChatThreadItem[];
   myId: string | null;
   activeId: string | null;
   onOpen: (id: string) => void;
   onStart: (person: ChatPerson) => void;
+  onStartGroup?: (name: string, ids: string[]) => void;
 }) {
   const [filter, setFilter] = useState("");
   const [starting, setStarting] = useState(false);
   const [who, setWho] = useState("");
+  const [grouping, setGrouping] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [picked, setPicked] = useState<ChatPerson[]>([]);
   const people = useQuery({
     queryKey: ["chat", "people", who],
     queryFn: () => listChatPeople(who.trim() || undefined),
-    enabled: starting,
+    enabled: starting || grouping,
   });
+  const togglePick = (p: ChatPerson) =>
+    setPicked((cur) =>
+      cur.some((x) => x.employee_id === p.employee_id)
+        ? cur.filter((x) => x.employee_id !== p.employee_id)
+        : [...cur, p],
+    );
+  const closeGroup = () => {
+    setGrouping(false);
+    setGroupName("");
+    setPicked([]);
+    setWho("");
+  };
 
   const f = filter.trim().toLowerCase();
   const shown = threads.filter(
@@ -69,7 +86,70 @@ export function ThreadList({
           >
             New chat
           </button>
+          {onStartGroup && (
+            <button
+              type="button"
+              onClick={() => (grouping ? closeGroup() : (setGrouping(true), setStarting(false)))}
+              aria-expanded={grouping}
+              className="shrink-0 rounded-control border border-border px-3 py-1.5 text-label font-medium hover:bg-surface-subtle"
+            >
+              New group
+            </button>
+          )}
         </div>
+        {grouping && onStartGroup && (
+          <form
+            aria-label="New group"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!groupName.trim() || picked.length === 0) return;
+              onStartGroup(
+                groupName.trim(),
+                picked.map((p) => p.employee_id),
+              );
+              closeGroup();
+            }}
+            className="flex flex-col gap-2 rounded-card border border-border bg-surface-subtle p-2"
+          >
+            <input
+              aria-label="Group name"
+              placeholder="Group name"
+              value={groupName}
+              maxLength={200}
+              onChange={(e) => setGroupName(e.target.value)}
+              className="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-body"
+            />
+            <input
+              type="search"
+              aria-label="Find people for the group"
+              placeholder="Find people"
+              value={who}
+              onChange={(e) => setWho(e.target.value)}
+              className="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-body"
+            />
+            <ul aria-label="Group people" className="m-0 max-h-48 list-none overflow-y-auto p-0">
+              {(people.data ?? []).map((p) => (
+                <li key={p.employee_id}>
+                  <label className="flex items-center gap-2 rounded-control px-2 py-1 text-body hover:bg-surface">
+                    <input
+                      type="checkbox"
+                      checked={picked.some((x) => x.employee_id === p.employee_id)}
+                      onChange={() => togglePick(p)}
+                    />
+                    {p.name}
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="submit"
+              disabled={!groupName.trim() || picked.length === 0}
+              className="rounded-control bg-accent px-3 py-1.5 text-label font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+            >
+              Create group{picked.length > 0 ? ` (${picked.length})` : ""}
+            </button>
+          </form>
+        )}
         {starting && (
           <div className="rounded-card border border-border bg-surface-subtle p-2">
             <input

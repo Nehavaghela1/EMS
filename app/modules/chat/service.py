@@ -10,6 +10,7 @@ appears in an error or an audit row.
 from __future__ import annotations
 
 import logging
+import unicodedata
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -30,15 +31,19 @@ from app.modules.chat.models import (
     ChatMessage,
     ChatRead,
     ChatThread,
+    ChatUserSettings,
 )
 from app.modules.chat.repository import ChatRepository
 from app.modules.chat.schemas import (
     ChatAttachmentLink,
     ChatAttachmentOut,
+    ChatMembersAdd,
     ChatMessageCreate,
     ChatMessageResponse,
     ChatMessageUpdate,
     ChatPerson,
+    ChatSettingsResponse,
+    ChatSettingsUpdate,
     ChatThreadCreate,
     ChatThreadResponse,
 )
@@ -52,6 +57,42 @@ RETENTION_KEY = "chat.retention_days"
 ATTACHMENT_LIMIT_KEY = "chat.attachment_max_mb"
 SWEEP_BATCH = 500
 PEOPLE_LIMIT = 20
+
+
+PREVIEW_CHARS = 80
+
+
+def _is_extender(ch: str) -> bool:
+    """A code point that belongs to the character before it (9A G3)."""
+    cp = ord(ch)
+    return (
+        cp == 0x200D  # zero-width joiner
+        or 0xFE00 <= cp <= 0xFE0F  # variation selectors
+        or 0x1F3FB <= cp <= 0x1F3FF  # skin-tone modifiers
+        or 0xE0020 <= cp <= 0xE007F  # tag characters (subdivision flags)
+        or cp == 0x20E3  # keycap
+        or unicodedata.category(ch) in ("Mn", "Me", "Mc")
+    )
+
+
+def _cut(text: str, limit: int = PREVIEW_CHARS) -> str:
+    """At most ``limit`` code points, never splitting an emoji or accented letter.
+
+    Steps back while the cut would leave a joiner or modifier behind, or land
+    between two regional indicators of one flag.
+    """
+    if len(text) <= limit:
+        return text
+    n = limit
+    while n > 0 and (_is_extender(text[n]) or text[n - 1] == "\u200d"):
+        n -= 1
+    # A flag is two regional indicators: do not keep an odd one.
+    run = 0
+    while run < n and 0x1F1E6 <= ord(text[n - 1 - run]) <= 0x1F1FF:
+        run += 1
+    if run % 2 == 1 and n < len(text) and 0x1F1E6 <= ord(text[n]) <= 0x1F1FF:
+        n -= 1
+    return text[:n]
 
 
 def _name(emp: Employee) -> str:
@@ -143,9 +184,10 @@ class ChatService:
             last_message_at=thread.last_message_at,
             created_at=thread.created_at,
             unread_count=self.repo.unread_count(company_id, thread.id, me.id),
-            last_message_preview=last.body[:80] if last else None,
+            last_message_preview=_cut(last.body) if last else None,
             member_employee_ids=ids,
             members=[person(e) for e in members],
+            created_by=thread.created_by,
             last_read_message_id=read.last_read_message_id if read else None,
             last_read_at=read.last_read_at if read else None,
         )
@@ -231,6 +273,97 @@ class ChatService:
         self.db.commit()
         self.db.refresh(thread)
         return self._thread_out(company_id, thread, me)
+
+    # -- group members (9A G2) ---------------------------------------------------------
+
+    def _group_i_manage(
+        self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID
+    ) -> tuple[ChatThread, Employee]:
+        """A group the caller is in (else 404) and manages (else 403)."""
+        me = self._me(company_id, user)
+        thread, _ = self._require_member(company_id, thread_id, me.id)
+        if thread.kind != "group":
+            raise ConflictError("Members can only be changed in a group chat.")
+        if thread.created_by != me.id:
+            raise ForbiddenError("Only the person who manages this group can change its members.")
+        return thread, me
+
+    def add_members(
+        self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID, data: ChatMembersAdd
+    ) -> ChatThreadResponse:
+        thread, me = self._group_i_manage(company_id, user, thread_id)
+        current = set(self.repo.member_ids(thread.id))
+        new_ids = [e for e in dict.fromkeys(data.member_employee_ids) if e not in current]
+        targets = self.repo.employees(company_id, new_ids)
+        if len(targets) != len(new_ids):
+            raise NotFoundError("Employee not found.")
+        reach = self._reach(user, me)
+        for t in targets:
+            if not self.repo.in_reach(company_id, reach, t.id):
+                raise ForbiddenError("You can only add people your directory access covers.")
+        now = utcnow()
+        for eid in new_ids:
+            self.repo.add(
+                ChatMember(
+                    company_id=company_id, thread_id=thread.id, employee_id=eid, joined_at=now
+                )
+            )
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=user,
+            action="chat_thread.members_added",
+            entity_type="chat_thread",
+            entity_id=thread.id,
+            details={"added_count": len(new_ids)},
+        )
+        self.db.commit()
+        return self._thread_out(company_id, thread, me)
+
+    def remove_member(
+        self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> ChatThreadResponse:
+        thread, me = self._group_i_manage(company_id, user, thread_id)
+        if employee_id == me.id:
+            raise ValidationError("To leave the group, use Leave group.")
+        row = self.repo.member(company_id, thread.id, employee_id)
+        if row is None:
+            raise NotFoundError("That person is not in this group.")
+        # A hard delete: the (thread, employee) pair is unique, so a soft-deleted row
+        # would stop the person being added back later.
+        self.repo.delete(row)
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=user,
+            action="chat_thread.member_removed",
+            entity_type="chat_thread",
+            entity_id=thread.id,
+            details={},
+        )
+        self.db.commit()
+        return self._thread_out(company_id, thread, me)
+
+    def leave_group(self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID) -> None:
+        me = self._me(company_id, user)
+        thread, row = self._require_member(company_id, thread_id, me.id)
+        if thread.kind != "group":
+            raise ConflictError("You can only leave a group chat.")
+        self.repo.delete(row)
+        self.repo.flush()
+        remaining = self.repo.members_by_join(thread.id)
+        if not remaining:
+            thread.deleted_at = utcnow()
+        elif thread.created_by == me.id:
+            # The longest-standing member takes over managing the group.
+            thread.created_by = remaining[0].employee_id
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=user,
+            action="chat_thread.left",
+            entity_type="chat_thread",
+            entity_id=thread.id,
+            details={"closed": not remaining},
+        )
+        self.db.commit()
 
     # -- messages ----------------------------------------------------------------------
 
@@ -434,7 +567,7 @@ class ChatService:
                 "sender_employee_id": str(me.id),
                 "sender_name": _name(me),
                 "sender_avatar_url": avatar_of(me),
-                "preview": out.body[:80],
+                "preview": _cut(out.body),
                 "mentioned": [str(e) for e in mention_ids],
             },
         )
@@ -546,3 +679,20 @@ class ChatService:
                     )
             removed["files"] += len(paths)
         return {"retention_days": days, **removed}
+
+    # 9A G5: per-person chat theme -----------------------------------------------
+    def my_settings(self, user: User) -> ChatSettingsResponse:
+        me = self._me(user.company_id, user)
+        row = self.repo.settings_for(user.company_id, me.id)
+        return ChatSettingsResponse.model_validate({"theme": row.theme if row else "plain"})
+
+    def update_my_settings(self, user: User, data: ChatSettingsUpdate) -> ChatSettingsResponse:
+        me = self._me(user.company_id, user)
+        row = self.repo.settings_for(user.company_id, me.id)
+        if row is None:
+            row = ChatUserSettings(company_id=user.company_id, employee_id=me.id, theme=data.theme)
+            self.repo.add(row)
+        else:
+            row.theme = data.theme
+        self.db.commit()
+        return ChatSettingsResponse.model_validate({"theme": row.theme})

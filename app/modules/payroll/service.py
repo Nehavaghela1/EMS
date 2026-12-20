@@ -1184,7 +1184,12 @@ class StatutoryConfigService:
                 }
         self._check_professional_tax(config, changes, country)
         # WP45: these two are plain switches; a null is "not sent".
-        for field in ("pf_edli_in_ctc", "pf_prorate_ceiling"):
+        for field in (
+            "pf_edli_in_ctc",
+            "pf_prorate_ceiling",
+            "payslip_release",
+            "statutory_due_days",
+        ):
             if field in changes and changes[field] is None:
                 changes.pop(field)
         for field in EMPLOYER_ID_COLUMNS:
@@ -4286,8 +4291,9 @@ class PayrollRunService:
         payslip_url = f"{base_url}/payroll/payslip"
 
         for emp_id in target_ids:
-            # 1. Check if employee exists in this company
-            emp = self.employee_repo.get_by_id(emp_id, company_id)
+            # 1. Check if employee exists in this company (a relieved one included, so
+            # the reason given is the true one).
+            emp = self.employee_repo.get_by_id_any_status(emp_id, company_id)
             if emp is None:
                 recipients.append(
                     SendPayslipsRecipientResult(
@@ -4306,6 +4312,27 @@ class PayrollRunService:
                         employee_id=emp_id,
                         status="skipped",
                         reason="Employee not in this run",
+                    )
+                )
+                continue
+
+            # Package 9 Part C: a relieved employee does not receive payslips, and a
+            # payslip held back is not sent until it is released.
+            if not emp.is_active:
+                recipients.append(
+                    SendPayslipsRecipientResult(
+                        employee_id=emp_id,
+                        status="skipped",
+                        reason="Relieved employees do not receive payslips",
+                    )
+                )
+                continue
+            if item.payslip_state == "held":
+                recipients.append(
+                    SendPayslipsRecipientResult(
+                        employee_id=emp_id,
+                        status="skipped",
+                        reason="Payslip is held back",
                     )
                 )
                 continue
@@ -4375,6 +4402,7 @@ class PayrollRunService:
                 html_body=html_body,
             )
 
+            item.payslip_emailed_at = utcnow()
             queued_ids.append(emp_id)
             recipients.append(
                 SendPayslipsRecipientResult(
@@ -4571,11 +4599,13 @@ class PayslipService:
         employee = self.employee_repo.get_by_user_id(actor.company_id, actor.id)
         if employee is None:
             return [], 0, 0
+        cfg = StatutoryConfigRepository(self.db).get_by_company(actor.company_id)
         items, total, pages = self.item_repo.list_payslips(
             actor.company_id,
             employee.id,
             page_params,
             released_only=True,
+            auto_release=(cfg.payslip_release if cfg else "on_finalize") == "on_finalize",
             year=year,
             month=month,
         )
@@ -4636,13 +4666,21 @@ class PayslipService:
             own = self.employee_repo.get_by_user_id(company_id, actor.id)
             if own is None or item.employee_id != own.id:
                 raise ForbiddenError("You may only download your own payslip.")
+            # Package 9 Part C: only a payslip the employee may see (finalized run, not held
+            # back, released when the company releases by hand); otherwise as if absent.
+            from app.modules.payroll.payslip_release_service import payslip_visible
+
+            cfg = StatutoryConfigRepository(self.db).get_by_company(company_id)
+            if not payslip_visible(item, cfg.payslip_release if cfg else "on_finalize"):
+                raise NotFoundError("Payslip not found.")
             employee = own
         else:
             if actor.role not in (UserRole.hr_admin, UserRole.owner):
                 raise ForbiddenError(
                     "Only HR administrators and owners can download employee payslips."
                 )
-            target_emp = self.employee_repo.get_by_id(employee_id, company_id)
+            # HR may still produce a relieved employee's payslip (full and final).
+            target_emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
             if target_emp is None or item.employee_id != target_emp.id:
                 raise NotFoundError("Employee payslip not found.")
             employee = target_emp
@@ -6538,6 +6576,17 @@ class PayrollHoldService:
             if run.status not in (PayrollRunStatus.approved, PayrollRunStatus.paid):
                 continue
             line = self.runs.payment_repo.for_employee(run.id, employee_id)
+            if line is not None and line.account_number_enc is not None:
+                # Package 9 F5: a written line keeps the bank details it was written with;
+                # a hold only switches it out of the file and a release back in. A later
+                # bank change never reaches an approved run.
+                if item.on_hold:
+                    line.excluded_reason = PAYMENT_EXCLUDED_ON_HOLD
+                elif line.excluded_reason == PAYMENT_EXCLUDED_ON_HOLD:
+                    line.excluded_reason = None
+                continue
+            # No bank details were ever written for this line (left out at approval):
+            # build it now, from the account as it is at this moment.
             if line is not None:
                 self.runs.payment_repo.delete(line)
             codes = self.runs.payment_repo.employee_codes(company_id, [employee_id])

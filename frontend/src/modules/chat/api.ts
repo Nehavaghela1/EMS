@@ -28,6 +28,8 @@ export interface ChatThreadItem {
   members: ChatPerson[];
   last_read_message_id: string | null;
   last_read_at: string | null;
+  /** 9A G2: who manages a group's members (its creator, or whoever took over). */
+  created_by?: string | null;
 }
 
 export interface ChatMessageItem {
@@ -68,6 +70,27 @@ export async function createChatThread(payload: {
 }): Promise<ChatThreadItem> {
   const { data } = await apiClient.post<ChatThreadItem>("/chat/threads", payload);
   return data;
+}
+
+/** 9A G2: the group's manager adds people. */
+export async function addGroupMembers(threadId: string, employeeIds: string[]): Promise<ChatThreadItem> {
+  const { data } = await apiClient.post<ChatThreadItem>(`/chat/threads/${threadId}/members`, {
+    member_employee_ids: employeeIds,
+  });
+  return data;
+}
+
+/** 9A G2: the group's manager removes someone. */
+export async function removeGroupMember(threadId: string, employeeId: string): Promise<ChatThreadItem> {
+  const { data } = await apiClient.delete<ChatThreadItem>(
+    `/chat/threads/${threadId}/members/${employeeId}`,
+  );
+  return data;
+}
+
+/** 9A G2: leave a group. */
+export async function leaveGroup(threadId: string): Promise<void> {
+  await apiClient.post(`/chat/threads/${threadId}/leave`);
 }
 
 export async function listChatMessages(threadId: string): Promise<ChatMessageItem[]> {
@@ -135,4 +158,17 @@ export async function sendTyping(threadId: string): Promise<void> {
 export async function getAttachmentLink(fileUrl: string): Promise<string> {
   const { data } = await apiClient.get<{ url: string }>(fileUrl);
   return data.url;
+}
+
+/** 9A G5: the signed-in person's chat theme, one of the supplied set. */
+export type ChatThemeId = "plain" | "mist" | "dusk" | "mint" | "dots" | "grid";
+
+export async function getChatSettings(): Promise<{ theme: ChatThemeId }> {
+  const { data } = await apiClient.get<{ theme: ChatThemeId }>("/chat/settings");
+  return data;
+}
+
+export async function updateChatSettings(theme: ChatThemeId): Promise<{ theme: ChatThemeId }> {
+  const { data } = await apiClient.put<{ theme: ChatThemeId }>("/chat/settings", { theme });
+  return data;
 }

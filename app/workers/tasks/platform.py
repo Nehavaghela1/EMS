@@ -22,6 +22,7 @@ from app.modules.platform.rate_fetcher import OfficialPageFetcher, PageFetcher
 from app.modules.platform.repository import AuditRepository
 from app.modules.platform.service import RateCheckService
 from app.workers.celery_app import celery_app
+from app.workers.tasks.email import send_email_task
 
 logger = logging.getLogger("app")
 
@@ -282,8 +283,12 @@ def sweep_calendar_reminders_task() -> dict[str, int]:
     db = get_task_db_session()
     try:
         bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
-        fired = CalendarService(db).sweep_due()
+        service = CalendarService(db)
+        fired = service.sweep_due()
         db.commit()
+        # 9A H6: emails only after the commit, so a rolled-back sweep sends nothing.
+        for message in service.outbox:
+            send_email_task.delay(**message)
         return {"fired": fired}
     except Exception:
         db.rollback()

@@ -48,11 +48,26 @@ fi
 
 printf '\n'
 if [ "$fail" -eq 0 ]; then echo "GATE PASSED"; else echo "GATE FAILED"; fi
+# Mutation testing (opt-in). With no target it runs the repository's [tool.mutmut]
+# (the permission guard). MUTMUT_ONLY / MUTMUT_TESTS (space-separated paths) point it at
+# other code: mutmut 3 has no flags for that, so a separate folder with its own
+# pyproject.toml is built (scripts/mutmut_workdir.py). One worker: the tests share a DB.
+#   MUTMUT_ONLY=app/modules/payroll/payment_batch_service.py \
+#   MUTMUT_TESTS="tests/rules/test_9b_payment_batches.py" bash scripts/package_gate.sh --mutmut
 if [[ "${RUN_MUTMUT:-0}" == "1" || " $* " == *" --mutmut "* ]]; then
   echo "--- mutation testing (opt-in) ---"
-  TZ=UTC venv/bin/mutmut run \
-    --paths-to-mutate=app/modules/identity/service.py \
-    --tests-dir=tests/rules/test_48_override_consumers.py || fail=1
+  if [[ -n "${MUTMUT_ONLY:-}" ]]; then
+    : "${MUTMUT_TESTS:?MUTMUT_TESTS must name the test files for MUTMUT_ONLY}"
+    work="${MUTMUT_DIR:-$(mktemp -d -t ems-mutmut)}"
+    # shellcheck disable=SC2086
+    venv/bin/python scripts/mutmut_workdir.py "$work" --only $MUTMUT_ONLY --tests $MUTMUT_TESTS \
+      >/dev/null || fail=1
+    (cd "$work" && TZ=UTC "$OLDPWD/venv/bin/mutmut" run --max-children 1 \
+      && TZ=UTC "$OLDPWD/venv/bin/mutmut" results) || fail=1
+    echo "mutmut folder: $work"
+  else
+    (TZ=UTC venv/bin/mutmut run --max-children 1 && TZ=UTC venv/bin/mutmut results) || fail=1
+  fi
 fi
 
 exit "$fail"

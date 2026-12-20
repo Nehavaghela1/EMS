@@ -24,6 +24,11 @@ from app.modules.payroll.models import (
     TaxRegime,
     TaxSlab,
 )
+from app.modules.payroll.my_pay_service import MyPayService
+from app.modules.payroll.pay_register_service import REGISTER_MEDIA, PayRegisterService
+from app.modules.payroll.payment_batch_service import PaymentBatchService
+from app.modules.payroll.payroll_dashboard_service import PayrollDashboardService
+from app.modules.payroll.payslip_release_service import PayslipReleaseService
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
     MIN_SALARY_DATE,
@@ -34,6 +39,8 @@ from app.modules.payroll.schemas import (
     BankAccountRequest,
     BankAccountResponse,
     BonusLetterItemOut,
+    ContributionSummary,
+    DashboardRow,
     DocumentEnabledIn,
     DocumentKindOut,
     DocumentTemplateOptionsIn,
@@ -44,9 +51,19 @@ from app.modules.payroll.schemas import (
     EmployeeStatutoryIdsUpdate,
     HoldCreate,
     HoldOut,
+    MyPayExplained,
+    MyRecovery,
+    MySalaryStructure,
+    MyUnreleasedMonth,
     OvertimePolicyOut,
     OvertimePolicyWrite,
+    PaymentBatchCreate,
+    PaymentBatchDetail,
+    PaymentBatchOut,
+    PaymentBatchPending,
+    PaymentBatchUpdate,
     PaymentExclusion,
+    PayrollDashboard,
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
     PayrollPaymentRecordResponse,
@@ -60,6 +77,12 @@ from app.modules.payroll.schemas import (
     PayrollValidationLog,
     PayrollValidationOut,
     PayrollValidationOverrideIn,
+    PayslipActionResult,
+    PayslipChannelOut,
+    PayslipDeliverIn,
+    PayslipDeliveryResult,
+    PayslipIdsIn,
+    PayslipRow,
     PtSlabPutRequest,
     PtSlabResponse,
     RaiseProposalCreate,
@@ -67,6 +90,7 @@ from app.modules.payroll.schemas import (
     ReimbursementCreateRequest,
     ReimbursementResponse,
     ReimbursementReviewRequest,
+    RunOutcome,
     SalaryAssignRequest,
     SalaryCertificateResponse,
     SalaryHistoryItem,
@@ -826,6 +850,216 @@ def download_payment_file(
     )
 
 
+# --- Package 9 Part B: payment batches (P50-P52) ----------------------------------
+
+_RUNS_VIEW = Depends(
+    require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)
+)
+_RUNS_OPERATE = Depends(
+    require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+)
+
+
+@payroll_runs_router.get("/{run_id}/outcome", response_model=RunOutcome)
+def run_outcome(run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW):
+    """P49: payables, tax and one block per configured statutory component."""
+    return PaymentBatchService(db).outcome(user.company_id, run_id)
+
+
+@payroll_runs_router.get("/{run_id}/outcome/{component}", response_model=ContributionSummary)
+def run_contribution_summary(
+    run_id: uuid.UUID,
+    component: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    """P49 "View Summary": one configured statutory component, employee by employee."""
+    return PaymentBatchService(db).contribution_summary(user.company_id, run_id, component)
+
+
+@payroll_runs_router.get("/{run_id}/batches/pending", response_model=PaymentBatchPending)
+def pending_payments(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    """Salaries still to be batched: amount and number of employees."""
+    return PaymentBatchService(db).pending(user.company_id, run_id)
+
+
+@payroll_runs_router.get("/{run_id}/batches", response_model=list[PaymentBatchOut])
+def list_payment_batches(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    return PaymentBatchService(db).list_batches(user.company_id, run_id)
+
+
+@payroll_runs_router.post("/{run_id}/batches", response_model=PaymentBatchOut, status_code=201)
+def create_payment_batch(
+    run_id: uuid.UUID,
+    data: PaymentBatchCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    return PaymentBatchService(db).create(user, run_id, data)
+
+
+@payroll_runs_router.get("/{run_id}/batches/{batch_id}", response_model=PaymentBatchDetail)
+def get_payment_batch(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    return PaymentBatchService(db).detail(user.company_id, run_id, batch_id)
+
+
+@payroll_runs_router.patch("/{run_id}/batches/{batch_id}", response_model=PaymentBatchOut)
+def update_payment_batch(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    data: PaymentBatchUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    return PaymentBatchService(db).update(user, run_id, batch_id, data)
+
+
+@payroll_runs_router.delete("/{run_id}/batches/{batch_id}", status_code=204)
+def delete_payment_batch(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    PaymentBatchService(db).delete(user, run_id, batch_id)
+    return Response(status_code=204)
+
+
+@payroll_runs_router.post("/{run_id}/batches/{batch_id}/mark-paid", response_model=PaymentBatchOut)
+def mark_payment_batch_paid(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """The point of no return: closes the run's unlock window under `until_paid`."""
+    return PaymentBatchService(db).mark_paid(user, run_id, batch_id)
+
+
+@payroll_runs_router.get("/{run_id}/batches/{batch_id}/statement")
+def download_payment_batch_statement(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    file_format: Literal["xlsx", "pdf"] = Query("xlsx", alias="format"),
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    content, media, file_name = PaymentBatchService(db).statement(
+        user.company_id, run_id, batch_id, file_format
+    )
+    return Response(
+        content=content,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@payroll_runs_router.get("/{run_id}/register")
+def download_pay_register(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    """P54: the pay register of a finalized run as Excel, warnings included. Audited."""
+    file_name, content = PayRegisterService(db).xlsx(user, run_id)
+    return Response(
+        content=content,
+        media_type=REGISTER_MEDIA,
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@payroll_runs_router.get("/{run_id}/payslips", response_model=list[PayslipRow])
+def list_run_payslips(
+    run_id: uuid.UUID,
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    search: str | None = Query(None, max_length=100),
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    """P53: the run's payslips, released and emailed or not."""
+    return PayslipReleaseService(db).rows(
+        user.company_id, run_id, department_id, location_id, search
+    )
+
+
+@payroll_runs_router.get("/{run_id}/payslips/channels", response_model=list[PayslipChannelOut])
+def list_payslip_channels(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    """C1: only the delivery channels set up for this company."""
+    return PayslipReleaseService(db).channels(user.company_id)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/release", response_model=PayslipActionResult)
+def release_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipIdsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """Show the payslips on the employees' own pages. Closes the unlock window (C2)."""
+    return PayslipReleaseService(db).release(user, run_id, body.employee_ids)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/hold", response_model=PayslipActionResult)
+def hold_back_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipIdsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """Hide the payslips from the employees again."""
+    return PayslipReleaseService(db).hold_back(user, run_id, body.employee_ids)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/deliver", response_model=PayslipDeliveryResult)
+def deliver_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipDeliverIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """C1: send the payslips through one configured channel."""
+    return PayslipReleaseService(db).deliver(user, run_id, body.channel, body.employee_ids)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/generate")
+def generate_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipIdsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """The chosen payslips as PDFs in one zip. Audited."""
+    file_name, content = PayslipReleaseService(db).generate(user, run_id, body.employee_ids)
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @payroll_runs_router.post("/{id}/approve", response_model=PayrollRunResponse)
 @limiter.limit("10/minute", key_func=get_user_or_ip_key)
 def approve_payroll_run(
@@ -978,6 +1212,35 @@ def list_my_payslips(
 ):
     items, total, pages = PayslipService(db).list_own(user, params, year, month)
     return _payslip_page(items, total, pages, params)
+
+
+_OWN_PAYSLIPS = Depends(require_permission("payroll.payslips", PermissionLevel.view))
+
+
+@payslips_router.get("/me/unreleased", response_model=list[MyUnreleasedMonth])
+def list_my_unreleased_months(db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS):
+    """F1: finalized months whose payslip is not yet released to me."""
+    return MyPayService(db).unreleased(user)
+
+
+@payslips_router.get("/me/structure", response_model=MySalaryStructure)
+def get_my_salary_structure(db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS):
+    """F3: my annual package by component, read-only."""
+    return MyPayService(db).structure(user)
+
+
+@payslips_router.get("/me/recoveries", response_model=list[MyRecovery])
+def list_my_recoveries(db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS):
+    """F4: my loans and advances being recovered from my pay."""
+    return MyPayService(db).recoveries(user)
+
+
+@payslips_router.get("/me/{payroll_item_id}/explain", response_model=MyPayExplained)
+def explain_my_payslip(
+    payroll_item_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS
+):
+    """F2: my pay this month, and why it differs from last month."""
+    return MyPayService(db).explain(user, payroll_item_id)
 
 
 @payslips_router.get("/{employee_id}", response_model=Page[PayrollItemResponse])
@@ -1937,3 +2200,35 @@ def update_employee_pf_settings(
     ),
 ):
     return EmployeePfSettingsService(db).update(user, employee_id, data)
+
+
+dashboard_router = APIRouter(prefix="/payroll/dashboard", tags=["Payroll — Dashboard"])
+_DASHBOARD = Depends(
+    require_permission("payroll.dashboard", PermissionLevel.view, PermissionScope.company)
+)
+
+
+@dashboard_router.get("", response_model=PayrollDashboard)
+def get_payroll_dashboard(
+    run_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    db: Session = Depends(get_tenant_db),
+    user: User = _DASHBOARD,
+):
+    """L22: read-only. Every figure is computed here and respects the filter."""
+    return PayrollDashboardService(db).dashboard(
+        user.company_id, run_id, department_id, location_id
+    )
+
+
+@dashboard_router.get("/rows", response_model=list[DashboardRow])
+def get_payroll_dashboard_rows(
+    run_id: uuid.UUID,
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    db: Session = Depends(get_tenant_db),
+    user: User = _DASHBOARD,
+):
+    """The rows behind a dashboard chart."""
+    return PayrollDashboardService(db).rows(user.company_id, run_id, department_id, location_id)

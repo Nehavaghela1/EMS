@@ -56,6 +56,10 @@ from app.modules.payroll.router import (
     tax_slabs_router,
     tax_worksheet_router,
 )
+from app.modules.payroll.router import (
+    dashboard_router as payroll_dashboard_router,
+)
+from app.modules.performance.cycle_router import router as performance_cycle_run_router
 from app.modules.performance.eval_methods_router import router as eval_methods_router
 from app.modules.performance.router import performance_router
 from app.modules.performance.template_router import router as performance_templates_router
@@ -177,6 +181,7 @@ app.include_router(annual_earnings_router, prefix=settings.API_V1_PREFIX)
 app.include_router(salary_certificate_router, prefix=settings.API_V1_PREFIX)
 app.include_router(bank_accounts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payroll_runs_router, prefix=settings.API_V1_PREFIX)
+app.include_router(payroll_dashboard_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payrun_steps_router, prefix=settings.API_V1_PREFIX)
 app.include_router(document_templates_router, prefix=settings.API_V1_PREFIX)
 app.include_router(statutory_ids_router, prefix=settings.API_V1_PREFIX)
@@ -202,6 +207,7 @@ app.include_router(saved_views_router, prefix=settings.API_V1_PREFIX)
 app.include_router(dashboard_layouts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(calendar_router, prefix=settings.API_V1_PREFIX)
 app.include_router(performance_templates_router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_cycle_run_router, prefix=settings.API_V1_PREFIX)
 app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
 

@@ -417,6 +417,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "payroll.dashboard": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
     "payroll.documents": {
       "level": "configure",
       "mode": "default",
@@ -478,6 +483,36 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "performance.cycles": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.templates": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.multirater": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.publish": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.assignment": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.normalization": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.hike": {
       "level": "configure",
       "mode": "default",
       "scope": "company"
@@ -801,6 +836,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "performance.cycles": {
       "level": "view",
+      "mode": "default",
+      "scope": "team"
+    },
+    "performance.hike": {
+      "level": "operate",
       "mode": "default",
       "scope": "team"
     },
@@ -1141,6 +1181,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "payroll.dashboard": {
+      "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
     "payroll.documents": {
       "level": "configure",
       "mode": "default",
@@ -1202,6 +1247,36 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "performance.cycles": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.templates": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.multirater": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.publish": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.assignment": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.normalization": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.hike": {
       "level": "configure",
       "mode": "default",
       "scope": "company"

@@ -327,7 +327,7 @@ def test_view_grant_reads_configure_grant_writes_only_the_grant_changes(
     grant = RolePermission(
         company_id=company_a.company_id,
         role=UserRole.hr_admin.value,
-        permission_key="performance.cycles",
+        permission_key="performance.templates",  # 9A F: template writes have their own key
         level=PermissionLevel.view.value,
         scope=PermissionScope.company.value,
     )
