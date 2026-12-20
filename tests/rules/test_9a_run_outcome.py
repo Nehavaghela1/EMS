@@ -79,3 +79,31 @@ def test_O3_not_finalized_is_409_and_another_company_is_404(
     assert _outcome(client, world, run["id"]).status_code == 409
     other = client.get(f"{RUNS}/{run['id']}/outcome", headers=company_b.hr_headers)
     assert other.status_code == 404
+
+
+def test_O4_view_summary_rows_add_up_to_the_block(
+    client: TestClient, db: Session, world: dict[str, Any], company_b: TenantContext
+) -> None:
+    """ "View Summary" lists the people behind one block; their rows add up to it exactly.
+    A component the company has not configured is 404, as is another company's run."""
+    run = _approved(client, db, world)
+    blocks = _outcome(client, world, run["id"]).json()["contributions"]
+    assert blocks
+    for b in blocks:
+        res = client.get(f"{RUNS}/{run['id']}/outcome/{b['component']}", headers=world["hr1"])
+        assert res.status_code == 200, res.text
+        body = res.json()
+        for key in ("employee_share", "employer_share", "other_charges", "total"):
+            assert Decimal(body[key]) == Decimal(b[key]), (b["component"], key)
+            assert sum((Decimal(r[key]) for r in body["rows"]), Decimal("0")) == Decimal(body[key])
+        assert len(body["rows"]) == b["employees"]
+        for r in body["rows"]:
+            assert Decimal(r["total"]) == (
+                Decimal(r["employee_share"])
+                + Decimal(r["employer_share"])
+                + Decimal(r["other_charges"])
+            )
+    assert client.get(f"{RUNS}/{run['id']}/outcome/NOPE", headers=world["hr1"]).status_code == 404
+    first = blocks[0]["component"]
+    other = client.get(f"{RUNS}/{run['id']}/outcome/{first}", headers=company_b.hr_headers)
+    assert other.status_code == 404

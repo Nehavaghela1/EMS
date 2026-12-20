@@ -1611,6 +1611,27 @@ class OutcomeContribution(BaseModel):
     employees: int
 
 
+class ContributionSummaryRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    employee_share: Decimal
+    employer_share: Decimal
+    other_charges: Decimal
+    total: Decimal
+
+
+class ContributionSummary(BaseModel):
+    """P49 "View Summary": one configured component of a finalized run, per employee."""
+
+    component: str
+    employee_share: Decimal
+    employer_share: Decimal
+    other_charges: Decimal
+    total: Decimal
+    rows: list[ContributionSummaryRow]
+
+
 class RunOutcome(BaseModel):
     run_id: uuid.UUID
     year: int

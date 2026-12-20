@@ -26,13 +26,13 @@ const MODES = [
     value: "all",
     label: "Pay all pending Salaries at once",
     description:
-      "For sufficient funds · one bank transfer statement per bank · cheque and cash summaries generated",
+      "For sufficient funds · one bank transfer statement per bank",
   },
   {
     value: "batches",
     label: "Pay pending Salaries in Batches",
     description:
-      "For limited funds, pay some now · a separate statement per batch · cheque and cash summaries per batch",
+      "For limited funds, pay some now · a separate statement per batch",
   },
 ];
 

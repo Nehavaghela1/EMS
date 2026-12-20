@@ -1493,7 +1493,13 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/payroll/runs/{id}/preview"): RouteRequirement(
         "payroll.runs", PermissionLevel.operate, PermissionScope.company
     ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/register"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
     ("GET", "/api/v1/payroll/runs/{run_id}/outcome"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/outcome/{component}"): RouteRequirement(
         "payroll.runs", PermissionLevel.view, PermissionScope.company
     ),
     ("GET", "/api/v1/payroll/runs/{run_id}/batches/pending"): RouteRequirement(

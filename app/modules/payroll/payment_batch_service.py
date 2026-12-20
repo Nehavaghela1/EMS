@@ -31,6 +31,8 @@ from app.modules.payroll.models import (
 from app.modules.payroll.payslip_engine import TAX_LINE_CODE
 from app.modules.payroll.repository import PaymentBatchRepository
 from app.modules.payroll.schemas import (
+    ContributionSummary,
+    ContributionSummaryRow,
     OutcomeContribution,
     OutcomePayables,
     OutcomeTax,
@@ -60,6 +62,29 @@ def money_sum(amounts: list[Decimal]) -> Decimal:
     """The exact total of some payment amounts, to the paisa, half-up."""
     total = sum(amounts, Decimal("0"))
     return total.quantize(_PAISA, rounding=ROUND_HALF_UP)
+
+
+def split_component(item: PayrollItem, component: str) -> tuple[Decimal, Decimal, Decimal, bool]:
+    """One employee's employee share, employer share and other charges of a component, read
+    from the pay lines the engine wrote (`{CODE}`/`{CODE}_EE`, `{CODE}_ER`, anything else).
+    The last value says whether the component touched this employee at all."""
+    ee: list[Decimal] = []
+    er: list[Decimal] = []
+    other: list[Decimal] = []
+    found = False
+    for ln in [*(item.deductions_json or []), *(item.employer_contributions_json or [])]:
+        code = str(ln.get("code", ""))
+        if code != component and not code.startswith(f"{component}_"):
+            continue
+        amount = Decimal(str(ln["amount"]))
+        found = found or amount != 0
+        if code == component or code.endswith("_EE"):
+            ee.append(amount)
+        elif code.endswith("_ER"):
+            er.append(amount)
+        else:
+            other.append(amount)
+    return money_sum(ee), money_sum(er), money_sum(other), found
 
 
 def masked(last4: str | None) -> str:
@@ -210,29 +235,11 @@ class PaymentBatchService:
         tax: OutcomeTax | None = None
         contributions: list[OutcomeContribution] = []
         for component in configured:
-            ee: list[Decimal] = []
-            er: list[Decimal] = []
-            other: list[Decimal] = []
-            people = 0
-            for item in items:
-                found = False
-                pay_lines = [
-                    *(item.deductions_json or []),
-                    *(item.employer_contributions_json or []),
-                ]
-                for ln in pay_lines:
-                    code = str(ln.get("code", ""))
-                    if code != component and not code.startswith(f"{component}_"):
-                        continue
-                    amount = Decimal(str(ln["amount"]))
-                    found = found or amount != 0
-                    if code == component or code.endswith("_EE"):
-                        ee.append(amount)
-                    elif code.endswith("_ER"):
-                        er.append(amount)
-                    else:
-                        other.append(amount)
-                people += 1 if found else 0
+            shares = [split_component(item, component) for item in items]
+            ee = [s[0] for s in shares]
+            er = [s[1] for s in shares]
+            other = [s[2] for s in shares]
+            people = sum(1 for s in shares if s[3])
             if component == TAX_COMPONENT:
                 tax = OutcomeTax(amount=money_sum(ee + er + other), employees=people)
                 continue
@@ -253,6 +260,46 @@ class PaymentBatchService:
             payables=payables,
             tax=tax,
             contributions=contributions,
+        )
+
+    def contribution_summary(
+        self, company_id: uuid.UUID, run_id: uuid.UUID, component: str
+    ) -> ContributionSummary:
+        """P49 "View Summary": one configured component, employee by employee."""
+        from app.modules.payroll.payrun_steps_service import PayrunStepsService
+
+        run = self._run(company_id, run_id)
+        if run.status not in (PayrollRunStatus.approved, PayrollRunStatus.paid):
+            raise ConflictError("The payroll outcome is shown once the run is finalized.")
+        if component not in PayrunStepsService(self.db).configured_components(company_id):
+            raise NotFoundError("This statutory component is not configured.")
+        items = self.repo.items(company_id, run_id)
+        people = self.repo.employees(company_id, [it.employee_id for it in items])
+        rows: list[ContributionSummaryRow] = []
+        for item in items:
+            ee, er, other, found = split_component(item, component)
+            if not found:
+                continue
+            emp = people.get(item.employee_id)
+            rows.append(
+                ContributionSummaryRow(
+                    employee_id=item.employee_id,
+                    employee_code=emp.employee_code if emp else "",
+                    name=_name(emp),
+                    employee_share=ee,
+                    employer_share=er,
+                    other_charges=other,
+                    total=money_sum([ee, er, other]),
+                )
+            )
+        rows.sort(key=lambda r: (r.employee_code, r.name))
+        return ContributionSummary(
+            component=component,
+            employee_share=money_sum([r.employee_share for r in rows]),
+            employer_share=money_sum([r.employer_share for r in rows]),
+            other_charges=money_sum([r.other_charges for r in rows]),
+            total=money_sum([r.total for r in rows]),
+            rows=rows,
         )
 
     # --- changing ------------------------------------------------------------------

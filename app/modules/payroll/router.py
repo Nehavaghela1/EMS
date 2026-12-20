@@ -24,6 +24,7 @@ from app.modules.payroll.models import (
     TaxRegime,
     TaxSlab,
 )
+from app.modules.payroll.pay_register_service import REGISTER_MEDIA, PayRegisterService
 from app.modules.payroll.payment_batch_service import PaymentBatchService
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
@@ -35,6 +36,7 @@ from app.modules.payroll.schemas import (
     BankAccountRequest,
     BankAccountResponse,
     BonusLetterItemOut,
+    ContributionSummary,
     DocumentEnabledIn,
     DocumentKindOut,
     DocumentTemplateOptionsIn,
@@ -849,6 +851,17 @@ def run_outcome(run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: U
     return PaymentBatchService(db).outcome(user.company_id, run_id)
 
 
+@payroll_runs_router.get("/{run_id}/outcome/{component}", response_model=ContributionSummary)
+def run_contribution_summary(
+    run_id: uuid.UUID,
+    component: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    """P49 "View Summary": one configured statutory component, employee by employee."""
+    return PaymentBatchService(db).contribution_summary(user.company_id, run_id, component)
+
+
 @payroll_runs_router.get("/{run_id}/batches/pending", response_model=PaymentBatchPending)
 def pending_payments(
     run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
@@ -931,6 +944,23 @@ def download_payment_batch_statement(
     return Response(
         content=content,
         media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@payroll_runs_router.get("/{run_id}/register")
+def download_pay_register(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    """P54: the pay register of a finalized run as Excel, warnings included. Audited."""
+    file_name, content = PayRegisterService(db).xlsx(user, run_id)
+    return Response(
+        content=content,
+        media_type=REGISTER_MEDIA,
         headers={
             "Content-Disposition": f'attachment; filename="{file_name}"',
             "Cache-Control": "private, no-store",

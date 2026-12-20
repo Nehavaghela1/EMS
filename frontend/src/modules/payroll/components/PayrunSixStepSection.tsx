@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ManagePayments } from "./ManagePayments";
+import { PayrollOutcome } from "./PayrollOutcome";
 import { PayrunSixStepShell } from "./PayrunSixStepShell";
 import { PayrunSummaryBand } from "./PayrunSummaryBand";
 import { PayrunActivityRail } from "./PayrunActivityRail";
@@ -172,10 +173,17 @@ export function PayrunSixStepSection({
         </div>
         <PayrunActivityRail runId={run.id} reloadKey={summaryKey} />
       </div>
-      {/* Package 9 Part B: after Finalize, pay the run in one or more batches. */}
+      {/* Package 9: after Finalize, the outcome (Part A), then paying the run (Part B). */}
       {isFinalized && (
-        <div className="mt-4">
-          <ManagePayments runId={run.id} periodLabel={periodLabel} canOperate={canOperate} />
+        <div className="mt-4 flex flex-col gap-4">
+          <PayrollOutcome
+            runId={run.id}
+            periodLabel={periodLabel}
+            paymentsAnchor="manage-payments"
+          />
+          <div id="manage-payments">
+            <ManagePayments runId={run.id} periodLabel={periodLabel} canOperate={canOperate} />
+          </div>
         </div>
       )}
     </section>
