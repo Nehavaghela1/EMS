@@ -510,3 +510,45 @@ class RunningTimer(TenantBase):
     __table_args__ = (
         UniqueConstraint("company_id", "user_id", name="uq_running_timers_company_user"),
     )
+
+
+class ClientUser(TenantBase):
+    __tablename__ = "client_users"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    client_org_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    portal_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "user_id", name="uq_client_users_company_user"),
+    )
+
+
+class ClientProjectAccess(TenantBase):
+    __tablename__ = "client_project_access"
+
+    client_user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("client_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    modules_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id", "client_user_id", "project_id", name="uq_client_project_access"
+        ),
+    )
