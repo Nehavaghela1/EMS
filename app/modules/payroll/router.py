@@ -24,6 +24,7 @@ from app.modules.payroll.models import (
     TaxRegime,
     TaxSlab,
 )
+from app.modules.payroll.my_pay_service import MyPayService
 from app.modules.payroll.pay_register_service import REGISTER_MEDIA, PayRegisterService
 from app.modules.payroll.payment_batch_service import PaymentBatchService
 from app.modules.payroll.payslip_release_service import PayslipReleaseService
@@ -48,6 +49,10 @@ from app.modules.payroll.schemas import (
     EmployeeStatutoryIdsUpdate,
     HoldCreate,
     HoldOut,
+    MyPayExplained,
+    MyRecovery,
+    MySalaryStructure,
+    MyUnreleasedMonth,
     OvertimePolicyOut,
     OvertimePolicyWrite,
     PaymentBatchCreate,
@@ -1204,6 +1209,35 @@ def list_my_payslips(
 ):
     items, total, pages = PayslipService(db).list_own(user, params, year, month)
     return _payslip_page(items, total, pages, params)
+
+
+_OWN_PAYSLIPS = Depends(require_permission("payroll.payslips", PermissionLevel.view))
+
+
+@payslips_router.get("/me/unreleased", response_model=list[MyUnreleasedMonth])
+def list_my_unreleased_months(db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS):
+    """F1: finalized months whose payslip is not yet released to me."""
+    return MyPayService(db).unreleased(user)
+
+
+@payslips_router.get("/me/structure", response_model=MySalaryStructure)
+def get_my_salary_structure(db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS):
+    """F3: my annual package by component, read-only."""
+    return MyPayService(db).structure(user)
+
+
+@payslips_router.get("/me/recoveries", response_model=list[MyRecovery])
+def list_my_recoveries(db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS):
+    """F4: my loans and advances being recovered from my pay."""
+    return MyPayService(db).recoveries(user)
+
+
+@payslips_router.get("/me/{payroll_item_id}/explain", response_model=MyPayExplained)
+def explain_my_payslip(
+    payroll_item_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _OWN_PAYSLIPS
+):
+    """F2: my pay this month, and why it differs from last month."""
+    return MyPayService(db).explain(user, payroll_item_id)
 
 
 @payslips_router.get("/{employee_id}", response_model=Page[PayrollItemResponse])

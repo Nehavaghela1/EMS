@@ -1,3 +1,4 @@
+import { MyPayPanel } from "../components/MyPayPanel";
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
   listMyPayslips,
@@ -455,6 +456,8 @@ export function MyPayslipPage() {
         boxSizing: "border-box",
       }}
     >
+      {/* Package 9 Part F: not-yet-released months, my pay explained, structure, recoveries. */}
+      <MyPayPanel payslipId={selectedPayslip?.id ?? null} />
       {/* Page Header (No print) */}
       <div
         className="no-print"

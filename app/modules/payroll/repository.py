@@ -17,6 +17,7 @@ from app.modules.payroll.models import (
     GratuityRule,
     OvertimePolicy,
     PayrollAdjustment,
+    PayrollDeductionRecovery,
     PayrollHold,
     PayrollItem,
     PayrollPaymentBatch,
@@ -2191,3 +2192,60 @@ class PayslipReleaseRepository:
             )
             .limit(1)
         )
+
+
+class MyPayRepository:
+    """Package 9 Part F: one employee's own payroll rows. Every query takes the employee's
+    id from the caller's own record; never another employee's. Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def finalized_items(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[tuple[PayrollItem, PayrollRun]]:
+        rows = self.db.execute(
+            select(PayrollItem, PayrollRun)
+            .join(PayrollRun, PayrollRun.id == PayrollItem.payroll_run_id)
+            .where(
+                PayrollItem.company_id == company_id,
+                PayrollItem.employee_id == employee_id,
+                PayrollItem.deleted_at.is_(None),
+                PayrollRun.deleted_at.is_(None),
+                PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+            )
+            .order_by(PayrollRun.year.desc(), PayrollRun.month.desc())
+        ).all()
+        return [(r[0], r[1]) for r in rows]
+
+    def recoveries(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> list[PayrollDeductionRecovery]:
+        return list(
+            self.db.scalars(
+                select(PayrollDeductionRecovery)
+                .where(
+                    PayrollDeductionRecovery.company_id == company_id,
+                    PayrollDeductionRecovery.employee_id == employee_id,
+                )
+                .order_by(PayrollDeductionRecovery.created_at)
+            )
+        )
+
+    def instalments(
+        self, company_id: uuid.UUID, recovery_ids: list[uuid.UUID]
+    ) -> list[tuple[PayrollAdjustment, PayrollRun]]:
+        if not recovery_ids:
+            return []
+        rows = self.db.execute(
+            select(PayrollAdjustment, PayrollRun)
+            .join(PayrollRun, PayrollRun.id == PayrollAdjustment.payroll_run_id)
+            .where(
+                PayrollAdjustment.company_id == company_id,
+                PayrollAdjustment.recovery_id.in_(recovery_ids),
+                PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+                PayrollRun.deleted_at.is_(None),
+            )
+            .order_by(PayrollAdjustment.month)
+        ).all()
+        return [(r[0], r[1]) for r in rows]

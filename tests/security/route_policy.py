@@ -594,6 +594,10 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/employees/{employee_id}/bank-account/reveal"): AUTHENTICATED,
     ("PUT", "/api/v1/payroll/employees/{employee_id}/bank-account"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/payslips/me"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/unreleased"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/structure"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/recoveries"): AUTHENTICATED,
+    ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/explain"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/pdf"): AUTHENTICATED,
     ("GET", "/api/v1/payroll/payslips/{employee_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/payslips/{employee_id}/{payroll_item_id}/pdf"): ROLES(

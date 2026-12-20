@@ -1689,3 +1689,73 @@ class PayslipDeliveryResult(BaseModel):
     channel: str
     sent: int
     skipped: list[PayslipSkipped]
+
+
+# --- Package 9 Part F (L35-L44): the employee's own payroll ------------------------------
+
+
+class MyUnreleasedMonth(BaseModel):
+    year: int
+    month: int
+
+
+class MyPayLine(BaseModel):
+    name: str
+    kind: Literal["earning", "deduction", "contribution"]
+    previous_amount: Decimal
+    current_amount: Decimal
+    change: Decimal
+
+
+class MyPayExplained(BaseModel):
+    """F2: one month of the employee's own pay and why it differs from the month before."""
+
+    payroll_item_id: uuid.UUID
+    year: int
+    month: int
+    gross: Decimal
+    total_deductions: Decimal
+    net: Decimal
+    lop_days: Decimal
+    previous_year: int | None
+    previous_month: int | None
+    previous_net: Decimal | None
+    previous_lop_days: Decimal | None
+    net_change: Decimal | None
+    lines: list[MyPayLine]
+    reasons: list[str]
+
+
+class MyStructureLine(BaseModel):
+    code: str
+    name: str
+    type: str
+    annual_amount: Decimal | None
+    monthly_amount: Decimal | None
+    note: str
+
+
+class MySalaryStructure(BaseModel):
+    structure_name: str
+    annual_ctc: Decimal
+    effective_from: date
+    lines: list[MyStructureLine]
+
+
+class MyRecoveryInstalment(BaseModel):
+    year: int
+    month: int
+    amount: Decimal
+    reduced_by_net_pay_floor: bool
+
+
+class MyRecovery(BaseModel):
+    """F4: a loan or advance being recovered from the employee's pay."""
+
+    kind: str
+    total_amount: Decimal
+    instalment_amount: Decimal
+    recovered_to_date: Decimal
+    outstanding: Decimal
+    floor_adjusted: bool
+    instalments: list[MyRecoveryInstalment]
