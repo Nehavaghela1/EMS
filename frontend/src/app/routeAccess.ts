@@ -77,6 +77,7 @@ export const ROUTE_ACCESS = {
   "/projects/:id": { key: "projects.projects", level: "view" },
   "/projects/:projectId/workspace": { key: "projects.projects", level: "view" },
   "/projects/time": { key: "projects.projects", level: "view" },
+  "/projects/client-portal": { key: "projects.projects", level: "view" },
   "/timesheets": { key: "projects.time_entries", level: "view" },
 
   "/announcements": { key: "platform.announcements", level: "view" },

@@ -40,11 +40,13 @@ from app.modules.projects.service import ProjectService
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
+from app.modules.projects.client_portal_router import client_portal_router  # noqa: E402
 from app.modules.projects.core_router import core_router  # noqa: E402
 from app.modules.projects.time_router import time_router  # noqa: E402
 
 router.include_router(core_router)
 router.include_router(time_router)
+router.include_router(client_portal_router)
 
 # --- Projects (Routes 100-104) ---
 
