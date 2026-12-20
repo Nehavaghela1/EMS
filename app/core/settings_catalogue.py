@@ -1578,6 +1578,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         page="entry_rules",
         choices=("daily", "weekly"),
         choice_labels={"daily": "Daily", "weekly": "Weekly"},
+        consequence={
+            "daily": "Employees submit timesheets every day.",
+            "weekly": "Employees submit timesheets once per week.",
+        },
         permission="projects.manage",
     ),
     SettingSpec(
@@ -1671,6 +1675,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
             "stop_first": "Stop the running timer and start the new one",
             "refuse": "Refuse while another timer is running",
         },
+        consequence={
+            "stop_first": "Starting a new timer automatically stops the active one.",
+            "refuse": "Employees must stop their current timer before starting another.",
+        },
         permission="projects.manage",
     ),
     SettingSpec(
@@ -1687,6 +1695,11 @@ _SETTINGS: tuple[SettingSpec, ...] = (
             "manager": "Reporting manager",
             "project_manager": "Project manager",
             "both": "Both reporting & project manager",
+        },
+        consequence={
+            "manager": "Only the reporting manager approves timesheets.",
+            "project_manager": "Only the project manager approves timesheets.",
+            "both": "Both reporting and project managers must approve.",
         },
         permission="projects.manage",
     ),
@@ -1756,6 +1769,11 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         page="reminders",
         choices=("daily", "weekly", "none"),
         choice_labels={"daily": "Daily", "weekly": "Weekly", "none": "Disabled"},
+        consequence={
+            "daily": "Reminders are sent every day.",
+            "weekly": "Reminders are sent once a week.",
+            "none": "No automatic timesheet reminders are sent.",
+        },
         permission="projects.manage",
     ),
     SettingSpec(
