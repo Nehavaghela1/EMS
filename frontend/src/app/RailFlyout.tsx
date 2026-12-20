@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "./auth-context";
@@ -53,12 +53,31 @@ export function RailFlyout({
     items && activeItem(scopes.flatMap((s) => items[s]), pathname, search);
   const scope: NavScope | null = chosen ?? here?.scope ?? scopes[0] ?? null;
 
+  useEffect(() => {
+    setOpen(false);
+    setChosen(null);
+  }, [pathname, search]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = () => {
+      setOpen(false);
+      setChosen(null);
+    };
+    window.addEventListener("scroll", onScroll, true);
+    return () => window.removeEventListener("scroll", onScroll, true);
+  }, [open]);
+
   function place() {
     const rect = wrapRef.current?.getBoundingClientRect();
-    if (rect) {
-      setTop(rect.top);
-      setLeft(rect.right + 6);
-    }
+    if (!rect) return;
+    const cardWidth = 360;
+    const cardHeight = 320;
+    const fitsRight = rect.right + 6 + cardWidth <= window.innerWidth;
+    const nextLeft = fitsRight ? rect.right + 6 : Math.max(8, rect.left - cardWidth - 6);
+    const nextTop = Math.min(rect.top, Math.max(8, window.innerHeight - cardHeight - 8));
+    setTop(nextTop);
+    setLeft(nextLeft);
   }
 
   function show() {

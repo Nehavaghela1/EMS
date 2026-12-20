@@ -1787,6 +1787,36 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         page="reminders",
         permission="projects.projects",
     ),
+    SettingSpec(
+        key="nav.company_customisation",
+        label="Company navigation customisation",
+        section="company",
+        description=(
+            "Company-wide navigation label renames and hidden items "
+            "(presentation only, not a permission)."
+        ),
+        type=SettingType.text,
+        default="{}",
+        box="company",
+        page="navigation",
+        permission="company.settings",
+        change_level=PermissionLevel.configure,
+        overridable=False,
+    ),
+    SettingSpec(
+        key="nav.personal_customisation",
+        label="Personal navigation customisation",
+        section="company",
+        description="Per-user pinned navigation items and custom ordering.",
+        type=SettingType.text,
+        default="{}",
+        box="company",
+        page="navigation",
+        permission="company.settings",
+        change_level=PermissionLevel.configure,
+        overridable=True,
+        override_scopes=("employee",),
+    ),
 )
 
 SETTINGS: Mapping[str, SettingSpec] = {spec.key: spec for spec in _SETTINGS}

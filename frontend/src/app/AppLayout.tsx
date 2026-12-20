@@ -2109,7 +2109,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             // Keep the page clear of the docked chat so it covers nothing (9A G1).
             paddingRight: `calc(2rem + ${dockSpace.right})`,
             paddingBottom: `calc(1.5rem + ${dockSpace.bottom})`,
-            background: "var(--color-bg)",
+            background: "var(--color-surface, #ffffff)",
             overflowY: "auto",
           }}
         >
