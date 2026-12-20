@@ -1008,4 +1008,66 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/performance/team-dashboard"): ROLES(
         UserRole.hr_admin, UserRole.owner, UserRole.manager
     ),
+    # Package 12: Continuous Review, Shared Library, Skills, Feedback, Extensions
+    ("GET", "/api/v1/performance/continuous-reviews/programs"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/continuous-reviews/programs"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/continuous-reviews/programs/{program_id}/generate"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/continuous-reviews/checkins"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/continuous-reviews/checkins/{checkin_id}"): AUTHENTICATED,
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/self-review",
+    ): AUTHENTICATED,
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/reviewer-response",
+    ): ROLES(UserRole.hr_admin, UserRole.owner, UserRole.manager),
+    ("POST", "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/publish"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/extensions",
+    ): AUTHENTICATED,
+    ("GET", "/api/v1/performance/continuous-reviews/extensions"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/continuous-reviews/extensions/{extension_id}/decide"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/libraries/{kind}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/libraries/{kind}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/libraries/{kind}/import"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/libraries/{kind}/{item_id}/tag"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/libraries/{kind}/for-employee/{employee_id}"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/skills/assign"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/skills/{employee_skill_id}/upgrade"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/skills/upgrades/{request_id}/decide"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/skills/{employee_skill_id}/downgrade"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/skills/{employee_skill_id}/history"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/skills/matrix"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/feedback"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/feedback/employee/{employee_id}"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/employees/{employee_id}/overview"): ROLES(
+        UserRole.hr_admin, UserRole.owner, UserRole.manager
+    ),
+    ("GET", "/api/v1/performance/my-data/appraisal-tab-visible"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/review-extensions/{cycle_id}"): AUTHENTICATED,
+    ("POST", "/api/v1/performance/review-extensions/{extension_id}/decide"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
 }

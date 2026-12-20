@@ -826,3 +826,205 @@ class CycleHike(TenantBase):
     )
     pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     push_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+# -- Package 12 Part A: Continuous review (D9, section 9) --------------------
+
+
+class ContinuousReviewProgram(TenantBase):
+    __tablename__ = "continuous_review_programs"
+
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    #: weekly | fortnightly | monthly | quarterly | custom
+    frequency: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="monthly", server_default="monthly"
+    )
+    custom_interval_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    self_review_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    publish_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    rating_scale_max: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default=text("5")
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+
+
+class ContinuousReviewCheckIn(TenantBase):
+    __tablename__ = "continuous_review_checkins"
+
+    program_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("continuous_review_programs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("employees.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    deadline: Mapped[date] = mapped_column(Date, nullable=False)
+    #: open | self_submitted | reviewed | published
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="open", server_default="open"
+    )
+    self_entries: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    self_overall_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    self_submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reviewer_entries: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    reviewer_overall_rating: Mapped[Decimal | None] = mapped_column(SANumeric(5, 2), nullable=True)
+    reviewer_overall_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ContinuousReviewExtension(TenantBase):
+    __tablename__ = "continuous_review_extensions"
+
+    checkin_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("continuous_review_checkins.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    requested_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    requested_deadline: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    #: pending | approved | rejected
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("employees.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+# -- Package 12 Part E: Shared 4-criteria library tagging --------------------
+
+
+class PerformanceLibraryTag(TenantBase):
+    __tablename__ = "performance_library_tags"
+
+    #: kra | skill | competency | review_question
+    kind: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False, index=True)
+    designation_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    role: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    location_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    weightage: Mapped[Decimal] = mapped_column(
+        SANumeric(5, 2), nullable=False, default=Decimal("0.00"), server_default=text("0.00")
+    )
+
+
+# -- Package 12 Part D: Skill Set, end to end --------------------------------
+
+
+class EmployeeSkill(TenantBase):
+    __tablename__ = "performance_employee_skills"
+    __table_args__ = (
+        CheckConstraint(
+            "level >= 1 AND level <= 4", name="ck_performance_employee_skills_level_1_4"
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    skill_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_skills.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    level: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+
+class SkillUpgradeRequest(TenantBase):
+    __tablename__ = "skill_upgrade_requests"
+
+    employee_skill_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_employee_skills.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    from_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    to_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    document_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    #: pending | approved | rejected
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SkillLevelHistory(TenantBase):
+    __tablename__ = "skill_level_history"
+
+    employee_skill_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_employee_skills.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    from_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    to_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: assigned | upgraded | downgraded | untagged
+    action: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    changed_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+
+
+# -- Package 12 Parts F & G: Feedback and Appraisal Review Extensions --------
+
+
+class PerformanceFeedback(TenantBase):
+    __tablename__ = "performance_feedbacks"
+
+    recipient_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    giver_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: reporting_manager | peer | 360
+    feedback_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    category: Mapped[str] = mapped_column(String(60), nullable=False)
+    comment: Mapped[str] = mapped_column(Text, nullable=False)
+    is_anonymous: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+
+class AppraisalReviewExtension(TenantBase):
+    __tablename__ = "appraisal_review_extensions"
+
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    requested_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    requested_deadline: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    #: pending | approved | rejected
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)

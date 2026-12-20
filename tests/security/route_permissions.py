@@ -1672,4 +1672,96 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/performance/team-dashboard"): RouteRequirement(
         "performance.reviews", PermissionLevel.view, PermissionScope.team
     ),
+    # Package 12: Continuous Review, Shared Library, Skills, Feedback, Extensions
+    ("GET", "/api/v1/performance/continuous-reviews/programs"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/continuous-reviews/programs"): RouteRequirement(
+        "performance.cycles", PermissionLevel.operate, PermissionScope.company
+    ),
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/programs/{program_id}/generate",
+    ): RouteRequirement("performance.cycles", PermissionLevel.operate, PermissionScope.company),
+    ("GET", "/api/v1/performance/continuous-reviews/checkins"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/performance/continuous-reviews/checkins/{checkin_id}"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/self-review",
+    ): RouteRequirement("performance.reviews", PermissionLevel.operate, PermissionScope.own),
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/reviewer-response",
+    ): RouteRequirement("performance.reviews", PermissionLevel.operate, PermissionScope.team),
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/publish",
+    ): RouteRequirement("performance.publish", PermissionLevel.operate, PermissionScope.company),
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/checkins/{checkin_id}/extensions",
+    ): RouteRequirement("performance.reviews", PermissionLevel.operate, PermissionScope.own),
+    ("GET", "/api/v1/performance/continuous-reviews/extensions"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    (
+        "POST",
+        "/api/v1/performance/continuous-reviews/extensions/{extension_id}/decide",
+    ): RouteRequirement("performance.cycles", PermissionLevel.operate, PermissionScope.company),
+    ("GET", "/api/v1/performance/libraries/{kind}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/libraries/{kind}"): RouteRequirement(
+        "performance.cycles", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/libraries/{kind}/import"): RouteRequirement(
+        "performance.cycles", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/libraries/{kind}/{item_id}/tag"): RouteRequirement(
+        "performance.cycles", PermissionLevel.operate, PermissionScope.company
+    ),
+    (
+        "GET",
+        "/api/v1/performance/libraries/{kind}/for-employee/{employee_id}",
+    ): RouteRequirement("performance.reviews", PermissionLevel.view, PermissionScope.own),
+    ("POST", "/api/v1/performance/skills/assign"): RouteRequirement(
+        "performance.assignment", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/skills/{employee_skill_id}/upgrade"): RouteRequirement(
+        "performance.reviews", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/skills/upgrades/{request_id}/decide"): RouteRequirement(
+        "performance.assignment", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/skills/{employee_skill_id}/downgrade"): RouteRequirement(
+        "performance.assignment", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/skills/{employee_skill_id}/history"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/performance/skills/matrix"): RouteRequirement(
+        "performance.cycles", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/feedback"): RouteRequirement(
+        "performance.reviews", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("GET", "/api/v1/performance/feedback/employee/{employee_id}"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/performance/employees/{employee_id}/overview"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.team
+    ),
+    ("GET", "/api/v1/performance/my-data/appraisal-tab-visible"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/review-extensions/{cycle_id}"): RouteRequirement(
+        "performance.reviews", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/performance/review-extensions/{extension_id}/decide"): RouteRequirement(
+        "performance.cycles", PermissionLevel.operate, PermissionScope.company
+    ),
 }

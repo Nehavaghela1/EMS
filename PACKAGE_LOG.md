@@ -147,3 +147,12 @@ Decisions the next package inherits:
 
 Known problems left open:
 - none
+
+
+## Package 12 — Performance, the rest (in progress, 2026-12-20)
+Branch: `feat/performance-12-methods` (cut from `origin/main`).
+- **Part A (Continuous review):** `continuous_review_programs`, `continuous_review_checkins`, `continuous_review_extensions` (migration `d2a4f6b8c0e2`). Reads live goals and KRAs (never snapshotted); test proves a goal added mid-period appears live. Optional publishing, extension request/decision, 404 tenant isolation.
+- **Part E (Shared library component):** `PerformanceLibrary.tsx` + `library_service.py` / `library_router.py` + `performance_library_tags` (migration `d2a4f6b8c0e3`). Single implementation serving KRA, Skill Set, and Competency, with bulk import and 4-criteria tagging (`designation_id`, `department_id`, `role`, `location_id`).
+- **Part D (Skill Set, end to end):** `performance_employee_skills`, `skill_upgrade_requests`, `skill_level_history` (migration `d2a4f6b8c0e4`). Levels 1–4, upgrade with document + reason + approval, server-side `compute_potential_pct`, skill matrix report, and "delete means downgrade" preserving history.
+- **Parts B, C, F, G:** `performance_feedbacks`, `appraisal_review_extensions` (migration `d2a4f6b8c0e5`). Per-employee overview (404 outside manager chain), conditional Appraisal tab visibility, feedback reach bounding 360, anonymous feedback omitting `giver_id`/`giver_name` from JSON, and appraisal review extensions.
+- **Settings Box 12 (Performance):** Added 14 settings across all 6 pages (`cycles`, `rating_scales`, `goals`, `competencies`, `reviewers`, `normalization`) in `app/core/settings_catalogue.py` and `CompanyLocalePage.tsx`. Separate permissions for creating a template (`performance.templates`) and running a cycle (`performance.cycles`) are already separate keys in `permission_catalogue.py`. Rejected candidates: `performance.allow_anonymous_override` (redundant with `performance.anonymity_allowed`), `performance.skill_matrix_csv` (export format is UI-only, not a company policy).
