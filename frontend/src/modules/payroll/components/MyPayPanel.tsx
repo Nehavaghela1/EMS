@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Card, DataTable } from "../../../shared/ui";
+import { Button, Card, DataTable, Signed } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import {
@@ -119,7 +119,7 @@ export function MyPayPanel({ payslipId }: { payslipId: string | null }) {
                 render: (r) => money(r.previous_amount),
               },
               { key: "cur", header: "This month", align: "right", render: (r) => money(r.current_amount) },
-              { key: "chg", header: "Change", align: "right", render: (r) => money(r.change) },
+              { key: "chg", header: "Change", align: "right", render: (r) => <Signed value={r.change} format={money} /> },
             ]}
             rows={explained.lines}
             rowKey={(r) => `${r.kind}-${r.name}`}

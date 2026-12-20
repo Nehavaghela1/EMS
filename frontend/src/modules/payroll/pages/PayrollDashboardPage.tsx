@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Button, Card, DataTable, Drawer, EmptyState, PageHeader, PageShell, Select } from "../../../shared/ui";
+import { Button, Card, DataTable, Drawer, EmptyState, PageHeader, PageShell, Select, Signed } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import { listDepartments } from "../../hr/api";
@@ -128,6 +128,7 @@ export function PayrollDashboardPage() {
           {error}
         </p>
       )}
+      {!data && !error && <p className="m-0 text-caption text-text-muted">Loading the dashboard…</p>}
       {data && !period && (
         <EmptyState title="No pay run yet" description="Start a pay run and this dashboard fills in." />
       )}
@@ -211,7 +212,7 @@ export function PayrollDashboardPage() {
               <DataTable
                 columns={[
                   { key: "who", header: "Employee", render: (r) => names[r.employee_id] },
-                  { key: "pct", header: "Change", align: "right", render: (r) => `${r.percent_change}%` },
+                  { key: "pct", header: "Change", align: "right", render: (r) => <Signed value={r.percent_change} suffix="%" /> },
                   { key: "why", header: "Why", render: (r) => r.reasons.join("; ") },
                 ]}
                 rows={movement}
@@ -325,7 +326,7 @@ function TrendChart({
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Payroll cost and headcount by period" className="w-full">
         {points.map((p, i) => {
           const h = (p.headcount / maxHead) * (H - 40);
-          return <rect key={`h-${p.run_id}`} x={x(i) - step * 0.3} y={H - 20 - h} width={step * 0.6} height={h} className="fill-surface-subtle" />;
+          return <rect key={`h-${p.run_id}`} x={x(i) - step * 0.3} y={H - 20 - h} width={step * 0.6} height={h} className="fill-border" />;
         })}
         <path d={path} fill="none" className="stroke-accent" strokeWidth={2} />
         {points.map((p, i) => (
@@ -348,7 +349,17 @@ function TrendChart({
           </text>
         ))}
       </svg>
-      <p className="m-0 text-caption text-text-muted">Line: total cost. Bars: headcount. Select a point to see its people.</p>
+      <div className="flex flex-wrap items-center gap-4 text-caption text-text-muted" aria-label="Legend">
+        <span className="flex items-center gap-1">
+          <svg viewBox="0 0 16 4" className="h-1 w-4" aria-hidden="true"><rect width={16} height={4} className="fill-accent" /></svg>
+          Total cost (left scale, up to {money(String(maxCost))})
+        </span>
+        <span className="flex items-center gap-1">
+          <svg viewBox="0 0 8 8" className="h-2 w-2" aria-hidden="true"><rect width={8} height={8} className="fill-border" /></svg>
+          Headcount (up to {maxHead})
+        </span>
+        <span>Select a point to see its people.</span>
+      </div>
     </div>
   );
 }
