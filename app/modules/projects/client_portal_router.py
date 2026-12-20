@@ -72,9 +72,7 @@ async def list_portal_projects(
     return await svc.list_client_projects(current_user.company_id, current_user.id)
 
 
-@client_portal_router.get(
-    "/portal/projects/{project_id}/tasks", response_model=list[ClientTaskOut]
-)
+@client_portal_router.get("/portal/projects/{project_id}/tasks", response_model=list[ClientTaskOut])
 async def list_portal_tasks(
     project_id: UUID,
     db: AsyncSession = Depends(get_tenant_db),

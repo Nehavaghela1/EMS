@@ -25,9 +25,7 @@ class ClientPortalService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def _get_active_client(
-        self, company_id: uuid.UUID, user_id: uuid.UUID
-    ) -> ClientUser:
+    async def _get_active_client(self, company_id: uuid.UUID, user_id: uuid.UUID) -> ClientUser:
         res = await self.db.execute(
             select(ClientUser).where(
                 and_(

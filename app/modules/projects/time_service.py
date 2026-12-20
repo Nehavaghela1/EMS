@@ -77,9 +77,7 @@ def seconds_to_billable_hours(total_seconds: int, min_granularity_minutes: int =
     return max(Decimal("0.01"), min(Decimal("24.00"), hours))
 
 
-def compute_overtime_amount(
-    hours: Decimal, hourly_rate: Decimal, multiplier: Decimal
-) -> Decimal:
+def compute_overtime_amount(hours: Decimal, hourly_rate: Decimal, multiplier: Decimal) -> Decimal:
     """Compute overtime amount using Decimal ROUND_HALF_UP."""
     return (hours * hourly_rate * multiplier).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
@@ -156,9 +154,7 @@ class ProjectTimeService:
             total_seconds = compute_elapsed_seconds(
                 timer.started_at, timer.accumulated_seconds, timer.paused_at, now
             )
-        granularity = await self._get_setting(
-            timer.company_id, "timesheet.min_granularity_minutes"
-        )
+        granularity = await self._get_setting(timer.company_id, "timesheet.min_granularity_minutes")
         billable_default = await self._get_setting(
             timer.company_id, "timesheet.billable_by_default"
         )
@@ -382,12 +378,12 @@ class ProjectTimeService:
                     row_total=Decimal("0.00"),
                 )
             d_key = entry.date.isoformat()
-            rows_map[task.id].days[d_key] = (
-                rows_map[task.id].days[d_key] + entry.hours
-            ).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-            rows_map[task.id].row_total = (
-                rows_map[task.id].row_total + entry.hours
-            ).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            rows_map[task.id].days[d_key] = (rows_map[task.id].days[d_key] + entry.hours).quantize(
+                TWO_PLACES, rounding=ROUND_HALF_UP
+            )
+            rows_map[task.id].row_total = (rows_map[task.id].row_total + entry.hours).quantize(
+                TWO_PLACES, rounding=ROUND_HALF_UP
+            )
             col_totals[d_key] = (col_totals[d_key] + entry.hours).quantize(
                 TWO_PLACES, rounding=ROUND_HALF_UP
             )
@@ -606,8 +602,10 @@ class ProjectTimeService:
     async def get_plan_vs_actual(
         self, company_id: uuid.UUID, project_id: uuid.UUID | None = None
     ) -> PlanVsActualResponse:
-        task_q = select(Task, Project).join(Project, Task.project_id == Project.id).where(
-            Task.company_id == company_id
+        task_q = (
+            select(Task, Project)
+            .join(Project, Task.project_id == Project.id)
+            .where(Task.company_id == company_id)
         )
         if project_id:
             task_q = task_q.where(Task.project_id == project_id)
