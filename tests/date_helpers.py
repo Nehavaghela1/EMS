@@ -34,3 +34,10 @@ def default_company_today() -> date:
     from app.core.timezone import local_date
 
     return local_date(utcnow(), ZoneInfo(SETTINGS["locale.timezone"].default))
+
+
+def company_today_for(db, company_id) -> date:
+    """Return today's date in the given company's timezone, matching app/core/timezone.py."""
+    from app.core.timezone import company_today
+
+    return company_today(db, company_id)

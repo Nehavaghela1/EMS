@@ -10,6 +10,7 @@ from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
 from app.modules.performance.models import PerformancePIP
 from tests.conftest import TenantContext, days_ago, upload_receipt
+from tests.date_helpers import default_company_today
 from tests.integration.test_employees import _create_employee
 
 
@@ -105,7 +106,7 @@ def _create_pending_leave(client: TestClient, company: TenantContext, emp_header
 
     # Inside the current leave year: a leave in a later one is refused, so a
     # fixed far-future date no longer works here.
-    start = utcnow().date() + timedelta(days=5)
+    start = default_company_today() + timedelta(days=5)
     while start.weekday() >= 5:
         start += timedelta(days=1)
 
@@ -281,8 +282,6 @@ def _create_pending_regularization(client: TestClient, emp_headers: dict) -> str
     att_id = checkin.json()["id"]
 
     # 4.3 rules: a request names at least one time, on the record's date and not in the future.
-    from app.core.time import utcnow
-
     start_of_day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     reg = client.post(
         f"/api/v1/attendance/{att_id}/regularize",
@@ -454,7 +453,7 @@ def test_regularization_approval_j_inactive_manager_denied(
 # 3. RESIGNATION APPROVAL: PUT /api/v1/employees/{employee_id}/resignation/approve
 # =============================================================================
 def _submit_resignation(client: TestClient, emp_id: str, emp_headers: dict) -> None:
-    today = utcnow().date()
+    today = default_company_today()
     res = client.post(
         f"/api/v1/employees/{emp_id}/resignation",
         headers=emp_headers,
@@ -693,7 +692,7 @@ def test_resignation_approval_super_admin_or_owner_own_resignation_allowed(
         db, company_a.company_id, sa_emp["id"], UserRole.super_admin
     )
 
-    today = utcnow().date()
+    today = default_company_today()
     res = client.post(
         f"/api/v1/employees/{sa_emp['id']}/resignation",
         headers=sa_headers,
@@ -990,7 +989,7 @@ def _create_pending_time_entry(
         headers=emp_headers,
         json={
             "project_id": proj_id,
-            "date": utcnow().date().isoformat(),
+            "date": default_company_today().isoformat(),
             "hours": "3.50",
             "description": "Dev work",
         },
@@ -1174,8 +1173,8 @@ def _seed_active_pip(db: Session, company_id: uuid.UUID, emp_id: str) -> str:
         company_id=company_id,
         employee_id=uuid.UUID(emp_id),
         title="Performance Plan",
-        start_date=utcnow().date(),
-        end_date=utcnow().date() + timedelta(days=30),
+        start_date=default_company_today(),
+        end_date=default_company_today() + timedelta(days=30),
         status="active",
     )
     db.add(pip)
@@ -1411,7 +1410,7 @@ def _setup_clearance_environment(client: TestClient, db: Session, company: Tenan
     emp_headers = _link_user_to_employee(db, company.company_id, emp["id"], UserRole.employee)
 
     # Submit and approve resignation to prepare for clearance
-    today = utcnow().date()
+    today = default_company_today()
     client.post(
         f"/api/v1/employees/{emp['id']}/resignation",
         headers=emp_headers,
