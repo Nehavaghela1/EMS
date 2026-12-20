@@ -30,6 +30,19 @@ class ChatRepository:
     def flush(self) -> None:
         self.db.flush()
 
+    def delete(self, row: object) -> None:
+        self.db.delete(row)
+
+    def members_by_join(self, thread_id: uuid.UUID) -> list[ChatMember]:
+        """A thread's members, longest-standing first."""
+        return list(
+            self.db.scalars(
+                select(ChatMember)
+                .where(ChatMember.thread_id == thread_id, ChatMember.deleted_at.is_(None))
+                .order_by(ChatMember.joined_at, ChatMember.created_at)
+            )
+        )
+
     # -- people ------------------------------------------------------------------------
 
     def employee_for_user(self, company_id: uuid.UUID, user_id: uuid.UUID) -> Employee | None:

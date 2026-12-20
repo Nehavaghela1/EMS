@@ -4,13 +4,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../../app/auth-context";
 import { useCan } from "../../../app/useCan";
 import { parseApiError } from "../../../shared/api/errors";
+import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import {
+  addGroupMembers,
   createChatThread,
   deleteChatMessage,
   editChatMessage,
+  leaveGroup,
   listChatMessages,
   listChatThreads,
   markChatRead,
+  removeGroupMember,
   sendChatMessage,
   sendTyping,
   type ChatMessageItem,
@@ -129,6 +133,51 @@ export function ChatPage() {
     onError,
   });
 
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const startGroup = useMutation({
+    mutationFn: ({ name, ids }: { name: string; ids: string[] }) =>
+      createChatThread({ kind: "group", name, member_employee_ids: ids }),
+    onSuccess: (t) => {
+      setError(null);
+      qc.invalidateQueries({ queryKey: ["chat", "threads"] });
+      setParams({ thread: t.id });
+    },
+    onError,
+  });
+  const afterMembers = () => {
+    setError(null);
+    qc.invalidateQueries({ queryKey: ["chat", "threads"] });
+  };
+  const addPeople = async (ids: string[]) => {
+    if (!activeId) return;
+    try {
+      await addGroupMembers(activeId, ids);
+      afterMembers();
+    } catch (err) {
+      onError(err);
+    }
+  };
+  const removePerson = async (employeeId: string) => {
+    if (!activeId) return;
+    try {
+      await removeGroupMember(activeId, employeeId);
+      afterMembers();
+    } catch (err) {
+      onError(err);
+    }
+  };
+  const leave = async () => {
+    setConfirmLeave(false);
+    if (!activeId) return;
+    try {
+      await leaveGroup(activeId);
+      afterMembers();
+      setParams({});
+    } catch (err) {
+      onError(err);
+    }
+  };
+
   const members = active?.members ?? [];
   const others = members.filter((m) => m.employee_id !== myId);
   const typingHere = Object.keys(typing)
@@ -145,6 +194,7 @@ export function ChatPage() {
         activeId={activeId}
         onOpen={(id) => setParams({ thread: id })}
         onStart={(p) => start.mutate(p)}
+        onStartGroup={(name, ids) => startGroup.mutate({ name, ids })}
       />
       <section aria-label="Conversation" className="flex min-w-0 flex-1 flex-col bg-surface">
         {error && (
@@ -197,7 +247,24 @@ export function ChatPage() {
           </div>
         )}
       </section>
-      {active && <MemberPanel members={members} myId={myId} />}
+      {active && (
+        <MemberPanel
+          thread={active}
+          myId={myId}
+          onAdd={(ids) => void addPeople(ids)}
+          onRemove={(id) => void removePerson(id)}
+          onLeave={() => setConfirmLeave(true)}
+        />
+      )}
+      <ConfirmDialog
+        open={confirmLeave}
+        title="Leave group"
+        message="Leave this group? You will stop getting its messages."
+        confirmLabel="Leave"
+        danger
+        onConfirm={() => void leave()}
+        onCancel={() => setConfirmLeave(false)}
+      />
     </div>
   );
 }

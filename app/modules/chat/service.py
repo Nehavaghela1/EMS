@@ -35,6 +35,7 @@ from app.modules.chat.repository import ChatRepository
 from app.modules.chat.schemas import (
     ChatAttachmentLink,
     ChatAttachmentOut,
+    ChatMembersAdd,
     ChatMessageCreate,
     ChatMessageResponse,
     ChatMessageUpdate,
@@ -146,6 +147,7 @@ class ChatService:
             last_message_preview=last.body[:80] if last else None,
             member_employee_ids=ids,
             members=[person(e) for e in members],
+            created_by=thread.created_by,
             last_read_message_id=read.last_read_message_id if read else None,
             last_read_at=read.last_read_at if read else None,
         )
@@ -231,6 +233,97 @@ class ChatService:
         self.db.commit()
         self.db.refresh(thread)
         return self._thread_out(company_id, thread, me)
+
+    # -- group members (9A G2) ---------------------------------------------------------
+
+    def _group_i_manage(
+        self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID
+    ) -> tuple[ChatThread, Employee]:
+        """A group the caller is in (else 404) and manages (else 403)."""
+        me = self._me(company_id, user)
+        thread, _ = self._require_member(company_id, thread_id, me.id)
+        if thread.kind != "group":
+            raise ConflictError("Members can only be changed in a group chat.")
+        if thread.created_by != me.id:
+            raise ForbiddenError("Only the person who manages this group can change its members.")
+        return thread, me
+
+    def add_members(
+        self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID, data: ChatMembersAdd
+    ) -> ChatThreadResponse:
+        thread, me = self._group_i_manage(company_id, user, thread_id)
+        current = set(self.repo.member_ids(thread.id))
+        new_ids = [e for e in dict.fromkeys(data.member_employee_ids) if e not in current]
+        targets = self.repo.employees(company_id, new_ids)
+        if len(targets) != len(new_ids):
+            raise NotFoundError("Employee not found.")
+        reach = self._reach(user, me)
+        for t in targets:
+            if not self.repo.in_reach(company_id, reach, t.id):
+                raise ForbiddenError("You can only add people your directory access covers.")
+        now = utcnow()
+        for eid in new_ids:
+            self.repo.add(
+                ChatMember(
+                    company_id=company_id, thread_id=thread.id, employee_id=eid, joined_at=now
+                )
+            )
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=user,
+            action="chat_thread.members_added",
+            entity_type="chat_thread",
+            entity_id=thread.id,
+            details={"added_count": len(new_ids)},
+        )
+        self.db.commit()
+        return self._thread_out(company_id, thread, me)
+
+    def remove_member(
+        self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> ChatThreadResponse:
+        thread, me = self._group_i_manage(company_id, user, thread_id)
+        if employee_id == me.id:
+            raise ValidationError("To leave the group, use Leave group.")
+        row = self.repo.member(company_id, thread.id, employee_id)
+        if row is None:
+            raise NotFoundError("That person is not in this group.")
+        # A hard delete: the (thread, employee) pair is unique, so a soft-deleted row
+        # would stop the person being added back later.
+        self.repo.delete(row)
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=user,
+            action="chat_thread.member_removed",
+            entity_type="chat_thread",
+            entity_id=thread.id,
+            details={},
+        )
+        self.db.commit()
+        return self._thread_out(company_id, thread, me)
+
+    def leave_group(self, company_id: uuid.UUID, user: User, thread_id: uuid.UUID) -> None:
+        me = self._me(company_id, user)
+        thread, row = self._require_member(company_id, thread_id, me.id)
+        if thread.kind != "group":
+            raise ConflictError("You can only leave a group chat.")
+        self.repo.delete(row)
+        self.repo.flush()
+        remaining = self.repo.members_by_join(thread.id)
+        if not remaining:
+            thread.deleted_at = utcnow()
+        elif thread.created_by == me.id:
+            # The longest-standing member takes over managing the group.
+            thread.created_by = remaining[0].employee_id
+        AuditService(self.db).record(
+            company_id=company_id,
+            actor=user,
+            action="chat_thread.left",
+            entity_type="chat_thread",
+            entity_id=thread.id,
+            details={"closed": not remaining},
+        )
+        self.db.commit()
 
     # -- messages ----------------------------------------------------------------------
 

@@ -1300,6 +1300,15 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/chat/threads"): RouteRequirement(
         "hr.employees", PermissionLevel.view, PermissionScope.own
     ),
+    ("POST", "/api/v1/chat/threads/{thread_id}/members"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("DELETE", "/api/v1/chat/threads/{thread_id}/members/{employee_id}"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/chat/threads/{thread_id}/leave"): RouteRequirement(
+        "hr.employees", PermissionLevel.view, PermissionScope.own
+    ),
     ("GET", "/api/v1/chat/threads/{thread_id}/messages"): RouteRequirement(
         "hr.employees", PermissionLevel.view, PermissionScope.own
     ),
