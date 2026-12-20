@@ -163,55 +163,36 @@ def test_T2_resolution_priority_order(
     )
     assert svc.value_for(cid, key, emp) == Decimal("8.50")
 
-    # Group 2 -> 9.00, Group 1 (older) -> 9.25
-    overrides = [
-        {"scope_type": "group", "scope_value": str(grp2_id), "value": "9.00"},
-        {"scope_type": "group", "scope_value": str(grp1_id), "value": "9.25"},
-    ]
-    client.put(
-        f"/api/v1/companies/me/settings/{key}/overrides",
-        json={"overrides": overrides},
-        headers=company_a.hr_headers,
-    )
-    assert svc.value_for(cid, key, emp) == Decimal("9.25")
+    # Package 11 order (SETTINGS_SPEC S10): person -> group -> department -> location
+    # -> employment type -> company -> default. Each step adds the next more specific
+    # level and must win over everything below it.
+    url = f"/api/v1/companies/me/settings/{key}/overrides"
+    overrides: list[dict[str, str]] = []
 
-    # Location beats group
-    overrides.append({"scope_type": "location", "scope_value": str(loc_id), "value": "9.50"})
-    client.put(
-        f"/api/v1/companies/me/settings/{key}/overrides",
-        json={"overrides": overrides},
-        headers=company_a.hr_headers,
-    )
-    assert svc.value_for(cid, key, emp) == Decimal("9.50")
+    def _save_and_read(item: dict[str, str]) -> Decimal:
+        overrides.append(item)
+        resp = client.put(url, json={"overrides": overrides}, headers=company_a.hr_headers)
+        assert resp.status_code == 200, resp.text
+        return svc.value_for(cid, key, emp)
 
+    # Employment type beats the company value
+    item = {"scope_type": "employment_type", "scope_value": "full_time", "value": "9.00"}
+    assert _save_and_read(item) == Decimal("9.00")
+    # Location beats employment type
+    item = {"scope_type": "location", "scope_value": str(loc_id), "value": "9.25"}
+    assert _save_and_read(item) == Decimal("9.25")
     # Department beats location
-    overrides.append({"scope_type": "department", "scope_value": str(dept_id), "value": "9.75"})
-    client.put(
-        f"/api/v1/companies/me/settings/{key}/overrides",
-        json={"overrides": overrides},
-        headers=company_a.hr_headers,
-    )
-    assert svc.value_for(cid, key, emp) == Decimal("9.75")
-
-    # Employment type beats department
-    overrides.append(
-        {"scope_type": "employment_type", "scope_value": "full_time", "value": "10.00"}
-    )
-    client.put(
-        f"/api/v1/companies/me/settings/{key}/overrides",
-        json={"overrides": overrides},
-        headers=company_a.hr_headers,
-    )
-    assert svc.value_for(cid, key, emp) == Decimal("10.00")
-
-    # Employee beats employment_type
-    overrides.append({"scope_type": "employee", "scope_value": str(emp_id), "value": "10.50"})
-    client.put(
-        f"/api/v1/companies/me/settings/{key}/overrides",
-        json={"overrides": overrides},
-        headers=company_a.hr_headers,
-    )
-    assert svc.value_for(cid, key, emp) == Decimal("10.50")
+    item = {"scope_type": "department", "scope_value": str(dept_id), "value": "9.50"}
+    assert _save_and_read(item) == Decimal("9.50")
+    # Group beats department; of two groups saved together the later one in the list
+    # counts as set later, and the most recently set wins
+    item = {"scope_type": "group", "scope_value": str(grp2_id), "value": "9.60"}
+    assert _save_and_read(item) == Decimal("9.60")
+    item = {"scope_type": "group", "scope_value": str(grp1_id), "value": "9.75"}
+    assert _save_and_read(item) == Decimal("9.75")
+    # The person beats every group
+    item = {"scope_type": "employee", "scope_value": str(emp_id), "value": "10.50"}
+    assert _save_and_read(item) == Decimal("10.50")
 
 
 def test_T4_reset_setting_to_default(

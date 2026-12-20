@@ -2,10 +2,10 @@ import enum
 import logging
 import secrets
 import uuid
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import jwt
 from sqlalchemy import func, select
@@ -47,23 +47,36 @@ from app.core.security import (
     verify_password,
 )
 from app.core.settings_catalogue import (
+    BOXES,
+    SETTING_BOXES,
     SETTINGS,
     InvalidSettingValue,
     SettingSpec,
     from_json,
+    import_exclusion,
     parse_value,
+    shown_in_country,
     to_json,
+)
+from app.core.settings_resolver import (
+    OverrideCandidate,
+    PersonScopes,
+    Resolution,
+    explain,
+    is_active,
+    resolve,
 )
 from app.core.time import utcnow
 from app.core.timezone import company_today
 from app.core.token_denylist import revoke_access_token
 from app.db.rls import bind_tenant_to_session, set_tenant_context
-from app.modules.hr.models import Employee, InvitationStatus
+from app.modules.hr.models import Employee, EmploymentType, InvitationStatus
 from app.modules.hr.repository import DepartmentRepository, EmployeeRepository
 from app.modules.identity.models import (
     AttendancePayMode,
     Company,
     CompanyLocation,
+    CompanySettingOverride,
     CompanySettings,
     CompanyStatus,
     LeaveYearType,
@@ -82,6 +95,7 @@ from app.modules.identity.repository import (
     CompanySettingValueRepository,
     RefreshTokenRepository,
     RolePermissionRepository,
+    SettingsLookupRepository,
     UserRepository,
 )
 from app.modules.identity.schemas import (
@@ -103,17 +117,34 @@ from app.modules.identity.schemas import (
     PermissionMatrixUpdateRequest,
     PermissionRow,
     ResetPasswordRequest,
+    SettingBoxPageResponse,
+    SettingBoxResponse,
+    SettingEffectiveResponse,
+    SettingHistoryEntry,
+    SettingHistoryResponse,
+    SettingImpactResponse,
+    SettingImportRow,
+    SettingOverrideItem,
     SettingOverrideResponse,
     SettingOverridesResponse,
     SettingOverridesUpdateRequest,
     SettingResponse,
+    SettingSearchResponse,
+    SettingSearchResult,
+    SettingsEffectiveResponse,
+    SettingsExportResponse,
+    SettingsImportApplyResponse,
+    SettingsImportPreviewResponse,
+    SettingsImportRequest,
     SettingsResponse,
     SettingsUpdateRequest,
     TokenResponse,
     UserRoleUpdateRequest,
     UserRoleUpdateResponse,
 )
-from app.modules.platform.repository import IndustryPresetRepository
+from app.modules.payroll.models import PayrollRunStatus
+from app.modules.payroll.repository import PayrollRunRepository
+from app.modules.platform.repository import AuditRepository, IndustryPresetRepository
 from app.modules.platform.service import AuditService, jsonable
 from app.modules.time_leave.repository import LeaveHistoryRepository, LeaveTypeRepository
 from app.workers.tasks.email import send_email_task
@@ -2441,23 +2472,96 @@ class CompanySettingsView:
     payroll_working_days_basis: PayrollWorkingDaysBasis
 
 
-class SettingsService:
-    """The settings registry (phase 2): system default, company override, and the
-    permission matrix deciding who may see and change each setting.
+#: Package 11: every audit action the settings engine writes. History (S14), "last
+#: changed by" (S3) and "recently changed" (S25) all read these rows; there is no
+#: second table.
+SETTING_ACTIONS: tuple[str, ...] = (
+    "SETTINGS_UPDATED",
+    "SETTING_RESET",
+    "SETTINGS_RESET",
+    "SETTINGS_IMPORTED",
+    "SETTING_OVERRIDE_SET",
+    "SETTING_OVERRIDE_REMOVED",
+    "SETTING_OVERRIDES_SET",
+)
+OVERRIDE_ACTIONS: tuple[str, ...] = (
+    "SETTING_OVERRIDE_SET",
+    "SETTING_OVERRIDE_REMOVED",
+    "SETTING_OVERRIDES_SET",
+)
+COMPANY_SCOPE = "company"
 
-    A registry setting's override is a ``company_setting_values`` row; setting it back
-    to the default deletes the row. A typed setting (``spec.column``) lives on the
-    company's ``company_settings`` row instead. Every save is all-or-nothing and
-    writes one ``SETTINGS_UPDATED`` audit row listing each change's from and to."""
+
+def setting_change_entries(action: str, details: Any) -> list[dict[str, Any]]:
+    """Every change one settings audit row records, as ``{key, scope_type,
+    scope_value, from, to}``. One-key actions keep the key at the top of ``details``;
+    several-key actions list ``changes``. A bulk override save from before package 11
+    recorded only a count: it reads as an override change with no values."""
+    if not isinstance(details, dict):
+        return []
+    base_key = details.get("key")
+    default_scope = "override" if action in OVERRIDE_ACTIONS else COMPANY_SCOPE
+    base_scope = details.get("scope_type", default_scope)
+    base_value = details.get("scope_value")
+    changes = details.get("changes")
+    if isinstance(changes, list):
+        out: list[dict[str, Any]] = []
+        for change in changes:
+            if not isinstance(change, dict):
+                continue
+            key = change.get("key", base_key)
+            if key is None:
+                continue
+            out.append(
+                {
+                    "key": key,
+                    "scope_type": change.get("scope_type", base_scope),
+                    "scope_value": change.get("scope_value", base_value),
+                    "from": change.get("from"),
+                    "to": change.get("to"),
+                }
+            )
+        return out
+    if base_key is None:
+        return []
+    return [
+        {
+            "key": base_key,
+            "scope_type": base_scope,
+            "scope_value": base_value,
+            "from": details.get("from"),
+            "to": details.get("to"),
+        }
+    ]
+
+
+def _long_date(moment: datetime) -> str:
+    return f"{moment.day} {moment.strftime('%B %Y')}"
+
+
+class SettingsService:
+    """The settings engine: system default, company value, per-scope overrides, and
+    the permission matrix deciding who may see and change each setting.
+
+    A company value is a ``company_setting_values`` row; setting it back to the
+    default deletes the row. A typed setting (``spec.column``) lives on the company's
+    ``company_settings`` row instead. Overrides are ``company_setting_overrides`` rows
+    and one person's value is resolved by :meth:`resolve_for` through
+    ``app.core.settings_resolver`` (person -> group -> department -> location ->
+    employment type -> company -> default). Every change is audited in the same
+    commit as the change itself (S12)."""
 
     def __init__(self, db: Session, *, cache: bool = False):
         self.db = db
         self.repo = CompanySettingValueRepository(db)
         self.settings_repo = CompanySettingsRepository(db)
         self.override_repo = CompanySettingOverrideRepository(db)
+        self.lookup = SettingsLookupRepository(db)
+        self.audit_repo = AuditRepository(db)
         self._use_cache = cache
         self._values_cache: dict[uuid.UUID, dict[str, Any]] = {}
-        self._override_cache: dict[tuple[uuid.UUID, str], Any] = {}
+        self._override_cache: dict[tuple[uuid.UUID, str], list[OverrideCandidate]] = {}
+        self._group_cache: dict[tuple[uuid.UUID, str], set[uuid.UUID]] = {}
 
     # -- reading ----------------------------------------------------------
 
@@ -2479,7 +2583,7 @@ class SettingsService:
         return from_json(spec, to_json(spec, raw))
 
     def values(self, company_id: uuid.UUID) -> dict[str, Any]:
-        """Every setting's effective value for the company, in canonical form."""
+        """Every setting's company-level value, in canonical form."""
         if self._use_cache and company_id in self._values_cache:
             return self._values_cache[company_id]
         stored = {r.key: r.value for r in self.repo.list_for_company(company_id)}
@@ -2499,59 +2603,103 @@ class SettingsService:
     def value(self, company_id: uuid.UUID, key: str) -> Any:
         return self.values(company_id)[key]
 
-    def value_for(self, company_id: uuid.UUID, key: str, employee: Any) -> Any:
-        """Resolve a setting for one employee in priority order:
-        employee -> employment_type -> department -> location ->
-        group (lowest priority number first, then oldest) -> company value -> default."""
-        spec = SETTINGS[key]
-        if spec.overridable and employee is not None:
-            cache_key = (company_id, key)
-            if self._use_cache and cache_key in self._override_cache:
-                overrides = self._override_cache[cache_key]
-            else:
-                overrides = self.override_repo.list_for_key(company_id, key)
-                if self._use_cache:
-                    self._override_cache[cache_key] = overrides
-            if overrides:
-                by_scope = {
-                    (o.scope_type, o.scope_value): from_json(spec, o.value) for o in overrides
-                }
-                emp_id = getattr(employee, "id", None)
-                if emp_id is not None and ("employee", str(emp_id)) in by_scope:
-                    return by_scope[("employee", str(emp_id))]
-                emp_type = getattr(employee, "employment_type", None)
-                if emp_type is not None:
-                    emp_type_val = (
-                        emp_type.value if isinstance(emp_type, enum.Enum) else str(emp_type)
-                    )
-                    if ("employment_type", emp_type_val) in by_scope:
-                        return by_scope[("employment_type", emp_type_val)]
-                dept_id = getattr(employee, "department_id", None)
-                if dept_id is not None and ("department", str(dept_id)) in by_scope:
-                    return by_scope[("department", str(dept_id))]
-                loc_id = getattr(employee, "location_id", None)
-                if loc_id is not None and ("location", str(loc_id)) in by_scope:
-                    return by_scope[("location", str(loc_id))]
-                group_overrides = {sv: val for (st, sv), val in by_scope.items() if st == "group"}
-                if group_overrides and emp_id is not None:
-                    from app.modules.hr.models import EmployeeGroup
-                    from app.modules.hr.service import GroupService
+    @staticmethod
+    def _source(spec: SettingSpec, current: Any) -> str:
+        """``company`` when the company holds a value other than the default. Storing
+        the default deletes the row, so "differs from default" is "the company set it"."""
+        return COMPANY_SCOPE if current != spec.default else "default"
 
-                    groups = self.db.scalars(
-                        select(EmployeeGroup)
-                        .where(
-                            EmployeeGroup.company_id == company_id,
-                            EmployeeGroup.deleted_at.is_(None),
-                        )
-                        .order_by(EmployeeGroup.created_at.asc())
-                    ).all()
-                    group_svc = GroupService(self.db)
-                    for grp in groups:
-                        if str(grp.id) in group_overrides and group_svc.is_member(
-                            company_id, grp.id, emp_id
-                        ):
-                            return group_overrides[str(grp.id)]
-        return self.value(company_id, key)
+    @staticmethod
+    def _candidate(spec: SettingSpec, row: CompanySettingOverride) -> OverrideCandidate:
+        return OverrideCandidate(
+            id=str(row.id),
+            scope_type=row.scope_type,
+            scope_value=row.scope_value,
+            value=from_json(spec, row.value),
+            set_at=row.updated_at or row.created_at,
+            note=row.note,
+        )
+
+    def _candidates(self, company_id: uuid.UUID, key: str) -> list[OverrideCandidate]:
+        cache_key = (company_id, key)
+        if self._use_cache and cache_key in self._override_cache:
+            return self._override_cache[cache_key]
+        spec = SETTINGS[key]
+        found = [
+            self._candidate(spec, r)
+            for r in self.override_repo.list_for_key(company_id, key)
+            if r.scope_type in spec.scopes
+        ]
+        if self._use_cache:
+            self._override_cache[cache_key] = found
+        return found
+
+    def _groups_of(
+        self, company_id: uuid.UUID, group_ids: set[str], employee_id: uuid.UUID
+    ) -> frozenset[str]:
+        if not group_ids:
+            return frozenset()
+        if not self._use_cache:
+            return self.lookup.group_ids_with_member(company_id, group_ids, employee_id)
+        # A batch (a payroll run, a month's calendar) reads each group's members once.
+        found: set[str] = set()
+        for gid in group_ids:
+            members = self._group_cache.get((company_id, gid))
+            if members is None:
+                members = self.lookup.group_members(company_id, gid)
+                self._group_cache[(company_id, gid)] = members
+            if employee_id in members:
+                found.add(gid)
+        return frozenset(found)
+
+    def person_scopes(
+        self, company_id: uuid.UUID, employee: Any, group_ids: set[str]
+    ) -> PersonScopes:
+        """The scope values one employee sits in. Only the groups that carry an
+        override are checked for membership."""
+        emp_id = getattr(employee, "id", None)
+        emp_type = getattr(employee, "employment_type", None)
+        if isinstance(emp_type, enum.Enum):
+            emp_type = emp_type.value
+        dept = getattr(employee, "department_id", None)
+        loc = getattr(employee, "location_id", None)
+        return PersonScopes(
+            employee_id=str(emp_id) if emp_id is not None else None,
+            group_ids=(
+                self._groups_of(company_id, group_ids, emp_id)
+                if emp_id is not None
+                else frozenset()
+            ),
+            department_id=str(dept) if dept is not None else None,
+            location_id=str(loc) if loc is not None else None,
+            employment_type=str(emp_type) if emp_type is not None else None,
+        )
+
+    def resolve_for(self, company_id: uuid.UUID, key: str, employee: Any) -> Resolution:
+        """THE effective-value resolver (S10). ``employee`` is an ``Employee`` (or any
+        object with ``id``, ``department_id``, ``location_id``, ``employment_type``),
+        or None for the company-level answer. ``Resolution.value`` is canonical."""
+        spec = SETTINGS[key]
+        company_value = self.value(company_id, key)
+        company_set = self._source(spec, company_value) == COMPANY_SCOPE
+        candidates: list[OverrideCandidate] = []
+        scopes: PersonScopes | None = None
+        if spec.overridable and employee is not None:
+            candidates = self._candidates(company_id, key)
+            if candidates:
+                groups = {c.scope_value for c in candidates if c.scope_type == "group"}
+                scopes = self.person_scopes(company_id, employee, groups)
+        return resolve(
+            candidates,
+            scopes,
+            company_value=company_value,
+            company_value_set=company_set,
+            default=spec.default,
+        )
+
+    def value_for(self, company_id: uuid.UUID, key: str, employee: Any) -> Any:
+        """One person's value of a setting: :meth:`resolve_for`'s value."""
+        return self.resolve_for(company_id, key, employee).value
 
     def _allowed(self, actor: User, spec: SettingSpec, level: PermissionLevel) -> bool:
         return has_permission(
@@ -2565,34 +2713,152 @@ class SettingsService:
             ),
         )
 
-    def list_settings(self, actor: User) -> SettingsResponse:
-        current = self.values(actor.company_id)
-        counts = self.override_repo.counts_by_key(actor.company_id)
-        items: list[SettingResponse] = []
-        for key, spec in SETTINGS.items():
-            if not self._allowed(actor, spec, PermissionLevel.view):
+    def _visible_specs(self, actor: User) -> list[SettingSpec]:
+        country = self.lookup.company_country(actor.company_id)
+        return [
+            spec
+            for spec in SETTINGS.values()
+            if shown_in_country(spec, country) and self._allowed(actor, spec, PermissionLevel.view)
+        ]
+
+    def _require_view(self, actor: User, key: str) -> SettingSpec:
+        """A key the caller may not see answers exactly like an unknown key: 404."""
+        spec = SETTINGS.get(key)
+        if (
+            spec is None
+            or not shown_in_country(spec, self.lookup.company_country(actor.company_id))
+            or not self._allowed(actor, spec, PermissionLevel.view)
+        ):
+            raise NotFoundError(f"Setting '{key}' not found.")
+        return spec
+
+    def _require_setting_configure(self, actor: User, key: str) -> SettingSpec:
+        spec = self._require_view(actor, key)
+        if not self._allowed(actor, spec, spec.change_level):
+            raise ForbiddenError(f"You may not configure {spec.label}.")
+        return spec
+
+    @staticmethod
+    def _choice_name(spec: SettingSpec, value: Any) -> str:
+        return spec.choice_labels.get(str(value), str(value))
+
+    def inactive_reason(self, spec: SettingSpec, values: dict[str, Any]) -> str | None:
+        """S68: why a setting does nothing right now, or None when it is active."""
+        if is_active(spec.depends_on, spec.depends_on_values, values):
+            return None
+        assert spec.depends_on is not None
+        parent = SETTINGS[spec.depends_on]
+        if spec.depends_on_values:
+            wanted = " or ".join(
+                f'"{self._choice_name(parent, v)}"' for v in spec.depends_on_values
+            )
+            return f"Applies only when {parent.label} is {wanted}."
+        return f"Applies only when {parent.label} is set."
+
+    def _last_company_changes(
+        self, company_id: uuid.UUID
+    ) -> dict[str, tuple[str | None, datetime]]:
+        """S3: who last changed each setting's company value, and when."""
+        latest: dict[str, tuple[uuid.UUID | None, datetime]] = {}
+        for row in self.audit_repo.setting_changes(company_id, SETTING_ACTIONS, limit=1000):
+            for entry in setting_change_entries(row.action, row.details):
+                if entry["scope_type"] == COMPANY_SCOPE and entry["key"] not in latest:
+                    latest[entry["key"]] = (row.actor_user_id, row.created_at)
+        names = self.lookup.actor_names(company_id, {u for u, _ in latest.values() if u})
+        return {k: (names.get(u) if u else None, at) for k, (u, at) in latest.items()}
+
+    def _setting_response(
+        self,
+        actor: User,
+        spec: SettingSpec,
+        current: dict[str, Any],
+        counts: dict[str, int],
+        last: dict[str, tuple[str | None, datetime]],
+    ) -> SettingResponse:
+        value = current[spec.key]
+        source = self._source(spec, value)
+        reason = self.inactive_reason(spec, current)
+        changed_by, changed_at = last.get(spec.key, (None, None))
+        return SettingResponse(
+            key=spec.key,
+            section=spec.section,
+            label=spec.label,
+            description=spec.description,
+            type=spec.type.value,
+            choices=list(spec.choices),
+            minimum=str(spec.minimum) if spec.minimum is not None else None,
+            maximum=str(spec.maximum) if spec.maximum is not None else None,
+            value=to_json(spec, value),
+            default=to_json(spec, spec.default),
+            is_overridden=source == COMPANY_SCOPE,
+            is_default=source != COMPANY_SCOPE,
+            overridable=spec.overridable,
+            override_count=counts.get(spec.key, 0) if spec.overridable else 0,
+            editable=self._allowed(actor, spec, spec.change_level),
+            box=spec.box,
+            page=spec.page,
+            source=source,  # type: ignore[arg-type]
+            choice_labels=dict(spec.choice_labels),
+            consequence=dict(spec.consequence),
+            allow_custom=spec.allow_custom,
+            override_scopes=list(spec.scopes) if spec.overridable else [],
+            depends_on=spec.depends_on,
+            depends_on_values=list(spec.depends_on_values),
+            is_active=reason is None,
+            inactive_reason=reason,
+            affects_pay=spec.affects_pay,
+            importable=import_exclusion(spec) is None,
+            last_changed_by=changed_by,
+            last_changed_at=changed_at,
+        )
+
+    @staticmethod
+    def _boxes(items: list[SettingResponse]) -> list[SettingBoxResponse]:
+        """S19, S20, S72: the grid's tiles. A box with no setting this person may see
+        is not returned at all."""
+        boxes: list[SettingBoxResponse] = []
+        for box in SETTING_BOXES:
+            inside = [i for i in items if i.box == box.id]
+            if not inside:
                 continue
-            is_overridden = current[key] != spec.default
-            items.append(
-                SettingResponse(
-                    key=key,
-                    section=spec.section,
-                    label=spec.label,
-                    description=spec.description,
-                    type=spec.type.value,
-                    choices=list(spec.choices),
-                    minimum=str(spec.minimum) if spec.minimum is not None else None,
-                    maximum=str(spec.maximum) if spec.maximum is not None else None,
-                    value=to_json(spec, current[key]),
-                    default=to_json(spec, spec.default),
-                    is_overridden=is_overridden,
-                    is_default=not is_overridden,
-                    overridable=spec.overridable,
-                    override_count=counts.get(key, 0),
-                    editable=self._allowed(actor, spec, spec.change_level),
+            pages = [
+                SettingBoxPageResponse(id=page_id, name=name, setting_count=count)
+                for page_id, name in box.pages
+                if (count := sum(1 for i in inside if i.page == page_id))
+            ]
+            boxes.append(
+                SettingBoxResponse(
+                    id=box.id,
+                    name=box.name,
+                    description=box.description,
+                    pages=pages,
+                    setting_count=len(inside),
+                    changed_count=sum(
+                        1 for i in inside if i.source == COMPANY_SCOPE or i.override_count
+                    ),
                 )
             )
-        return SettingsResponse(settings=items)
+        return boxes
+
+    def list_settings(
+        self, actor: User, *, changed_only: bool = False, box: str | None = None
+    ) -> SettingsResponse:
+        """Every setting the caller may see, with where its value came from (S3).
+        ``changed_only`` is S18; the tiles always describe every visible setting."""
+        current = self.values(actor.company_id)
+        counts = self.override_repo.counts_by_key(actor.company_id)
+        last = self._last_company_changes(actor.company_id)
+        every = [
+            self._setting_response(actor, spec, current, counts, last)
+            for spec in self._visible_specs(actor)
+        ]
+        shown = [
+            i
+            for i in every
+            if (not changed_only or i.source == COMPANY_SCOPE or i.override_count)
+            and (box is None or i.box == box)
+        ]
+        return SettingsResponse(settings=shown, boxes=self._boxes(every))
 
     # -- writing ----------------------------------------------------------
 
@@ -2600,9 +2866,14 @@ class SettingsService:
         """Every key known, permitted and valid, or nothing is written. A key the caller
         may not even see answers like an unknown key, so the reply reveals nothing."""
         parsed: dict[str, Any] = {}
+        country = self.lookup.company_country(actor.company_id)
         for key, raw in data.values.items():
             spec = SETTINGS.get(key)
-            if spec is None or not self._allowed(actor, spec, PermissionLevel.view):
+            if (
+                spec is None
+                or not shown_in_country(spec, country)
+                or not self._allowed(actor, spec, PermissionLevel.view)
+            ):
                 raise ValidationError(f"Unknown setting: {key}.")
             if not self._allowed(actor, spec, spec.change_level):
                 raise ForbiddenError(f"You may not change {spec.label}.")
@@ -2612,7 +2883,7 @@ class SettingsService:
             try:
                 parsed[key] = parse_value(spec, raw)
             except InvalidSettingValue as exc:
-                raise ValidationError(str(exc)) from exc
+                raise ValidationError(str(exc), details={"field": key}) from exc
         self._check_combinations(actor.company_id, parsed)
         return parsed
 
@@ -2630,6 +2901,23 @@ class SettingsService:
                 "Once leave exists, change the leave year through the leave year change "
                 "(preview it first: GET /leave-year/change-preview)."
             )
+        changed = [k for k, v in parsed.items() if v != before[k]]
+        for key in changed:
+            spec = SETTINGS[key]
+            # S68: a setting that does nothing right now cannot be moved, except back to
+            # its default (a reset is always allowed).
+            if parsed[key] != spec.default and (reason := self.inactive_reason(spec, after)):
+                raise ValidationError(
+                    f"{spec.label} cannot be changed: {reason}", details={"field": key}
+                )
+        if any(SETTINGS[k].affects_pay for k in changed) and PayrollRunRepository(
+            self.db
+        ).count_with_status(company_id, PayrollRunStatus.processing):
+            # S13: a run half-computed under one rule and half under another is wrong pay.
+            raise ConflictError(
+                "A payroll run is being calculated. Change this after it finishes, so the "
+                "run uses one rule from start to end."
+            )
 
     def _write_column(self, company_id: uuid.UUID, spec: SettingSpec, value: Any) -> None:
         assert spec.column is not None
@@ -2646,9 +2934,9 @@ class SettingsService:
             row.leave_year_type = LeaveYearType.calendar if value == 1 else LeaveYearType.financial
 
     def store(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> list[dict[str, Any]]:
-        self._values_cache.pop(company_id, None)
         """Write already-validated values; no commit, no audit. Returns what changed,
-        as ``{"key", "from", "to"}`` in stored form."""
+        as ``{"key", "scope_type", "from", "to"}`` in stored form."""
+        self._values_cache.pop(company_id, None)
         current = self.values(company_id)
         changes: list[dict[str, Any]] = []
         for key, new in parsed.items():
@@ -2662,8 +2950,14 @@ class SettingsService:
             else:
                 self.repo.upsert(company_id, key, to_json(spec, new))
             changes.append(
-                {"key": key, "from": to_json(spec, current[key]), "to": to_json(spec, new)}
+                {
+                    "key": key,
+                    "scope_type": COMPANY_SCOPE,
+                    "from": to_json(spec, current[key]),
+                    "to": to_json(spec, new),
+                }
             )
+        self._values_cache.pop(company_id, None)
         return changes
 
     def seed_locale(
@@ -2703,71 +2997,135 @@ class SettingsService:
             payroll_working_days_basis=PayrollWorkingDaysBasis(v["payroll.working_days_basis"]),
         )
 
+    def _record_setting(self, **kwargs: Any) -> None:
+        """Every settings change is audited through here. ``at`` is the exact moment:
+        ``created_at`` is the transaction's start, the same for every row one
+        transaction writes, and history must still read newest first."""
+        kwargs["details"] = {**kwargs["details"], "at": utcnow().isoformat()}
+        AuditService(self.db).record(**kwargs)
+
+    def _audit_company_changes(
+        self, actor: User, action: str, changes: list[dict[str, Any]], **extra: Any
+    ) -> None:
+        if not changes:
+            return
+        self._record_setting(
+            company_id=actor.company_id,
+            actor=actor,
+            action=action,
+            entity_type="company",
+            entity_id=actor.company_id,
+            details={"changes": changes, **extra},
+        )
+
     def update_settings(self, actor: User, data: SettingsUpdateRequest) -> SettingsResponse:
         parsed = self._validate(actor, data)
         changes = self.store(actor.company_id, parsed)
-        self._values_cache.pop(actor.company_id, None)
-        if changes:
-            AuditService(self.db).record(
-                company_id=actor.company_id,
-                actor=actor,
-                action="SETTINGS_UPDATED",
-                entity_type="company",
-                entity_id=actor.company_id,
-                details={"changes": changes},
-            )
+        self._audit_company_changes(actor, "SETTINGS_UPDATED", changes)
         self.db.commit()
         return self.list_settings(actor)
 
-    def _require_setting_configure(self, actor: User, key: str) -> SettingSpec:
-        spec = SETTINGS.get(key)
-        if spec is None or not self._allowed(actor, spec, PermissionLevel.view):
-            raise NotFoundError(f"Setting '{key}' not found.")
-        if not self._allowed(actor, spec, spec.change_level):
-            raise ForbiddenError(f"You may not configure {spec.label}.")
-        return spec
+    def set_value(self, actor: User, key: str, value: Any) -> SettingsResponse:
+        """``PUT /companies/me/settings/{key}``: one company value (null = default)."""
+        self._require_view(actor, key)
+        return self.update_settings(actor, SettingsUpdateRequest(values={key: value}))
+
+    def reset_settings(self, actor: User, keys: list[str]) -> SettingsResponse:
+        """S4, S15: the listed settings back to their defaults, all or nothing."""
+        parsed: dict[str, Any] = {}
+        for key in dict.fromkeys(keys):
+            spec = self._require_setting_configure(actor, key)
+            parsed[key] = spec.default
+        self._check_combinations(actor.company_id, parsed)
+        changes = self.store(actor.company_id, parsed)
+        self._audit_company_changes(actor, "SETTINGS_RESET", changes)
+        self.db.commit()
+        return self.list_settings(actor)
+
+    def reset_setting(self, actor: User, key: str) -> SettingsResponse:
+        spec = self._require_setting_configure(actor, key)
+        self._override_cache.pop((actor.company_id, key), None)
+        before = to_json(spec, self.value(actor.company_id, key))
+        self._check_combinations(actor.company_id, {key: spec.default})
+        self.store(actor.company_id, {key: spec.default})
+        self._record_setting(
+            company_id=actor.company_id,
+            actor=actor,
+            action="SETTING_RESET",
+            entity_type="company",
+            entity_id=actor.company_id,
+            details={
+                "key": key,
+                "scope_type": COMPANY_SCOPE,
+                "from": before,
+                "to": to_json(spec, spec.default),
+            },
+        )
+        self.db.commit()
+        return self.list_settings(actor)
+
+    # -- overrides (S8, S9) -------------------------------------------------
 
     def _validate_override_scope(
-        self, company_id: uuid.UUID, scope_type: str, scope_value: str
+        self, company_id: uuid.UUID, spec: SettingSpec, scope_type: str, scope_value: str
     ) -> None:
+        if scope_type not in spec.scopes:
+            raise ValidationError(f"{spec.label} cannot be overridden per {scope_type}.")
         if scope_type == "employment_type":
-            if not scope_value.strip():
-                raise ValidationError("Employment type cannot be empty.")
+            if scope_value not in {t.value for t in EmploymentType}:
+                raise ValidationError(f"Unknown employment type: {scope_value}.")
             return
         try:
             target_id = uuid.UUID(scope_value)
         except ValueError as exc:
             raise ValidationError(f"Unknown {scope_type} id: {scope_value}.") from exc
-
-        from app.modules.hr.models import Department, Employee, EmployeeGroup
-
-        model_map: dict[str, Any] = {
-            "employee": Employee,
-            "department": Department,
-            "location": CompanyLocation,
-            "group": EmployeeGroup,
-        }
-        model = model_map.get(scope_type)
-        if model is None:
-            raise ValidationError(f"Unsupported scope_type: {scope_type}.")
-        exists = self.db.scalar(
-            select(model.id).where(
-                model.id == target_id,
-                model.company_id == company_id,
-                model.deleted_at.is_(None),
-            )
-        )
-        if exists is None:
+        if not self.lookup.scope_exists(company_id, scope_type, target_id):
             raise ValidationError(f"Unknown {scope_type} id: {scope_value}.")
 
-    def get_overrides(self, actor: User, key: str) -> SettingOverridesResponse:
-        spec = self._require_setting_configure(actor, key)
-        self._override_cache.pop((actor.company_id, key), None)
+    def _require_overridable(self, spec: SettingSpec) -> None:
         if not spec.overridable:
-            raise ValidationError(f"Setting '{key}' is not overridable.")
-        rows = self.override_repo.list_for_key(actor.company_id, key)
+            raise ValidationError(f"Setting '{spec.key}' is not overridable.")
+
+    def _require_active(self, company_id: uuid.UUID, spec: SettingSpec) -> None:
+        reason = self.inactive_reason(spec, self.values(company_id))
+        if reason:
+            raise ValidationError(f"{spec.label} cannot be overridden: {reason}")
+
+    def _override_setters(
+        self, company_id: uuid.UUID, key: str
+    ) -> dict[tuple[str, str], tuple[str | None, datetime]]:
+        """Who last set each scope's override of ``key`` (from the audit log)."""
+        latest: dict[tuple[str, str], tuple[uuid.UUID | None, datetime]] = {}
+        for row in self.audit_repo.setting_changes(company_id, OVERRIDE_ACTIONS, key=key):
+            for entry in setting_change_entries(row.action, row.details):
+                pair = (str(entry["scope_type"]), str(entry["scope_value"]))
+                if entry["key"] == key and pair not in latest:
+                    latest[pair] = (row.actor_user_id, row.created_at)
+        names = self.lookup.actor_names(company_id, {u for u, _ in latest.values() if u})
+        return {p: (names.get(u) if u else None, at) for p, (u, at) in latest.items()}
+
+    def _labels_for(
+        self, company_id: uuid.UUID, pairs: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], str]:
+        by_type: dict[str, set[str]] = {}
+        for scope_type, scope_value in pairs:
+            by_type.setdefault(scope_type, set()).add(scope_value)
+        labels = self.lookup.scope_labels(company_id, by_type)
+        for scope_type, scope_value in pairs:
+            if scope_type == "employment_type":
+                labels[(scope_type, scope_value)] = scope_value.replace("_", " ").capitalize()
+            labels.setdefault((scope_type, scope_value), "(removed)")
+        return labels
+
+    def _overrides_response(self, actor: User, spec: SettingSpec) -> SettingOverridesResponse:
+        rows = self.override_repo.list_for_key(actor.company_id, spec.key)
+        labels = self._labels_for(actor.company_id, [(r.scope_type, r.scope_value) for r in rows])
+        setters = self._override_setters(actor.company_id, spec.key)
+        current = self.value(actor.company_id, spec.key)
         return SettingOverridesResponse(
-            key=key,
+            key=spec.key,
+            company_value=to_json(spec, current),
+            company_source=self._source(spec, current),  # type: ignore[arg-type]
             overrides=[
                 SettingOverrideResponse(
                     id=r.id,
@@ -2776,18 +3134,96 @@ class SettingsService:
                     scope_value=r.scope_value,
                     value=r.value,
                     note=r.note,
+                    scope_label=labels[(r.scope_type, r.scope_value)],
+                    set_by=setters.get((r.scope_type, r.scope_value), (None, None))[0],
+                    set_at=r.updated_at or r.created_at,
                 )
                 for r in rows
             ],
         )
 
+    def get_overrides(self, actor: User, key: str) -> SettingOverridesResponse:
+        """S8: every override on the key. Seeing them needs ``view`` on the setting."""
+        spec = self._require_view(actor, key)
+        self._require_overridable(spec)
+        return self._overrides_response(actor, spec)
+
+    def _parse_override_value(self, spec: SettingSpec, raw: Any) -> Any:
+        try:
+            return parse_value(spec, raw)
+        except InvalidSettingValue as exc:
+            raise ValidationError(str(exc), details={"field": "value"}) from exc
+
+    def add_override(
+        self, actor: User, key: str, item: SettingOverrideItem
+    ) -> SettingOverridesResponse:
+        """S9: add one scope's override, or replace its value and note."""
+        spec = self._require_setting_configure(actor, key)
+        self._require_overridable(spec)
+        self._validate_override_scope(actor.company_id, spec, item.scope_type, item.scope_value)
+        self._require_active(actor.company_id, spec)
+        value = to_json(spec, self._parse_override_value(spec, item.value))
+        note = item.note.strip() if item.note and item.note.strip() else None
+        previous = self.override_repo.get_by_scope(
+            actor.company_id, key, item.scope_type, item.scope_value
+        )
+        before = previous.value if previous is not None else None
+        self.override_repo.put_one(
+            actor.company_id, key, item.scope_type, item.scope_value, value, note
+        )
+        self._record_setting(
+            company_id=actor.company_id,
+            actor=actor,
+            action="SETTING_OVERRIDE_SET",
+            entity_type="company",
+            entity_id=actor.company_id,
+            details={
+                "key": key,
+                "scope_type": item.scope_type,
+                "scope_value": item.scope_value,
+                "from": before,
+                "to": value,
+                "note": note,
+            },
+        )
+        self.db.commit()
+        self._override_cache.pop((actor.company_id, key), None)
+        return self._overrides_response(actor, spec)
+
+    def remove_override(
+        self, actor: User, key: str, override_id: uuid.UUID
+    ) -> SettingOverridesResponse:
+        """S9: one click, and that scope returns to the company value."""
+        spec = self._require_setting_configure(actor, key)
+        self._require_overridable(spec)
+        row = self.override_repo.get(actor.company_id, key, override_id)
+        if row is None:
+            raise NotFoundError("Override not found.")
+        self._record_setting(
+            company_id=actor.company_id,
+            actor=actor,
+            action="SETTING_OVERRIDE_REMOVED",
+            entity_type="company",
+            entity_id=actor.company_id,
+            details={
+                "key": key,
+                "scope_type": row.scope_type,
+                "scope_value": row.scope_value,
+                "from": row.value,
+                "to": None,
+            },
+        )
+        self.override_repo.delete_one(row)
+        self.db.commit()
+        self._override_cache.pop((actor.company_id, key), None)
+        return self._overrides_response(actor, spec)
+
     def set_overrides(
         self, actor: User, key: str, data: SettingOverridesUpdateRequest
     ) -> SettingOverridesResponse:
+        """Replace all of a key's overrides at once (the older bulk screen)."""
         spec = self._require_setting_configure(actor, key)
-        self._override_cache.pop((actor.company_id, key), None)
-        if not spec.overridable:
-            raise ValidationError(f"Setting '{key}' is not overridable.")
+        self._require_overridable(spec)
         seen: set[tuple[str, str]] = set()
         prepared: list[dict[str, Any]] = []
         for item in data.overrides:
@@ -2797,58 +3233,402 @@ class SettingsService:
                     f"Duplicate override for {item.scope_type} '{item.scope_value}'."
                 )
             seen.add(pair)
-            self._validate_override_scope(actor.company_id, item.scope_type, item.scope_value)
-            try:
-                parsed_val = parse_value(spec, item.value)
-            except InvalidSettingValue as exc:
-                raise ValidationError(str(exc)) from exc
+            self._validate_override_scope(actor.company_id, spec, *pair)
             prepared.append(
                 {
                     "scope_type": item.scope_type,
                     "scope_value": item.scope_value,
-                    "value": to_json(spec, parsed_val),
+                    "value": to_json(spec, self._parse_override_value(spec, item.value)),
                     "note": item.note,
                 }
             )
-        rows = self.override_repo.replace_for_key(actor.company_id, key, prepared)
-        AuditService(self.db).record(
-            company_id=actor.company_id,
-            actor=actor,
-            action="SETTING_OVERRIDES_SET",
-            entity_type="company",
-            entity_id=actor.company_id,
-            details={"key": key, "count": len(prepared)},
-        )
+        if prepared:
+            self._require_active(actor.company_id, spec)
+        before = {
+            (r.scope_type, r.scope_value): r.value
+            for r in self.override_repo.list_for_key(actor.company_id, key)
+        }
+        self.override_repo.replace_for_key(actor.company_id, key, prepared)
+        after = {(p["scope_type"], p["scope_value"]): p["value"] for p in prepared}
+        changes = [
+            {"scope_type": st, "scope_value": sv, "from": before.get((st, sv)), "to": new}
+            for (st, sv), new in after.items()
+            if before.get((st, sv)) != new
+        ] + [
+            {"scope_type": st, "scope_value": sv, "from": old, "to": None}
+            for (st, sv), old in before.items()
+            if (st, sv) not in after
+        ]
+        if changes:
+            self._record_setting(
+                company_id=actor.company_id,
+                actor=actor,
+                action="SETTING_OVERRIDES_SET",
+                entity_type="company",
+                entity_id=actor.company_id,
+                details={"key": key, "count": len(prepared), "changes": changes},
+            )
         self.db.commit()
-        return SettingOverridesResponse(
-            key=key,
-            overrides=[
-                SettingOverrideResponse(
-                    id=r.id,
-                    key=r.key,
-                    scope_type=r.scope_type,
-                    scope_value=r.scope_value,
-                    value=r.value,
-                    note=r.note,
-                )
-                for r in rows
-            ],
+        self._override_cache.pop((actor.company_id, key), None)
+        return self._overrides_response(actor, spec)
+
+    # -- the effective value for one person (S10) ---------------------------
+
+    def _employee_for(self, actor: User, employee_id: uuid.UUID) -> Employee:
+        """The person to resolve for: oneself, or anyone when the caller may see the
+        whole company's employees. Missing and not-allowed are the same 404."""
+        emp = self.lookup.employee(actor.company_id, employee_id)
+        if emp is None:
+            raise NotFoundError("Employee not found.")
+        if emp.user_id != actor.id and not has_permission(
+            self.db,
+            company_id=actor.company_id,
+            role=actor.role,
+            key="hr.employees",
+            required=PermissionLevel.view,
+            scope=PermissionScope.company,
+        ):
+            raise NotFoundError("Employee not found.")
+        return cast(Employee, emp)
+
+    def _effective_item(
+        self,
+        spec: SettingSpec,
+        res: Resolution,
+        labels: dict[tuple[str, str], str],
+        setters: dict[tuple[str, str], tuple[str | None, datetime]],
+        current: dict[str, Any],
+    ) -> SettingEffectiveResponse:
+        def _named(c: OverrideCandidate) -> OverrideCandidate:
+            setter = setters.get((c.scope_type, c.scope_value), (None, None))[0]
+            label = labels.get((c.scope_type, c.scope_value), c.scope_value)
+            return replace(c, scope_label=label, set_by=setter)
+
+        winner = _named(res.winner) if res.winner is not None else None
+        named = replace(res, winner=winner, tied=tuple(_named(c) for c in res.tied))
+        return SettingEffectiveResponse(
+            key=spec.key,
+            label=spec.label,
+            box=spec.box,
+            page=spec.page,
+            value=to_json(spec, res.value),
+            source=res.source,  # type: ignore[arg-type]
+            scope_type=winner.scope_type if winner else None,
+            scope_value=winner.scope_value if winner else None,
+            scope_label=winner.scope_label if winner else None,
+            rule_explanation=explain(named, when=_long_date(winner.set_at) if winner else None),
+            set_by=winner.set_by if winner else None,
+            set_at=winner.set_at if winner else None,
+            also_matched=[c.scope_label for c in named.tied],
+            is_active=self.inactive_reason(spec, current) is None,
         )
 
-    def reset_setting(self, actor: User, key: str) -> SettingsResponse:
-        spec = self._require_setting_configure(actor, key)
-        self._override_cache.pop((actor.company_id, key), None)
-        self.store(actor.company_id, {key: spec.default})
+    def effective(self, actor: User, key: str, employee_id: uuid.UUID) -> SettingEffectiveResponse:
+        """``GET /companies/me/settings/{key}/effective?employee_id=``."""
+        spec = self._require_view(actor, key)
+        emp = self._employee_for(actor, employee_id)
+        res = self.resolve_for(actor.company_id, key, emp)
+        pairs = [(c.scope_type, c.scope_value) for c in (res.winner, *res.tied) if c is not None]
+        return self._effective_item(
+            spec,
+            res,
+            self._labels_for(actor.company_id, pairs),
+            self._override_setters(actor.company_id, key) if pairs else {},
+            self.values(actor.company_id),
+        )
+
+    def effective_all(self, actor: User, employee_id: uuid.UUID) -> SettingsEffectiveResponse:
+        """``GET /companies/me/settings/effective?employee_id=``: the whole set for one
+        person, resolved server-side (rule 13). Overrides load in one query."""
+        emp = self._employee_for(actor, employee_id)
+        cid = actor.company_id
+        current = self.values(cid)
+        rows_by_key: dict[str, list[CompanySettingOverride]] = {}
+        for row in self.override_repo.list_for_company(cid):
+            rows_by_key.setdefault(row.key, []).append(row)
+        group_ids = {
+            r.scope_value for rows in rows_by_key.values() for r in rows if r.scope_type == "group"
+        }
+        scopes = self.person_scopes(cid, emp, group_ids)
+        resolved: list[tuple[SettingSpec, Resolution]] = []
+        for spec in self._visible_specs(actor):
+            candidates = (
+                [
+                    self._candidate(spec, r)
+                    for r in rows_by_key.get(spec.key, [])
+                    if r.scope_type in spec.scopes
+                ]
+                if spec.overridable
+                else []
+            )
+            company_value = current[spec.key]
+            resolved.append(
+                (
+                    spec,
+                    resolve(
+                        candidates,
+                        scopes,
+                        company_value=company_value,
+                        company_value_set=self._source(spec, company_value) == COMPANY_SCOPE,
+                        default=spec.default,
+                    ),
+                )
+            )
+        pairs = [
+            (c.scope_type, c.scope_value)
+            for _, res in resolved
+            for c in (res.winner, *res.tied)
+            if c is not None
+        ]
+        labels = self._labels_for(cid, pairs)
+        setters: dict[str, dict[tuple[str, str], tuple[str | None, datetime]]] = {}
+        items: list[SettingEffectiveResponse] = []
+        for spec, res in resolved:
+            if res.winner is not None and spec.key not in setters:
+                setters[spec.key] = self._override_setters(cid, spec.key)
+            items.append(
+                self._effective_item(spec, res, labels, setters.get(spec.key, {}), current)
+            )
+        name = f"{emp.first_name} {emp.last_name or ''}".strip()
+        return SettingsEffectiveResponse(employee_id=emp.id, employee_name=name, settings=items)
+
+    # -- history, recent, impact (S13, S14, S25) -----------------------------
+
+    def _history_entries(
+        self, actor: User, rows: list[Any], visible: dict[str, SettingSpec], key: str | None
+    ) -> list[SettingHistoryEntry]:
+        found: list[tuple[Any, dict[str, Any]]] = []
+        for row in rows:
+            for entry in setting_change_entries(row.action, row.details):
+                if entry["key"] in visible and (key is None or entry["key"] == key):
+                    found.append((row, entry))
+        names = self.lookup.actor_names(
+            actor.company_id, {r.actor_user_id for r, _ in found if r.actor_user_id}
+        )
+        pairs = [
+            (str(e["scope_type"]), str(e["scope_value"]))
+            for _, e in found
+            if e["scope_type"] not in (COMPANY_SCOPE, "override") and e["scope_value"]
+        ]
+        labels = self._labels_for(actor.company_id, pairs) if pairs else {}
+        out: list[SettingHistoryEntry] = []
+        for row, entry in found:
+            spec = visible[entry["key"]]
+            scope_value = entry["scope_value"]
+            out.append(
+                SettingHistoryEntry(
+                    at=row.created_at,
+                    actor=(names.get(row.actor_user_id) if row.actor_user_id else row.actor_email),
+                    action=row.action,
+                    key=spec.key,
+                    label=spec.label,
+                    box=spec.box,
+                    page=spec.page,
+                    scope_type=str(entry["scope_type"]),
+                    scope_value=str(scope_value) if scope_value else None,
+                    scope_label=(
+                        labels.get((str(entry["scope_type"]), str(scope_value)))
+                        if scope_value
+                        else None
+                    ),
+                    old_value=entry["from"],
+                    new_value=entry["to"],
+                )
+            )
+        return out
+
+    def history(self, actor: User, key: str, limit: int = 50) -> SettingHistoryResponse:
+        """S14: the last changes to one key, from the audit log."""
+        spec = self._require_view(actor, key)
+        rows = self.audit_repo.setting_changes(
+            actor.company_id, SETTING_ACTIONS, key=key, limit=limit
+        )
+        entries = self._history_entries(actor, rows, {key: spec}, key)
+        return SettingHistoryResponse(key=key, entries=entries[:limit])
+
+    def recent(self, actor: User, limit: int = 8) -> SettingHistoryResponse:
+        """S25: the last few settings anyone in the company changed."""
+        visible = {s.key: s for s in self._visible_specs(actor)}
+        rows = self.audit_repo.setting_changes(actor.company_id, SETTING_ACTIONS, limit=limit * 4)
+        return SettingHistoryResponse(
+            entries=self._history_entries(actor, rows, visible, None)[:limit]
+        )
+
+    def impact(self, actor: User, key: str) -> SettingImpactResponse:
+        """S13: what a money setting's change reaches. Finalized (approved or paid)
+        periods keep their figures; the change applies from the first open period."""
+        spec = self._require_view(actor, key)
+        if not spec.affects_pay:
+            return SettingImpactResponse(
+                key=key, affects_pay=False, message="This setting does not change pay."
+            )
+        runs = PayrollRunRepository(self.db)
+        final = runs.latest_finalized_period(actor.company_id)
+        today = utcnow().date()
+        if final is None:
+            start = date(today.year, today.month, 1)
+            message = f"Applies to every payroll run from {start:%B %Y}. No period is finalized."
+            finalized_through = None
+        else:
+            year, month = final
+            start = date(year + (month == 12), month % 12 + 1, 1)
+            finalized_through = date(year, month, 1).isoformat()
+            message = (
+                f"Applies from the {start:%B %Y} payroll. {date(year, month, 1):%B %Y} and "
+                "earlier are finalized and keep their figures."
+            )
+        waiting = runs.count_with_status(actor.company_id, PayrollRunStatus.pending_approval)
+        if waiting:
+            message += (
+                f" {waiting} run{'s' if waiting != 1 else ''} awaiting approval "
+                f"{'were' if waiting != 1 else 'was'} worked out with the current value."
+            )
+        return SettingImpactResponse(
+            key=key,
+            affects_pay=True,
+            applies_from=start.isoformat(),
+            finalized_through=finalized_through,
+            runs_awaiting_approval=waiting,
+            message=message,
+        )
+
+    # -- search, export, import (S16, S17) ------------------------------------
+
+    def search(self, actor: User, q: str) -> SettingSearchResponse:
+        """S16: label, description, key, and the box and page names."""
+        term = q.strip().lower()
+        if len(term) < 2 or len(term) > 100:
+            raise ValidationError("Search for 2 to 100 characters.")
+        results: list[SettingSearchResult] = []
+        for spec in self._visible_specs(actor):
+            box = BOXES[spec.box]
+            page_name = dict(box.pages).get(spec.page, spec.page)
+            haystack = " ".join(
+                (spec.label, spec.description, spec.key, box.name, page_name)
+            ).lower()
+            if term in haystack:
+                results.append(
+                    SettingSearchResult(
+                        key=spec.key,
+                        label=spec.label,
+                        description=spec.description,
+                        box=box.id,
+                        box_name=box.name,
+                        page=spec.page,
+                        page_name=page_name,
+                    )
+                )
+        return SettingSearchResponse(results=results[:50])
+
+    def export(self, actor: User) -> SettingsExportResponse:
+        """S17: every visible setting in stored form. The export itself is audited."""
+        current = self.values(actor.company_id)
+        values = {s.key: to_json(s, current[s.key]) for s in self._visible_specs(actor)}
         AuditService(self.db).record(
             company_id=actor.company_id,
             actor=actor,
-            action="SETTING_RESET",
+            action="SETTINGS_EXPORTED",
             entity_type="company",
             entity_id=actor.company_id,
-            details={"key": key},
+            details={"count": len(values)},
         )
         self.db.commit()
-        return self.list_settings(actor)
+        return SettingsExportResponse(
+            exported_at=utcnow(),
+            country=self.lookup.company_country(actor.company_id),
+            settings=values,
+        )
+
+    def _import_plan(
+        self, actor: User, incoming: dict[str, Any]
+    ) -> tuple[list[SettingImportRow], dict[str, Any]]:
+        """What an import would do, row by row, and the values it would write."""
+        current = self.values(actor.company_id)
+        country = self.lookup.company_country(actor.company_id)
+        rows: dict[str, SettingImportRow] = {}
+        parsed: dict[str, Any] = {}
+        for key, raw in incoming.items():
+            spec = SETTINGS.get(key)
+            if (
+                spec is None
+                or not shown_in_country(spec, country)
+                or not self._allowed(actor, spec, PermissionLevel.view)
+            ):
+                rows[key] = SettingImportRow(
+                    key=key,
+                    label=key,
+                    box="",
+                    page="",
+                    incoming=raw,
+                    action="error",
+                    reason="Unknown setting.",
+                )
+                continue
+            base = {"key": key, "label": spec.label, "box": spec.box, "page": spec.page}
+            now = to_json(spec, current[key])
+            exclusion = import_exclusion(spec)
+            if exclusion is None and not self._allowed(actor, spec, spec.change_level):
+                exclusion = "You may not change this setting."
+            if exclusion is not None:
+                rows[key] = SettingImportRow(
+                    **base, current=now, incoming=raw, action="excluded", reason=exclusion
+                )
+                continue
+            try:
+                value = spec.default if raw is None else parse_value(spec, raw)
+            except InvalidSettingValue as exc:
+                rows[key] = SettingImportRow(
+                    **base, current=now, incoming=raw, action="error", reason=str(exc)
+                )
+                continue
+            if value == current[key]:
+                rows[key] = SettingImportRow(
+                    **base, current=now, incoming=to_json(spec, value), action="unchanged"
+                )
+                continue
+            parsed[key] = value
+            rows[key] = SettingImportRow(
+                **base, current=now, incoming=to_json(spec, value), action="change"
+            )
+        # S68 on the values after the import; dropping one may switch another off.
+        settled = False
+        while not settled:
+            settled = True
+            after = {**current, **parsed}
+            for key in list(parsed):
+                spec = SETTINGS[key]
+                reason = self.inactive_reason(spec, after)
+                if parsed[key] != spec.default and reason:
+                    del parsed[key]
+                    rows[key] = rows[key].model_copy(update={"action": "error", "reason": reason})
+                    settled = False
+                    break
+        return list(rows.values()), parsed
+
+    def import_preview(
+        self, actor: User, data: SettingsImportRequest
+    ) -> SettingsImportPreviewResponse:
+        """S17: every value that would change, before anything is written."""
+        rows, _ = self._import_plan(actor, data.settings)
+        return SettingsImportPreviewResponse(
+            rows=rows,
+            change_count=sum(1 for r in rows if r.action == "change"),
+            excluded_count=sum(1 for r in rows if r.action == "excluded"),
+            error_count=sum(1 for r in rows if r.action == "error"),
+        )
+
+    def import_apply(self, actor: User, data: SettingsImportRequest) -> SettingsImportApplyResponse:
+        """Apply the preview's "change" rows, all or nothing, in one audited commit.
+        The plan is recomputed here; the browser's copy of it is never trusted."""
+        rows, parsed = self._import_plan(actor, data.settings)
+        if parsed:
+            self._check_combinations(actor.company_id, parsed)
+        changes = self.store(actor.company_id, parsed)
+        self._audit_company_changes(
+            actor, "SETTINGS_IMPORTED", changes, skipped=len(rows) - len(changes)
+        )
+        self.db.commit()
+        return SettingsImportApplyResponse(applied=len(changes), skipped=len(rows) - len(changes))
 
 
 class CompanySettingsReader:

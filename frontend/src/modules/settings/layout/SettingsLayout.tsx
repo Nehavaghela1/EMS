@@ -22,7 +22,62 @@ const SR_ONLY_STYLE: CSSProperties = {
  * group's items as plain links (hidden when the group has a single item). The active
  * tab and item come from the address, never from component state.
  */
-export function SettingsLayout({ children }: { children: ReactNode }) {
+export interface SettingsBoxNav {
+  title: string;
+  pages: { label: string; to: string }[];
+}
+
+/**
+ * Package 11: inside a box of the settings grid the same shell is used (S23, S63). Row 1
+ * is the way back to the grid and the box's name; row 2 its pages, shown only when it
+ * has two or more (S61).
+ */
+function BoxShell({ box, children }: { box: SettingsBoxNav; children: ReactNode }) {
+  const { pathname } = useLocation();
+  const here = pathname.replace(/\/+$/, "");
+  const active = box.pages.find((p) => p.to === here) ?? box.pages[0];
+  return (
+    <div className="settings-area">
+      <nav aria-label="Settings" className="settings-nav">
+        <div className="settings-tabs-scroll">
+          <ol className="settings-breadcrumb" aria-label="Breadcrumb">
+            <li>
+              <Link to="/settings" className="settings-sublink">
+                Settings
+              </Link>
+            </li>
+            <li aria-current="page" className="settings-breadcrumb-current">
+              {box.title}
+            </li>
+          </ol>
+        </div>
+        {box.pages.length > 1 && (
+          <ul className="settings-subnav" aria-label={`${box.title} pages`}>
+            {box.pages.map((p) => (
+              <li key={p.to}>
+                <Link
+                  to={p.to}
+                  aria-current={p === active ? "page" : undefined}
+                  className={`settings-sublink${p === active ? " is-active" : ""}`}
+                >
+                  {p.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </nav>
+      <div className="settings-content">{children}</div>
+    </div>
+  );
+}
+
+export function SettingsLayout({ children, box }: { children: ReactNode; box?: SettingsBoxNav }) {
+  if (box) return <BoxShell box={box}>{children}</BoxShell>;
+  return <GroupShell>{children}</GroupShell>;
+}
+
+function GroupShell({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const { pathname } = useLocation();
   const groups = visibleNav(user);

@@ -217,6 +217,21 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/companies/me/settings/{key}/overrides"): AUTHENTICATED,
     ("PUT", "/api/v1/companies/me/settings/{key}/overrides"): AUTHENTICATED,
     ("DELETE", "/api/v1/companies/me/settings/{key}"): AUTHENTICATED,
+    # Package 11: the settings engine. Same rule: in at the route, then each setting
+    # asks the matrix in the service.
+    ("GET", "/api/v1/companies/me/settings/search"): AUTHENTICATED,
+    ("GET", "/api/v1/companies/me/settings/effective"): AUTHENTICATED,
+    ("GET", "/api/v1/companies/me/settings/recent"): AUTHENTICATED,
+    ("GET", "/api/v1/companies/me/settings/export"): AUTHENTICATED,
+    ("POST", "/api/v1/companies/me/settings/import/preview"): AUTHENTICATED,
+    ("POST", "/api/v1/companies/me/settings/import/apply"): AUTHENTICATED,
+    ("POST", "/api/v1/companies/me/settings/reset"): AUTHENTICATED,
+    ("PUT", "/api/v1/companies/me/settings/{key}"): AUTHENTICATED,
+    ("GET", "/api/v1/companies/me/settings/{key}/effective"): AUTHENTICATED,
+    ("GET", "/api/v1/companies/me/settings/{key}/history"): AUTHENTICATED,
+    ("GET", "/api/v1/companies/me/settings/{key}/impact"): AUTHENTICATED,
+    ("POST", "/api/v1/companies/me/settings/{key}/overrides"): AUTHENTICATED,
+    ("DELETE", "/api/v1/companies/me/settings/{key}/overrides/{override_id}"): AUTHENTICATED,
     # Phase 3: groups. HR level manages them; a manager may read them.
     ("GET", "/api/v1/groups"): ROLES(UserRole.hr_admin, UserRole.manager),
     ("POST", "/api/v1/groups"): ROLES(UserRole.hr_admin),

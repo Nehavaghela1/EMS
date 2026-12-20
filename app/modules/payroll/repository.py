@@ -699,6 +699,36 @@ class PayrollRunRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def latest_finalized_period(self, company_id: uuid.UUID) -> tuple[int, int] | None:
+        """(year, month) of the newest regular run that is approved or paid: the last
+        period whose figures are final (package 11, S13)."""
+        row = self.db.execute(
+            select(PayrollRun.year, PayrollRun.month)
+            .where(
+                PayrollRun.company_id == company_id,
+                PayrollRun.deleted_at.is_(None),
+                PayrollRun.run_type == PayrollRunType.regular,
+                PayrollRun.status.in_((PayrollRunStatus.approved, PayrollRunStatus.paid)),
+            )
+            .order_by(PayrollRun.year.desc(), PayrollRun.month.desc())
+            .limit(1)
+        ).first()
+        return (int(row[0]), int(row[1])) if row else None
+
+    def count_with_status(self, company_id: uuid.UUID, status: PayrollRunStatus) -> int:
+        return (
+            self.db.scalar(
+                select(func.count())
+                .select_from(PayrollRun)
+                .where(
+                    PayrollRun.company_id == company_id,
+                    PayrollRun.deleted_at.is_(None),
+                    PayrollRun.status == status,
+                )
+            )
+            or 0
+        )
+
     def count_in_flight(self, company_id: uuid.UUID) -> int:
         """Runs of the company that are being calculated or wait for approval."""
         return (

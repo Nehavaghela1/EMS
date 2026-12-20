@@ -700,6 +700,25 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/companies/me/settings/{key}"): RouteRequirement(
         "company.profile", PermissionLevel.view, PermissionScope.own
     ),
+    # Package 11: the settings engine (each setting's own key is asked in the service).
+    **{
+        route: RouteRequirement("company.profile", PermissionLevel.view, PermissionScope.own)
+        for route in (
+            ("GET", "/api/v1/companies/me/settings/search"),
+            ("GET", "/api/v1/companies/me/settings/effective"),
+            ("GET", "/api/v1/companies/me/settings/recent"),
+            ("GET", "/api/v1/companies/me/settings/export"),
+            ("POST", "/api/v1/companies/me/settings/import/preview"),
+            ("POST", "/api/v1/companies/me/settings/import/apply"),
+            ("POST", "/api/v1/companies/me/settings/reset"),
+            ("PUT", "/api/v1/companies/me/settings/{key}"),
+            ("GET", "/api/v1/companies/me/settings/{key}/effective"),
+            ("GET", "/api/v1/companies/me/settings/{key}/history"),
+            ("GET", "/api/v1/companies/me/settings/{key}/impact"),
+            ("POST", "/api/v1/companies/me/settings/{key}/overrides"),
+            ("DELETE", "/api/v1/companies/me/settings/{key}/overrides/{override_id}"),
+        )
+    },
     ("GET", "/api/v1/groups"): RouteRequirement(
         "hr.groups", PermissionLevel.view, PermissionScope.company
     ),
