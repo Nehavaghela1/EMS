@@ -13,7 +13,9 @@ import { canGrant } from "./useCan";
 import { ScopeNav } from "./ScopeNav";
 import { ReminderWatcher } from "../modules/platform/components/ReminderWatcher";
 import { ChatStreamWatcher } from "../modules/chat/components/ChatStreamWatcher";
-import { hasScopeNav } from "./moduleNav";
+import { ChatDock, DOCK_SPACE, type DockState } from "../modules/chat/components/ChatDock";
+import { hasScopeNav, moduleEntry, moduleForPath } from "./moduleNav";
+import { RailFlyout } from "./RailFlyout";
 
 /** A menu link shows when its screen opens (routeAccess.ts). `need` asks more for
  * this entry; `unless` hides it from those who pass that rule. */
@@ -223,6 +225,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
   // C3: what the top bar offers comes from the permission matrix, not the role name.
   const canSeeDirectory = canGrant(user, "hr.employees", "view", "team");
   const canDecideAllLeaves = canGrant(user, "time_leave.leaves", "operate", "company");
+  // 9A G1: chat docks bottom-right on every page but the full chat page itself.
+  const showDock =
+    Boolean(user?.employee) &&
+    canGrant(user, "hr.employees", "view", "own") &&
+    !location.pathname.startsWith("/chat");
+  const [dockState, setDockState] = useState<DockState>("bar");
+  const dockSpace = DOCK_SPACE[showDock ? dockState : "closed"];
 
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>(user?.company_id || "");
   const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
@@ -941,11 +950,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
             const isChildActive = sec.children?.some((c) => isChildRouteActive(sec.id, c.label, c.to));
             const isSelfActive = sec.to ? (location.pathname === sec.to || (sec.to !== "/" && location.pathname.startsWith(sec.to + "/"))) : false;
             const isSectionActive = Boolean(isSelfActive || isChildActive);
-            const targetTo = sec.to || sec.children?.[0]?.to || "/dashboard";
+            const baseTo = sec.to || sec.children?.[0]?.to || "/dashboard";
+            // 9A C1/C3: a module opens where the person was, else its first visible item.
+            const railModule = moduleForPath(baseTo.split("?")[0]);
+            const targetTo = (railModule && moduleEntry(user, railModule)) || baseTo;
 
             return (
+              <RailFlyout key={sec.id} to={baseTo} label={sec.label}>
               <NavLink
-                key={sec.id}
                 to={targetTo}
                 title={sec.label}
                 onClick={() => {
@@ -995,6 +1007,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   {sec.label}
                 </span>
               </NavLink>
+              </RailFlyout>
             );
           })}
         </nav>
@@ -2076,14 +2089,33 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        <main className="main" style={{ flex: 1, minWidth: 0, padding: "1.5rem 2rem", background: "var(--color-bg)", overflowY: "auto" }}>
+        {/* 9A D1: the scope navbar sits flush under the top bar, where the legacy
+            sub-navbar sits. Inside <main> it inherited main's top padding, which was
+            the blank band between the main navbar and the sub-navbar on every module
+            drawn with ScopeNav. */}
+        <ScopeNav />
+
+        <main
+          className="main"
+          data-chat-dock={showDock ? dockState : "none"}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "1.5rem 2rem",
+            // Keep the page clear of the docked chat so it covers nothing (9A G1).
+            paddingRight: `calc(2rem + ${dockSpace.right})`,
+            paddingBottom: `calc(1.5rem + ${dockSpace.bottom})`,
+            background: "var(--color-bg)",
+            overflowY: "auto",
+          }}
+        >
           <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
-            <ScopeNav />
             <ReminderWatcher />
             <ChatStreamWatcher />
             {children}
           </div>
         </main>
+        {showDock && <ChatDock myId={user?.employee?.id ?? null} onState={setDockState} />}
       </div>
     </div>
 

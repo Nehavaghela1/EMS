@@ -11,6 +11,12 @@ class ChatThreadCreate(BaseModel):
     member_employee_ids: list[uuid.UUID] = Field(..., min_length=1)
 
 
+class ChatMembersAdd(BaseModel):
+    """9A G2: people to add to a group chat."""
+
+    member_employee_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=50)
+
+
 class ChatMessageCreate(BaseModel):
     body: str = Field(..., min_length=1, max_length=4000)
     mention_employee_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
@@ -79,6 +85,21 @@ class ChatThreadResponse(BaseModel):
     last_message_preview: str | None = None
     member_employee_ids: list[uuid.UUID] = []
     members: list[ChatPerson] = []
+    #: 9A G2: the employee who manages a group's members (its creator, or who took over).
+    created_by: uuid.UUID | None = None
     #: The newest message the caller has read, to jump to the unread marker.
     last_read_message_id: uuid.UUID | None = None
     last_read_at: datetime | None = None
+
+
+ChatTheme = Literal["plain", "mist", "dusk", "mint", "dots", "grid"]
+
+
+class ChatSettingsResponse(BaseModel):
+    """9A G5: the signed-in person's chat display choices."""
+
+    theme: ChatTheme = "plain"
+
+
+class ChatSettingsUpdate(BaseModel):
+    theme: ChatTheme

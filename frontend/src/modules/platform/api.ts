@@ -660,6 +660,8 @@ export interface CalendarEvent {
   kind: CalendarEventKind;
   remind_at: string | null;
   reminded_at: string | null;
+  /** 9A H6: also emailed when it fires. */
+  email_fallback?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -671,6 +673,7 @@ export interface CalendarEventInput {
   event_time?: string | null;
   kind: CalendarEventKind;
   remind_at?: string | null;
+  email_fallback?: boolean | null;
 }
 
 export async function listCalendarEvents(from: string, to: string): Promise<CalendarEvent[]> {

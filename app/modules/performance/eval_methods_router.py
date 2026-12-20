@@ -89,7 +89,9 @@ def list_kras(
 def create_kra(
     data: KRACreate,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -104,7 +106,9 @@ def create_kra(
 def delete_kra(
     kra_id: uuid.UUID,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -143,7 +147,9 @@ def list_skills(
 def create_skill(
     data: SkillCreate,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -158,7 +164,9 @@ def create_skill(
 def delete_skill(
     skill_id: uuid.UUID,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -197,7 +205,9 @@ def list_competencies(
 def create_competency(
     data: CompetencyCreate,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -212,7 +222,9 @@ def create_competency(
 def delete_competency(
     competency_id: uuid.UUID,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -253,7 +265,9 @@ def list_potential_bands(
 def replace_potential_bands(
     items: list[PotentialBandIn],
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):

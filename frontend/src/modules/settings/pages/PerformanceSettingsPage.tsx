@@ -97,6 +97,8 @@ const weightOf = (s: Section): number => {
 
 export function PerformanceSettingsPage() {
   const canEdit = useCan("performance.cycles", "configure", "company");
+  // 9A F: the question bank is template work, granted apart from cycle settings.
+  const canEditBank = useCan("performance.templates", "configure", "company");
   const [cycles, setCycles] = useState<PerformanceCycle[] | null>(null);
   const [cycleId, setCycleId] = useState<string>("");
   const [config, setConfig] = useState<CycleConfig | null>(null);
@@ -478,7 +480,7 @@ export function PerformanceSettingsPage() {
                     type="checkbox"
                     aria-label={`Use ${q.text}`}
                     checked={q.is_active}
-                    disabled={!canEdit}
+                    disabled={!canEditBank}
                     onChange={(e) => bankAct(() => updatePerformanceQuestion(q.id, { is_active: e.target.checked }))}
                   />
                   {editing?.id === q.id ? (
@@ -495,7 +497,7 @@ export function PerformanceSettingsPage() {
                       }}
                       className="flex-1 border border-slate-300 rounded-md px-2 py-1"
                     />
-                  ) : canEdit ? (
+                  ) : canEditBank ? (
                     <button
                       type="button"
                       title="Click to change the wording"
@@ -509,7 +511,7 @@ export function PerformanceSettingsPage() {
                   )}
                   <span className="text-slate-500">{q.competency}</span>
                   <span className="text-slate-400">{ANSWER_TYPES.find((a) => a.value === q.answer_type)?.label}</span>
-                  {canEdit && (
+                  {canEditBank && (
                     <>
                       <button type="button" aria-label={`Move ${q.text} up`} disabled={i === 0} onClick={() => move(i, i - 1)} className="text-slate-500 disabled:opacity-30">
                         ↑
@@ -523,7 +525,7 @@ export function PerformanceSettingsPage() {
               ))}
             </ul>
           )}
-          {canEdit && bank !== null && (
+          {canEditBank && bank !== null && (
             <form
               className="mt-4 flex flex-wrap gap-2"
               onSubmit={(e) => {

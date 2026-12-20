@@ -46,7 +46,9 @@ def list_templates(
 def create_template(
     data: AppraisalTemplateCreate,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -69,7 +71,9 @@ def update_template(
     template_id: uuid.UUID,
     data: AppraisalTemplateUpdate,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -80,7 +84,9 @@ def update_template(
 def delete_template(
     template_id: uuid.UUID,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -93,7 +99,9 @@ def delete_template(
 def duplicate_template(
     template_id: uuid.UUID,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -116,7 +124,9 @@ def replace_sections(
     template_id: uuid.UUID,
     items: list[SectionItemIn],
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -139,7 +149,9 @@ def replace_reviewer_levels(
     template_id: uuid.UUID,
     items: list[ReviewerLevelIn],
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -162,7 +174,9 @@ def replace_rating_bands(
     template_id: uuid.UUID,
     items: list[RatingBandIn],
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -185,7 +199,9 @@ def replace_weights(
     template_id: uuid.UUID,
     items: list[TemplateWeightIn],
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.templates", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -206,7 +222,9 @@ def list_multi_rater_types(
 def create_multi_rater_type(
     data: MultiRaterTypeIn,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.multirater", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -218,7 +236,9 @@ def update_multi_rater_type(
     type_id: uuid.UUID,
     data: MultiRaterTypeIn,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.multirater", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -229,7 +249,9 @@ def update_multi_rater_type(
 def delete_multi_rater_type(
     type_id: uuid.UUID,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission(
+            "performance.multirater", PermissionLevel.configure, PermissionScope.company
+        )
     ),
     db: Session = Depends(get_tenant_db),
 ):
@@ -311,7 +333,7 @@ def calculate_template_score(
 def publish_cycle(
     cycle_id: uuid.UUID,
     user: User = Depends(
-        require_permission("performance.cycles", PermissionLevel.configure, PermissionScope.company)
+        require_permission("performance.publish", PermissionLevel.operate, PermissionScope.company)
     ),
     db: Session = Depends(get_tenant_db),
 ):

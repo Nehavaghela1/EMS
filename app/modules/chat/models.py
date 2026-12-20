@@ -123,3 +123,15 @@ class ChatRead(TenantBase):
         ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True
     )
     last_read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ChatUserSettings(TenantBase):
+    """RLS: Yes. One person's chat display choices (9A G5). No row means the plain theme."""
+
+    __tablename__ = "chat_user_settings"
+    __table_args__ = (UniqueConstraint("employee_id", name="uq_chat_user_settings_employee"),)
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    theme: Mapped[str] = mapped_column(String(30), nullable=False, server_default="plain")

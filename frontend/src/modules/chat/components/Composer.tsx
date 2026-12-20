@@ -1,8 +1,8 @@
 import { useRef, useState, type KeyboardEvent } from "react";
+import { EmojiPicker } from "./EmojiPicker";
 import { MentionPicker, mentionMatches } from "./MentionPicker";
 import type { ChatPerson } from "../api";
 
-const EMOJI = ["😀", "😂", "😊", "😍", "👍", "👏", "🙏", "🎉", "🔥", "✅", "❤️", "🤔", "😅", "👀", "🚀", "☕"];
 const TYPING_EVERY_MS = 3000;
 
 export interface Outgoing {
@@ -163,27 +163,25 @@ export function Composer({
             😊
           </button>
           {emojiOpen && (
-            <div
-              role="menu"
-              aria-label="Emoji"
-              className="absolute bottom-full left-0 mb-2 grid grid-cols-8 gap-1 rounded-card border border-border bg-surface p-2 shadow-card z-10"
-            >
-              {EMOJI.map((em) => (
-                <button
-                  key={em}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setText((t) => t + em);
-                    setEmojiOpen(false);
-                    area.current?.focus();
-                  }}
-                  className="h-8 w-8 rounded-control hover:bg-surface-subtle"
-                >
-                  {em}
-                </button>
-              ))}
-            </div>
+            <EmojiPicker
+              onClose={() => {
+                setEmojiOpen(false);
+                area.current?.focus();
+              }}
+              onPick={(em) => {
+                // Insert at the caret, not at the end, and put the caret after it.
+                const el = area.current;
+                const at = el?.selectionStart ?? text.length;
+                const to = el?.selectionEnd ?? at;
+                const next = text.slice(0, at) + em + text.slice(to);
+                setText(next);
+                setEmojiOpen(false);
+                requestAnimationFrame(() => {
+                  el?.focus();
+                  el?.setSelectionRange(at + em.length, at + em.length);
+                });
+              }}
+            />
           )}
         </div>
         <textarea

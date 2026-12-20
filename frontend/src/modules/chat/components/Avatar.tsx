@@ -1,3 +1,5 @@
+import { initials } from "../emoji";
+
 /** A person's chat avatar: their employee profile photo, or coloured initials when they
  * have none (or keep it to themselves). Colours come from the design tokens only. */
 
@@ -15,10 +17,6 @@ function tone(seed: string): string {
   return TONES[h % TONES.length];
 }
 
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
-}
 
 export function Avatar({
   name,

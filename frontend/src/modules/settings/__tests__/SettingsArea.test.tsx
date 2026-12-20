@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { SettingsLayout } from "../layout/SettingsLayout";
 import { SETTINGS_NAV, groupForPath } from "../layout/settingsNav";
-import { NoticePeriodSettings } from "../pages/ModuleSettingsPages";
+import { CompanyProfileSettings, NoticePeriodSettings } from "../pages/ModuleSettingsPages";
 import * as AuthContextModule from "../../../app/auth-context";
 import * as apiModule from "../../identity/api";
 import type { CompanySetting } from "../../identity/api";
@@ -163,5 +163,27 @@ describe("10.1 Settings area", () => {
     expect(screen.queryByRole("heading", { name: "Notice periods" })).toBeNull();
     expect(screen.queryByLabelText("Leave year starts in")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Company", level: 2 })).toBeNull();
+  });
+
+  it("9A D3: notice periods live on exactly one settings page, never on the company page", async () => {
+    as("owner");
+    vi.spyOn(apiModule, "getMyCompany").mockResolvedValue({ id: "c", name: "Acme", code: "ACME", email: "a@acme.com", industry: null, country: "IN", status: "active", address: null, city: null, state: null, pincode: null, created_at: "" } as never);
+    const setting = (key: string, label: string, section: string): CompanySetting => ({
+      key, label, section, description: "", type: "integer", choices: [], minimum: null, maximum: null,
+      value: 30, default: 30, is_overridden: false, editable: true,
+    });
+    vi.spyOn(apiModule, "getCompanySettings").mockResolvedValue([
+      setting("hr.notice_period_days_l1", "Notice period, L1", "notice_period"),
+      setting("locale.timezone", "Time zone", "locale"),
+    ]);
+    render(
+      <MemoryRouter>
+        <CompanyProfileSettings />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByLabelText("Time zone")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Notice period, L1")).toBeNull();
+    const pages = SETTINGS_NAV.flatMap((g) => g.items.map((i) => i.label)).filter((l) => /notice/i.test(l));
+    expect(pages).toEqual(["Notice periods"]);
   });
 });

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
 import { listPendingReminders, type CalendarEvent } from "../api";
+import { currentPermission, deliver, registerReminderWorker } from "../reminderDelivery";
 
 /**
  * Package UI-03 §5 / UI spec F5: a calendar reminder pops up AT the time it was set,
@@ -18,6 +19,10 @@ import { listPendingReminders, type CalendarEvent } from "../api";
  * a reminder no longer comes back from the list, so a later reload does not pop it
  * again; ids popped in this tab are also remembered for the session, which covers a
  * reload in the minute before the sweep.
+ *
+ * 9A H5: each reminder goes out through one channel only. With this tab in front it
+ * pops up here; with the tab behind and notifications allowed, it is a system
+ * notification instead (reminderDelivery.deliver), and no popup waits here.
  *
  * The list is re-read every five minutes and on window focus, only to pick up
  * reminders created elsewhere (another tab or device); the timers do the firing.
@@ -59,6 +64,10 @@ export function ReminderWatcher() {
   });
 
   useEffect(() => {
+    if (enabled && currentPermission() === "granted") void registerReminderWorker();
+  }, [enabled]);
+
+  useEffect(() => {
     if (!data) return;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const seen = seenIds();
@@ -69,7 +78,18 @@ export function ReminderWatcher() {
       timers.push(
         setTimeout(() => {
           markSeen(r.id);
-          setDue((current) => (current.some((c) => c.id === r.id) ? current : [...current, r]));
+          const when = r.event_time ? `${r.event_date} · ${r.event_time.slice(0, 5)}` : r.event_date;
+          void (async () => {
+            let channel: "system" | "in-app" = "in-app";
+            try {
+              channel = (await deliver({ id: r.id, title: r.title, body: when })) ?? "in-app";
+            } catch {
+              channel = "in-app";
+            }
+            if (channel === "in-app") {
+              setDue((current) => (current.some((c) => c.id === r.id) ? current : [...current, r]));
+            }
+          })();
         }, wait),
       );
     }

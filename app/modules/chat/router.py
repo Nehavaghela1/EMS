@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core import event_stream
@@ -11,11 +11,14 @@ from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.upload_validation import read_upload_file_capped
 from app.modules.chat.schemas import (
     ChatAttachmentLink,
+    ChatMembersAdd,
     ChatMessageCreate,
     ChatMessageResponse,
     ChatMessageUpdate,
     ChatPerson,
     ChatReadIn,
+    ChatSettingsResponse,
+    ChatSettingsUpdate,
     ChatThreadCreate,
     ChatThreadResponse,
 )
@@ -38,6 +41,19 @@ def list_chat_people(
     return ChatService(db).people(user, q)
 
 
+@router.get("/settings", response_model=ChatSettingsResponse)
+def get_chat_settings(user: User = Depends(_anyone), db: Session = Depends(get_tenant_db)):
+    """9A G5: the signed-in person's own chat theme."""
+    return ChatService(db).my_settings(user)
+
+
+@router.put("/settings", response_model=ChatSettingsResponse)
+def update_chat_settings(
+    data: ChatSettingsUpdate, user: User = Depends(_anyone), db: Session = Depends(get_tenant_db)
+):
+    return ChatService(db).update_my_settings(user, data)
+
+
 @router.get("/threads", response_model=list[ChatThreadResponse])
 def list_threads(user: User = Depends(_anyone), db: Session = Depends(get_tenant_db)):
     return ChatService(db).list_threads(user.company_id, user)
@@ -55,6 +71,39 @@ def create_thread(
     db: Session = Depends(get_tenant_db),
 ):
     return ChatService(db).create_thread(user.company_id, user, data)
+
+
+@router.post("/threads/{thread_id}/members", response_model=ChatThreadResponse)
+def add_group_members(
+    thread_id: uuid.UUID,
+    data: ChatMembersAdd,
+    user: User = Depends(_anyone),
+    db: Session = Depends(get_tenant_db),
+):
+    """9A G2: the group's manager adds people."""
+    return ChatService(db).add_members(user.company_id, user, thread_id, data)
+
+
+@router.delete("/threads/{thread_id}/members/{employee_id}", response_model=ChatThreadResponse)
+def remove_group_member(
+    thread_id: uuid.UUID,
+    employee_id: uuid.UUID,
+    user: User = Depends(_anyone),
+    db: Session = Depends(get_tenant_db),
+):
+    """9A G2: the group's manager removes someone."""
+    return ChatService(db).remove_member(user.company_id, user, thread_id, employee_id)
+
+
+@router.post("/threads/{thread_id}/leave", status_code=204)
+def leave_group(
+    thread_id: uuid.UUID,
+    user: User = Depends(_anyone),
+    db: Session = Depends(get_tenant_db),
+) -> Response:
+    """9A G2: any member leaves a group."""
+    ChatService(db).leave_group(user.company_id, user, thread_id)
+    return Response(status_code=204)
 
 
 @router.get("/threads/{thread_id}/messages", response_model=list[ChatMessageResponse])
