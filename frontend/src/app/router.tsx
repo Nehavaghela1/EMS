@@ -477,7 +477,7 @@ export function AppRouter() {
       <Route
         path="/projects/:projectId/workspace"
         element={
-          <Protected path="/projects/:id">
+          <Protected path="/projects/:projectId/workspace">
             <ProjectsCorePage />
           </Protected>
         }
