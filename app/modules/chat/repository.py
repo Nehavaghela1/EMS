@@ -15,6 +15,7 @@ from app.modules.chat.models import (
     ChatMessage,
     ChatRead,
     ChatThread,
+    ChatUserSettings,
 )
 from app.modules.hr.models import Employee
 from app.modules.platform.models import FileObject
@@ -319,3 +320,15 @@ class ChatRepository:
     def delete_files(self, file_ids: list[uuid.UUID]) -> None:
         if file_ids:
             self.db.execute(delete(FileObject).where(FileObject.id.in_(file_ids)))
+
+    # 9A G5 ------------------------------------------------------------------
+    def settings_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID
+    ) -> ChatUserSettings | None:
+        return self.db.scalars(
+            select(ChatUserSettings).where(
+                ChatUserSettings.company_id == company_id,
+                ChatUserSettings.employee_id == employee_id,
+                ChatUserSettings.deleted_at.is_(None),
+            )
+        ).first()

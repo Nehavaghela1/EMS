@@ -62,6 +62,7 @@ beforeEach(() => {
   });
   vi.spyOn(api, "listChatMessages").mockResolvedValue([]);
   vi.spyOn(api, "markChatRead").mockResolvedValue(0);
+  vi.spyOn(api, "getChatSettings").mockResolvedValue({ theme: "plain" });
   vi.spyOn(api, "sendTyping").mockResolvedValue();
   vi.spyOn(api, "listChatPeople").mockResolvedValue([ANA, RAVI]);
   vi.spyOn(stream, "connectChatStream").mockReturnValue(() => undefined);

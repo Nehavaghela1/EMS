@@ -24,8 +24,11 @@ import { onChatEvent, onStreamStatus, type StreamStatus } from "../stream";
 import { Avatar } from "../components/Avatar";
 import { Composer, type Outgoing } from "../components/Composer";
 import { MemberPanel } from "../components/MemberPanel";
+import { reopenDock } from "../components/ChatDock";
 import { MessageList } from "../components/MessageList";
 import { ThreadList, threadFace, threadTitle } from "../components/ThreadList";
+import { CHAT_THEMES, chatThemeStyle, useChatTheme } from "../themes";
+import type { ChatThemeId } from "../api";
 
 const FALLBACK_POLL_MS = 15_000;
 const TYPING_SHOWN_MS = 4000;
@@ -51,6 +54,7 @@ export function ChatPage() {
   const opened = useRef<string | null>(null);
 
   useEffect(() => onStreamStatus(setStream), []);
+  useEffect(() => reopenDock(), []);
   const poll = stream === "down" ? FALLBACK_POLL_MS : false;
 
   const threads = useQuery({
@@ -134,6 +138,7 @@ export function ChatPage() {
   });
 
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [theme, setTheme, themeError] = useChatTheme();
   const startGroup = useMutation({
     mutationFn: ({ name, ids }: { name: string; ids: string[] }) =>
       createChatThread({ kind: "group", name, member_employee_ids: ids }),
@@ -196,15 +201,20 @@ export function ChatPage() {
         onStart={(p) => start.mutate(p)}
         onStartGroup={(name, ids) => startGroup.mutate({ name, ids })}
       />
-      <section aria-label="Conversation" className="flex min-w-0 flex-1 flex-col bg-surface">
-        {error && (
+      <section
+        aria-label="Conversation"
+        data-chat-theme={theme.id}
+        style={chatThemeStyle(theme)}
+        className="flex min-w-0 flex-1 flex-col"
+      >
+        {(error ?? themeError) && (
           <p role="alert" className="m-0 border-b border-danger bg-danger-bg px-4 py-2 text-label text-danger">
-            {error}
+            {error ?? themeError}
           </p>
         )}
         {active ? (
           <>
-            <header className="flex items-center gap-3 border-b border-border px-4 py-3">
+            <header className="flex items-center gap-3 border-b border-border bg-surface px-4 py-3">
               <Avatar
                 name={threadTitle(active, myId)}
                 url={threadFace(active, myId)?.avatar_url ?? null}
@@ -219,6 +229,21 @@ export function ChatPage() {
                   {stream === "down" && " · reconnecting…"}
                 </p>
               </div>
+              <label className="ml-auto flex items-center gap-2 text-caption text-text-secondary">
+                Theme
+                <select
+                  aria-label="Chat theme"
+                  value={theme.id}
+                  onChange={(e) => setTheme(e.target.value as ChatThemeId)}
+                  className="rounded-control border border-border bg-surface px-1.5 py-0.5 text-caption"
+                >
+                  {CHAT_THEMES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </header>
             <MessageList
               messages={messages.data ?? []}

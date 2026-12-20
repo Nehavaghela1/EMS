@@ -90,3 +90,16 @@ class ChatThreadResponse(BaseModel):
     #: The newest message the caller has read, to jump to the unread marker.
     last_read_message_id: uuid.UUID | None = None
     last_read_at: datetime | None = None
+
+
+ChatTheme = Literal["plain", "mist", "dusk", "mint", "dots", "grid"]
+
+
+class ChatSettingsResponse(BaseModel):
+    """9A G5: the signed-in person's chat display choices."""
+
+    theme: ChatTheme = "plain"
+
+
+class ChatSettingsUpdate(BaseModel):
+    theme: ChatTheme

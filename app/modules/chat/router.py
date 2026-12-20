@@ -17,6 +17,8 @@ from app.modules.chat.schemas import (
     ChatMessageUpdate,
     ChatPerson,
     ChatReadIn,
+    ChatSettingsResponse,
+    ChatSettingsUpdate,
     ChatThreadCreate,
     ChatThreadResponse,
 )
@@ -37,6 +39,19 @@ def list_chat_people(
     db: Session = Depends(get_tenant_db),
 ):
     return ChatService(db).people(user, q)
+
+
+@router.get("/settings", response_model=ChatSettingsResponse)
+def get_chat_settings(user: User = Depends(_anyone), db: Session = Depends(get_tenant_db)):
+    """9A G5: the signed-in person's own chat theme."""
+    return ChatService(db).my_settings(user)
+
+
+@router.put("/settings", response_model=ChatSettingsResponse)
+def update_chat_settings(
+    data: ChatSettingsUpdate, user: User = Depends(_anyone), db: Session = Depends(get_tenant_db)
+):
+    return ChatService(db).update_my_settings(user, data)
 
 
 @router.get("/threads", response_model=list[ChatThreadResponse])

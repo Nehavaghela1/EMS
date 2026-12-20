@@ -806,6 +806,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/chat/threads/{thread_id}/members"): AUTHENTICATED,
     ("DELETE", "/api/v1/chat/threads/{thread_id}/members/{employee_id}"): AUTHENTICATED,
     ("POST", "/api/v1/chat/threads/{thread_id}/leave"): AUTHENTICATED,
+    ("GET", "/api/v1/chat/settings"): AUTHENTICATED,
+    ("PUT", "/api/v1/chat/settings"): AUTHENTICATED,
     ("GET", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
     ("POST", "/api/v1/chat/threads/{thread_id}/messages"): AUTHENTICATED,
     ("PUT", "/api/v1/chat/threads/{thread_id}/messages/{message_id}"): AUTHENTICATED,

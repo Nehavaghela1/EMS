@@ -159,3 +159,16 @@ export async function getAttachmentLink(fileUrl: string): Promise<string> {
   const { data } = await apiClient.get<{ url: string }>(fileUrl);
   return data.url;
 }
+
+/** 9A G5: the signed-in person's chat theme, one of the supplied set. */
+export type ChatThemeId = "plain" | "mist" | "dusk" | "mint" | "dots" | "grid";
+
+export async function getChatSettings(): Promise<{ theme: ChatThemeId }> {
+  const { data } = await apiClient.get<{ theme: ChatThemeId }>("/chat/settings");
+  return data;
+}
+
+export async function updateChatSettings(theme: ChatThemeId): Promise<{ theme: ChatThemeId }> {
+  const { data } = await apiClient.put<{ theme: ChatThemeId }>("/chat/settings", { theme });
+  return data;
+}

@@ -105,6 +105,7 @@ beforeEach(() => {
   vi.spyOn(api, "listChatMessages").mockResolvedValue(MESSAGES);
   vi.spyOn(api, "getAttachmentLink").mockResolvedValue("/api/v1/files/download/f?expires=1&signature=s");
   vi.spyOn(api, "markChatRead").mockResolvedValue(0);
+  vi.spyOn(api, "getChatSettings").mockResolvedValue({ theme: "plain" });
   vi.spyOn(api, "sendTyping").mockResolvedValue();
   vi.spyOn(stream, "connectChatStream").mockReturnValue(() => undefined);
 });

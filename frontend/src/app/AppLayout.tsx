@@ -13,6 +13,7 @@ import { canGrant } from "./useCan";
 import { ScopeNav } from "./ScopeNav";
 import { ReminderWatcher } from "../modules/platform/components/ReminderWatcher";
 import { ChatStreamWatcher } from "../modules/chat/components/ChatStreamWatcher";
+import { ChatDock, DOCK_SPACE, type DockState } from "../modules/chat/components/ChatDock";
 import { hasScopeNav, moduleEntry, moduleForPath } from "./moduleNav";
 import { RailFlyout } from "./RailFlyout";
 
@@ -224,6 +225,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
   // C3: what the top bar offers comes from the permission matrix, not the role name.
   const canSeeDirectory = canGrant(user, "hr.employees", "view", "team");
   const canDecideAllLeaves = canGrant(user, "time_leave.leaves", "operate", "company");
+  // 9A G1: chat docks bottom-right on every page but the full chat page itself.
+  const showDock =
+    Boolean(user?.employee) &&
+    canGrant(user, "hr.employees", "view", "own") &&
+    !location.pathname.startsWith("/chat");
+  const [dockState, setDockState] = useState<DockState>("bar");
+  const dockSpace = DOCK_SPACE[showDock ? dockState : "closed"];
 
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>(user?.company_id || "");
   const [isWorkspaceDropdownOpen, setIsWorkspaceDropdownOpen] = useState(false);
@@ -2087,13 +2095,27 @@ export function AppLayout({ children }: { children: ReactNode }) {
             drawn with ScopeNav. */}
         <ScopeNav />
 
-        <main className="main" style={{ flex: 1, minWidth: 0, padding: "1.5rem 2rem", background: "var(--color-bg)", overflowY: "auto" }}>
+        <main
+          className="main"
+          data-chat-dock={showDock ? dockState : "none"}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "1.5rem 2rem",
+            // Keep the page clear of the docked chat so it covers nothing (9A G1).
+            paddingRight: `calc(2rem + ${dockSpace.right})`,
+            paddingBottom: `calc(1.5rem + ${dockSpace.bottom})`,
+            background: "var(--color-bg)",
+            overflowY: "auto",
+          }}
+        >
           <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
             <ReminderWatcher />
             <ChatStreamWatcher />
             {children}
           </div>
         </main>
+        {showDock && <ChatDock myId={user?.employee?.id ?? null} onState={setDockState} />}
       </div>
     </div>
 
