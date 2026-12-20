@@ -282,9 +282,7 @@ class SkillsService:
         )
         self.db.commit()
         self.db.refresh(es)
-        skill = self.db.scalar(
-            select(PerformanceSkill).where(PerformanceSkill.id == es.skill_id)
-        )
+        skill = self.db.scalar(select(PerformanceSkill).where(PerformanceSkill.id == es.skill_id))
         return EmployeeSkillOut(
             id=es.id,
             employee_id=es.employee_id,
@@ -342,9 +340,7 @@ class SkillsService:
         )
         self.db.commit()
         self.db.refresh(es)
-        skill = self.db.scalar(
-            select(PerformanceSkill).where(PerformanceSkill.id == es.skill_id)
-        )
+        skill = self.db.scalar(select(PerformanceSkill).where(PerformanceSkill.id == es.skill_id))
         return EmployeeSkillOut(
             id=es.id,
             employee_id=es.employee_id,
@@ -355,9 +351,7 @@ class SkillsService:
             potential_pct=self._potential_for_employee(company_id, es.employee_id),
         )
 
-    def history(
-        self, company_id: uuid.UUID, employee_skill_id: uuid.UUID
-    ) -> list[SkillHistoryOut]:
+    def history(self, company_id: uuid.UUID, employee_skill_id: uuid.UUID) -> list[SkillHistoryOut]:
         es = self.db.scalar(
             select(EmployeeSkill).where(
                 EmployeeSkill.company_id == company_id,
@@ -389,9 +383,7 @@ class SkillsService:
 
     def matrix(self, company_id: uuid.UUID) -> list[MatrixRowOut]:
         emps = self.db.scalars(
-            select(Employee).where(
-                Employee.company_id == company_id, Employee.is_active.is_(True)
-            )
+            select(Employee).where(Employee.company_id == company_id, Employee.is_active.is_(True))
         ).all()
         skills = {
             s.id: s.name
@@ -406,9 +398,7 @@ class SkillsService:
         ).all()
         by_emp: dict[uuid.UUID, dict[str, int]] = {}
         for r in rows:
-            by_emp.setdefault(r.employee_id, {})[skills.get(r.skill_id, str(r.skill_id))] = (
-                r.level
-            )
+            by_emp.setdefault(r.employee_id, {})[skills.get(r.skill_id, str(r.skill_id))] = r.level
         out: list[MatrixRowOut] = []
         for e in emps:
             emp_skills = by_emp.get(e.id, {})

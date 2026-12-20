@@ -93,9 +93,7 @@ class PerformanceLibraryService:
             is_active=obj.is_active,
         )
 
-    def _build_item(
-        self, company_id: uuid.UUID, kind: LibraryKind, data: LibraryItemCreate
-    ) -> Any:
+    def _build_item(self, company_id: uuid.UUID, kind: LibraryKind, data: LibraryItemCreate) -> Any:
         model = self._model(kind)
         kwargs: dict[str, Any] = {
             "company_id": company_id,
@@ -219,9 +217,7 @@ class PerformanceLibraryService:
         self, company_id: uuid.UUID, kind: LibraryKind, employee_id: uuid.UUID
     ) -> list[LibraryItemOut]:
         emp = self.db.scalar(
-            select(Employee).where(
-                Employee.company_id == company_id, Employee.id == employee_id
-            )
+            select(Employee).where(Employee.company_id == company_id, Employee.id == employee_id)
         )
         if emp is None:
             raise NotFoundError("Employee not found.")

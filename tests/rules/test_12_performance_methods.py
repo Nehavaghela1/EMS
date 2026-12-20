@@ -192,7 +192,8 @@ def test_anonymous_feedback_omits_giver_and_reach_bounds_360(
     assert "giver_name" not in body
 
     listed = client.get(
-        f"/api/v1/performance/feedback/employee/{other.id}", headers=hr  # type: ignore[arg-type]
+        f"/api/v1/performance/feedback/employee/{other.id}",
+        headers=hr,  # type: ignore[arg-type]
     ).json()
     assert "giver_id" not in listed[0]
     assert "giver_name" not in listed[0]
@@ -218,7 +219,8 @@ def test_tenant_isolation_404_for_skills_feedback_and_extensions(
 
     assert (
         client.get(
-            f"/api/v1/performance/employees/{co1['employee_id']}/overview", headers=hr2  # type: ignore[arg-type]
+            f"/api/v1/performance/employees/{co1['employee_id']}/overview",
+            headers=hr2,  # type: ignore[arg-type]
         ).status_code
         == 404
     )
@@ -232,7 +234,8 @@ def test_tenant_isolation_404_for_skills_feedback_and_extensions(
     )
     assert (
         client.get(
-            f"/api/v1/performance/skills/{uuid.uuid4()}/history", headers=hr2  # type: ignore[arg-type]
+            f"/api/v1/performance/skills/{uuid.uuid4()}/history",
+            headers=hr2,  # type: ignore[arg-type]
         ).status_code
         == 404
     )

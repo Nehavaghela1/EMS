@@ -951,9 +951,7 @@ class EmployeeSkill(TenantBase):
     skill_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("performance_skills.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    level: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=1, server_default=text("1")
-    )
+    level: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )

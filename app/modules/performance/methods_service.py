@@ -151,9 +151,7 @@ class MethodsService:
         if recipient is None:
             raise NotFoundError("Recipient employee not found.")
         giver = self.db.scalar(
-            select(Employee).where(
-                Employee.company_id == company_id, Employee.user_id == actor.id
-            )
+            select(Employee).where(Employee.company_id == company_id, Employee.user_id == actor.id)
         )
         if giver is None:
             raise NotFoundError("Giver employee profile not found.")
@@ -200,9 +198,7 @@ class MethodsService:
             created_at=fb.created_at,
             giver_id=None if fb.is_anonymous else fb.giver_id,
             giver_name=(
-                None
-                if fb.is_anonymous
-                else f"{giver.first_name} {giver.last_name or ''}".strip()
+                None if fb.is_anonymous else f"{giver.first_name} {giver.last_name or ''}".strip()
             ),
         )
 
@@ -249,9 +245,7 @@ class MethodsService:
         self, company_id: uuid.UUID, employee_id: uuid.UUID, actor: User
     ) -> EmployeeOverviewOut:
         emp = self.db.scalar(
-            select(Employee).where(
-                Employee.company_id == company_id, Employee.id == employee_id
-            )
+            select(Employee).where(Employee.company_id == company_id, Employee.id == employee_id)
         )
         if emp is None:
             raise NotFoundError("Employee not found.")
@@ -300,9 +294,7 @@ class MethodsService:
             employee_id=emp.id,
             employee_name=f"{emp.first_name} {emp.last_name or ''}".strip(),
             potential_pct=str(potential),
-            goals=[
-                {"id": str(g.id), "title": g.title, "progress": g.progress} for g in goals
-            ],
+            goals=[{"id": str(g.id), "title": g.title, "progress": g.progress} for g in goals],
             kras=[{"id": str(k.id), "title": k.title} for k in kras],
             skills=[
                 {
@@ -323,9 +315,7 @@ class MethodsService:
         self, company_id: uuid.UUID, actor: User
     ) -> AppraisalTabVisibilityOut:
         me = self.db.scalar(
-            select(Employee).where(
-                Employee.company_id == company_id, Employee.user_id == actor.id
-            )
+            select(Employee).where(Employee.company_id == company_id, Employee.user_id == actor.id)
         )
         if me is None:
             return AppraisalTabVisibilityOut(
@@ -381,9 +371,7 @@ class MethodsService:
         if cycle is None:
             raise NotFoundError("Appraisal cycle not found.")
         me = self.db.scalar(
-            select(Employee).where(
-                Employee.company_id == company_id, Employee.user_id == actor.id
-            )
+            select(Employee).where(Employee.company_id == company_id, Employee.user_id == actor.id)
         )
         if me is None:
             raise NotFoundError("Employee profile not found.")

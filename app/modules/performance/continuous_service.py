@@ -81,9 +81,7 @@ class ContinuousReviewService:
     def list_programs(self, company_id: uuid.UUID) -> list[ProgramOut]:
         return [ProgramOut.model_validate(p) for p in self.repo.list_programs(company_id)]
 
-    def create_program(
-        self, company_id: uuid.UUID, data: ProgramCreate, actor: User
-    ) -> ProgramOut:
+    def create_program(self, company_id: uuid.UUID, data: ProgramCreate, actor: User) -> ProgramOut:
         prog = ContinuousReviewProgram(
             company_id=company_id,
             name=data.name.strip(),
@@ -380,9 +378,7 @@ class ContinuousReviewService:
             ],
         )
 
-    def _extension_out(
-        self, company_id: uuid.UUID, ext: ContinuousReviewExtension
-    ) -> ExtensionOut:
+    def _extension_out(self, company_id: uuid.UUID, ext: ContinuousReviewExtension) -> ExtensionOut:
         emps = self.repo.employees_by_ids(company_id, [ext.requested_by])
         return ExtensionOut(
             id=ext.id,

@@ -94,9 +94,7 @@ class ContinuousReviewRepository:
 
     def employee_for_user(self, company_id: uuid.UUID, user_id: uuid.UUID) -> Employee | None:
         return self.db.scalar(
-            select(Employee).where(
-                Employee.company_id == company_id, Employee.user_id == user_id
-            )
+            select(Employee).where(Employee.company_id == company_id, Employee.user_id == user_id)
         )
 
     def live_goals_for_employee(

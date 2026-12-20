@@ -62,9 +62,7 @@ def _make_co(db: Session) -> dict[str, object]:
     }
 
 
-def test_continuous_review_reads_live_goals_mid_period(
-    client: TestClient, db: Session
-) -> None:
+def test_continuous_review_reads_live_goals_mid_period(client: TestClient, db: Session) -> None:
     co = _make_co(db)
     hr = co["headers"]
     emp_id = str(co["employee_id"])
@@ -122,9 +120,7 @@ def test_continuous_review_reads_live_goals_mid_period(
     assert new_goal_id in live_goal_ids
 
 
-def test_continuous_review_lifecycle_publish_and_extension(
-    client: TestClient, db: Session
-) -> None:
+def test_continuous_review_lifecycle_publish_and_extension(client: TestClient, db: Session) -> None:
     co = _make_co(db)
     hr = co["headers"]
     emp_id = str(co["employee_id"])
@@ -191,9 +187,7 @@ def test_continuous_review_lifecycle_publish_and_extension(
     assert pub.json()["status"] == "published"
 
 
-def test_continuous_review_tenant_isolation_404(
-    client: TestClient, db: Session
-) -> None:
+def test_continuous_review_tenant_isolation_404(client: TestClient, db: Session) -> None:
     co1 = _make_co(db)
     co2 = _make_co(db)
     hr1 = co1["headers"]
