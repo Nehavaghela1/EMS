@@ -55,7 +55,9 @@ describe("10.1c groupForPath", () => {
     expect(groupForPath("/settings/locations/new")?.title).toBe("Company");
     expect(groupForPath("/settings/locations/abc/edit")?.title).toBe("Company");
     expect(groupForPath("/settings/overtime/")?.title).toBe("Payroll");
-    expect(groupForPath("/settings")?.title).toBe("My account");
+    expect(groupForPath("/settings/account")?.title).toBe("My account");
+    // Package 11: /settings is the grid of boxes, not a tab of the two-row menu.
+    expect(groupForPath("/settings")).toBeUndefined();
     expect(groupForPath("/employees")).toBeUndefined();
   });
 });

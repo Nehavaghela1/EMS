@@ -131,7 +131,7 @@ afterEach(() => {
 describe("no page header repeats the nav (Rule A2)", () => {
   it("walks the real nav (sanity: many linked pages, the confirmed ones among them)", () => {
     expect(PATHS.length).toBeGreaterThan(40);
-    for (const p of ["/settings", "/leaves", "/attendance", "/org-chart", "/settings/employee-fields", "/payroll/raises"]) {
+    for (const p of ["/settings/account", "/leaves", "/attendance", "/org-chart", "/settings/employee-fields", "/payroll/raises"]) {
       expect(PATHS).toContain(p);
     }
   });

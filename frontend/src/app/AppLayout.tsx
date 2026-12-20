@@ -1122,7 +1122,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   type="button"
                   onClick={() => {
                     setIsProfilePopoverOpen(false);
-                    navigate("/settings");
+                    navigate("/settings/account");
                   }}
                   style={{
                     padding: "0.35rem 0.75rem",
@@ -1915,7 +1915,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   </div>
                   {/* Settings */}
                   {[
-                    { label: "My Profile & Settings", icon: "👤", to: "/settings" },
+                    { label: "My Profile & Settings", icon: "👤", to: "/settings/account" },
                     ...(canGrant(user, "company.permissions", "configure", "company")
                       ? [{ label: "Manage Admins", icon: "🛡️", to: "/settings" }]
                       : []),

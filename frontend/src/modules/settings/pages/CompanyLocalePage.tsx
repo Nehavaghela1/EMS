@@ -10,6 +10,7 @@ import {
   RadioGroup,
 } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
+import { CHOICE_LABELS, MONTHS, WEEKDAYS } from "../engine/format";
 import { useCan } from "../../../app/useCan";
 import {
   getCompanySettings,
@@ -168,59 +169,7 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
   },
 ];
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
-const CHOICE_LABELS: Record<string, string> = {
-  last_working_day: "Last working day of the month",
-  last_day: "Last day of the month",
-  day_of_next_month: "A set day of the next month",
-  first_last: "First name, then last name",
-  optional: "Optional (each person chooses)",
-  required: "Required for everyone",
-  intervals: "Sum of each check-in to check-out",
-  span: "First check-in to last check-out",
-  fixed: "Fixed monthly salary",
-  hourly_prorata: "Paid by hours worked",
-  last_first: "Last name, then first name",
-  calendar_days: "Calendar days in the month",
-  working_days: "Working days in the month",
-  fixed_30: "Fixed 30 days",
-  "-": "Hyphen (HR-0001)",
-  "/": "Slash (HR/0001)",
-  _: "Underscore (HR_0001)",
-  none: "Nothing (HR0001)",
-  first_name: "First name",
-  last_name: "Last name",
-  personal_email: "Personal email",
-  phone: "Phone",
-  gender: "Gender",
-  better_opportunity: "Better job opportunity",
-  compensation: "Pay and benefits",
-  career_growth: "Career growth",
-  relocation: "Relocation",
-  higher_studies: "Higher studies",
-  personal_family: "Personal or family reasons",
-  health: "Health",
-  work_environment: "Work environment",
-  manager_relationship: "Relationship with manager",
-  retirement: "Retirement",
-  other_voluntary: "Other (resignation)",
-  performance: "Performance",
-  misconduct: "Misconduct",
-  redundancy: "Redundancy or restructuring",
-  contract_end: "End of contract",
-  absconding: "Absconding",
-  other_involuntary: "Other (termination)",
-  salary_certificate: "Salary certificate",
-  revision_letter: "Salary revision letters",
-  bonus_letter: "Bonus letters",
-  block: "Block the run",
-  warn: "Warn only",
-  off: "Do not check",
-};
+const DAYS = WEEKDAYS;
 
 const PROFILE_FIELDS: { key: keyof UpdateMyCompanyInput & keyof CompanyResponse; label: string }[] = [
   { key: "name", label: "Company name" },

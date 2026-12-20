@@ -97,7 +97,19 @@ export const ROUTE_ACCESS = {
 
   "/settings": {
     roles: COMPANY_ROLES,
+    reason: "The settings grid: each box is shown only when the server returns a setting the person may see.",
+  },
+  "/settings/account": {
+    roles: COMPANY_ROLES,
     reason: "The signed-in person's own profile and password; no feature key fits, everyone has it.",
+  },
+  "/settings/box/:boxId": {
+    roles: COMPANY_ROLES,
+    reason: "A settings box: the server returns only the settings this person may see (each has its own key).",
+  },
+  "/settings/box/:boxId/:pageId": {
+    roles: COMPANY_ROLES,
+    reason: "A page of a settings box: the server returns only the settings this person may see.",
   },
   "/settings/security": {
     roles: [...COMPANY_ROLES, "super_admin"],
