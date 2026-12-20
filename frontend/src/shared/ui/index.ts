@@ -21,4 +21,5 @@ export {
   type RadioOption,
 } from "./RadioGroup";
 export { Select, type SelectProps } from "./Select";
+export { Signed } from "./Signed";
 export { Toggle, type ToggleProps } from "./Toggle";

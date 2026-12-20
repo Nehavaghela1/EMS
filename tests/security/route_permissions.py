@@ -1493,6 +1493,75 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/payroll/runs/{id}/preview"): RouteRequirement(
         "payroll.runs", PermissionLevel.operate, PermissionScope.company
     ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/payslips"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/payslips/channels"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/release"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/hold"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/deliver"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{run_id}/payslips/generate"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/unreleased"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/structure"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/recoveries"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/explain"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/dashboard"): RouteRequirement(
+        "payroll.dashboard", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/dashboard/rows"): RouteRequirement(
+        "payroll.dashboard", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/register"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/outcome"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/outcome/{component}"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/pending"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{run_id}/batches"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PATCH", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}/mark-paid"): RouteRequirement(
+        "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}/statement"): RouteRequirement(
+        "payroll.runs", PermissionLevel.view, PermissionScope.company
+    ),
     ("GET", "/api/v1/payroll/runs/{run_id}/steps/{step_key}/records"): RouteRequirement(
         "payroll.runs", PermissionLevel.view, PermissionScope.company
     ),

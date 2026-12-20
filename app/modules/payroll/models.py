@@ -259,6 +259,10 @@ class StatutoryConfig(TenantBase):
             "pt_state_source IN ('company', 'work_location')",
             name="ck_statutory_configs_pt_state_source",
         ),
+        CheckConstraint(
+            "payslip_release IN ('on_finalize', 'manual')",
+            name="ck_statutory_configs_payslip_release",
+        ),
     )
 
     country: Mapped[str] = mapped_column(String(2), nullable=False)
@@ -318,6 +322,15 @@ class StatutoryConfig(TenantBase):
     )
     unlock_requires_approval: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # Package 9 Part C: "on_finalize" shows payslips to employees as soon as the run is
+    # finalized (the behaviour before this package); "manual" waits for Release Payslips.
+    payslip_release: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="on_finalize", server_default=text("'on_finalize'")
+    )
+    # Package 9 Part E: {component: day of the next month it is due}, set by the company.
+    statutory_due_days: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
     min_net_pay_floor: Mapped[Decimal] = mapped_column(
         SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
@@ -607,6 +620,10 @@ class PayrollItem(TenantBase):
     __tablename__ = "payroll_items"
     __table_args__ = (
         UniqueConstraint("payroll_run_id", "employee_id", name="uq_payroll_items_run_employee"),
+        CheckConstraint(
+            "payslip_state IS NULL OR payslip_state IN ('released', 'held')",
+            name="ck_payroll_items_payslip_state",
+        ),
     )
 
     payroll_run_id: Mapped[uuid.UUID] = mapped_column(
@@ -661,6 +678,18 @@ class PayrollItem(TenantBase):
     )
     paid_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     bank_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Package 9 Part C (P53): None follows the company's `payslip_release` setting;
+    # "released" shows it on the employee's My Payslips, "held" hides it again.
+    payslip_state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    payslip_released_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    payslip_released_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    payslip_emailed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class EmployeeBankAccount(TenantBase):
@@ -720,6 +749,46 @@ class PayrollRunPayment(TenantBase):
     account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     ifsc_code: Mapped[str | None] = mapped_column(String(11), nullable=True)
     excluded_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Package 9 B: the payment batch this line is paid in; a line is in at most one.
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("payroll_payment_batches.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+
+class PayrollPaymentBatch(TenantBase):
+    """RLS: Yes. Package 9 B (P50-P52): a group of an approved run's payment lines paid from
+    the company's payout account in one go. The account is copied in when the batch is made
+    (bank name, last four digits, IFSC), never the full number. Marking it paid is final: it
+    closes the run's unlock window under `until_paid` (D1)."""
+
+    __tablename__ = "payroll_payment_batches"
+    __table_args__ = (
+        CheckConstraint("status IN ('not_paid', 'paid')", name="ck_payroll_payment_batches_status"),
+    )
+
+    payroll_run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("payroll_runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    account_bank_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    account_ifsc: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="not_paid")
+    total_amount: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    marked_paid_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    marked_paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReimbursementType(str, enum.Enum):

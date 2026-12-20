@@ -313,6 +313,13 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
+    "payroll.dashboard": (
+        "Payroll dashboard",
+        {
+            UserRole.owner: (PermissionLevel.view, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.view, PermissionScope.company),
+        },
+    ),
     "payroll.adjustments": (
         "One-off pay: bonus, arrears and recoveries",
         {

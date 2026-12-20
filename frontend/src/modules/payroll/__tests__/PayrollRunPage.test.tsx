@@ -1,3 +1,6 @@
+import * as payslipApi from "../api/runPayslips";
+import * as batchApi from "../api/paymentBatches";
+import * as outcomeApi from "../api/runOutcome";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -15,6 +18,9 @@ import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api");
 vi.mock("../api/payrunSteps");
+vi.mock("../api/runOutcome");
+vi.mock("../api/paymentBatches");
+vi.mock("../api/runPayslips");
 vi.mock("../../hr/api");
 vi.mock("../../identity/api");
 
@@ -179,6 +185,26 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
       payout_enabled: true,
     });
     vi.mocked(payrollApi.getPayrollRunPayments).mockResolvedValue([]);
+    vi.mocked(batchApi.fetchPendingPayments).mockResolvedValue({ amount: "0.00", employees: 0, lines: [] });
+    vi.mocked(batchApi.listPaymentBatches).mockResolvedValue([]);
+    vi.mocked(payslipApi.listRunPayslips).mockResolvedValue([]);
+    vi.mocked(payslipApi.listPayslipChannels).mockResolvedValue([]);
+    vi.mocked(hrApi.listDepartments).mockResolvedValue({ items: [], total: 0, page: 1, pages: 0, limit: 100 } as unknown as Awaited<ReturnType<typeof hrApi.listDepartments>>);
+    vi.mocked(identityApi.listLocations).mockResolvedValue([]);
+    vi.mocked(outcomeApi.fetchRunOutcome).mockResolvedValue({
+      run_id: "r",
+      year: 2026,
+      month: 11,
+      payables: {
+        bank_transfer: "0.00",
+        bank_transfer_employees: 0,
+        left_out_employees: 0,
+        left_out_amount: "0.00",
+        total: "0.00",
+      },
+      tax: null,
+      contributions: [],
+    });
   });
 
   it("5.4 F1: loads and displays active and past payroll runs", async () => {
