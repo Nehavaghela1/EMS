@@ -865,6 +865,8 @@ class CalendarEventCreate(BaseModel):
     event_time: time | None = None
     kind: CalendarEventKind
     remind_at: datetime | None = None
+    # 9A H6: None means the default: on for a reminder more than an hour ahead.
+    email_fallback: bool | None = None
 
     @field_validator("remind_at")
     @classmethod
@@ -886,6 +888,7 @@ class CalendarEventUpdate(BaseModel):
     event_time: time | None = None
     kind: CalendarEventKind | None = None
     remind_at: datetime | None = None
+    email_fallback: bool | None = None
 
     @field_validator("remind_at")
     @classmethod
@@ -906,5 +909,6 @@ class CalendarEventOut(BaseModel):
     kind: str
     remind_at: datetime | None
     reminded_at: datetime | None
+    email_fallback: bool
     created_at: datetime
     updated_at: datetime

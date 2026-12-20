@@ -12,6 +12,7 @@ import {
   type CalendarEventKind,
 } from "../api";
 import { parseApiError } from "../../../shared/api/errors";
+import { askPermissionOnce, currentPermission, type DeliveryPermission } from "../reminderDelivery";
 
 /**
  * Package UI-03 §5: the one calendar, on My Space, Team and Organization, for the
@@ -77,6 +78,22 @@ export function visibleDays(anchor: Date, view: "month" | "week"): Date[] {
   const days: Date[] = [];
   for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
   return days;
+}
+
+/** 9A H6: the default for the email box: on for a reminder more than an hour away. */
+const EMAIL_DEFAULT_LEAD_MS = 60 * 60_000;
+
+/** 9A H2/H4: what the person is told about how a reminder reaches them. Honest about the
+ * limit: without a push service, a fully closed browser cannot be reached. */
+export function deliveryNote(permission: DeliveryPermission): string {
+  const limit = "Reminders arrive while your browser is running; if it is closed, only the email reaches you.";
+  if (permission === "default") {
+    return `When you add this, your browser will ask once whether EMS may show reminders outside this tab. ${limit}`;
+  }
+  if (permission === "granted") {
+    return `Reminders show as a notification when EMS is not in front, and in the app when it is. ${limit}`;
+  }
+  return `Browser notifications are off for EMS, so reminders show inside the app. ${limit}`;
 }
 
 /** The remind_at a person chose, as an instant with its offset (the server stores UTC). */
@@ -295,6 +312,13 @@ function DayPanel({
   const [remind, setRemind] = useState("0");
   const [custom, setCustom] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // 9A H6: email is on by default for a reminder more than an hour away; once the
+  // person ticks or unticks the box, their choice stands.
+  const [emailChoice, setEmailChoice] = useState<boolean | null>(null);
+  const [permission, setPermission] = useState<DeliveryPermission>(currentPermission);
+  const remindAt = remindAtFor(day, time, remind, custom);
+  const farAhead = remindAt !== null && new Date(remindAt).getTime() - Date.now() > EMAIL_DEFAULT_LEAD_MS;
+  const emailOn = emailChoice ?? farAhead;
 
   const create = useMutation({
     mutationFn: createCalendarEvent,
@@ -315,13 +339,18 @@ function DayPanel({
       return;
     }
     setError(null);
+    // H2: the first reminder someone sets is when the browser asks, never on load.
+    if (remindAt !== null && permission === "default") {
+      void askPermissionOnce().then(setPermission, () => undefined);
+    }
     create.mutate({
       title: title.trim(),
       kind,
       event_date: day,
       event_time: time ? `${time}:00` : null,
       notes: notes.trim() || null,
-      remind_at: remindAtFor(day, time, remind, custom),
+      remind_at: remindAt,
+      email_fallback: remindAt !== null ? emailOn : false,
     });
   }
 
@@ -394,6 +423,21 @@ function DayPanel({
               Reminder at
               <input type="datetime-local" value={custom} onChange={(e) => setCustom(e.target.value)} />
             </label>
+          )}
+          {remind !== "none" && (
+            <div style={{ gridColumn: "1 / -1", display: "grid", gap: 4, fontSize: "0.8rem" }}>
+              <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <input
+                  type="checkbox"
+                  checked={emailOn}
+                  onChange={(e) => setEmailChoice(e.target.checked)}
+                />
+                Also email me when it is due
+              </label>
+              <p data-testid="reminder-delivery" style={{ margin: 0, color: "#64748b" }}>
+                {deliveryNote(permission)}
+              </p>
+            </div>
           )}
           <label style={{ gridColumn: "1 / -1" }}>
             Notes

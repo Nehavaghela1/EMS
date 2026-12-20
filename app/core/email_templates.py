@@ -327,3 +327,14 @@ def payslip_email(
         f"If you have any questions regarding your payslip, please contact HR.</p>"
     )
     return subject, text, html_body
+
+
+def calendar_reminder_email(*, title: str, kind: str, when: str) -> tuple[str, str, str]:
+    """9A H6: a calendar reminder, by email as well as in the app."""
+    subject = f"Reminder: {title}"
+    line = f"{kind.capitalize()} on {when}."
+    text = f"Reminder: {title}\n\n{line}\n\nOpen EMS to see your calendar."
+    html_body = _wrap_html(
+        f"<p><strong>Reminder:</strong> {html.escape(title)}</p><p>{html.escape(line)}</p>"
+    )
+    return subject, text, html_body
