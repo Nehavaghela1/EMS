@@ -1,7 +1,10 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { PayrollRunPage } from "../pages/PayrollRunPage";
 import * as payrollApi from "../api";
+import * as stepsApi from "../api/payrunSteps";
+import userEvent from "@testing-library/user-event";
 import * as hrApi from "../../hr/api";
 import * as identityApi from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
@@ -11,6 +14,7 @@ import { defaultGrants } from "../../../test-utils/defaultGrants";
 import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api");
+vi.mock("../api/payrunSteps");
 vi.mock("../../hr/api");
 vi.mock("../../identity/api");
 
@@ -104,9 +108,11 @@ const mockRunDetail: payrollApi.PayrollRunDetail = {
 
 function renderPage() {
   return render(
-    <ToastProvider>
-      <PayrollRunPage />
-    </ToastProvider>
+    <MemoryRouter>
+      <ToastProvider>
+        <PayrollRunPage />
+      </ToastProvider>
+    </MemoryRouter>
   );
 }
 
@@ -640,6 +646,424 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
 
     await waitFor(() => {
       expect(relockMock).toHaveBeenCalledWith("run-paid-1", "Corrections completed, sealing again");
+    });
+  });
+
+  // Package 8b F1: the six-step shell is the run detail's working area (spec 8.9).
+  const STEP_KEYS = [
+    "leaves_attendance",
+    "new_joinees_exits",
+    "bonus_revisions_overtime",
+    "reimbursement_adhoc",
+    "holds_arrears",
+    "statutory_overrides",
+  ];
+  function stepsResponse(runId: string, done: string[]): stepsApi.RunStepsResponse {
+    return {
+      run_id: runId,
+      statutory_components: ["PT", "EPF", "ESI"],
+      steps: STEP_KEYS.map((key) => ({
+        step_key: key,
+        completed: done.includes(key),
+        completed_by: null,
+        completed_at: null,
+        sub_steps: null,
+      })),
+    };
+  }
+
+  async function openRun() {
+    renderPage();
+    const view = await screen.findByRole("button", { name: /View & Process Pay Run/i });
+    await userEvent.click(view);
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+  }
+
+  it("8b F1: an open run shows the six steps read from the server", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(
+      stepsResponse("run-1", ["leaves_attendance"]),
+    );
+
+    await openRun();
+
+    expect(await screen.findByText("Progress: 1 of 6 steps completed")).toBeInTheDocument();
+    expect(stepsApi.fetchRunSteps).toHaveBeenCalledWith("run-1");
+    expect(screen.getByText("Override (PT, EPF, ESI)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finalize Payroll" })).toBeDisabled();
+  });
+
+  it("8b F1: Finalize is refused while readiness checks fail, and approves once ready", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", STEP_KEYS));
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValueOnce({
+      month: 11,
+      year: 2026,
+      ready: false,
+      checks: [],
+    });
+    vi.mocked(payrollApi.approvePayrollRun).mockResolvedValue({
+      ...mockRuns[0],
+      status: "approved",
+    });
+
+    await openRun();
+    const finalize = await screen.findByRole("button", { name: "Finalize Payroll" });
+    await waitFor(() => expect(finalize).toBeEnabled());
+
+    await userEvent.click(finalize);
+    expect(await screen.findByText(/Payroll finalization aborted/i)).toBeInTheDocument();
+    expect(payrollApi.approvePayrollRun).not.toHaveBeenCalled();
+
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValueOnce({
+      month: 11,
+      year: 2026,
+      ready: true,
+      checks: [],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Finalize Payroll" }));
+    await waitFor(() => expect(payrollApi.approvePayrollRun).toHaveBeenCalledWith("run-1"));
+  });
+
+  it("8b F5: Preview Run Payroll works the run out again, then reloads it", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.previewPayrollRun).mockResolvedValue({ id: "run-1", status: "draft" });
+    vi.mocked(payrollApi.refreshPayrollValidationLog).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      run_type: "regular",
+      can_run: true,
+      findings: [],
+    });
+
+    await openRun();
+    vi.mocked(payrollApi.getPayrollRunDetail).mockClear();
+    await userEvent.click(await screen.findByRole("button", { name: "Preview Run Payroll" }));
+
+    await waitFor(() => expect(stepsApi.previewPayrollRun).toHaveBeenCalledWith("run-1"));
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+    expect(await screen.findByText("Preview refreshed.")).toBeInTheDocument();
+  });
+
+  it("8b F6: a step lists its live records and a bonus pay action is saved", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.fetchStepRecords).mockResolvedValue({
+      run_id: "run-1",
+      step_key: "bonus_revisions_overtime",
+      sub_steps: {
+        bonus: [
+          {
+            id: "b-1",
+            source: "plan",
+            employee_id: "emp-1",
+            employee_name: "Asha Rao",
+            employee_code: "E001",
+            payout_date: "2026-11-15",
+            bonus_type: "Festival",
+            amount: "5000.00",
+            pay_action: "pay",
+            status: "pending",
+            comment: null,
+          },
+        ],
+        salary_revision: [],
+        overtime: [],
+        shift_allowance: [],
+      },
+    });
+    vi.mocked(stepsApi.applyBonusAction).mockResolvedValue({});
+
+    await openRun();
+    await userEvent.click(await screen.findByText("Bonus, Salary Revisions & Overtime"));
+
+    expect(await screen.findByText("Asha Rao")).toBeInTheDocument();
+    expect(screen.getByText("Festival")).toBeInTheDocument();
+    expect(screen.getByText(/All pending bonuses to be paid/)).toBeInTheDocument();
+    expect(stepsApi.fetchStepRecords).toHaveBeenCalledWith("run-1", "bonus_revisions_overtime");
+
+    await userEvent.selectOptions(screen.getByLabelText("Pay action for Asha Rao"), "hold");
+    await waitFor(() =>
+      expect(stepsApi.applyBonusAction).toHaveBeenCalledWith("b-1", { pay_action: "hold" }),
+    );
+  });
+
+  it("8b F7: the activity rail lists the run's history and an aborted finalize in red", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", STEP_KEYS));
+    vi.mocked(stepsApi.recordFinalizeAborted).mockResolvedValue();
+    vi.mocked(stepsApi.fetchRunActivity).mockResolvedValue([
+      {
+        id: "a-2",
+        action: "payroll.run_finalize_aborted",
+        label: "Payroll finalization aborted",
+        step_key: null,
+        actor_name: "Neha Shah",
+        at: "2026-12-20T04:00:00Z",
+        alert: true,
+      },
+      {
+        id: "a-1",
+        action: "payroll.run_step_completed",
+        label: "Completed a step",
+        step_key: "leaves_attendance",
+        actor_name: "Neha Shah",
+        at: "2026-12-20T03:00:00Z",
+        alert: false,
+      },
+    ]);
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      ready: false,
+      checks: [],
+    });
+
+    await openRun();
+    const rail = await screen.findByRole("complementary", { name: "Pay run activity" });
+    const items = await within(rail).findAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Payroll finalization aborted");
+    expect(items[0]).toHaveAttribute("data-alert", "true");
+    expect(items[1]).toHaveTextContent("Completed a step: Leaves, Attendance & Daily Wages");
+    expect(items[1]).toHaveAttribute("data-alert", "false");
+
+    const finalize = await screen.findByRole("button", { name: "Finalize Payroll" });
+    await waitFor(() => expect(finalize).toBeEnabled());
+    await userEvent.click(finalize);
+    await waitFor(() => expect(stepsApi.recordFinalizeAborted).toHaveBeenCalledWith("run-1"));
+  });
+
+  it("8b F1: a finalized run collapses and Unlock sends the reason", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
+      ...mockRunDetail,
+      run: { ...mockRunDetail.run, status: "approved" },
+    });
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", STEP_KEYS));
+    vi.mocked(stepsApi.unlockPayrollRun).mockResolvedValue({ status: "approved" });
+
+    await openRun();
+
+    expect(await screen.findByText("FINALIZED")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    await userEvent.type(screen.getByLabelText("Unlock reason"), "Wrong LOP for two people");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm Unlock" }));
+    await waitFor(() =>
+      expect(stepsApi.unlockPayrollRun).toHaveBeenCalledWith("run-1", "Wrong LOP for two people"),
+    );
+  });
+
+  it("8b F4: Review all employees shows the net salary review and the compare drawer", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      ready: true,
+      checks: [],
+    });
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.fetchNetSalaryReview).mockResolvedValue([
+      {
+        employee_id: "emp-1",
+        previous_gross: "50000.00",
+        previous_payable_days: "28.0",
+        previous_lop_days: "2.0",
+        current_gross: "55000.00",
+        current_payable_days: "30.0",
+        current_lop_days: "0.0",
+        percent_change: "10.00",
+        reasons: ["Loss of pay days", "Yearly Bonus"],
+        period_year: 2026,
+        period_month: 11,
+      },
+    ]);
+    vi.mocked(stepsApi.fetchEmployeeCompare).mockResolvedValue([
+      {
+        name: "Yearly Bonus",
+        kind: "earning",
+        previous_amount: "0.00",
+        current_amount: "5000.00",
+        change: "5000.00",
+        change_percent: "100.00",
+      },
+    ]);
+
+    await openRun();
+    await userEvent.click(await screen.findByRole("button", { name: "Review all employees" }));
+
+    const dialog = await screen.findByRole("dialog", { name: /Review all employees/i });
+    expect(stepsApi.fetchNetSalaryReview).toHaveBeenCalledWith("run-1");
+    expect(await within(dialog).findByText("Loss of pay days, Yearly Bonus")).toBeInTheDocument();
+    expect(within(dialog).getByText("10.00%")).toBeInTheDocument();
+    expect(within(dialog).getByText(/OCT-2026/)).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "View Detail" }));
+    await waitFor(() =>
+      expect(stepsApi.fetchEmployeeCompare).toHaveBeenCalledWith("run-1", "emp-1"),
+    );
+    const drawer = await screen.findByRole("dialog", { name: /COMPARE — Rahul/ });
+    expect(within(drawer).getByText("Yearly Bonus")).toBeInTheDocument();
+    expect(within(drawer).getByText("100.00%")).toBeInTheDocument();
+  });
+
+  it("8b F4: Unprocessed Salaries lists blocked employees with links that open the fix", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    vi.mocked(stepsApi.fetchNetSalaryReview).mockResolvedValue([]);
+    vi.mocked(payrollApi.getPayrollReadiness).mockResolvedValue({
+      month: 11,
+      year: 2026,
+      ready: false,
+      checks: [
+        {
+          key: "missing_bank_details",
+          label: "Bank details missing",
+          severity: "block",
+          count: 1,
+          items: [{ employee_id: "emp-1", employee_name: "Rahul Sharma", detail: "No bank account" }],
+        },
+        {
+          key: "missing_salary",
+          label: "No salary assigned",
+          severity: "block",
+          count: 1,
+          items: [{ employee_id: "emp-1", employee_name: "Rahul Sharma", detail: "No salary" }],
+        },
+        {
+          key: "pending_leaves",
+          label: "Pending leaves",
+          severity: "off",
+          count: 1,
+          items: [{ employee_id: "emp-2", employee_name: "Pooja", detail: "ignored" }],
+        },
+      ],
+    });
+
+    await openRun();
+    await userEvent.click(await screen.findByRole("button", { name: "Review all employees" }));
+    const dialog = await screen.findByRole("dialog", { name: /Review all employees/i });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    expect(await within(dialog).findByText("Rahul Sharma")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Pooja")).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "2 Warnings" }));
+    expect(within(dialog).getByRole("link", { name: "Add bank details" })).toHaveAttribute(
+      "href",
+      "/employees/emp-1",
+    );
+    expect(within(dialog).getByRole("link", { name: "Add salary" })).toHaveAttribute(
+      "href",
+      "/employees/emp-1",
+    );
+  });
+
+  it("8b F2: the summary band shows the cost equation, last period and the breakdown", async () => {
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-1", []));
+    const period = (over: Partial<stepsApi.RunPeriodFigures>): stepsApi.RunPeriodFigures => ({
+      year: 2026,
+      month: 11,
+      employees: 3,
+      joiners: 1,
+      leavers: 1,
+      calendar_days: 30,
+      processed: 2,
+      total: 3,
+      employee_deposit: "86200.00",
+      total_deductions: "3800.00",
+      total_contributions: "3600.00",
+      total_payroll_cost: "93600.00",
+      deduction_lines: [
+        { name: "PF", amount: "3600.00" },
+        { name: "PT", amount: "200.00" },
+      ],
+      contribution_lines: [{ name: "Employer PF", amount: "3600.00" }],
+      ...over,
+    });
+    vi.mocked(stepsApi.fetchRunSummary).mockResolvedValue({
+      current: period({}),
+      previous: period({ month: 10, employees: 1, total_payroll_cost: "41800.00" }),
+    });
+
+    await openRun();
+
+    const band = await screen.findByRole("region", { name: "Pay run summary" });
+    expect(stepsApi.fetchRunSummary).toHaveBeenCalledWith("run-1");
+    expect(within(band).getByText("Calendar Days")).toBeInTheDocument();
+    expect(within(band).getByText("2 / 3")).toBeInTheDocument();
+    expect(within(band).getByLabelText("Joiners")).toHaveTextContent("1");
+    expect(within(band).getByLabelText("Leavers")).toHaveTextContent("1");
+    const equation = within(band).getByLabelText("Total Payroll Cost equation");
+    expect(equation).toHaveTextContent(
+      /Total Payroll Cost.*93,600.*=.*Employee Deposit.*86,200.*\+.*Total Deductions.*3,800.*\+.*Total Contributions.*3,600/,
+    );
+    const cost = within(band).getByLabelText("Total Payroll Cost last period");
+    expect(cost).toHaveTextContent(/41,800/);
+    expect(cost).toHaveAttribute("data-trend", "up");
+    // P15: previous figures are green when this period went up, red when it went down.
+    expect(cost).toHaveClass("text-emerald-600");
+
+    await userEvent.click(within(band).getByRole("button", { name: "Breakdown of Total Deductions" }));
+    const list = within(band).getByRole("list", { name: "Total Deductions breakdown" });
+    expect(within(list).getByText("PT")).toBeInTheDocument();
+    expect(within(list).getByText(/3,600/)).toBeInTheDocument();
+  });
+
+  describe("8b F3: pay group selector and month strip", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-15T09:00:00Z"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("shows the five states, scoped to the default pay group, and opens a period's run", async () => {
+      vi.mocked(identityApi.getMyCompany).mockResolvedValue({
+        id: "cmp-1",
+        name: "Acme Pvt Ltd",
+        created_at: "2026-08-05T00:00:00Z",
+      } as unknown as identityApi.CompanyResponse);
+      vi.mocked(payrollApi.listPayrollRuns).mockResolvedValue({
+        items: [
+          mockRuns[0],
+          { ...mockRuns[0], id: "run-oct", month: 10, status: "approved" },
+        ],
+        total: 2,
+        page: 1,
+        limit: 20,
+        pages: 1,
+        has_next: false,
+      });
+      vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
+        ...mockRunDetail,
+        run: { ...mockRunDetail.run, id: "run-oct", month: 10, status: "approved" },
+      });
+      vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue(stepsResponse("run-oct", STEP_KEYS));
+
+      renderPage();
+
+      const selector = await screen.findByRole("combobox", { name: "Pay group" });
+      expect(selector).toHaveDisplayValue("Default pay group");
+      expect(await screen.findByText("Acme Pvt Ltd")).toBeInTheDocument();
+
+      const strip = screen.getByRole("list", { name: "Pay periods" });
+      const state = (label: string) =>
+        within(within(strip).getByRole("button", { name: new RegExp(label) })).getByTestId(
+          "period-state",
+        ).textContent;
+      expect(state("JUL 2026")).toBe("NO DATA");
+      expect(state("SEP 2026")).toBe("PENDING");
+      expect(state("OCT 2026")).toBe("COMPLETED");
+      expect(state("NOV 2026")).toBe("CURRENT");
+      expect(state("DEC 2026")).toBe("UPCOMING");
+      expect(within(strip).getByRole("button", { name: /NOV 2026/ })).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+
+      await userEvent.click(within(strip).getByRole("button", { name: /OCT 2026/ }));
+      await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-oct"));
     });
   });
 });

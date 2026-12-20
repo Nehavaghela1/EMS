@@ -448,7 +448,7 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "payroll.runs": {
-      "level": "operate",
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -1172,7 +1172,7 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "payroll.runs": {
-      "level": "operate",
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },

@@ -1,4 +1,4 @@
-import apiClient from '../../../shared/api/client';
+import { apiClient } from '../../../app/api-client';
 
 export interface RunStepState {
   step_key: string;
@@ -30,6 +30,7 @@ export interface NetSalaryReviewRow {
 
 export interface CompareItemRow {
   name: string;
+  kind: 'earning' | 'deduction' | 'contribution';
   previous_amount: string;
   current_amount: string;
   change: string;
@@ -110,3 +111,89 @@ export async function listRecoveries() {
   return data;
 }
 
+
+export interface RunLineTotal {
+  name: string;
+  amount: string;
+}
+
+export interface RunPeriodFigures {
+  year: number;
+  month: number;
+  employees: number;
+  joiners: number;
+  leavers: number;
+  calendar_days: number;
+  processed: number;
+  total: number;
+  employee_deposit: string;
+  total_deductions: string;
+  total_contributions: string;
+  total_payroll_cost: string;
+  deduction_lines: RunLineTotal[];
+  contribution_lines: RunLineTotal[];
+}
+
+export interface RunSummary {
+  current: RunPeriodFigures;
+  previous: RunPeriodFigures | null;
+}
+
+/** 8.9 summary band: this run and the previous finalized period (F2). */
+export async function fetchRunSummary(runId: string): Promise<RunSummary> {
+  const { data } = await apiClient.get<RunSummary>(`/payroll/runs/${runId}/summary`);
+  return data;
+}
+
+/** 8b F5: Preview Run Payroll works the draft run out again in place (same run id). */
+export async function previewPayrollRun(runId: string): Promise<{ id: string; status: string }> {
+  const { data } = await apiClient.post<{ id: string; status: string }>(
+    `/payroll/runs/${runId}/preview`,
+  );
+  return data;
+}
+
+/** 8b F6: one live row of a sub-step (spec 8.10). Every row names its employee. */
+export type StepRecordValue = string | number | boolean | null | string[];
+export interface StepRecordRow {
+  employee_id: string;
+  employee_name: string;
+  employee_code: string;
+  id?: string;
+  [field: string]: StepRecordValue | undefined;
+}
+
+export interface StepRecords {
+  run_id: string;
+  step_key: string;
+  /** Keyed by sub-step slug; step 6 is keyed by statutory component. */
+  sub_steps: Record<string, StepRecordRow[]>;
+}
+
+export async function fetchStepRecords(runId: string, stepKey: string): Promise<StepRecords> {
+  const { data } = await apiClient.get<StepRecords>(
+    `/payroll/runs/${runId}/steps/${stepKey}/records`,
+  );
+  return data;
+}
+
+/** 8b F7 (P19): one entry of the run's activity rail, newest first. */
+export interface RunActivity {
+  id: string;
+  action: string;
+  label: string;
+  step_key: string | null;
+  actor_name: string;
+  at: string;
+  /** Refused or aborted: shown in red. */
+  alert: boolean;
+}
+
+export async function fetchRunActivity(runId: string): Promise<RunActivity[]> {
+  const { data } = await apiClient.get<RunActivity[]>(`/payroll/runs/${runId}/activity`);
+  return data;
+}
+
+export async function recordFinalizeAborted(runId: string): Promise<void> {
+  await apiClient.post(`/payroll/runs/${runId}/finalize-aborted`);
+}

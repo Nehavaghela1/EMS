@@ -114,7 +114,9 @@ def test_deduction_recovery_net_pay_floor(db):
     assert rec.instalment_amount == Decimal("10000.00")
 
     # Net pay is 18000, floor is 15000 -> max allowed deduction is 3000
-    rec_after, deducted = svc.apply_recovery_instalment(cid, rec.id, Decimal("18000.00"))
+    rec_after, deducted = svc.apply_recovery_instalment(
+        cid, rec.id, Decimal("18000.00"), month=date(2026, 12, 1)
+    )
     assert deducted == Decimal("3000.00")
     assert rec_after.floor_adjusted is True
     assert rec_after.outstanding == Decimal("47000.00")

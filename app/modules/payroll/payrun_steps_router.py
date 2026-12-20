@@ -2,69 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_tenant_db, require_permission
 from app.modules.identity.models import PermissionLevel, PermissionScope, User
+from app.modules.payroll.payrun_steps_schemas import (
+    BonusActionIn,
+    BonusCreateIn,
+    LopReversalIn,
+    LopSummaryIn,
+    RecoveryCreateIn,
+    UnlockIn,
+)
 from app.modules.payroll.payrun_steps_service import PayrunStepsService
 
 payrun_steps_router = APIRouter(prefix="/payroll", tags=["payroll-steps"])
-
-
-class LopSummaryIn(BaseModel):
-    period_year: int
-    period_month: int
-    employee_id: UUID
-    actual_lop_days: Decimal
-    lop_adjustment_days: Decimal | None = None
-    comment: str | None = None
-
-
-class LopReversalIn(BaseModel):
-    period_year: int
-    period_month: int
-    source_period_year: int
-    source_period_month: int
-    employee_id: UUID
-    reversed_days: Decimal
-    comment: str
-
-
-class BonusCreateIn(BaseModel):
-    employee_id: UUID
-    payout_date: date
-    bonus_type: str
-    amount: Decimal
-    comment: str | None = None
-
-
-class BonusActionIn(BaseModel):
-    pay_action: str
-    partial_amount: Decimal | None = None
-    partial_percent: Decimal | None = None
-    remainder_action: str | None = None
-    comment: str | None = None
-
-
-class RecoveryCreateIn(BaseModel):
-    employee_id: UUID
-    origin_type: str
-    origin_id: str
-    total_amount: Decimal
-    instalment_count: int
-    remainder_action: str = "carry_forward"
-    comment: str | None = None
-
-
-class UnlockIn(BaseModel):
-    reason: str = ""
 
 
 @payrun_steps_router.get("/lop-summaries")
@@ -177,6 +133,7 @@ def create_bonus(
         bonus_type=body.bonus_type,
         amount=body.amount,
         comment=body.comment,
+        actor_id=user.id,
     )
 
 
@@ -201,6 +158,7 @@ def apply_bonus_action(
         partial_percent=body.partial_percent,
         remainder_action=body.remainder_action,
         comment=body.comment,
+        actor_id=user.id,
     )
 
 
@@ -237,6 +195,7 @@ def create_recovery(
         instalment_count=body.instalment_count,
         remainder_action=body.remainder_action,
         comment=body.comment,
+        actor_id=user.id,
     )
 
 
@@ -278,6 +237,49 @@ def get_run_steps(
     return svc.get_steps(user.company_id, run_id)
 
 
+@payrun_steps_router.get("/runs/{run_id}/steps/{step_key}/records")
+def get_step_records(
+    run_id: UUID,
+    step_key: str,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)),
+    ],
+):
+    """F6 (8.10): the live records each sub-step of one step lists."""
+    return PayrunStepsService(db).step_records(user.company_id, run_id, step_key)
+
+
+@payrun_steps_router.get("/runs/{run_id}/activity")
+def get_run_activity(
+    run_id: UUID,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)),
+    ],
+):
+    """F7 (P19): the run's activity rail, newest first."""
+    return PayrunStepsService(db).run_activity(user.company_id, run_id)
+
+
+@payrun_steps_router.post("/runs/{run_id}/finalize-aborted", status_code=204)
+def record_finalize_aborted(
+    run_id: UUID,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(
+            require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+        ),
+    ],
+) -> Response:
+    """P40: keep an aborted Finalize attempt for the activity rail."""
+    PayrunStepsService(db).record_finalize_aborted(user.company_id, user.id, run_id)
+    return Response(status_code=204)
+
+
 @payrun_steps_router.post("/runs/{run_id}/steps/{step_key}/complete")
 def complete_run_step(
     run_id: UUID,
@@ -292,6 +294,18 @@ def complete_run_step(
 ):
     svc = PayrunStepsService(db)
     return svc.complete_step(user.company_id, user.id, run_id, step_key)
+
+
+@payrun_steps_router.get("/runs/{run_id}/summary")
+def get_run_summary(
+    run_id: UUID,
+    db: Annotated[Session, Depends(get_tenant_db)],
+    user: Annotated[
+        User,
+        Depends(require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)),
+    ],
+):
+    return PayrunStepsService(db).get_run_summary(user.company_id, run_id)
 
 
 @payrun_steps_router.get("/runs/{run_id}/net-salary-review")

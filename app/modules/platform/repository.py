@@ -307,6 +307,22 @@ class AuditRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def exists_for_entity(
+        self, company_id: uuid.UUID, action: str, entity_type: str, entity_id: uuid.UUID
+    ) -> bool:
+        """Whether this company has an audit row of `action` for one entity."""
+        stmt = (
+            select(AuditLog.id)
+            .where(
+                AuditLog.company_id == company_id,
+                AuditLog.action == action,
+                AuditLog.entity_type == entity_type,
+                AuditLog.entity_id == entity_id,
+            )
+            .limit(1)
+        )
+        return self.db.execute(stmt).first() is not None
+
     def create(self, **kwargs) -> AuditLog:
         log = AuditLog(**kwargs)
         self.db.add(log)

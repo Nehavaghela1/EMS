@@ -37,6 +37,9 @@ export const PAYRUN_STEP_DEFINITIONS: StepDefinition[] = [
 
 export interface PayrunSixStepShellProps {
   periodLabel: string;
+  /** 8b F6: the run whose sub-step records the step modals list. */
+  runId?: string;
+  period?: { year: number; month: number };
   isFinalized: boolean;
   finalizedBy?: string | null;
   finalizedAt?: string | null;
@@ -53,6 +56,8 @@ export interface PayrunSixStepShellProps {
 
 export function PayrunSixStepShell({
   periodLabel,
+  runId,
+  period,
   isFinalized,
   finalizedBy,
   finalizedAt,
@@ -186,6 +191,8 @@ export function PayrunSixStepShell({
         open={Boolean(activeStep)}
         step={activeStep}
         periodLabel={periodLabel}
+        runId={runId}
+        period={period}
         readOnly={!canOperate}
         onClose={() => setActiveStepKey(null)}
         onCompleteStep={onCompleteStep}

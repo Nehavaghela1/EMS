@@ -2651,6 +2651,7 @@ class PayrollRunService:
         actor: User,
         statutory_config: StatutoryConfig,
         month_rates: "MonthRates",
+        audit_action: str = "PAYROLL_RUN_CREATED",
     ) -> PayrollRun:
         name_of = company_name_formatter(self.db, company_id)
         # 5. Generate Payroll Items
@@ -2987,6 +2988,34 @@ class PayrollRunService:
                     details={"employee_id": str(emp.id)},
                 )
 
+            # B9 (package 8b): each open recovery plan takes this month's instalment,
+            # capped at the company's net-pay floor, as one payroll_adjustments line in
+            # this run's transaction; the payslip is worked out again with it.
+            from app.modules.payroll.payrun_steps_service import PayrunStepsService
+
+            instalments = PayrunStepsService(self.db).take_run_instalments(
+                company_id,
+                emp.id,
+                payslip_out.net_salary + project_hours_pay,
+                month_start,
+                run.id,
+                run.run_by,
+            )
+            if instalments:
+                payslip_in = dataclasses.replace(
+                    payslip_in,
+                    one_off_deductions=[
+                        *one_off_deductions,
+                        *(
+                            OneOffLine(
+                                code="ADJ_RECOVERY", name=label, amount=amount, taxable=False
+                            )
+                            for label, amount in instalments
+                        ),
+                    ],
+                )
+                payslip_out = calculate_payslip(payslip_in)
+
             # ── Build snapshot JSON ──────────────────────────────────────────
             # earnings_json: only salary components from the structure.
             # For hourly employees, add the PROJECT_HOURS line as a base-pay
@@ -3106,7 +3135,7 @@ class PayrollRunService:
         self.audit.record(
             company_id=company_id,
             actor=actor,
-            action="PAYROLL_RUN_CREATED",
+            action=audit_action,
             entity_type="payroll_run",
             entity_id=run.id,
             details={
@@ -4384,6 +4413,73 @@ class PayrollRunService:
             recipients=recipients,
         )
 
+    def _release_run_effects(self, company_id: uuid.UUID, run: PayrollRun) -> None:
+        """Give back everything a not-yet-approved run took in, so the month can be worked
+        out again (preview) or the run removed (delete). No commit."""
+        from app.modules.payroll.payrun_steps_service import PayrunStepsService
+
+        # Reimbursements locked into this run but never finalised (still APPROVED, not
+        # PAID) lose the run reference and roll forward into the next working-out.
+        self.db.execute(
+            update(Reimbursement)
+            .where(
+                Reimbursement.company_id == company_id,
+                Reimbursement.added_to_payroll_run_id == run.id,
+                Reimbursement.status == ReimbursementStatus.approved,
+            )
+            .values(added_to_payroll_run_id=None)
+        )
+
+        # 8.3: one-off lines go back to pending; encashment lines the run made are removed;
+        # B9: a recovery instalment the run took goes back to its plan.
+        steps = PayrunStepsService(self.db)
+        for row in self.adjustment_repo.for_run(run.id):
+            if row.leave_balance_id is not None:
+                self.adjustment_repo.delete(row)
+            elif row.recovery_id is not None:
+                steps.give_back_instalment(row)
+            else:
+                row.status = "pending"
+                row.payroll_run_id = None
+        self.db.flush()
+
+    def preview_run(self, company_id: uuid.UUID, run_id: uuid.UUID, actor: User) -> PayrollRun:
+        """8.11 / P40: Preview Run Payroll works a draft regular run out again in place.
+        Everything saved since the run was made (one-off lines, step-3 bonuses, leave and
+        attendance) reaches its figures; the run keeps its id and its completed steps.
+        An approved or paid run is never worked out again (409)."""
+        run = self.repo.get_by_id_for_update(run_id, company_id)
+        if run is None:
+            raise NotFoundError("Payroll run not found.")
+        if run.status in (PayrollRunStatus.approved, PayrollRunStatus.paid):
+            raise ConflictError(
+                f"A payroll run with status '{run.status.value}' cannot be worked out again."
+            )
+        if run.run_type != PayrollRunType.regular:
+            raise ConflictError("Only a regular payroll run can be previewed.")
+
+        data = PayrollRunCreateRequest(month=run.month, year=run.year, run_type="regular")
+        country = self.statutory_service.company_country(company_id)
+        # Made (and committed) before anything is released, as in create_run.
+        statutory_config = self.statutory_service.get_or_create(company_id)
+        month_rates = self._rates_for_month(statutory_config, data, country)
+        try:
+            self._release_run_effects(company_id, run)
+            self.item_repo.delete_for_run(run)
+            self.work_out_auto_lines(company_id, run.year, run.month, write=True)
+            return self._generate_run(
+                company_id,
+                data,
+                run,
+                actor,
+                statutory_config,
+                month_rates,
+                audit_action="PAYROLL_RUN_PREVIEWED",
+            )
+        except Exception:
+            self.db.rollback()
+            raise
+
     def delete_run(self, company_id: uuid.UUID, run_id: uuid.UUID, actor: User) -> None:
         """Delete/cancel a payroll run. Allowed only if status in
         ('draft', 'processing', 'pending_approval') and not 'approved'/'paid'.
@@ -4398,29 +4494,7 @@ class PayrollRunService:
                 "Only draft/unapproved runs can be deleted."
             )
 
-        # Phase 3 of 3: Unlink all reimbursements that were locked into this
-        # run but never finalised. Since approve_run hasn't been called yet,
-        # their status is still APPROVED (not PAID). Clear the run reference so
-        # they roll forward into the next pay cycle automatically.
-
-        self.db.execute(
-            update(Reimbursement)
-            .where(
-                Reimbursement.company_id == company_id,
-                Reimbursement.added_to_payroll_run_id == run.id,
-                Reimbursement.status == ReimbursementStatus.approved,
-            )
-            .values(added_to_payroll_run_id=None)
-        )
-
-        # 8.3: one-off lines go back to pending; encashment lines the run made are removed.
-        for row in self.adjustment_repo.for_run(run.id):
-            if row.leave_balance_id is not None:
-                self.adjustment_repo.delete(row)
-            else:
-                row.status = "pending"
-                row.payroll_run_id = None
-        self.db.flush()
+        self._release_run_effects(company_id, run)
 
         # Delete the run (cascade deletes payroll items)
         self.repo.delete(run)
