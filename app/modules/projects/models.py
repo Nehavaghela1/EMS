@@ -552,3 +552,53 @@ class ClientProjectAccess(TenantBase):
             "company_id", "client_user_id", "project_id", name="uq_client_project_access"
         ),
     )
+
+
+class TaskDependency(TenantBase):
+    __tablename__ = "task_dependencies"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    predecessor_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    successor_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    dependency_type: Mapped[str] = mapped_column(String(10), nullable=False, default="FS")
+    lag_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ProjectBaseline(TenantBase):
+    __tablename__ = "project_baselines"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    snapshot_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+
+
+class ProjectWorkflowRule(TenantBase):
+    __tablename__ = "project_workflow_rules"
+
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    trigger_event: Mapped[str] = mapped_column(String(100), nullable=False)
+    conditions_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    actions_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
