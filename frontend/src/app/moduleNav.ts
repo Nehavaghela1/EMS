@@ -181,6 +181,7 @@ export const MODULE_NAV: ModuleNav[] = [
       org: [
         { label: "Salary Structures", to: "/payroll/setup", need: need("payroll.structures", "view", ORG) },
         { label: "Pay Run", to: "/payroll/run", need: need("payroll.runs", "view", ORG) },
+        { label: "Payroll Dashboard", to: "/payroll/dashboard", need: need("payroll.dashboard", "view", ORG) },
         { label: "Payroll Inputs", to: "/payroll/inputs", need: need("payroll.adjustments", "view", ORG) },
         { label: "Pay Statements", to: "/payroll/documents", need: need("payroll.statements", "view", ORG) },
         { label: "Salary Raises", to: "/payroll/raises", need: need("payroll.raises", "view", ORG) },

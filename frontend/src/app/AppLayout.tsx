@@ -153,6 +153,7 @@ export const NAV_SECTIONS: NavSection[] = [
     children: [
       { to: "/payroll/setup", label: "Payroll Setup" },
       { to: "/payroll/run", label: "Pay Runs" },
+      { to: "/payroll/dashboard", label: "Dashboard" },
       { to: "/payroll/payslip", label: "Salary Details" },
       { to: "/payroll/documents", label: "Documents" },
       { to: "/payroll/raises", label: "Raises" },

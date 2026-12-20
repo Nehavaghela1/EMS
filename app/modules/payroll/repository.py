@@ -2249,3 +2249,121 @@ class MyPayRepository:
             .order_by(PayrollAdjustment.month)
         ).all()
         return [(r[0], r[1]) for r in rows]
+
+
+class PayrollDashboardRepository:
+    """Package 9 Part E: the reads behind the payroll dashboard. Every employee-level query
+    takes the same department/location filter, so every figure respects it. Never commits."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    @staticmethod
+    def _emp_filter(
+        stmt: Any, department_id: uuid.UUID | None, location_id: uuid.UUID | None
+    ) -> Any:
+        if department_id is not None:
+            stmt = stmt.where(Employee.department_id == department_id)
+        if location_id is not None:
+            stmt = stmt.where(Employee.location_id == location_id)
+        return stmt
+
+    def run(self, company_id: uuid.UUID, run_id: uuid.UUID | None) -> PayrollRun | None:
+        stmt = select(PayrollRun).where(
+            PayrollRun.company_id == company_id, PayrollRun.deleted_at.is_(None)
+        )
+        if run_id is not None:
+            return self.db.scalar(stmt.where(PayrollRun.id == run_id))
+        return self.db.scalar(
+            stmt.where(PayrollRun.run_type == PayrollRunType.regular)
+            .order_by(PayrollRun.year.desc(), PayrollRun.month.desc(), PayrollRun.created_at.desc())
+            .limit(1)
+        )
+
+    def recent_runs(self, company_id: uuid.UUID, year: int, month: int, n: int) -> list[PayrollRun]:
+        return list(
+            self.db.scalars(
+                select(PayrollRun)
+                .where(
+                    PayrollRun.company_id == company_id,
+                    PayrollRun.deleted_at.is_(None),
+                    PayrollRun.run_type == PayrollRunType.regular,
+                    (PayrollRun.year * 100 + PayrollRun.month) <= year * 100 + month,
+                )
+                .order_by(PayrollRun.year.desc(), PayrollRun.month.desc())
+                .limit(n)
+            )
+        )
+
+    def items(
+        self,
+        company_id: uuid.UUID,
+        run_ids: list[uuid.UUID],
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None,
+    ) -> list[tuple[PayrollItem, Employee, str | None, str | None]]:
+        from app.modules.hr.models import Department
+        from app.modules.identity.models import CompanyLocation
+
+        if not run_ids:
+            return []
+        stmt = (
+            select(PayrollItem, Employee, Department.name, CompanyLocation.name)
+            .join(Employee, Employee.id == PayrollItem.employee_id)
+            .outerjoin(Department, Department.id == Employee.department_id)
+            .outerjoin(CompanyLocation, CompanyLocation.id == Employee.location_id)
+            .where(
+                PayrollItem.company_id == company_id,
+                PayrollItem.payroll_run_id.in_(run_ids),
+                PayrollItem.deleted_at.is_(None),
+            )
+            .order_by(Employee.employee_code)
+        )
+        stmt = self._emp_filter(stmt, department_id, location_id)
+        return [(r[0], r[1], r[2], r[3]) for r in self.db.execute(stmt).all()]
+
+    def employees(
+        self,
+        company_id: uuid.UUID,
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None,
+    ) -> list[Employee]:
+        stmt = select(Employee).where(
+            Employee.company_id == company_id, Employee.deleted_at.is_(None)
+        )
+        return list(self.db.scalars(self._emp_filter(stmt, department_id, location_id)))
+
+    def pending_claims(self, company_id: uuid.UUID, ids: set[uuid.UUID]) -> int:
+        if not ids:
+            return 0
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(Reimbursement)
+                .where(
+                    Reimbursement.company_id == company_id,
+                    Reimbursement.status == ReimbursementStatus.pending,
+                    Reimbursement.employee_id.in_(ids),
+                    Reimbursement.deleted_at.is_(None),
+                )
+            )
+            or 0
+        )
+
+    def holds(self, company_id: uuid.UUID, month: date, ids: set[uuid.UUID]) -> int:
+        if not ids:
+            return 0
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(PayrollHold)
+                .where(
+                    PayrollHold.company_id == company_id,
+                    PayrollHold.month == month,
+                    PayrollHold.released_at.is_(None),
+                    PayrollHold.deleted_at.is_(None),
+                    PayrollHold.employee_id.in_(ids),
+                )
+            )
+            or 0
+        )

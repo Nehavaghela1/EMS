@@ -44,6 +44,7 @@ export const ROUTE_ACCESS = {
   "/profile/changes": { key: "hr.profile_changes", level: "view" },
 
   "/payroll/setup": { key: "payroll.structures", level: "view", scope: "company" },
+  "/payroll/dashboard": { key: "payroll.dashboard", level: "view", scope: "company" },
   "/payroll/run": { key: "payroll.runs", level: "view", scope: "company" },
   "/payroll/payslip": { key: "payroll.payslips", level: "view" },
   "/payroll/documents": { key: "payroll.statements", level: "view" },

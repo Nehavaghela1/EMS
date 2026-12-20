@@ -122,6 +122,8 @@ COMPANY_ROUTES = {
     ("POST", f"{P}/runs/{{id}}/preview"),
     ("GET", f"{P}/runs/{{run_id}}/outcome"),
     ("GET", f"{P}/runs/{{run_id}}/register"),
+    ("GET", f"{P}/dashboard"),
+    ("GET", f"{P}/dashboard/rows"),
     ("GET", f"{P}/runs/{{run_id}}/payslips"),
     ("GET", f"{P}/runs/{{run_id}}/payslips/channels"),
     ("POST", f"{P}/runs/{{run_id}}/payslips/release"),

@@ -35,6 +35,7 @@ export const FEATURE_NAMES: Record<string, string> = {
   "identity.users": "Administrators",
   "payroll.adjustments": "One-off pay",
   "payroll.bank_accounts": "Payout bank accounts",
+  "payroll.dashboard": "Payroll dashboard",
   "payroll.holds": "Salary holds",
   "payroll.overtime": "Overtime policies",
   "payroll.payslips": "Payslips",

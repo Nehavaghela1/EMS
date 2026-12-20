@@ -681,6 +681,8 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/runs/{id}/preview"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{run_id}/outcome"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{run_id}/register"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/dashboard"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/dashboard/rows"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{run_id}/payslips"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/payroll/runs/{run_id}/payslips/channels"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{run_id}/payslips/release"): ROLES(UserRole.hr_admin),

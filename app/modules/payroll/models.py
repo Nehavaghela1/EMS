@@ -328,6 +328,10 @@ class StatutoryConfig(TenantBase):
     payslip_release: Mapped[str] = mapped_column(
         String(20), nullable=False, default="on_finalize", server_default=text("'on_finalize'")
     )
+    # Package 9 Part E: {component: day of the next month it is due}, set by the company.
+    statutory_due_days: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     min_net_pay_floor: Mapped[Decimal] = mapped_column(
         SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
     )

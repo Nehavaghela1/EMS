@@ -341,6 +341,7 @@ class StatutoryConfigResponse(BaseModel):
     lwf_months: list[int] | None
     tds_enabled: bool
     payslip_release: str = "on_finalize"
+    statutory_due_days: dict[str, int] = {}
     default_tax_regime: TaxRegime
     payout_bank_name: str | None = None
     payout_account_number: str | None = None
@@ -376,6 +377,10 @@ class StatutoryConfigResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+DueComponent = Annotated[str, Field(min_length=1, max_length=20)]
+DueDay = Annotated[int, Field(ge=1, le=28)]
+
+
 class StatutoryConfigUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -396,6 +401,12 @@ class StatutoryConfigUpdateRequest(BaseModel):
     tds_enabled: bool | None = None
     # Package 9 Part C: when employees see their payslip.
     payslip_release: Literal["on_finalize", "manual"] | None = None
+    # Package 9 Part E: the day of the next month each component is due, set by the
+    # company (Spec 12: no statutory date is written in code). {"EPF": 15}.
+    statutory_due_days: (
+        dict[Annotated[str, Field(min_length=1, max_length=20)], Annotated[int, Field(ge=1, le=28)]]
+        | None
+    ) = None
     #: WP32: switch the country's percentage schemes on or off by key ({"gpssa": true}).
     scheme_switches: dict[str, bool] | None = None
     default_tax_regime: TaxRegime | None = None
@@ -1759,3 +1770,96 @@ class MyRecovery(BaseModel):
     outstanding: Decimal
     floor_adjusted: bool
     instalments: list[MyRecoveryInstalment]
+
+
+# --- Package 9 Part E (L22): the payroll dashboard ----------------------------------------
+
+
+class DashboardCost(BaseModel):
+    """Total Payroll Cost = gross pay + employer contributions."""
+
+    gross: Decimal
+    employer_contributions: Decimal
+    total: Decimal
+
+
+class DashboardPeriod(BaseModel):
+    run_id: uuid.UUID
+    year: int
+    month: int
+    period_start: date
+    period_end: date
+    status: str
+    steps_done: int
+    steps_total: int
+    employees_in_run: int
+    processed: int
+    eligible: int
+    cost: DashboardCost
+
+
+class DashboardWaiting(BaseModel):
+    key: str
+    label: str
+    count: int
+    link: str
+
+
+class DashboardTrendPoint(BaseModel):
+    run_id: uuid.UUID
+    year: int
+    month: int
+    total_cost: Decimal
+    headcount: int
+    cost_per_head: Decimal
+
+
+class DashboardSlice(BaseModel):
+    id: uuid.UUID | None
+    name: str
+    total_cost: Decimal
+    headcount: int
+
+
+class DashboardComponent(BaseModel):
+    component: str
+    amount: Decimal
+    employees: int
+    due_date: date | None
+    overdue: bool
+
+
+class DashboardPerson(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    on: date
+
+
+class DashboardSplit(BaseModel):
+    earnings: Decimal
+    deductions: Decimal
+    contributions: Decimal
+
+
+class PayrollDashboard(BaseModel):
+    period: DashboardPeriod | None
+    waiting: list[DashboardWaiting]
+    trend: list[DashboardTrendPoint]
+    by_department: list[DashboardSlice]
+    by_location: list[DashboardSlice]
+    split: DashboardSplit | None
+    statutory: list[DashboardComponent]
+    joiners: list[DashboardPerson]
+    leavers: list[DashboardPerson]
+
+
+class DashboardRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    department: str | None
+    location: str | None
+    gross: Decimal
+    employer_contributions: Decimal
+    total_cost: Decimal

@@ -1184,7 +1184,12 @@ class StatutoryConfigService:
                 }
         self._check_professional_tax(config, changes, country)
         # WP45: these two are plain switches; a null is "not sent".
-        for field in ("pf_edli_in_ctc", "pf_prorate_ceiling", "payslip_release"):
+        for field in (
+            "pf_edli_in_ctc",
+            "pf_prorate_ceiling",
+            "payslip_release",
+            "statutory_due_days",
+        ):
             if field in changes and changes[field] is None:
                 changes.pop(field)
         for field in EMPLOYER_ID_COLUMNS:

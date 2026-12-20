@@ -23,6 +23,7 @@ import { ShiftRosterPage } from "../modules/time_leave/pages/ShiftRosterPage";
 import { HolidaysPage } from "../modules/time_leave/pages/HolidaysPage";
 import { PayrollSetupPage } from "../modules/payroll/pages/PayrollSetupPage";
 import { PayrollRunPage } from "../modules/payroll/pages/PayrollRunPage";
+import { PayrollDashboardPage } from "../modules/payroll/pages/PayrollDashboardPage";
 import { MyPayslipPage } from "../modules/payroll/pages/MyPayslipPage";
 
 import { PayrollDocumentsPage } from "../modules/payroll/pages/PayrollDocumentsPage";
@@ -753,6 +754,14 @@ export function AppRouter() {
         element={
           <Protected path="/payroll/raises">
             <RaisesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/payroll/dashboard"
+        element={
+          <Protected path="/payroll/dashboard">
+            <PayrollDashboardPage />
           </Protected>
         }
       />

@@ -27,6 +27,7 @@ from app.modules.payroll.models import (
 from app.modules.payroll.my_pay_service import MyPayService
 from app.modules.payroll.pay_register_service import REGISTER_MEDIA, PayRegisterService
 from app.modules.payroll.payment_batch_service import PaymentBatchService
+from app.modules.payroll.payroll_dashboard_service import PayrollDashboardService
 from app.modules.payroll.payslip_release_service import PayslipReleaseService
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
@@ -39,6 +40,7 @@ from app.modules.payroll.schemas import (
     BankAccountResponse,
     BonusLetterItemOut,
     ContributionSummary,
+    DashboardRow,
     DocumentEnabledIn,
     DocumentKindOut,
     DocumentTemplateOptionsIn,
@@ -61,6 +63,7 @@ from app.modules.payroll.schemas import (
     PaymentBatchPending,
     PaymentBatchUpdate,
     PaymentExclusion,
+    PayrollDashboard,
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
     PayrollPaymentRecordResponse,
@@ -2197,3 +2200,35 @@ def update_employee_pf_settings(
     ),
 ):
     return EmployeePfSettingsService(db).update(user, employee_id, data)
+
+
+dashboard_router = APIRouter(prefix="/payroll/dashboard", tags=["Payroll — Dashboard"])
+_DASHBOARD = Depends(
+    require_permission("payroll.dashboard", PermissionLevel.view, PermissionScope.company)
+)
+
+
+@dashboard_router.get("", response_model=PayrollDashboard)
+def get_payroll_dashboard(
+    run_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    db: Session = Depends(get_tenant_db),
+    user: User = _DASHBOARD,
+):
+    """L22: read-only. Every figure is computed here and respects the filter."""
+    return PayrollDashboardService(db).dashboard(
+        user.company_id, run_id, department_id, location_id
+    )
+
+
+@dashboard_router.get("/rows", response_model=list[DashboardRow])
+def get_payroll_dashboard_rows(
+    run_id: uuid.UUID,
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    db: Session = Depends(get_tenant_db),
+    user: User = _DASHBOARD,
+):
+    """The rows behind a dashboard chart."""
+    return PayrollDashboardService(db).rows(user.company_id, run_id, department_id, location_id)
