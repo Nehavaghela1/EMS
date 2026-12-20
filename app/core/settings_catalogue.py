@@ -1582,7 +1582,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
             "daily": "Employees submit timesheets every day.",
             "weekly": "Employees submit timesheets once per week.",
         },
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.min_granularity_minutes",
@@ -1593,7 +1593,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=15,
         box="timesheet",
         page="entry_rules",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.max_hours_per_day",
@@ -1604,7 +1604,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=Decimal("12.00"),
         box="timesheet",
         page="entry_rules",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.max_hours_per_week",
@@ -1615,7 +1615,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=Decimal("60.00"),
         box="timesheet",
         page="entry_rules",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.allow_future_dates",
@@ -1626,7 +1626,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=False,
         box="timesheet",
         page="entry_rules",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.edit_lookback_days",
@@ -1637,7 +1637,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=14,
         box="timesheet",
         page="entry_rules",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.mandatory_description",
@@ -1648,7 +1648,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=False,
         box="timesheet",
         page="entry_rules",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.timer_idle_limit_minutes",
@@ -1659,7 +1659,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=480,
         box="timesheet",
         page="entry_rules",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.second_start_behavior",
@@ -1679,7 +1679,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
             "stop_first": "Starting a new timer automatically stops the active one.",
             "refuse": "Employees must stop their current timer before starting another.",
         },
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.approval_chain",
@@ -1701,7 +1701,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
             "project_manager": "Only the project manager approves timesheets.",
             "both": "Both reporting and project managers must approve.",
         },
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.approval_escalation_days",
@@ -1712,7 +1712,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=3,
         box="timesheet",
         page="approval",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.billable_by_default",
@@ -1723,7 +1723,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=True,
         box="timesheet",
         page="billing",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.overtime_from_timesheet",
@@ -1734,7 +1734,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=True,
         box="timesheet",
         page="billing",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.utilization_optimal_min_pct",
@@ -1745,7 +1745,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=70,
         box="timesheet",
         page="billing",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.utilization_optimal_max_pct",
@@ -1756,7 +1756,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=95,
         box="timesheet",
         page="billing",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.reminder_schedule",
@@ -1774,7 +1774,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
             "weekly": "Reminders are sent once a week.",
             "none": "No automatic timesheet reminders are sent.",
         },
-        permission="projects.manage",
+        permission="projects.projects",
     ),
     SettingSpec(
         key="timesheet.auto_lock_after_days",
@@ -1785,7 +1785,7 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         default=30,
         box="timesheet",
         page="reminders",
-        permission="projects.manage",
+        permission="projects.projects",
     ),
 )
 
