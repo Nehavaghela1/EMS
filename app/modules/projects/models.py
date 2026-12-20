@@ -277,6 +277,10 @@ class TimeEntry(Base):
     overtime_multiplier: Mapped[Decimal | None] = mapped_column(SANumeric(3, 2), nullable=True)
     overtime_amount: Mapped[Decimal | None] = mapped_column(SANumeric(12, 2), nullable=True)
 
+    # Package 14: Timer auto-stop flag & pause note
+    is_auto_stopped: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    pause_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
@@ -472,3 +476,37 @@ class TaskList(TenantBase):
     is_external: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     __table_args__ = (Index("idx_task_lists_project_pos", "project_id", "position"),)
+
+
+class RunningTimer(TenantBase):
+    __tablename__ = "running_timers"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accumulated_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pause_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "user_id", name="uq_running_timers_company_user"),
+    )
