@@ -30,7 +30,7 @@ from app.modules.payroll.models import (
     StatutoryConfig,
 )
 from app.modules.payroll.payrun_steps_repository import PayrunStepsRepository
-from app.modules.payroll.repository import PaymentBatchRepository
+from app.modules.payroll.repository import PaymentBatchRepository, PayslipReleaseRepository
 from app.modules.platform.repository import AuditRepository
 from app.modules.platform.service import AuditService
 
@@ -597,6 +597,15 @@ class PayrunStepsService:
                     ConflictError(
                         f"Unlock refused: payment batch '{paid_batch.name}' has been marked paid."
                     ),
+                )
+            # Package 9 C2: once a payslip was released to an employee, the same.
+            if PayslipReleaseRepository(self.db).first_released(company_id, run_id) is not None:
+                self._refuse_unlock(
+                    company_id,
+                    actor_id,
+                    run_id,
+                    "released",
+                    ConflictError("Unlock refused: payslips have been released to employees."),
                 )
             if run.status == PayrollRunStatus.paid:
                 self._refuse_unlock(

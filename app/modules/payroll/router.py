@@ -26,6 +26,7 @@ from app.modules.payroll.models import (
 )
 from app.modules.payroll.pay_register_service import REGISTER_MEDIA, PayRegisterService
 from app.modules.payroll.payment_batch_service import PaymentBatchService
+from app.modules.payroll.payslip_release_service import PayslipReleaseService
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
     MIN_SALARY_DATE,
@@ -68,6 +69,12 @@ from app.modules.payroll.schemas import (
     PayrollValidationLog,
     PayrollValidationOut,
     PayrollValidationOverrideIn,
+    PayslipActionResult,
+    PayslipChannelOut,
+    PayslipDeliverIn,
+    PayslipDeliveryResult,
+    PayslipIdsIn,
+    PayslipRow,
     PtSlabPutRequest,
     PtSlabResponse,
     RaiseProposalCreate,
@@ -961,6 +968,82 @@ def download_pay_register(
     return Response(
         content=content,
         media_type=REGISTER_MEDIA,
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@payroll_runs_router.get("/{run_id}/payslips", response_model=list[PayslipRow])
+def list_run_payslips(
+    run_id: uuid.UUID,
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    search: str | None = Query(None, max_length=100),
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    """P53: the run's payslips, released and emailed or not."""
+    return PayslipReleaseService(db).rows(
+        user.company_id, run_id, department_id, location_id, search
+    )
+
+
+@payroll_runs_router.get("/{run_id}/payslips/channels", response_model=list[PayslipChannelOut])
+def list_payslip_channels(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    """C1: only the delivery channels set up for this company."""
+    return PayslipReleaseService(db).channels(user.company_id)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/release", response_model=PayslipActionResult)
+def release_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipIdsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """Show the payslips on the employees' own pages. Closes the unlock window (C2)."""
+    return PayslipReleaseService(db).release(user, run_id, body.employee_ids)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/hold", response_model=PayslipActionResult)
+def hold_back_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipIdsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """Hide the payslips from the employees again."""
+    return PayslipReleaseService(db).hold_back(user, run_id, body.employee_ids)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/deliver", response_model=PayslipDeliveryResult)
+def deliver_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipDeliverIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """C1: send the payslips through one configured channel."""
+    return PayslipReleaseService(db).deliver(user, run_id, body.channel, body.employee_ids)
+
+
+@payroll_runs_router.post("/{run_id}/payslips/generate")
+def generate_run_payslips(
+    run_id: uuid.UUID,
+    body: PayslipIdsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """The chosen payslips as PDFs in one zip. Audited."""
+    file_name, content = PayslipReleaseService(db).generate(user, run_id, body.employee_ids)
+    return Response(
+        content=content,
+        media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{file_name}"',
             "Cache-Control": "private, no-store",

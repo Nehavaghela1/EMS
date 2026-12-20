@@ -340,6 +340,7 @@ class StatutoryConfigResponse(BaseModel):
     lwf_employee_amount: Decimal | None
     lwf_months: list[int] | None
     tds_enabled: bool
+    payslip_release: str = "on_finalize"
     default_tax_regime: TaxRegime
     payout_bank_name: str | None = None
     payout_account_number: str | None = None
@@ -393,6 +394,8 @@ class StatutoryConfigUpdateRequest(BaseModel):
     lwf_employee_amount: Decimal | None = None
     lwf_months: list[int] | None = None
     tds_enabled: bool | None = None
+    # Package 9 Part C: when employees see their payslip.
+    payslip_release: Literal["on_finalize", "manual"] | None = None
     #: WP32: switch the country's percentage schemes on or off by key ({"gpssa": true}).
     scheme_switches: dict[str, bool] | None = None
     default_tax_regime: TaxRegime | None = None
@@ -1639,3 +1642,50 @@ class RunOutcome(BaseModel):
     payables: OutcomePayables
     tax: OutcomeTax | None
     contributions: list[OutcomeContribution]
+
+
+# --- Package 9 Part C (P53): managing a finalized run's payslips -------------------------
+
+
+class PayslipRow(BaseModel):
+    employee_id: uuid.UUID
+    payroll_item_id: uuid.UUID
+    employee_code: str
+    name: str
+    department: str | None
+    location: str | None
+    year: int
+    month: int
+    active: bool
+    released: bool
+    held: bool
+    email_sent: bool
+
+
+class PayslipIdsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    employee_ids: list[uuid.UUID] = Field(min_length=1, max_length=5000)
+
+
+class PayslipDeliverIn(PayslipIdsIn):
+    channel: str = Field(min_length=1, max_length=20)
+
+
+class PayslipActionResult(BaseModel):
+    updated: int
+
+
+class PayslipChannelOut(BaseModel):
+    key: str
+    label: str
+
+
+class PayslipSkipped(BaseModel):
+    employee_id: uuid.UUID
+    reason: str
+
+
+class PayslipDeliveryResult(BaseModel):
+    channel: str
+    sent: int
+    skipped: list[PayslipSkipped]

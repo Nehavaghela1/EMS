@@ -259,6 +259,10 @@ class StatutoryConfig(TenantBase):
             "pt_state_source IN ('company', 'work_location')",
             name="ck_statutory_configs_pt_state_source",
         ),
+        CheckConstraint(
+            "payslip_release IN ('on_finalize', 'manual')",
+            name="ck_statutory_configs_payslip_release",
+        ),
     )
 
     country: Mapped[str] = mapped_column(String(2), nullable=False)
@@ -318,6 +322,11 @@ class StatutoryConfig(TenantBase):
     )
     unlock_requires_approval: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # Package 9 Part C: "on_finalize" shows payslips to employees as soon as the run is
+    # finalized (the behaviour before this package); "manual" waits for Release Payslips.
+    payslip_release: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="on_finalize", server_default=text("'on_finalize'")
     )
     min_net_pay_floor: Mapped[Decimal] = mapped_column(
         SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
@@ -607,6 +616,10 @@ class PayrollItem(TenantBase):
     __tablename__ = "payroll_items"
     __table_args__ = (
         UniqueConstraint("payroll_run_id", "employee_id", name="uq_payroll_items_run_employee"),
+        CheckConstraint(
+            "payslip_state IS NULL OR payslip_state IN ('released', 'held')",
+            name="ck_payroll_items_payslip_state",
+        ),
     )
 
     payroll_run_id: Mapped[uuid.UUID] = mapped_column(
@@ -661,6 +674,18 @@ class PayrollItem(TenantBase):
     )
     paid_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     bank_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Package 9 Part C (P53): None follows the company's `payslip_release` setting;
+    # "released" shows it on the employee's My Payslips, "held" hides it again.
+    payslip_state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    payslip_released_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    payslip_released_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    payslip_emailed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class EmployeeBankAccount(TenantBase):

@@ -914,6 +914,7 @@ class PayrollItemRepository:
         page_params: PageParams,
         *,
         released_only: bool,
+        auto_release: bool = True,
         year: int | None = None,
         month: int | None = None,
     ) -> tuple[list[PayrollItem], int, int]:
@@ -935,6 +936,14 @@ class PayrollItemRepository:
             stmt = stmt.where(
                 PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid])
             )
+            # Package 9 Part C: a held payslip is hidden; an untouched one follows the
+            # company's setting (shown on finalize, or only once released).
+            if auto_release:
+                stmt = stmt.where(
+                    or_(PayrollItem.payslip_state.is_(None), PayrollItem.payslip_state != "held")
+                )
+            else:
+                stmt = stmt.where(PayrollItem.payslip_state == "released")
         if year is not None:
             stmt = stmt.where(PayrollRun.year == year)
         if month is not None:
@@ -2105,3 +2114,80 @@ class PaymentBatchRepository:
     def delete(self, row: PayrollPaymentBatch) -> None:
         self.db.delete(row)
         self.db.flush()
+
+
+class PayslipReleaseRepository:
+    """Package 9 Part C (P53): the payslips of one run, with the names the list shows.
+    Queries only; never commits."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def rows(
+        self,
+        company_id: uuid.UUID,
+        run_id: uuid.UUID,
+        *,
+        department_id: uuid.UUID | None = None,
+        location_id: uuid.UUID | None = None,
+        search: str | None = None,
+    ) -> list[tuple[PayrollItem, Employee, str | None, str | None]]:
+        from app.modules.hr.models import Department
+        from app.modules.identity.models import CompanyLocation
+
+        stmt = (
+            select(PayrollItem, Employee, Department.name, CompanyLocation.name)
+            .join(Employee, Employee.id == PayrollItem.employee_id)
+            .outerjoin(Department, Department.id == Employee.department_id)
+            .outerjoin(CompanyLocation, CompanyLocation.id == Employee.location_id)
+            .where(
+                PayrollItem.company_id == company_id,
+                PayrollItem.payroll_run_id == run_id,
+                PayrollItem.deleted_at.is_(None),
+                Employee.company_id == company_id,
+            )
+            .order_by(Employee.employee_code)
+        )
+        if department_id is not None:
+            stmt = stmt.where(Employee.department_id == department_id)
+        if location_id is not None:
+            stmt = stmt.where(Employee.location_id == location_id)
+        if search:
+            like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            stmt = stmt.where(
+                or_(
+                    Employee.employee_code.ilike(like, escape="\\"),
+                    Employee.first_name.ilike(like, escape="\\"),
+                    Employee.last_name.ilike(like, escape="\\"),
+                )
+            )
+        return [(r[0], r[1], r[2], r[3]) for r in self.db.execute(stmt).all()]
+
+    def items(
+        self, company_id: uuid.UUID, run_id: uuid.UUID, employee_ids: list[uuid.UUID]
+    ) -> list[PayrollItem]:
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(PayrollItem).where(
+                    PayrollItem.company_id == company_id,
+                    PayrollItem.payroll_run_id == run_id,
+                    PayrollItem.employee_id.in_(employee_ids),
+                    PayrollItem.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def first_released(self, company_id: uuid.UUID, run_id: uuid.UUID) -> PayrollItem | None:
+        """Any payslip of the run that was ever released by hand (B C2)."""
+        return self.db.scalar(
+            select(PayrollItem)
+            .where(
+                PayrollItem.company_id == company_id,
+                PayrollItem.payroll_run_id == run_id,
+                PayrollItem.payslip_released_at.is_not(None),
+                PayrollItem.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
