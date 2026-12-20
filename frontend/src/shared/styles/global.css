@@ -1839,6 +1839,72 @@ table.table tbody tr:hover {
   font-size: var(--text-xs);
 }
 
+/* Package 11: the settings grid and the inside of a box. */
+.settings-breadcrumb {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.settings-breadcrumb li + li::before {
+  content: "›";
+  margin: 0 var(--space-2) 0 var(--space-1);
+  color: var(--color-text-muted);
+}
+
+.settings-breadcrumb-current {
+  font-weight: 600;
+  font-size: var(--text-md, 16px);
+  color: var(--color-text);
+}
+
+.settings-tile {
+  transition: border-color var(--transition), box-shadow var(--transition), transform var(--transition);
+}
+
+.settings-tile:hover,
+.settings-tile:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+@keyframes ems-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ems-slide-in {
+  from { transform: translateX(24px); opacity: 0.6; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes ems-rise-in {
+  from { transform: translateY(4px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.ems-fade-in { animation: ems-fade-in 160ms ease-out; }
+.ems-slide-in { animation: ems-slide-in 180ms ease-out; }
+.ems-rise-in { animation: ems-rise-in 160ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ems-fade-in,
+  .ems-slide-in,
+  .ems-rise-in,
+  .settings-tile {
+    animation: none;
+    transition: none;
+  }
+  .settings-tile:hover,
+  .settings-tile:focus-visible {
+    transform: none;
+  }
+}
+
 .settings-content {
   width: 100%;
   background: var(--color-surface);

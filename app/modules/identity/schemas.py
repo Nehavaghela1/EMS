@@ -1075,6 +1075,40 @@ class SettingResponse(BaseModel):
     overridable: bool = False
     override_count: int = 0
     editable: bool
+    # -- package 11: the engine made visible (S3, S11, S67, S68) --------------
+    box: str = ""
+    page: str = ""
+    #: Where ``value`` came from: ``company`` or ``default``. Never blank.
+    source: Literal["company", "default"] = "default"
+    choice_labels: dict[str, str] = Field(default_factory=dict)
+    consequence: dict[str, str] = Field(default_factory=dict)
+    allow_custom: bool = False
+    override_scopes: list[str] = Field(default_factory=list)
+    depends_on: str | None = None
+    depends_on_values: list[Any] = Field(default_factory=list)
+    is_active: bool = True
+    inactive_reason: str | None = None
+    affects_pay: bool = False
+    importable: bool = True
+    last_changed_by: str | None = None
+    last_changed_at: datetime | None = None
+
+
+class SettingBoxPageResponse(BaseModel):
+    id: str
+    name: str
+    setting_count: int
+
+
+class SettingBoxResponse(BaseModel):
+    """A grid tile (S19, S20): only boxes holding a setting the caller may see."""
+
+    id: str
+    name: str
+    description: str
+    pages: list[SettingBoxPageResponse]
+    setting_count: int
+    changed_count: int
 
 
 class SettingOverrideItem(BaseModel):
@@ -1093,11 +1127,18 @@ class SettingOverrideResponse(BaseModel):
     scope_value: str
     value: Any
     note: str | None = None
+    #: The scope's display name (a person's name and code, a department's name...).
+    scope_label: str = ""
+    set_by: str | None = None
+    set_at: datetime | None = None
 
 
 class SettingOverridesResponse(BaseModel):
     key: str
     overrides: list[SettingOverrideResponse]
+    #: The company value every override falls back to, in stored form.
+    company_value: Any = None
+    company_source: Literal["company", "default"] = "default"
 
 
 class SettingOverridesUpdateRequest(BaseModel):
@@ -1108,6 +1149,7 @@ class SettingOverridesUpdateRequest(BaseModel):
 
 class SettingsResponse(BaseModel):
     settings: list[SettingResponse]
+    boxes: list[SettingBoxResponse] = Field(default_factory=list)
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -1117,6 +1159,137 @@ class SettingsUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: dict[str, Any] = Field(min_length=1, max_length=100)
+
+
+class SettingValueRequest(BaseModel):
+    """``PUT /companies/me/settings/{key}``: the company value; null means default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: Any
+
+
+class SettingsResetRequest(BaseModel):
+    """S4, S15: several keys back to their defaults in one action."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    keys: list[str] = Field(min_length=1, max_length=100)
+
+
+class SettingEffectiveResponse(BaseModel):
+    """S10: what one person actually gets, and the rule that produced it."""
+
+    key: str
+    label: str
+    box: str
+    page: str
+    value: Any
+    source: Literal["override", "company", "default"]
+    scope_type: str | None = None
+    scope_value: str | None = None
+    scope_label: str | None = None
+    rule_explanation: str
+    set_by: str | None = None
+    set_at: datetime | None = None
+    #: Other same-level overrides that also applied and lost the tie-break.
+    also_matched: list[str] = Field(default_factory=list)
+    is_active: bool = True
+
+
+class SettingsEffectiveResponse(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    settings: list[SettingEffectiveResponse]
+
+
+class SettingHistoryEntry(BaseModel):
+    """S14: one change, read from the audit log (there is no second table)."""
+
+    at: datetime
+    actor: str | None
+    action: str
+    key: str
+    label: str
+    box: str
+    page: str
+    scope_type: str
+    scope_value: str | None = None
+    scope_label: str | None = None
+    old_value: Any = None
+    new_value: Any = None
+
+
+class SettingHistoryResponse(BaseModel):
+    key: str | None = None
+    entries: list[SettingHistoryEntry]
+
+
+class SettingImpactResponse(BaseModel):
+    """S13: what a money setting's change reaches, and from when."""
+
+    key: str
+    affects_pay: bool
+    applies_from: str | None = None
+    finalized_through: str | None = None
+    runs_awaiting_approval: int = 0
+    message: str
+
+
+class SettingSearchResult(BaseModel):
+    key: str
+    label: str
+    description: str
+    box: str
+    box_name: str
+    page: str
+    page_name: str
+
+
+class SettingSearchResponse(BaseModel):
+    results: list[SettingSearchResult]
+
+
+class SettingsExportResponse(BaseModel):
+    """S17: the file an admin downloads. ``settings`` holds every visible setting in
+    stored form; import decides what may be carried."""
+
+    format: Literal["ems-pro-settings"] = "ems-pro-settings"
+    version: Literal[1] = 1
+    exported_at: datetime
+    country: str
+    settings: dict[str, Any]
+
+
+class SettingsImportRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    format: Literal["ems-pro-settings"] = "ems-pro-settings"
+    version: Literal[1] = 1
+    settings: dict[str, Any] = Field(min_length=1, max_length=500)
+
+
+class SettingImportRow(BaseModel):
+    key: str
+    label: str
+    box: str
+    page: str
+    current: Any = None
+    incoming: Any = None
+    action: Literal["change", "unchanged", "excluded", "error"]
+    reason: str | None = None
+
+
+class SettingsImportPreviewResponse(BaseModel):
+    rows: list[SettingImportRow]
+    change_count: int
+    excluded_count: int
+    error_count: int
+
+
+class SettingsImportApplyResponse(BaseModel):
+    applied: int
+    skipped: int
 
 
 class SessionResponse(BaseModel):

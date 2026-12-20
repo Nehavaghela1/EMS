@@ -93,6 +93,8 @@ import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceCheck
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
 import { EmployeeFieldsPage } from "../modules/settings/pages/EmployeeFieldsPage";
 import { PerformanceSettingsPage } from "../modules/settings/pages/PerformanceSettingsPage";
+import { SettingsHomePage } from "../modules/settings/pages/SettingsHomePage";
+import { SettingsBoxPage } from "../modules/settings/pages/SettingsBoxPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
@@ -492,7 +494,31 @@ export function AppRouter() {
         path="/settings"
         element={
           <Protected path="/settings">
+            <SettingsHomePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/account"
+        element={
+          <Protected path="/settings/account">
             <SettingsLayout><SettingsPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/box/:boxId"
+        element={
+          <Protected path="/settings/box/:boxId">
+            <SettingsBoxPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/box/:boxId/:pageId"
+        element={
+          <Protected path="/settings/box/:boxId/:pageId">
+            <SettingsBoxPage />
           </Protected>
         }
       />

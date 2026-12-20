@@ -100,6 +100,12 @@ export function GlobalKeyboardHandler() {
         // Inside Settings, Escape never leaves the current tab: a detail page goes up to
         // its tab's main page; a main page stays where it is.
         if (location.pathname.startsWith("/settings")) {
+          // A box of the settings grid (package 11): Escape goes back up to the grid.
+          if (location.pathname.startsWith("/settings/box/")) {
+            e.preventDefault();
+            navigate("/settings");
+            return;
+          }
           const group = groupForPath(location.pathname);
           const item = group ? itemForPath(location.pathname, group) : undefined;
           const here = location.pathname.replace(/\/+$/, "");

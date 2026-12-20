@@ -25,7 +25,7 @@ export const SETTINGS_NAV: SettingsGroup[] = [
   {
     title: "My account",
     items: [
-      { label: "Profile and password", to: "/settings" },
+      { label: "Profile and password", to: "/settings/account" },
       { label: "Sign-in security", to: "/settings/security" },
     ],
   },

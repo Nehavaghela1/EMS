@@ -329,6 +329,35 @@ class AuditRepository:
         self.db.flush()
         return log
 
+    def setting_changes(
+        self,
+        company_id: uuid.UUID,
+        actions: tuple[str, ...],
+        *,
+        key: str | None = None,
+        limit: int = 200,
+    ) -> list[AuditLog]:
+        """The settings engine's history (S14), newest first: rows of ``actions``,
+        narrowed to one setting key when given. A key sits either at the top of
+        ``details`` (one-key actions) or inside ``details.changes`` (several at once)."""
+        stmt = select(AuditLog).where(
+            AuditLog.company_id == company_id, AuditLog.action.in_(actions)
+        )
+        if key is not None:
+            stmt = stmt.where(
+                or_(
+                    AuditLog.details["key"].astext == key,
+                    AuditLog.details["changes"].contains([{"key": key}]),
+                )
+            )
+        # ``details.at`` orders rows one transaction wrote (their created_at is equal).
+        stmt = stmt.order_by(
+            AuditLog.created_at.desc(),
+            AuditLog.details["at"].astext.desc().nulls_last(),
+            AuditLog.id.desc(),
+        ).limit(limit)
+        return list(self.db.scalars(stmt))
+
     def _filtered(
         self,
         *,

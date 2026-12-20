@@ -86,7 +86,7 @@ export function Drawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/40"
+      className="ems-fade-in fixed inset-0 z-50 flex justify-end bg-black/40"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -97,7 +97,7 @@ export function Drawer({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className="w-full max-w-lg h-full bg-surface border-l border-border shadow-card flex flex-col outline-none"
+        className="ems-slide-in w-full max-w-lg h-full bg-surface border-l border-border shadow-card flex flex-col outline-none"
       >
         <div className="flex items-start justify-between gap-4 p-6 border-b border-border">
           <div className="flex flex-col gap-1 min-w-0">
