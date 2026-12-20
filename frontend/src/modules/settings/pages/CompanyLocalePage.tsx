@@ -167,6 +167,54 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
     description: "Which details employees must ask approval to change.",
     keys: ["hr.profile_fields_needing_approval"],
   },
+  {
+    id: "performance_cycles",
+    title: "Performance cycles",
+    description: "Defaults for appraisal cycles and continuous review.",
+    keys: [
+      "performance.self_review_mandatory",
+      "performance.continuous_review_period",
+      "performance.continuous_review_publish",
+    ],
+  },
+  {
+    id: "performance_rating_scales",
+    title: "Rating scales",
+    description: "Default rating scale and module weightage rules.",
+    keys: ["performance.rating_scale_max", "performance.weights_must_total_100"],
+  },
+  {
+    id: "performance_goals",
+    title: "Goals and KRA",
+    description: "Goal approval chain and employee KRA tagging.",
+    keys: ["performance.goal_approval", "performance.employee_may_tag_kra"],
+  },
+  {
+    id: "performance_competencies",
+    title: "Competencies and skills",
+    description: "Skill upgrade approval rules.",
+    keys: ["performance.skill_upgrade_approval"],
+  },
+  {
+    id: "performance_reviewers",
+    title: "Reviewers and anonymity",
+    description: "Reviewer depth, anonymity, and feedback reach.",
+    keys: [
+      "performance.reviewer_levels_max",
+      "performance.anonymity_allowed",
+      "performance.feedback_reach",
+    ],
+  },
+  {
+    id: "performance_normalization",
+    title: "Normalization and calibration",
+    description: "Bell-curve normalization, calibration, and final rating visibility.",
+    keys: [
+      "performance.normalization_on",
+      "performance.calibration_by",
+      "performance.final_rating_visible",
+    ],
+  },
 ];
 
 const DAYS = WEEKDAYS;

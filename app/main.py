@@ -60,6 +60,10 @@ from app.modules.payroll.router import (
     dashboard_router as payroll_dashboard_router,
 )
 from app.modules.performance.cycle_router import router as performance_cycle_run_router
+from app.modules.performance.continuous_router import router as performance_continuous_router
+from app.modules.performance.library_router import router as performance_library_router
+from app.modules.performance.skills_router import router as performance_skills_router
+from app.modules.performance.methods_router import router as performance_methods_router
 from app.modules.performance.eval_methods_router import router as eval_methods_router
 from app.modules.performance.router import performance_router
 from app.modules.performance.template_router import router as performance_templates_router
@@ -208,6 +212,10 @@ app.include_router(dashboard_layouts_router, prefix=settings.API_V1_PREFIX)
 app.include_router(calendar_router, prefix=settings.API_V1_PREFIX)
 app.include_router(performance_templates_router, prefix=settings.API_V1_PREFIX)
 app.include_router(performance_cycle_run_router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_continuous_router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_library_router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_skills_router, prefix=settings.API_V1_PREFIX)
+app.include_router(performance_methods_router, prefix=settings.API_V1_PREFIX)
 app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
 
