@@ -567,10 +567,14 @@ class TemplateService:
         self, company_id: uuid.UUID, cycle_id: uuid.UUID, employee_id: uuid.UUID, actor: User
     ) -> list[ReviewRaterOut]:
         self._assert_may_manage(actor, self._employee(company_id, employee_id))
-        return [
-            ReviewRaterOut.model_validate(r)
-            for r in self.repo.list_raters(company_id, cycle_id, employee_id)
-        ]
+        out = []
+        for r in self.repo.list_raters(company_id, cycle_id, employee_id):
+            row = ReviewRaterOut.model_validate(r)
+            rater = self.repo.get_employee(company_id, r.rater_id)
+            if rater is not None:
+                row.rater_name = f"{rater.first_name} {rater.last_name or ''}".strip()
+            out.append(row)
+        return out
 
     def add_rater(
         self, company_id: uuid.UUID, cycle_id: uuid.UUID, data: ReviewRaterAdd, actor: User

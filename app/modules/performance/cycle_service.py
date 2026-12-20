@@ -1902,6 +1902,10 @@ class CycleRunService:
                     status=status,
                     locked=status in ("not_started", "draft", "returned")
                     and self._locked_reason(c, key) is not None,
+                    can_choose_raters=ftype == "self"
+                    and bool((c.config or {}).get("modules", {}).get("multi_rater"))
+                    and (c.config or {}).get("multi_rater", {}).get("selected_by")
+                    != "manager_only",
                 )
             )
         return sorted(rows, key=lambda r: (r.deadline or date.max, r.employee_name))
@@ -2015,6 +2019,7 @@ class CycleRunService:
                     my_review_status=my_status,
                     final_score=m.final_score if published else None,
                     band_name=m.band_name if published else None,
+                    my_level=span[emp_id],
                 )
             )
         bands = cfg.get("rating", {}).get("bands", [])

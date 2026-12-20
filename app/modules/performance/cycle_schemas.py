@@ -295,6 +295,8 @@ class QueueRow(BaseModel):
     deadline: date | None
     status: str
     locked: bool
+    #: On my own self-appraisal row: may I choose who gives me feedback here.
+    can_choose_raters: bool = False
 
 
 class TeamStripRow(BaseModel):
@@ -306,6 +308,8 @@ class TeamStripRow(BaseModel):
     my_review_status: str
     final_score: Decimal | None
     band_name: str | None
+    #: The reviewer level this viewer holds for the employee, so the screen opens the right form.
+    my_level: int
 
 
 class OverdueRow(BaseModel):
