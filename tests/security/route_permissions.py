@@ -350,18 +350,6 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/payroll/payslips/me"): RouteRequirement(
         "payroll.payslips", PermissionLevel.view, PermissionScope.own
     ),
-    ("GET", "/api/v1/payroll/payslips/me/unreleased"): RouteRequirement(
-        "payroll.payslips", PermissionLevel.view, PermissionScope.own
-    ),
-    ("GET", "/api/v1/payroll/payslips/me/structure"): RouteRequirement(
-        "payroll.payslips", PermissionLevel.view, PermissionScope.own
-    ),
-    ("GET", "/api/v1/payroll/payslips/me/recoveries"): RouteRequirement(
-        "payroll.payslips", PermissionLevel.view, PermissionScope.own
-    ),
-    ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/explain"): RouteRequirement(
-        "payroll.payslips", PermissionLevel.view, PermissionScope.own
-    ),
     ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/pdf"): RouteRequirement(
         "payroll.payslips", PermissionLevel.view, PermissionScope.own
     ),
@@ -1522,6 +1510,18 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     ("POST", "/api/v1/payroll/runs/{run_id}/payslips/generate"): RouteRequirement(
         "payroll.runs", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/unreleased"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/structure"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/recoveries"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/payroll/payslips/me/{payroll_item_id}/explain"): RouteRequirement(
+        "payroll.payslips", PermissionLevel.view, PermissionScope.own
     ),
     ("GET", "/api/v1/payroll/runs/{run_id}/register"): RouteRequirement(
         "payroll.runs", PermissionLevel.view, PermissionScope.company
