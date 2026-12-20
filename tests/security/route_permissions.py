@@ -542,6 +542,60 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/projects"): RouteRequirement(
         "projects.projects", PermissionLevel.view, PermissionScope.own
     ),
+    ("GET", "/api/v1/projects/settings"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/projects/settings"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/statuses"): RouteRequirement(
+        "projects.tasks", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/statuses"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/projects/statuses/{status_id}"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/layouts"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/layouts"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/layouts/{layout_id}"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/templates"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/templates"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/{project_id}/task-lists"): RouteRequirement(
+        "projects.tasks", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/{project_id}/task-lists"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/projects/task-lists/{task_list_id}"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/{project_id}/tasks/subtask"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/tasks/{task_id}/transition"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/projects/tasks/{task_id}/hierarchy"): RouteRequirement(
+        "projects.tasks", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/tasks/{task_id}/timeline"): RouteRequirement(
+        "projects.tasks", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/{project_id}/dashboard-summary"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
     ("POST", "/api/v1/projects"): RouteRequirement(
         "projects.projects", PermissionLevel.operate, PermissionScope.team
     ),
