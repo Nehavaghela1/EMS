@@ -127,9 +127,13 @@ def test_S4_change_then_reset_to_default(
     assert _by_key(resp.json())["locale.timezone"]["is_overridden"] is False
     assert _rows(db, company_a.company_id) == []
 
-    assert [a.details for a in _audits(db, company_a.company_id)] == [
-        {"changes": [{"key": "locale.timezone", "from": "Asia/Kolkata", "to": "Asia/Dubai"}]},
-        {"changes": [{"key": "locale.timezone", "from": "Asia/Dubai", "to": "Asia/Kolkata"}]},
+    # Package 11 (S12): every change also names its scope.
+    tz = {"key": "locale.timezone", "scope_type": "company"}
+    assert [
+        {k: v for k, v in a.details.items() if k != "at"} for a in _audits(db, company_a.company_id)
+    ] == [
+        {"changes": [{**tz, "from": "Asia/Kolkata", "to": "Asia/Dubai"}]},
+        {"changes": [{**tz, "from": "Asia/Dubai", "to": "Asia/Kolkata"}]},
     ]
 
 

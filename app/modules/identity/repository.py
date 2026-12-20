@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, select, text
@@ -99,35 +99,262 @@ class CompanySettingOverrideRepository:
         ).all()
         return {str(k): int(c) for k, c in rows}
 
+    def list_for_company(self, company_id: uuid.UUID) -> Sequence[CompanySettingOverride]:
+        """Every live override of the company, every key: one query for a whole
+        person's effective settings."""
+        return self.db.scalars(
+            select(CompanySettingOverride)
+            .where(
+                CompanySettingOverride.company_id == company_id,
+                CompanySettingOverride.deleted_at.is_(None),
+            )
+            .order_by(CompanySettingOverride.created_at.asc())
+        ).all()
+
+    def get(
+        self, company_id: uuid.UUID, key: str, override_id: uuid.UUID
+    ) -> CompanySettingOverride | None:
+        return self.db.scalar(
+            select(CompanySettingOverride).where(
+                CompanySettingOverride.company_id == company_id,
+                CompanySettingOverride.key == key,
+                CompanySettingOverride.id == override_id,
+                CompanySettingOverride.deleted_at.is_(None),
+            )
+        )
+
+    def get_by_scope(
+        self, company_id: uuid.UUID, key: str, scope_type: str, scope_value: str
+    ) -> CompanySettingOverride | None:
+        return self.db.scalar(
+            select(CompanySettingOverride).where(
+                CompanySettingOverride.company_id == company_id,
+                CompanySettingOverride.key == key,
+                CompanySettingOverride.scope_type == scope_type,
+                CompanySettingOverride.scope_value == scope_value,
+                CompanySettingOverride.deleted_at.is_(None),
+            )
+        )
+
+    def put_one(
+        self,
+        company_id: uuid.UUID,
+        key: str,
+        scope_type: str,
+        scope_value: str,
+        value: object,
+        note: str | None,
+    ) -> CompanySettingOverride:
+        """Add the scope's override, or replace its value and note. Replacing moves
+        ``updated_at``: that is "set most recently" for the same-level tie-break."""
+        now = utcnow()
+        found = self.get_by_scope(company_id, key, scope_type, scope_value)
+        if found is None:
+            row = CompanySettingOverride(
+                company_id=company_id,
+                key=key,
+                scope_type=scope_type,
+                scope_value=scope_value,
+                value=value,
+                note=note,
+                created_at=now,
+                updated_at=now,
+            )
+            self.db.add(row)
+        else:
+            row = found
+            row.value = value
+            row.note = note
+            row.updated_at = now
+        self.db.flush()
+        return row
+
+    def delete_one(self, row: CompanySettingOverride) -> None:
+        self.db.delete(row)
+        self.db.flush()
+
     def replace_for_key(
         self,
         company_id: uuid.UUID,
         key: str,
         items: list[dict[str, Any]],
     ) -> Sequence[CompanySettingOverride]:
-        self.db.execute(
-            delete(CompanySettingOverride).where(
-                CompanySettingOverride.company_id == company_id,
-                CompanySettingOverride.key == key,
+        """Make the key's overrides exactly ``items``. A row whose value and note do
+        not change keeps its ``updated_at``, so replacing the whole list never
+        reorders the same-level tie-break."""
+        existing = {(r.scope_type, r.scope_value): r for r in self.list_for_key(company_id, key)}
+        wanted = {(i["scope_type"], i["scope_value"]) for i in items}
+        for pair, gone in existing.items():
+            if pair not in wanted:
+                self.db.delete(gone)
+        self.db.flush()
+        start = utcnow()
+        result: list[CompanySettingOverride] = []
+        for position, item in enumerate(items):
+            # Rows saved together: the later in the list counts as set later, so the
+            # same-level tie-break never falls to a random id.
+            now = start + timedelta(microseconds=position)
+            kept = existing.get((item["scope_type"], item["scope_value"]))
+            if kept is None:
+                row = CompanySettingOverride(
+                    company_id=company_id,
+                    key=key,
+                    scope_type=item["scope_type"],
+                    scope_value=item["scope_value"],
+                    value=item["value"],
+                    note=item.get("note"),
+                    created_at=now,
+                    updated_at=now,
+                )
+                self.db.add(row)
+            elif (row := kept).value != item["value"] or row.note != item.get("note"):
+                row.value = item["value"]
+                row.note = item.get("note")
+                row.updated_at = now
+            result.append(row)
+        self.db.flush()
+        return result
+
+
+class SettingsLookupRepository:
+    """The names and memberships the settings engine shows beside a value: who a
+    scope id is, which groups a person is in, who made a change. Reads only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def employee(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> Any:
+        from app.modules.hr.models import Employee
+
+        return self.db.scalar(
+            select(Employee).where(
+                Employee.company_id == company_id,
+                Employee.id == employee_id,
+                Employee.deleted_at.is_(None),
             )
         )
-        now = utcnow()
-        created: list[CompanySettingOverride] = []
-        for item in items:
-            row = CompanySettingOverride(
-                company_id=company_id,
-                key=key,
-                scope_type=item["scope_type"],
-                scope_value=item["scope_value"],
-                value=item["value"],
-                note=item.get("note"),
-                created_at=now,
-                updated_at=now,
+
+    def employee_for_user(self, company_id: uuid.UUID, user_id: uuid.UUID) -> Any:
+        from app.modules.hr.models import Employee
+
+        return self.db.scalar(
+            select(Employee).where(
+                Employee.company_id == company_id,
+                Employee.user_id == user_id,
+                Employee.deleted_at.is_(None),
             )
-            self.db.add(row)
-            created.append(row)
-        self.db.flush()
-        return created
+        )
+
+    def scope_exists(self, company_id: uuid.UUID, scope_type: str, target_id: uuid.UUID) -> bool:
+        from app.modules.hr.models import Department, Employee, EmployeeGroup
+
+        model_map: dict[str, Any] = {
+            "employee": Employee,
+            "department": Department,
+            "location": CompanyLocation,
+            "group": EmployeeGroup,
+        }
+        model = model_map[scope_type]
+        found = self.db.scalar(
+            select(model.id).where(
+                model.id == target_id,
+                model.company_id == company_id,
+                model.deleted_at.is_(None),
+            )
+        )
+        return found is not None
+
+    def scope_labels(
+        self, company_id: uuid.UUID, ids_by_type: dict[str, set[str]]
+    ) -> dict[tuple[str, str], str]:
+        """Display names for scope ids, one query per scope type in use. A soft-deleted
+        target keeps its name, so an old override still reads sensibly."""
+        from app.modules.hr.models import Department, Employee, EmployeeGroup
+
+        labels: dict[tuple[str, str], str] = {}
+
+        def _uuids(values: set[str]) -> list[uuid.UUID]:
+            out: list[uuid.UUID] = []
+            for v in values:
+                try:
+                    out.append(uuid.UUID(v))
+                except ValueError:
+                    continue
+            return out
+
+        if ids := _uuids(ids_by_type.get("employee", set())):
+            for emp in self.db.scalars(
+                select(Employee).where(Employee.company_id == company_id, Employee.id.in_(ids))
+            ):
+                name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                labels[("employee", str(emp.id))] = f"{name} ({emp.employee_code})"
+        simple: tuple[tuple[str, Any], ...] = (
+            ("department", Department),
+            ("location", CompanyLocation),
+            ("group", EmployeeGroup),
+        )
+        for scope_type, model in simple:
+            if ids := _uuids(ids_by_type.get(scope_type, set())):
+                for row_id, name in self.db.execute(
+                    select(model.id, model.name).where(
+                        model.company_id == company_id, model.id.in_(ids)
+                    )
+                ):
+                    labels[(scope_type, str(row_id))] = str(name)
+        return labels
+
+    def group_ids_with_member(
+        self, company_id: uuid.UUID, group_ids: set[str], employee_id: uuid.UUID
+    ) -> frozenset[str]:
+        """Which of ``group_ids`` the person is in now (live membership)."""
+        from app.modules.hr.service import GroupService
+
+        svc = GroupService(self.db)
+        found: set[str] = set()
+        for gid in group_ids:
+            try:
+                parsed = uuid.UUID(gid)
+            except ValueError:
+                continue
+            if svc.is_member(company_id, parsed, employee_id):
+                found.add(gid)
+        return frozenset(found)
+
+    def group_members(self, company_id: uuid.UUID, group_id: str) -> set[uuid.UUID]:
+        from app.modules.hr.service import GroupService
+
+        try:
+            parsed = uuid.UUID(group_id)
+        except ValueError:
+            return set()
+        return GroupService(self.db).member_ids(company_id, parsed)
+
+    def actor_names(self, company_id: uuid.UUID, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """A person's name for each user id, from their employee record; their
+        sign-in email when they have none (an owner who is not on the payroll)."""
+        from app.modules.hr.models import Employee
+
+        if not user_ids:
+            return {}
+        names: dict[uuid.UUID, str] = {}
+        for user_id, first, last in self.db.execute(
+            select(Employee.user_id, Employee.first_name, Employee.last_name).where(
+                Employee.company_id == company_id, Employee.user_id.in_(user_ids)
+            )
+        ):
+            if user_id is not None:
+                names[user_id] = f"{first} {last or ''}".strip()
+        for user_id, email in self.db.execute(
+            select(User.id, User.email).where(
+                User.company_id == company_id, User.id.in_(user_ids - set(names))
+            )
+        ):
+            names[user_id] = str(email)
+        return names
+
+    def company_country(self, company_id: uuid.UUID) -> str:
+        country = self.db.scalar(select(Company.country).where(Company.id == company_id))
+        return str(country or "")
 
 
 class RolePermissionRepository:

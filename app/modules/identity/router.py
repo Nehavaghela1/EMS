@@ -2,7 +2,7 @@ import hashlib
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -56,10 +56,22 @@ from app.modules.identity.schemas import (
     PermissionMatrixUpdateRequest,
     ResetPasswordRequest,
     SessionResponse,
+    SettingEffectiveResponse,
+    SettingHistoryResponse,
+    SettingImpactResponse,
+    SettingOverrideItem,
     SettingOverridesResponse,
     SettingOverridesUpdateRequest,
+    SettingSearchResponse,
+    SettingsEffectiveResponse,
+    SettingsExportResponse,
+    SettingsImportApplyResponse,
+    SettingsImportPreviewResponse,
+    SettingsImportRequest,
+    SettingsResetRequest,
     SettingsResponse,
     SettingsUpdateRequest,
+    SettingValueRequest,
     SwitchWorkspaceRequest,
     TokenResponse,
     UnmaskedCompanyDetailResponse,
@@ -553,11 +565,182 @@ def update_permission_matrix(
 @limiter.limit("60/minute", key_func=get_user_or_ip_key)
 def get_company_settings(
     request: Request,
+    changed_only: bool = False,
+    box: str | None = Query(default=None, max_length=40),
     db: Session = Depends(get_tenant_db),
     user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
 ):
-    """Every setting the caller may see (each setting asks the matrix itself)."""
-    return SettingsService(db).list_settings(user)
+    """Every setting the caller may see (each setting asks the matrix itself), with
+    where each value came from. ``changed_only`` lists what moved off default (S18)."""
+    return SettingsService(db).list_settings(user, changed_only=changed_only, box=box)
+
+
+# Package 11 — the settings engine. Every route lets any company user in; each setting's
+# own permission is checked in the service, as for the two routes above.
+
+
+@companies_router.get("/me/settings/search", response_model=SettingSearchResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def search_company_settings(
+    request: Request,
+    q: str = Query(min_length=2, max_length=100),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S16: settings whose label, description, key, box or page match."""
+    return SettingsService(db).search(user, q)
+
+
+@companies_router.get("/me/settings/effective", response_model=SettingsEffectiveResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_effective_settings(
+    request: Request,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S10: every setting as one person actually gets it, and the rule behind each."""
+    return SettingsService(db).effective_all(user, employee_id)
+
+
+@companies_router.get("/me/settings/recent", response_model=SettingHistoryResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_recent_setting_changes(
+    request: Request,
+    limit: int = Query(default=8, ge=1, le=20),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S25: the last few settings anyone in the company changed."""
+    return SettingsService(db).recent(user, limit)
+
+
+@companies_router.get("/me/settings/export", response_model=SettingsExportResponse)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def export_company_settings(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S17: the company's settings as a file."""
+    response.headers["Content-Disposition"] = 'attachment; filename="settings.json"'
+    return SettingsService(db).export(user)
+
+
+@companies_router.post("/me/settings/import/preview", response_model=SettingsImportPreviewResponse)
+@limiter.limit("20/minute", key_func=get_user_or_ip_key)
+def preview_settings_import(
+    request: Request,
+    data: SettingsImportRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S17: every value an import would change; nothing is written."""
+    return SettingsService(db).import_preview(user, data)
+
+
+@companies_router.post("/me/settings/import/apply", response_model=SettingsImportApplyResponse)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def apply_settings_import(
+    request: Request,
+    data: SettingsImportRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S17: apply an import. Statutory and country-specific settings are never carried."""
+    return SettingsService(db).import_apply(user, data)
+
+
+@companies_router.post("/me/settings/reset", response_model=SettingsResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def reset_company_settings(
+    request: Request,
+    data: SettingsResetRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S4, S15: the listed settings back to their defaults, all or nothing."""
+    return SettingsService(db).reset_settings(user, data.keys)
+
+
+@companies_router.put("/me/settings/{key}", response_model=SettingsResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def set_company_setting(
+    request: Request,
+    key: str,
+    data: SettingValueRequest,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """One company value; null puts it back to the default."""
+    return SettingsService(db).set_value(user, key, data.value)
+
+
+@companies_router.get("/me/settings/{key}/effective", response_model=SettingEffectiveResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_effective_setting(
+    request: Request,
+    key: str,
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S10: what this person gets for one setting, and which rule produced it."""
+    return SettingsService(db).effective(user, key, employee_id)
+
+
+@companies_router.get("/me/settings/{key}/history", response_model=SettingHistoryResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_setting_history(
+    request: Request,
+    key: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S14: the last changes to a setting, read from the audit log."""
+    return SettingsService(db).history(user, key, limit)
+
+
+@companies_router.get("/me/settings/{key}/impact", response_model=SettingImpactResponse)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def get_setting_impact(
+    request: Request,
+    key: str,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S13: for a money setting, from which payroll period a change applies."""
+    return SettingsService(db).impact(user, key)
+
+
+@companies_router.post("/me/settings/{key}/overrides", response_model=SettingOverridesResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def add_setting_override(
+    request: Request,
+    key: str,
+    data: SettingOverrideItem,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S9: add one scope's override, or replace its value and note."""
+    return SettingsService(db).add_override(user, key, data)
+
+
+@companies_router.delete(
+    "/me/settings/{key}/overrides/{override_id}", response_model=SettingOverridesResponse
+)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def remove_setting_override(
+    request: Request,
+    key: str,
+    override_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("company.profile", PermissionLevel.view)),
+):
+    """S9: remove one override; that scope returns to the company value."""
+    return SettingsService(db).remove_override(user, key, override_id)
 
 
 @companies_router.put("/me/settings", response_model=SettingsResponse)
