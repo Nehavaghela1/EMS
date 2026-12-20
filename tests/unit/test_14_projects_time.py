@@ -56,12 +56,12 @@ def test_seconds_to_billable_hours():
 
 
 def test_overtime_amount_round_half_up():
-    assert compute_overtime_amount(
-        Decimal("2.50"), Decimal("40.00"), Decimal("1.50")
-    ) == Decimal("150.00")
-    assert compute_overtime_amount(
-        Decimal("1.005"), Decimal("10.00"), Decimal("1.00")
-    ) == Decimal("10.05")
+    assert compute_overtime_amount(Decimal("2.50"), Decimal("40.00"), Decimal("1.50")) == Decimal(
+        "150.00"
+    )
+    assert compute_overtime_amount(Decimal("1.005"), Decimal("10.00"), Decimal("1.00")) == Decimal(
+        "10.05"
+    )
 
 
 def test_utilization_pct_and_classification():

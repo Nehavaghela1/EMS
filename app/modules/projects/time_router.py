@@ -139,9 +139,7 @@ async def save_weekly_grid(
 ):
     emp_id = await _resolve_employee_id(db, current_user.company_id, current_user.id)
     svc = ProjectTimeService(db)
-    return await svc.save_weekly_grid(
-        current_user.company_id, emp_id, body.week_start, body.cells
-    )
+    return await svc.save_weekly_grid(current_user.company_id, emp_id, body.week_start, body.cells)
 
 
 @time_router.post("/time/weekly-grid/copy-previous")
