@@ -1580,4 +1580,77 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/payroll/runs/{run_id}/compare/{employee_id}"): RouteRequirement(
         "payroll.runs", PermissionLevel.view, PermissionScope.company
     ),
+    # Package 10: running an appraisal cycle.
+    **{
+        (m, f"/api/v1/performance/appraisal-cycles{p}"): RouteRequirement(
+            "performance.cycles", lvl, PermissionScope.company
+        )
+        for m, p, lvl in (
+            ("GET", "", PermissionLevel.view),
+            ("POST", "", PermissionLevel.configure),
+            ("GET", "/criteria-fields", PermissionLevel.view),
+            ("GET", "/{cycle_id}", PermissionLevel.view),
+            ("PATCH", "/{cycle_id}", PermissionLevel.configure),
+            ("POST", "/{cycle_id}/submit", PermissionLevel.configure),
+            ("POST", "/{cycle_id}/start", PermissionLevel.configure),
+            ("GET", "/{cycle_id}/monitor", PermissionLevel.view),
+            ("GET", "/{cycle_id}/approvals", PermissionLevel.configure),
+        )
+    },
+    **{
+        (m, f"/api/v1/performance/appraisal-cycles/{{cycle_id}}{p}"): RouteRequirement(
+            "performance.assignment", lvl, PermissionScope.company
+        )
+        for m, p, lvl in (
+            ("GET", "/roster", PermissionLevel.view),
+            ("POST", "/roster", PermissionLevel.configure),
+            ("DELETE", "/roster/{employee_id}", PermissionLevel.configure),
+            ("GET", "/reviewers", PermissionLevel.view),
+            ("PUT", "/reviewers/{employee_id}", PermissionLevel.configure),
+        )
+    },
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hike-budget"): RouteRequirement(
+        "performance.hike", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes"): RouteRequirement(
+        "performance.hike", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/{employee_id}"): (
+        RouteRequirement("performance.hike", PermissionLevel.operate, PermissionScope.team)
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/approve"): RouteRequirement(
+        "performance.hike", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization"): RouteRequirement(
+        "performance.normalization", PermissionLevel.view, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization/{employee_id}"): (
+        RouteRequirement(
+            "performance.normalization", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/publish"): RouteRequirement(
+        "performance.publish", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/appraisal-forms/{form_id}/approve"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/performance/appraisal-forms/{form_id}/return"): RouteRequirement(
+        "performance.cycles", PermissionLevel.configure, PermissionScope.company
+    ),
+    **{
+        (m, f"/api/v1/performance{p}"): RouteRequirement(
+            "performance.reviews", PermissionLevel.operate, PermissionScope.own
+        )
+        for m, p in (
+            ("GET", "/my-reviews"),
+            ("GET", "/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}"),
+            ("PUT", "/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}"),
+            ("POST", "/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}/submit"),
+            ("POST", "/appraisal-cycles/{cycle_id}/extension-request"),
+        )
+    },
+    ("GET", "/api/v1/performance/team-dashboard"): RouteRequirement(
+        "performance.reviews", PermissionLevel.view, PermissionScope.team
+    ),
 }

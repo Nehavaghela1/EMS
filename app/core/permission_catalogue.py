@@ -455,6 +455,30 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
+    # Package 10: 9A named these three with the other four but did not add them; added
+    # here with the same names (CC_PROMPT_10 Part F).
+    "performance.assignment": (
+        "Who is in a cycle and who reviews whom",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "performance.normalization": (
+        "Normalize appraisal ratings",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    "performance.hike": (
+        "Appraisal salary hikes",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
+        },
+    ),
     "performance.goals": (
         "Goals",
         {

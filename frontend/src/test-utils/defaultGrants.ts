@@ -502,6 +502,21 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "performance.assignment": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.normalization": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.hike": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "performance.goals": {
       "level": "operate",
       "mode": "default",
@@ -821,6 +836,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "performance.cycles": {
       "level": "view",
+      "mode": "default",
+      "scope": "team"
+    },
+    "performance.hike": {
+      "level": "operate",
       "mode": "default",
       "scope": "team"
     },
@@ -1243,6 +1263,21 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "performance.publish": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.assignment": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.normalization": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.hike": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },

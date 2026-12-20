@@ -25,6 +25,7 @@ celery_app = Celery(
         "app.workers.tasks.platform",
         "app.workers.tasks.hr",
         "app.workers.tasks.projects",
+        "app.workers.tasks.performance",
     ],
 )
 
@@ -96,6 +97,12 @@ celery_app.conf.beat_schedule = {
     # Package UI-03: a calendar reminder fires at the minute it was set for.
     "sweep-calendar-reminders-every-minute": {
         "task": "app.workers.tasks.platform.sweep_calendar_reminders_task",
+        "schedule": crontab(),
+    },
+    # Package 10 (A7): an approved hike becomes a salary revision at its push date and
+    # time. Every minute, so "29 August at 10 am" means 10 am; the task is idempotent.
+    "push-due-appraisal-hikes-every-minute": {
+        "task": "app.workers.tasks.performance.push_due_hikes_task",
         "schedule": crontab(),
     },
 }

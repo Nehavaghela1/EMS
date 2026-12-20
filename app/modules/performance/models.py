@@ -107,6 +107,41 @@ class PerformanceCycle(TenantBase):
         server_default=text("""'{"Goals": 100}'::jsonb"""),
     )
 
+    # -- Package 10: the cycle wizard (PERFORMANCE_SPEC 38-45, 55). --------------
+    #: appraisal | hike (a hike-only cycle has no forms, section 45).
+    kind: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="appraisal", server_default="appraisal"
+    )
+    #: template | scratch: how the wizard was started (A0).
+    source: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    guideline_document_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    #: Applicability criteria, all of which must hold (step 2).
+    applicability: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    salary_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    #: The resolved configuration, copied from the template and never read live (B1).
+    config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    #: Period name -> {"start": date, "end": date}; "process" is mandatory (step 10).
+    periods: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    default_hike_percent: Mapped[Decimal | None] = mapped_column(SANumeric(5, 2), nullable=True)
+    hike_push_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    hike_pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: D3 level 1: may raters submit anonymously at all.
+    anonymity_allowed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    #: D7: the auto-filled rating word is locked by default.
+    rating_lock: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     goals: Mapped[list["PerformanceGoal"]] = relationship(
         "PerformanceGoal", cascade="all, delete-orphan", passive_deletes=True
     )
@@ -614,3 +649,168 @@ class AppraisalTemplateWeight(TenantBase):
     )
     method: Mapped[str] = mapped_column(String(30), nullable=False)
     weight: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+
+
+# --- Package 10: running a cycle -------------------------------------------------
+
+
+class CycleMember(TenantBase):
+    """RLS: Yes. One employee on a cycle's roster (Manage User, section 44).
+
+    The criteria fill the roster at Submit; the admin may then add anyone (``source``
+    manual) or exclude anyone. An excluded row stays so a re-sync does not bring the
+    person back. ``final_score`` and ``band_name`` are written by the backend when the
+    last reviewer's form is approved; nothing else writes them."""
+
+    __tablename__ = "performance_cycle_members"
+    __table_args__ = (
+        UniqueConstraint("cycle_id", "employee_id", name="uq_performance_cycle_members"),
+    )
+
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: criteria | manual
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default="criteria")
+    excluded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    final_score: Mapped[Decimal | None] = mapped_column(SANumeric(6, 2), nullable=True)
+    band_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    #: Set when the employee asks for more time after a deadline locked them out.
+    extension_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class CycleReviewer(TenantBase):
+    """RLS: Yes. A reviewer level resolved to a named person at Start (B3).
+
+    It is never re-resolved: a manager change mid-cycle leaves this row alone, and only
+    an admin reassigning it deliberately (``assigned_by`` admin) moves the review."""
+
+    __tablename__ = "performance_cycle_reviewers"
+    __table_args__ = (
+        UniqueConstraint(
+            "cycle_id", "employee_id", "level_order", name="uq_performance_cycle_reviewers"
+        ),
+    )
+
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    level_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    reviewer_employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    requires_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: rule | admin
+    assigned_by: Mapped[str] = mapped_column(String(10), nullable=False, default="rule")
+
+
+class AppraisalForm(TenantBase):
+    """RLS: Yes. One filled-in form: self, multi-rater or manager (section 22).
+
+    ``author_employee_id`` is kept for integrity only. When ``is_anonymous`` is true the
+    schema layer never serialises it (D3, section 56)."""
+
+    __tablename__ = "appraisal_forms"
+    __table_args__ = (
+        UniqueConstraint(
+            "cycle_id",
+            "employee_id",
+            "form_type",
+            "author_employee_id",
+            "level_order",
+            name="uq_appraisal_forms_one_per_author",
+        ),
+    )
+
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: self | multi_rater | manager
+    form_type: Mapped[str] = mapped_column(String(12), nullable=False)
+    author_employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: The reviewer level for a manager form; 0 otherwise.
+    level_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rater_assignment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("review_raters.id", ondelete="CASCADE"), nullable=True
+    )
+    #: draft | submitted | pending_approval | returned | approved
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
+    is_anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    document_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    overall_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    return_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    score: Mapped[Decimal | None] = mapped_column(SANumeric(6, 2), nullable=True)
+
+    entries: Mapped[list["AppraisalFormEntry"]] = relationship(
+        "AppraisalFormEntry",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="AppraisalFormEntry.display_order",
+    )
+
+
+class AppraisalFormEntry(TenantBase):
+    """RLS: Yes. One rated or commented item on a form."""
+
+    __tablename__ = "appraisal_form_entries"
+    __table_args__ = (
+        UniqueConstraint("form_id", "method", "item_key", name="uq_appraisal_form_entries_item"),
+    )
+
+    form_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("appraisal_forms.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: kra | goals | competency | review_questions
+    method: Mapped[str] = mapped_column(String(30), nullable=False)
+    #: The KRA, goal, competency or question id, as text.
+    item_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    item_label: Mapped[str] = mapped_column(String(500), nullable=False)
+    rating: Mapped[Decimal | None] = mapped_column(SANumeric(5, 2), nullable=True)
+    is_na: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class CycleHike(TenantBase):
+    """RLS: Yes. One employee's hike in a cycle (step 8, section 45).
+
+    Money is Decimal, half-up to the paisa. ``salary_id`` is set by the scheduled push
+    when it writes the revision; a row with it set is never pushed again."""
+
+    __tablename__ = "performance_cycle_hikes"
+    __table_args__ = (
+        UniqueConstraint("cycle_id", "employee_id", name="uq_performance_cycle_hikes"),
+    )
+
+    cycle_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("performance_cycles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    current_ctc: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    hike_percent: Mapped[Decimal] = mapped_column(SANumeric(5, 2), nullable=False)
+    new_ctc: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    #: proposed | approved | pushed | failed
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="proposed")
+    proposed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    salary_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("employee_salaries.id"), nullable=True
+    )
+    pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    push_error: Mapped[str | None] = mapped_column(String(300), nullable=True)

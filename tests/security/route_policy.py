@@ -911,4 +911,86 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/performance/cycles/{cycle_id}/publish"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    # Package 10: running an appraisal cycle.
+    ("GET", "/api/v1/performance/appraisal-cycles"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/performance/appraisal-cycles"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/performance/appraisal-cycles/criteria-fields"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PATCH", "/api/v1/performance/appraisal-cycles/{cycle_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/submit"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/start"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/monitor"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/roster"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/roster"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("DELETE", "/api/v1/performance/appraisal-cycles/{cycle_id}/roster/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/reviewers"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/reviewers/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hike-budget"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes"): ROLES(
+        UserRole.hr_admin, UserRole.owner, UserRole.manager
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner, UserRole.manager
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/approve"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization/{employee_id}"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/publish"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/approvals"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-forms/{form_id}/approve"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    ("POST", "/api/v1/performance/appraisal-forms/{form_id}/return"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    # The forms: who may write which one is decided in the service (Rule 9: 404).
+    ("GET", "/api/v1/performance/my-reviews"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}"): (
+        AUTHENTICATED
+    ),
+    ("PUT", "/api/v1/performance/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}"): (
+        AUTHENTICATED
+    ),
+    (
+        "POST",
+        "/api/v1/performance/appraisal-cycles/{cycle_id}/forms/{form_type}/{employee_id}/submit",
+    ): AUTHENTICATED,
+    ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/extension-request"): AUTHENTICATED,
+    ("GET", "/api/v1/performance/team-dashboard"): ROLES(
+        UserRole.hr_admin, UserRole.owner, UserRole.manager
+    ),
 }
