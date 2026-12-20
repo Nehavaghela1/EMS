@@ -792,6 +792,25 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/projects/portal/projects/{project_id}/milestones"): RouteRequirement(
         "projects.projects", PermissionLevel.view, PermissionScope.own
     ),
+    # Package 16 — Gantt & Workflow Rules
+    ("GET", "/api/v1/projects/{project_id}/gantt"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/{project_id}/dependencies"): RouteRequirement(
+        "projects.projects", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/{project_id}/baselines"): RouteRequirement(
+        "projects.projects", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/{project_id}/baselines"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/projects/workflow-rules"): RouteRequirement(
+        "projects.projects", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/projects/workflow-rules"): RouteRequirement(
+        "projects.projects", PermissionLevel.view, PermissionScope.company
+    ),
     ("GET", "/api/v1/companies/me/permissions"): RouteRequirement(
         "company.permissions", PermissionLevel.view, PermissionScope.company
     ),

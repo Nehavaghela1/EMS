@@ -890,6 +890,14 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/projects/portal/projects"): AUTHENTICATED,
     ("GET", "/api/v1/projects/portal/projects/{project_id}/tasks"): AUTHENTICATED,
     ("GET", "/api/v1/projects/portal/projects/{project_id}/milestones"): AUTHENTICATED,
+    ("GET", "/api/v1/projects/{project_id}/gantt"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("POST", "/api/v1/projects/{project_id}/dependencies"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
+    ("POST", "/api/v1/projects/{project_id}/baselines"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("GET", "/api/v1/projects/{project_id}/baselines"): ROLES(UserRole.owner, UserRole.hr_admin),
+    ("POST", "/api/v1/projects/workflow-rules"): AUTHENTICATED,
+    ("GET", "/api/v1/projects/workflow-rules"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("GET", "/api/v1/search"): AUTHENTICATED,
     ("GET", "/api/v1/shifts"): AUTHENTICATED,
     ("POST", "/api/v1/shifts"): ROLES(UserRole.hr_admin),
