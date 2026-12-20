@@ -59,13 +59,13 @@ from app.modules.payroll.router import (
 from app.modules.payroll.router import (
     dashboard_router as payroll_dashboard_router,
 )
-from app.modules.performance.cycle_router import router as performance_cycle_run_router
 from app.modules.performance.continuous_router import router as performance_continuous_router
-from app.modules.performance.library_router import router as performance_library_router
-from app.modules.performance.skills_router import router as performance_skills_router
-from app.modules.performance.methods_router import router as performance_methods_router
+from app.modules.performance.cycle_router import router as performance_cycle_run_router
 from app.modules.performance.eval_methods_router import router as eval_methods_router
+from app.modules.performance.library_router import router as performance_library_router
+from app.modules.performance.methods_router import router as performance_methods_router
 from app.modules.performance.router import performance_router
+from app.modules.performance.skills_router import router as performance_skills_router
 from app.modules.performance.template_router import router as performance_templates_router
 from app.modules.platform.router import (
     announcements_router,

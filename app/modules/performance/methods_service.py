@@ -314,7 +314,9 @@ class MethodsService:
                 for s in skills_rows
             ],
             feedbacks=self.list_feedback_for_employee(company_id, employee_id),
-            summaries=[{"id": str(sm.id), "summary": getattr(sm, "summary", "")} for sm in summaries],
+            summaries=[
+                {"id": str(sm.id), "summary": getattr(sm, "summary", "")} for sm in summaries
+            ],
         )
 
     def appraisal_tab_visibility(
