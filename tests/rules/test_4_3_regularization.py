@@ -49,6 +49,7 @@ from app.modules.time_leave.models import (
     RegularizationStatus,
 )
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 from tests.rules.test_4_2_punch import _create_employee, _link_user_to_employee
 
 ATT = "/api/v1/attendance"
@@ -69,7 +70,7 @@ def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _day(days_ago: int) -> date:
-    return utcnow().date() - timedelta(days=days_ago)
+    return default_company_today() - timedelta(days=days_ago)
 
 
 def _at(day: date, hour: int, minute: int = 0, second: int = 0) -> datetime:
@@ -1059,7 +1060,7 @@ def test_part_2a_weekly_off_with_no_punch_is_refused(client: TestClient, db: Ses
     ctx = org["ctx"]
     bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
     # Find recent Saturday (isoweekday 6) within 30 days
-    today = utcnow().date()
+    today = default_company_today()
     days_back = 1
     while (today - timedelta(days=days_back)).isoweekday() != 6:
         days_back += 1
@@ -1095,7 +1096,7 @@ def test_part_2a_weekly_off_with_no_punch_is_refused(client: TestClient, db: Ses
 def test_part_2a_weekly_off_with_punch_is_accepted(client: TestClient, db: Session, org) -> None:
     ctx = org["ctx"]
     bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
-    today = utcnow().date()
+    today = default_company_today()
     days_back = 1
     while (today - timedelta(days=days_back)).isoweekday() != 6:
         days_back += 1
@@ -1128,7 +1129,7 @@ def test_part_2a_holiday_with_no_punch_is_refused(client: TestClient, db: Sessio
     ctx = org["ctx"]
     bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
     # Pick a weekday (e.g. Wednesday, isoweekday 3) within 30 days
-    today = utcnow().date()
+    today = default_company_today()
     days_back = 1
     while (today - timedelta(days=days_back)).isoweekday() != 3:
         days_back += 1
@@ -1175,7 +1176,7 @@ def test_part_2a_hr_path_still_regularizes_weekly_off_either_way(
 ) -> None:
     ctx = org["ctx"]
     bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
-    today = utcnow().date()
+    today = default_company_today()
     days_back = 1
     while (today - timedelta(days=days_back)).isoweekday() != 7:  # Sunday
         days_back += 1
@@ -1219,7 +1220,7 @@ def test_part_2a_six_day_company_accepts_saturday_request(
     db.commit()
 
     try:
-        today = utcnow().date()
+        today = default_company_today()
         days_back = 1
         while (today - timedelta(days=days_back)).isoweekday() != 6:  # Saturday
             days_back += 1

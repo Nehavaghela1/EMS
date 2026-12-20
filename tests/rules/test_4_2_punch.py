@@ -41,6 +41,7 @@ from app.modules.time_leave.models import (
     PunchSource,
 )
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 
 CHECK_IN = "/api/v1/attendance/check-in"
 CHECK_OUT = "/api/v1/attendance/check-out"
@@ -187,7 +188,7 @@ def test_multiple_in_out_intervals_computes_worked_hours_sum(
     emp_headers, emp_user = _link_user_to_employee(
         db, company_a.company_id, emp["id"], UserRole.employee
     )
-    today = utcnow().date()
+    today = default_company_today()
 
     # Create an attendance row with 4 punches:
     # 09:00 in -> 12:00 out (3 hrs)
@@ -269,7 +270,7 @@ def test_R3_punch_on_approved_leave_gives_specific_message(
 ) -> None:
     emp = _create_employee(client, company_a.hr_headers)
     emp_headers, _ = _link_user_to_employee(db, company_a.company_id, emp["id"], UserRole.employee)
-    today = utcnow().date()
+    today = default_company_today()
 
     # Create leave type and an approved leave for today
     lt = LeaveType(
@@ -312,7 +313,7 @@ def test_R3_punch_on_approved_leave_gives_specific_message(
 def test_R3_punch_in_on_a_weekend_is_allowed_and_recorded(
     client: TestClient, db: Session, company_a: TenantContext
 ) -> None:
-    today = utcnow().date()
+    today = default_company_today()
     # ISO weekday: Mon=1, Sun=7
     today_iso_weekday = today.isoweekday()
 
@@ -348,7 +349,7 @@ def test_R3_punch_in_on_a_weekend_is_allowed_and_recorded(
 def test_R3_punch_in_on_a_holiday_is_allowed_and_recorded(
     client: TestClient, db: Session, company_a: TenantContext
 ) -> None:
-    today = utcnow().date()
+    today = default_company_today()
 
     # Create a mandatory holiday for today
     holiday = Holiday(
@@ -413,7 +414,7 @@ def test_R4_punch_out_closes_open_record_after_midnight(
 ) -> None:
     emp = _create_employee(client, company_a.hr_headers)
     emp_headers, _ = _link_user_to_employee(db, company_a.company_id, emp["id"], UserRole.employee)
-    yesterday = utcnow().date() - timedelta(days=1)
+    yesterday = default_company_today() - timedelta(days=1)
     yesterday_time = utcnow() - timedelta(hours=10)
 
     # Directly create an open attendance record from yesterday night
@@ -444,7 +445,7 @@ def test_R5_hours_worked_and_status_thresholds(
     emp_headers, _ = _link_user_to_employee(db, company_a.company_id, emp["id"], UserRole.employee)
 
     # 1. Under 1 hour worked -> status absent
-    today = utcnow().date()
+    today = default_company_today()
     att = Attendance(
         company_id=company_a.company_id,
         employee_id=uuid.UUID(emp["id"]),
@@ -570,7 +571,7 @@ def test_R7_past_day_left_open_marked_mispunch_at_next_punch_in(
 ) -> None:
     emp = _create_employee(client, company_a.hr_headers)
     emp_headers, _ = _link_user_to_employee(db, company_a.company_id, emp["id"], UserRole.employee)
-    past_date = utcnow().date() - timedelta(days=2)
+    past_date = default_company_today() - timedelta(days=2)
 
     past_open = Attendance(
         company_id=company_a.company_id,
@@ -672,7 +673,7 @@ def test_R10_concurrent_punch_ins_give_one_201_and_one_409() -> None:
     assert settings.TEST_DATABASE_URL is not None
     engine = create_engine(settings.TEST_DATABASE_URL, pool_size=5, max_overflow=2)
     cid = uuid.uuid4()
-    today = utcnow().date()
+    today = default_company_today()
     try:
         with Session(engine) as setup:
             setup.add(
