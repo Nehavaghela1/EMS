@@ -145,7 +145,7 @@ def explain(resolution: Resolution, *, when: str | None = None) -> str:
     winner = resolution.winner
     assert winner is not None
     label = winner.scope_label or winner.scope_value
-    sentence = f"{label} ({SCOPE_NAMES.get(winner.scope_type, winner.scope_type).lower()}) override"
+    sentence = f"{label} ({SCOPE_NAMES[winner.scope_type].lower()}) override"
     if winner.set_by and when:
         sentence += f", set by {winner.set_by} on {when}"
     elif winner.set_by:

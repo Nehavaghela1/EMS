@@ -222,6 +222,12 @@ def test_R6_explanations():
     assert explain(tied) == (
         "Sales (group) override. Also matches Night crew; the most recently set override wins"
     )
+    # Two others tied: both named, comma-separated (killed mutant explain_32).
+    third = replace(_o("group", "w", scope_value="g3"), scope_label="", set_at=T0)
+    two = Resolution(value="z", source="override", winner=winner, tied=(loser, third))
+    assert explain(two) == (
+        "Sales (group) override. Also matches Night crew, g3; the most recently set override wins"
+    )
 
 
 # --------------------------------------------------------------------------- R7
