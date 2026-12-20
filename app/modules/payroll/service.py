@@ -6538,6 +6538,17 @@ class PayrollHoldService:
             if run.status not in (PayrollRunStatus.approved, PayrollRunStatus.paid):
                 continue
             line = self.runs.payment_repo.for_employee(run.id, employee_id)
+            if line is not None and line.account_number_enc is not None:
+                # Package 9 F5: a written line keeps the bank details it was written with;
+                # a hold only switches it out of the file and a release back in. A later
+                # bank change never reaches an approved run.
+                if item.on_hold:
+                    line.excluded_reason = PAYMENT_EXCLUDED_ON_HOLD
+                elif line.excluded_reason == PAYMENT_EXCLUDED_ON_HOLD:
+                    line.excluded_reason = None
+                continue
+            # No bank details were ever written for this line (left out at approval):
+            # build it now, from the account as it is at this moment.
             if line is not None:
                 self.runs.payment_repo.delete(line)
             codes = self.runs.payment_repo.employee_codes(company_id, [employee_id])

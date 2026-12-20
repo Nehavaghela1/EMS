@@ -675,6 +675,17 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/payroll/runs/{id}"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/approve"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/preview"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/outcome"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/pending"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/batches"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): ROLES(UserRole.hr_admin),
+    ("PATCH", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}/mark-paid"): ROLES(
+        UserRole.hr_admin
+    ),
+    ("GET", "/api/v1/payroll/runs/{run_id}/batches/{batch_id}/statement"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/payroll/runs/{id}/unlock-attendance"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),

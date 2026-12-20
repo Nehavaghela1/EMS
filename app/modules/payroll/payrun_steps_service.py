@@ -30,6 +30,7 @@ from app.modules.payroll.models import (
     StatutoryConfig,
 )
 from app.modules.payroll.payrun_steps_repository import PayrunStepsRepository
+from app.modules.payroll.repository import PaymentBatchRepository
 from app.modules.platform.repository import AuditRepository
 from app.modules.platform.service import AuditService
 
@@ -585,6 +586,18 @@ class PayrunStepsService:
             )
 
         if unlock_window == "until_paid":
+            # Package 9 B4: a batch marked paid closes the window for the whole period.
+            paid_batch = PaymentBatchRepository(self.db).first_paid(company_id, run_id)
+            if paid_batch is not None:
+                self._refuse_unlock(
+                    company_id,
+                    actor_id,
+                    run_id,
+                    "paid",
+                    ConflictError(
+                        f"Unlock refused: payment batch '{paid_batch.name}' has been marked paid."
+                    ),
+                )
             if run.status == PayrollRunStatus.paid:
                 self._refuse_unlock(
                     company_id,
@@ -682,6 +695,10 @@ class PayrunStepsService:
         raise error
 
     # ── Steps & Country-driven Step 6 (8.7, 8.8) ─────────────────────────────
+
+    def configured_components(self, company_id: UUID) -> list[str]:
+        """The company's configured statutory components, as step 6 reads them."""
+        return self._get_step6_components(self._get_statutory_config(company_id))
 
     def _get_step6_components(self, cfg: StatutoryConfig | None) -> list[str]:
         if not cfg:

@@ -1505,3 +1505,116 @@ class SalaryRevisionItemOut(BaseModel):
     effective_from: date
     previous_ctc: Decimal | None
     revision_reason: str | None
+
+
+# --- Package 9 Part B: payment batches ---------------------------------------------
+
+
+class PaymentBatchCreate(BaseModel):
+    """No `employee_ids` means every line still waiting to be paid ("pay all at once")."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    employee_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=5000)
+
+
+class PaymentBatchUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class PaymentBatchPendingLine(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    amount: Decimal
+
+
+class PaymentBatchPending(BaseModel):
+    """Salaries still to be batched: the total, the count, and who (to pick a batch from)."""
+
+    amount: Decimal
+    employees: int
+    lines: list[PaymentBatchPendingLine] = []
+
+
+class PaymentBatchOut(BaseModel):
+    """The company account appears as bank, last four digits and IFSC only."""
+
+    id: uuid.UUID
+    payroll_run_id: uuid.UUID
+    name: str
+    description: str | None
+    account_bank_name: str | None
+    account_last4: str | None
+    account_ifsc: str | None
+    status: str
+    total_amount: Decimal
+    employee_count: int
+    marked_paid_at: datetime | None
+    created_at: datetime
+
+
+class PaymentBatchInstruction(BaseModel):
+    """One destination bank of a batch: how much goes to it, to how many people."""
+
+    bank_name: str
+    amount: Decimal
+    employees: int
+
+
+class PaymentBatchEmployee(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    name: str
+    bank_name: str | None
+    account_last4: str | None
+    ifsc_code: str | None
+    amount: Decimal
+
+
+class PaymentBatchDetail(PaymentBatchOut):
+    instructions: list[PaymentBatchInstruction]
+    employees: list[PaymentBatchEmployee]
+
+
+# --- Package 9 Part A: the payroll outcome of a finalized run (P49) ----------------
+
+
+class OutcomePayables(BaseModel):
+    """What the company pays its people. Only bank transfer is modelled (BLOCKERS B16)."""
+
+    bank_transfer: Decimal
+    bank_transfer_employees: int
+    left_out_employees: int
+    left_out_amount: Decimal
+    total: Decimal
+
+
+class OutcomeTax(BaseModel):
+    amount: Decimal
+    employees: int
+
+
+class OutcomeContribution(BaseModel):
+    """One configured statutory component: never a fixed list."""
+
+    component: str
+    employee_share: Decimal
+    employer_share: Decimal
+    other_charges: Decimal
+    total: Decimal
+    employees: int
+
+
+class RunOutcome(BaseModel):
+    run_id: uuid.UUID
+    year: int
+    month: int
+    payables: OutcomePayables
+    tax: OutcomeTax | None
+    contributions: list[OutcomeContribution]

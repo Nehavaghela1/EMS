@@ -19,6 +19,7 @@ from app.modules.payroll.models import (
     PayrollAdjustment,
     PayrollHold,
     PayrollItem,
+    PayrollPaymentBatch,
     PayrollRun,
     PayrollRunPayment,
     PayrollRunStatus,
@@ -2011,3 +2012,96 @@ def salary_rows(db: Session, company_id: uuid.UUID, employee_id: uuid.UUID) -> l
             .order_by(EmployeeSalary.effective_from, EmployeeSalary.created_at)
         )
     )
+
+
+class PaymentBatchRepository:
+    """Package 9 Part B. Queries only; the service decides and commits."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def run(self, company_id: uuid.UUID, run_id: uuid.UUID) -> PayrollRun | None:
+        return self.db.scalar(
+            select(PayrollRun).where(PayrollRun.id == run_id, PayrollRun.company_id == company_id)
+        )
+
+    def config(self, company_id: uuid.UUID) -> StatutoryConfig | None:
+        return self.db.scalar(
+            select(StatutoryConfig).where(StatutoryConfig.company_id == company_id)
+        )
+
+    def lines(self, company_id: uuid.UUID, run_id: uuid.UUID) -> list[PayrollRunPayment]:
+        return list(
+            self.db.scalars(
+                select(PayrollRunPayment)
+                .where(
+                    PayrollRunPayment.company_id == company_id,
+                    PayrollRunPayment.payroll_run_id == run_id,
+                )
+                .order_by(PayrollRunPayment.employee_code)
+            )
+        )
+
+    def items(self, company_id: uuid.UUID, run_id: uuid.UUID) -> list[PayrollItem]:
+        return list(
+            self.db.scalars(
+                select(PayrollItem).where(
+                    PayrollItem.company_id == company_id, PayrollItem.payroll_run_id == run_id
+                )
+            )
+        )
+
+    def batches(self, company_id: uuid.UUID, run_id: uuid.UUID) -> list[PayrollPaymentBatch]:
+        return list(
+            self.db.scalars(
+                select(PayrollPaymentBatch)
+                .where(
+                    PayrollPaymentBatch.company_id == company_id,
+                    PayrollPaymentBatch.payroll_run_id == run_id,
+                    PayrollPaymentBatch.deleted_at.is_(None),
+                )
+                .order_by(PayrollPaymentBatch.created_at, PayrollPaymentBatch.name)
+            )
+        )
+
+    def get(
+        self, company_id: uuid.UUID, run_id: uuid.UUID, batch_id: uuid.UUID
+    ) -> PayrollPaymentBatch | None:
+        return self.db.scalar(
+            select(PayrollPaymentBatch).where(
+                PayrollPaymentBatch.id == batch_id,
+                PayrollPaymentBatch.company_id == company_id,
+                PayrollPaymentBatch.payroll_run_id == run_id,
+                PayrollPaymentBatch.deleted_at.is_(None),
+            )
+        )
+
+    def first_paid(self, company_id: uuid.UUID, run_id: uuid.UUID) -> PayrollPaymentBatch | None:
+        """The first batch of a run marked paid, if any (it closes the unlock window)."""
+        return self.db.scalar(
+            select(PayrollPaymentBatch)
+            .where(
+                PayrollPaymentBatch.company_id == company_id,
+                PayrollPaymentBatch.payroll_run_id == run_id,
+                PayrollPaymentBatch.status == "paid",
+                PayrollPaymentBatch.deleted_at.is_(None),
+            )
+            .order_by(PayrollPaymentBatch.marked_paid_at)
+            .limit(1)
+        )
+
+    def employees(self, company_id: uuid.UUID, ids: list[uuid.UUID]) -> dict[uuid.UUID, Employee]:
+        if not ids:
+            return {}
+        rows = self.db.scalars(
+            select(Employee).where(Employee.company_id == company_id, Employee.id.in_(ids))
+        )
+        return {e.id: e for e in rows}
+
+    def add(self, row: PayrollPaymentBatch) -> None:
+        self.db.add(row)
+        self.db.flush()
+
+    def delete(self, row: PayrollPaymentBatch) -> None:
+        self.db.delete(row)
+        self.db.flush()

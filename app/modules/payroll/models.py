@@ -720,6 +720,46 @@ class PayrollRunPayment(TenantBase):
     account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     ifsc_code: Mapped[str | None] = mapped_column(String(11), nullable=True)
     excluded_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Package 9 B: the payment batch this line is paid in; a line is in at most one.
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("payroll_payment_batches.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+
+class PayrollPaymentBatch(TenantBase):
+    """RLS: Yes. Package 9 B (P50-P52): a group of an approved run's payment lines paid from
+    the company's payout account in one go. The account is copied in when the batch is made
+    (bank name, last four digits, IFSC), never the full number. Marking it paid is final: it
+    closes the run's unlock window under `until_paid` (D1)."""
+
+    __tablename__ = "payroll_payment_batches"
+    __table_args__ = (
+        CheckConstraint("status IN ('not_paid', 'paid')", name="ck_payroll_payment_batches_status"),
+    )
+
+    payroll_run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("payroll_runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    account_bank_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    account_ifsc: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="not_paid")
+    total_amount: Mapped[Decimal] = mapped_column(SANumeric(14, 2), nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    marked_paid_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    marked_paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReimbursementType(str, enum.Enum):

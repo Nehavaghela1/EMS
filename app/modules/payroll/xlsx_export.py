@@ -175,3 +175,98 @@ def generate_annual_earnings_xlsx(
         zf.writestr("xl/worksheets/sheet1.xml", sheet1)
 
     return buf.getvalue()
+
+
+_TABLE_CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>"""
+
+_TABLE_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"""
+
+_TABLE_WORKBOOK_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"""
+
+_TABLE_STYLES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><name val="Calibri"/><sz val="11"/></font>
+    <font><name val="Calibri"/><sz val="11"/><b val="true"/></font>
+  </fonts>
+  <fills count="2">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+  </fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/>
+  </cellXfs>
+</styleSheet>"""
+
+
+def _col(idx: int) -> str:
+    letters = ""
+    while idx > 0:
+        idx, rem = divmod(idx - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def generate_table_xlsx(
+    sheet_name: str, title_lines: list[str], headers: list[str], rows: list[list[str]]
+) -> bytes:
+    """Package 9: one sheet, a few bold title lines, a bold header row, then the rows.
+    Every value is written as text exactly as given; the caller formats money (Decimal)."""
+
+    def cell(c: int, r: int, value: str, bold: bool = False) -> str:
+        style = 1 if bold else 0
+        return f'<c r="{_col(c)}{r}" s="{style}" t="inlineStr"><is><t>{_escape(value)}</t></is></c>'
+
+    lines: list[str] = []
+    r = 1
+    for title in title_lines:
+        lines.append(f'<row r="{r}">{cell(1, r, title, True)}</row>')
+        r += 1
+    if title_lines:
+        r += 1
+    lines.append(
+        f'<row r="{r}">' + "".join(cell(i, r, h, True) for i, h in enumerate(headers, 1)) + "</row>"
+    )
+    for values in rows:
+        r += 1
+        lines.append(
+            f'<row r="{r}">' + "".join(cell(i, r, v) for i, v in enumerate(values, 1)) + "</row>"
+        )
+
+    safe_name = _escape(sheet_name[:31])
+    workbook = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="{safe_name}" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"""
+    sheet = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        + "".join(lines)
+        + "</sheetData></worksheet>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", _TABLE_CONTENT_TYPES)
+        zf.writestr("_rels/.rels", _TABLE_RELS)
+        zf.writestr("xl/_rels/workbook.xml.rels", _TABLE_WORKBOOK_RELS)
+        zf.writestr("xl/workbook.xml", workbook)
+        zf.writestr("xl/styles.xml", _TABLE_STYLES)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet)
+    return buf.getvalue()

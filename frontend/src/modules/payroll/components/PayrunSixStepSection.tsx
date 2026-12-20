@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ManagePayments } from "./ManagePayments";
 import { PayrunSixStepShell } from "./PayrunSixStepShell";
 import { PayrunSummaryBand } from "./PayrunSummaryBand";
 import { PayrunActivityRail } from "./PayrunActivityRail";
@@ -171,6 +172,12 @@ export function PayrunSixStepSection({
         </div>
         <PayrunActivityRail runId={run.id} reloadKey={summaryKey} />
       </div>
+      {/* Package 9 Part B: after Finalize, pay the run in one or more batches. */}
+      {isFinalized && (
+        <div className="mt-4">
+          <ManagePayments runId={run.id} periodLabel={periodLabel} canOperate={canOperate} />
+        </div>
+      )}
     </section>
   );
 }

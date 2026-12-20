@@ -24,6 +24,7 @@ from app.modules.payroll.models import (
     TaxRegime,
     TaxSlab,
 )
+from app.modules.payroll.payment_batch_service import PaymentBatchService
 from app.modules.payroll.schemas import (
     MAX_SALARY_DATE,
     MIN_SALARY_DATE,
@@ -46,6 +47,11 @@ from app.modules.payroll.schemas import (
     HoldOut,
     OvertimePolicyOut,
     OvertimePolicyWrite,
+    PaymentBatchCreate,
+    PaymentBatchDetail,
+    PaymentBatchOut,
+    PaymentBatchPending,
+    PaymentBatchUpdate,
     PaymentExclusion,
     PayrollItemResponse,
     PayrollPaymentRecordRequest,
@@ -67,6 +73,7 @@ from app.modules.payroll.schemas import (
     ReimbursementCreateRequest,
     ReimbursementResponse,
     ReimbursementReviewRequest,
+    RunOutcome,
     SalaryAssignRequest,
     SalaryCertificateResponse,
     SalaryHistoryItem,
@@ -822,6 +829,112 @@ def download_payment_file(
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
             "X-Excluded-Count": str(excluded),
+        },
+    )
+
+
+# --- Package 9 Part B: payment batches (P50-P52) ----------------------------------
+
+_RUNS_VIEW = Depends(
+    require_permission("payroll.runs", PermissionLevel.view, PermissionScope.company)
+)
+_RUNS_OPERATE = Depends(
+    require_permission("payroll.runs", PermissionLevel.operate, PermissionScope.company)
+)
+
+
+@payroll_runs_router.get("/{run_id}/outcome", response_model=RunOutcome)
+def run_outcome(run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW):
+    """P49: payables, tax and one block per configured statutory component."""
+    return PaymentBatchService(db).outcome(user.company_id, run_id)
+
+
+@payroll_runs_router.get("/{run_id}/batches/pending", response_model=PaymentBatchPending)
+def pending_payments(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    """Salaries still to be batched: amount and number of employees."""
+    return PaymentBatchService(db).pending(user.company_id, run_id)
+
+
+@payroll_runs_router.get("/{run_id}/batches", response_model=list[PaymentBatchOut])
+def list_payment_batches(
+    run_id: uuid.UUID, db: Session = Depends(get_tenant_db), user: User = _RUNS_VIEW
+):
+    return PaymentBatchService(db).list_batches(user.company_id, run_id)
+
+
+@payroll_runs_router.post("/{run_id}/batches", response_model=PaymentBatchOut, status_code=201)
+def create_payment_batch(
+    run_id: uuid.UUID,
+    data: PaymentBatchCreate,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    return PaymentBatchService(db).create(user, run_id, data)
+
+
+@payroll_runs_router.get("/{run_id}/batches/{batch_id}", response_model=PaymentBatchDetail)
+def get_payment_batch(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    return PaymentBatchService(db).detail(user.company_id, run_id, batch_id)
+
+
+@payroll_runs_router.patch("/{run_id}/batches/{batch_id}", response_model=PaymentBatchOut)
+def update_payment_batch(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    data: PaymentBatchUpdate,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    return PaymentBatchService(db).update(user, run_id, batch_id, data)
+
+
+@payroll_runs_router.delete("/{run_id}/batches/{batch_id}", status_code=204)
+def delete_payment_batch(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    PaymentBatchService(db).delete(user, run_id, batch_id)
+    return Response(status_code=204)
+
+
+@payroll_runs_router.post("/{run_id}/batches/{batch_id}/mark-paid", response_model=PaymentBatchOut)
+def mark_payment_batch_paid(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_OPERATE,
+):
+    """The point of no return: closes the run's unlock window under `until_paid`."""
+    return PaymentBatchService(db).mark_paid(user, run_id, batch_id)
+
+
+@payroll_runs_router.get("/{run_id}/batches/{batch_id}/statement")
+def download_payment_batch_statement(
+    run_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    file_format: Literal["xlsx", "pdf"] = Query("xlsx", alias="format"),
+    db: Session = Depends(get_tenant_db),
+    user: User = _RUNS_VIEW,
+):
+    content, media, file_name = PaymentBatchService(db).statement(
+        user.company_id, run_id, batch_id, file_format
+    )
+    return Response(
+        content=content,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
         },
     )
 
