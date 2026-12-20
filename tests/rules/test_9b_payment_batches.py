@@ -260,3 +260,120 @@ def test_B7_other_company_gets_404(
     assert client.post(f"{url}/mark-paid", headers=other).status_code == 404
     assert client.delete(url, headers=other).status_code == 404
     assert client.get(f"{url}/statement?format=pdf", headers=other).status_code == 404
+
+
+def test_B3_mark_paid_records_who_when_and_the_run_paid(
+    client: TestClient,
+    db: Session,
+    world: dict[str, Any],
+) -> None:
+    """G3: what mark-paid writes, line by line: paid date, who, the run paid once every
+    line is paid, the audit row, and a second mark-paid refused with a reason."""
+    from sqlalchemy import select, update
+
+    from app.db.rls import bind_tenant_to_session
+    from app.modules.payroll.models import PayrollPaymentBatch, StatutoryConfig
+    from app.modules.platform.models import AuditLog
+
+    run = _approved(client, db, world, banks=("emp", "emp2", "manager"))
+    _payout(client, world)
+    bind_tenant_to_session(db, company_id=world["ctx"].company_id, is_platform_admin=False)
+    db.execute(
+        update(StatutoryConfig)
+        .where(StatutoryConfig.company_id == world["ctx"].company_id)
+        .values(unlock_window="never")
+    )
+    db.commit()
+    first = client.post(
+        _batches(run["id"]),
+        json={"name": "One", "employee_ids": [world["emp"]["id"]]},
+        headers=world["hr1"],
+    ).json()
+    paid = client.post(f"{_batches(run['id'])}/{first['id']}/mark-paid", headers=world["hr1"])
+    assert paid.status_code == 200, paid.text
+    detail = client.get(f"{RUNS}/{run['id']}", headers=world["hr1"]).json()
+    assert detail["run"]["status"] != "paid"  # one line still unpaid
+    rows = {
+        str(r["employee_id"]): r
+        for r in client.get(f"{RUNS}/{run['id']}/payments", headers=world["hr1"]).json()
+    }
+    assert rows[world["emp"]["id"]]["paid_on"] is not None
+
+    again = client.post(f"{_batches(run['id'])}/{first['id']}/mark-paid", headers=world["hr1"])
+    assert again.status_code == 409
+    assert again.json()["error"]["message"] == "This batch is already marked paid."
+
+    second = client.post(_batches(run["id"]), json={"name": "Two"}, headers=world["hr1"]).json()
+    done = client.post(f"{_batches(run['id'])}/{second['id']}/mark-paid", headers=world["hr1"])
+    assert done.status_code == 200, done.text
+    assert client.get(f"{RUNS}/{run['id']}", headers=world["hr1"]).json()["run"]["status"] == "paid"
+
+    bind_tenant_to_session(db, company_id=world["ctx"].company_id, is_platform_admin=False)
+    batch = db.scalar(select(PayrollPaymentBatch).where(PayrollPaymentBatch.name == "One"))
+    assert batch is not None and batch.marked_paid_by is not None
+    logs = db.scalars(
+        select(AuditLog)
+        .where(AuditLog.action == "PAYMENT_BATCH_MARKED_PAID")
+        .where(AuditLog.entity_id == batch.id)
+    ).all()
+    assert len(logs) == 1
+    log = logs[0]
+    assert log.actor_user_id is not None
+    assert log.entity_type == "payroll_payment_batch"
+    assert log.company_id == world["ctx"].company_id
+    assert log.details == {
+        "run_id": run["id"],
+        "name": "One",
+        "employees": 1,
+        "total_amount": first["total_amount"],
+        "unlock_window_closed": False,  # the company's window is "never"
+    }
+
+
+def test_B3_until_paid_audit_says_window_closed_and_a_late_hold_blocks_paying(
+    client: TestClient,
+    db: Session,
+    world: dict[str, Any],
+) -> None:
+    """G3: under the default until_paid the audit row says the window closed; a hold put
+    on after batching stops Mark as Paid with the employee named."""
+    from sqlalchemy import select
+
+    from app.db.rls import bind_tenant_to_session
+    from app.modules.platform.models import AuditLog
+
+    run = _ready(client, db, world)
+    one = client.post(
+        _batches(run["id"]),
+        json={"name": "Closes", "employee_ids": [world["emp"]["id"]]},
+        headers=world["hr1"],
+    ).json()
+    two = client.post(_batches(run["id"]), json={"name": "Held"}, headers=world["hr1"]).json()
+    hold = client.post(
+        "/api/v1/payroll/holds",
+        headers=world["hr1"],
+        json={
+            "employee_id": world["emp2"]["id"],
+            "year": world["year"],
+            "month": world["month"],
+            "reason": "Pending clearance",
+        },
+    )
+    assert hold.status_code == 201, hold.text
+    blocked = client.post(f"{_batches(run['id'])}/{two['id']}/mark-paid", headers=world["hr1"])
+    assert blocked.status_code == 409, blocked.text
+    err = blocked.json()["error"]
+    assert err["message"].endswith(
+        "'s salary was put on hold after batching; release the hold or delete the batch first."
+    )
+    assert err["details"] == {"employee_id": world["emp2"]["id"]}
+
+    ok = client.post(f"{_batches(run['id'])}/{one['id']}/mark-paid", headers=world["hr1"])
+    assert ok.status_code == 200, ok.text
+    bind_tenant_to_session(db, company_id=world["ctx"].company_id, is_platform_admin=False)
+    log = db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "PAYMENT_BATCH_MARKED_PAID", AuditLog.entity_id == one["id"]
+        )
+    )
+    assert log is not None and log.details["unlock_window_closed"] is True
