@@ -199,6 +199,8 @@ class ReviewRaterOut(BaseModel):
     status: str
     declined_reason: str | None
     selected_by: str
+    #: Filled in when listing, so a picker can show who was chosen.
+    rater_name: str | None = None
 
 
 class MyAppraisalResponse(BaseModel):

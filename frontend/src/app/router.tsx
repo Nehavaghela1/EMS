@@ -84,6 +84,11 @@ import {
 import { AppraisalTemplatesPage } from "../modules/performance/pages/AppraisalTemplatesPage";
 import { MyAppraisalPage } from "../modules/performance/pages/MyAppraisalPage";
 import { EvalMethodsPage } from "../modules/performance/pages/EvalMethodsPage";
+import { AppraisalCycleListPage } from "../modules/performance/pages/AppraisalCycleListPage";
+import { AppraisalCycleDetailPage } from "../modules/performance/pages/AppraisalCycleDetailPage";
+import { AppraisalFormPage } from "../modules/performance/pages/AppraisalFormPage";
+import { MyReviewsPage } from "../modules/performance/pages/MyReviewsPage";
+import { TeamPerformancePage } from "../modules/performance/pages/TeamPerformancePage";
 import { ClearanceChecklistPage } from "../modules/settings/pages/ClearanceChecklistPage";
 import { PeopleListPage } from "../modules/settings/pages/PeopleListPage";
 import { EmployeeFieldsPage } from "../modules/settings/pages/EmployeeFieldsPage";
@@ -414,6 +419,46 @@ export function AppRouter() {
         element={
           <Protected path="/performance/review">
             <PerformanceReviewPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/appraisal-cycles"
+        element={
+          <Protected path="/performance/appraisal-cycles">
+            <AppraisalCycleListPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/appraisal-cycles/:id"
+        element={
+          <Protected path="/performance/appraisal-cycles/:id">
+            <AppraisalCycleDetailPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/my-reviews"
+        element={
+          <Protected path="/performance/my-reviews">
+            <MyReviewsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/form/:cycleId/:formType/:employeeId"
+        element={
+          <Protected path="/performance/form/:cycleId/:formType/:employeeId">
+            <AppraisalFormPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/performance/team"
+        element={
+          <Protected path="/performance/team">
+            <TeamPerformancePage />
           </Protected>
         }
       />
