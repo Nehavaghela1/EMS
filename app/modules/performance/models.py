@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -728,6 +729,13 @@ class AppraisalForm(TenantBase):
             "level_order",
             name="uq_appraisal_forms_one_per_author",
         ),
+        CheckConstraint(
+            "form_type IN ('self', 'multi_rater', 'manager')", name="ck_appraisal_forms_type"
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'submitted', 'pending_approval', 'returned', 'approved')",
+            name="ck_appraisal_forms_status",
+        ),
     )
 
     cycle_id: Mapped[uuid.UUID] = mapped_column(
@@ -794,6 +802,10 @@ class CycleHike(TenantBase):
     __tablename__ = "performance_cycle_hikes"
     __table_args__ = (
         UniqueConstraint("cycle_id", "employee_id", name="uq_performance_cycle_hikes"),
+        CheckConstraint(
+            "status IN ('proposed', 'approved', 'pushed', 'failed')",
+            name="ck_performance_cycle_hikes_status",
+        ),
     )
 
     cycle_id: Mapped[uuid.UUID] = mapped_column(
