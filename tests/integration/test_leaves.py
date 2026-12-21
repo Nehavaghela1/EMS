@@ -70,7 +70,11 @@ def _next_friday_through_monday():
 
 def _next_monday_through_friday():
     monday = _next_weekday(1)
-    return monday, monday + timedelta(days=4)
+    friday = monday + timedelta(days=4)
+    if monday.year != friday.year:
+        monday = monday - timedelta(days=7)
+        friday = monday + timedelta(days=4)
+    return monday, friday
 
 
 # --- The eight validations, in order (Spec 11.3) ---------------------------

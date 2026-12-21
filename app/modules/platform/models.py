@@ -559,3 +559,28 @@ class CalendarEvent(TenantBase):
     email_fallback: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+
+
+class ApprovalDelegation(TenantBase):
+    """Manager-to-delegate approval routing window (Package 18, S41)."""
+
+    __tablename__ = "approval_delegations"
+    __table_args__ = (
+        Index("ix_approval_delegations_company_delegator", "company_id", "delegator_id"),
+        Index("ix_approval_delegations_company_delegate", "company_id", "delegate_id"),
+        CheckConstraint("end_date >= start_date", name="ck_approval_delegations_dates"),
+    )
+
+    delegator_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    delegate_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
+    )
+    approval_type: Mapped[str] = mapped_column(Text, nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    ended_early_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
