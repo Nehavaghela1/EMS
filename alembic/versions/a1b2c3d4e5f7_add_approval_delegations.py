@@ -26,7 +26,7 @@ def upgrade() -> None:
         sa.Column(
             "company_id",
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("companies.id", ondelete="CASCADE"),
+            sa.ForeignKey("companies.id", ondelete="RESTRICT"),
             nullable=False,
         ),
         sa.Column(
@@ -63,7 +63,13 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("end_date >= start_date", name="ck_approval_delegations_dates"),
+    )
+    op.create_index(
+        "ix_approval_delegations_company_id",
+        "approval_delegations",
+        ["company_id"],
     )
     op.create_index(
         "ix_approval_delegations_company_delegator",
@@ -79,6 +85,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index("ix_approval_delegations_company_id", table_name="approval_delegations")
     op.drop_index("ix_approval_delegations_company_delegate", table_name="approval_delegations")
     op.drop_index("ix_approval_delegations_company_delegator", table_name="approval_delegations")
     op.drop_table("approval_delegations")
