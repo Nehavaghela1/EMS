@@ -27,12 +27,8 @@ def test_dates_overlap_boundaries():
     assert not dates_overlap(
         date(2026, 1, 1), date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 10)
     )
-    assert dates_overlap(
-        date(2026, 1, 1), date(2026, 1, 5), date(2026, 1, 5), date(2026, 1, 10)
-    )
-    assert dates_overlap(
-        date(2026, 1, 3), date(2026, 1, 4), date(2026, 1, 1), date(2026, 1, 10)
-    )
+    assert dates_overlap(date(2026, 1, 1), date(2026, 1, 5), date(2026, 1, 5), date(2026, 1, 10))
+    assert dates_overlap(date(2026, 1, 3), date(2026, 1, 4), date(2026, 1, 1), date(2026, 1, 10))
 
 
 def test_delegate_has_permission():
