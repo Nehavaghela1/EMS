@@ -372,8 +372,9 @@ export function AppRouter() {
       <Route
         path="/performance"
         element={
-          /* Managers run their own team's PIPs here, which the API already
-             allows; the page hides the HR-only cycles tab from them. */
+          /* PIPs (managers run their own team's, which the API already allows)
+             and, for HR, separations pending decision. Appraisal cycles are run at
+             /performance/appraisal-cycles; an old ?template_id= link is forwarded there. */
           <Protected path="/performance">
             <PerformanceCyclesPage />
           </Protected>

@@ -14,6 +14,7 @@ import { AppraisalFormPage } from "../pages/AppraisalFormPage";
 import { AppraisalCycleDetailPage } from "../pages/AppraisalCycleDetailPage";
 import { AppraisalCycleListPage } from "../pages/AppraisalCycleListPage";
 import { MyReviewsPage } from "../pages/MyReviewsPage";
+import { PerformanceCyclesPage } from "../pages/PerformanceCyclesPage";
 import { TeamPerformancePage } from "../pages/TeamPerformancePage";
 
 /** Package 10 screens. Only the network layer is mocked; every figure comes from it. */
@@ -485,6 +486,18 @@ describe("Moved from the old /performance cycle list (dedupe branch)", () => {
     expect(screen.queryByRole("button", { name: "Close cycle" })).not.toBeInTheDocument();
   });
 
+  it("an old /performance?template_id= link lands on the new list's template filter", async () => {
+    signIn("hr_admin");
+    render(
+      <MemoryRouter initialEntries={["/performance?template_id=tpl-9"]}>
+        <Routes>
+          <Route path="/performance" element={<PerformanceCyclesPage />} />
+          <Route path="/performance/appraisal-cycles" element={<p>new list</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("new list")).toBeInTheDocument();
+  });
 });
 
 describe("My reviews (screen 32) and the team dashboard (screen 31)", () => {
