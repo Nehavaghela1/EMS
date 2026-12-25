@@ -1432,7 +1432,7 @@ def download_letter(
     from app.core.letter_pdf import letter_pdf
 
     row, company_name = LetterService(db).letter_for_download(user, letter_id)
-    content = letter_pdf(company_name, row.subject or "", row.body or "")
+    content = letter_pdf(company_name, row.subject or "", row.body or "", row.reference_number)
     return Response(
         content=content,
         media_type="application/pdf",

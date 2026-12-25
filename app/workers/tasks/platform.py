@@ -170,33 +170,40 @@ def cleanup_expired_exports_task() -> int:
 
 @celery_app.task(name="app.workers.tasks.platform.cleanup_old_notifications_task")
 def cleanup_old_notifications_task() -> int:
-    """T7 / D7: Daily scheduled job to delete read notifications older than 90 days
-    in batches of 1000 with platform admin binding; logs counts only.
-    """
+    """T7 / D7: Daily scheduled job to delete read notifications older than each
+    company's ``notifications.read_retention_days`` (package 23; 90 by default), in
+    batches of 1000, company by company; logs counts only. Unread ones are kept."""
+    from app.modules.identity.models import Company
+    from app.modules.identity.service import SettingsService
     from app.modules.platform.models import Notification
 
     db = get_task_db_session()
     deleted_total = 0
     try:
         bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
-        cutoff = datetime.now(UTC) - timedelta(days=90)
-        while True:
-            ids = list(
-                db.scalars(
-                    select(Notification.id)
-                    .where(
-                        Notification.is_read.is_(True),
-                        Notification.read_at.is_not(None),
-                        Notification.read_at < cutoff,
-                    )
-                    .limit(1000)
-                ).all()
-            )
-            if not ids:
-                break
-            db.execute(delete(Notification).where(Notification.id.in_(ids)))
-            db.commit()
-            deleted_total += len(ids)
+        company_ids = list(db.scalars(select(Company.id)).all())
+        for cid in company_ids:
+            bind_tenant_to_session(db, company_id=cid, is_platform_admin=False)
+            days = int(SettingsService(db).value(cid, "notifications.read_retention_days"))
+            cutoff = datetime.now(UTC) - timedelta(days=days)
+            while True:
+                ids = list(
+                    db.scalars(
+                        select(Notification.id)
+                        .where(
+                            Notification.company_id == cid,
+                            Notification.is_read.is_(True),
+                            Notification.read_at.is_not(None),
+                            Notification.read_at < cutoff,
+                        )
+                        .limit(1000)
+                    ).all()
+                )
+                if not ids:
+                    break
+                db.execute(delete(Notification).where(Notification.id.in_(ids)))
+                db.commit()
+                deleted_total += len(ids)
 
         logger.info("old_notifications_cleaned", extra={"deleted_count": deleted_total})
         return deleted_total

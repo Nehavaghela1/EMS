@@ -16,6 +16,7 @@ from app.modules.payroll.models import (
     StatutoryConfig,
 )
 from app.modules.payroll.payrun_steps_service import PayrunStepsService
+from tests.settings_helpers import set_company_setting
 
 
 def _seed_company_and_emp(db, name: str = "Acme"):
@@ -106,8 +107,9 @@ def test_bonus_partial_pay_and_carry_forward(db):
 
 def test_deduction_recovery_net_pay_floor(db):
     cid, uid, eid = _seed_company_and_emp(db, "RecCo")
-    db.add(StatutoryConfig(company_id=cid, country="IN", min_net_pay_floor=Decimal("15000.00")))
+    db.add(StatutoryConfig(company_id=cid, country="IN"))
     db.commit()
+    set_company_setting(db, cid, payroll__min_net_pay_floor="15000.00")
 
     svc = PayrunStepsService(db)
     rec = svc.create_recovery(cid, eid, "loan", "LN-101", Decimal("50000.00"), 5)
@@ -129,9 +131,7 @@ def test_unlock_policy_and_tenant_isolation(db):
     from sqlalchemy import text
 
     db.execute(text("SELECT set_config('app.current_company_id', :cid, false)"), {"cid": str(cid1)})
-    cfg = StatutoryConfig(
-        company_id=cid1, country="IN", unlock_window="never", unlock_requires_approval=False
-    )
+    cfg = StatutoryConfig(company_id=cid1, country="IN")
     db.add(cfg)
     run = PayrollRun(
         company_id=cid1,
@@ -156,13 +156,14 @@ def test_unlock_policy_and_tenant_isolation(db):
         svc.unlock_run(cid1, uid1, run.id, "Fix", has_configure_perm=False)
 
     # unlock_window == never -> 409
+    set_company_setting(db, cid1, payroll__unlock_window="never")
     with pytest.raises(ConflictError):
         svc.unlock_run(cid1, uid1, run.id, "Fix", has_configure_perm=True)
 
     # Switch to until_paid + requires_approval -> 202
-    cfg.unlock_window = "until_paid"
-    cfg.unlock_requires_approval = True
-    db.commit()
+    set_company_setting(
+        db, cid1, payroll__unlock_window="until_paid", payroll__unlock_requires_approval=True
+    )
 
     unlock, code = svc.unlock_run(cid1, uid1, run.id, "Fix", has_configure_perm=True)
     assert code == 202

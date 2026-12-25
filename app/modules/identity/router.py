@@ -15,6 +15,7 @@ from app.core.dependencies import (
 from app.core.otp import check_and_increment_account_limit
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
+from app.core.settings_catalogue import SESSION_DAYS_MAX
 from app.db.session import get_db
 from app.modules.identity.models import PermissionLevel, PermissionScope, User, UserRole
 from app.modules.identity.schemas import (
@@ -95,6 +96,7 @@ from app.workers.tasks.identity import process_password_reset_request
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
+
 REFRESH_COOKIE_NAME = "refresh_token"
 # Matches this router's own mount point (Spec 9.2's exact example path) — the
 # cookie is never sent to any other endpoint.
@@ -110,7 +112,9 @@ def _set_refresh_cookie(response: Response, raw_refresh: str) -> None:
         secure=settings.ENVIRONMENT != "development",
         samesite="lax",
         path=REFRESH_COOKIE_PATH,
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        # As long as the longest session a company may choose (box 19): the token's own
+        # expiry, the company's value, is what ends the session on the server.
+        max_age=SESSION_DAYS_MAX * 24 * 60 * 60,
     )
 
 

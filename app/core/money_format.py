@@ -66,19 +66,57 @@ def currency_symbol(country: str | None, currency: str | None = None) -> str:
     return f"{code} " if code else ""
 
 
+#: Package 23 (box 1, ``locale.number_format``): the thousands mark and the decimal mark
+#: of each number format a company may choose. Indian grouping is handled on its own.
+_SEPARATORS: dict[str, tuple[str, str]] = {
+    "en-US": (",", "."),
+    "en-IN": (",", "."),
+    "de-DE": (".", ","),
+    "fr-FR": ("\u202f", ","),
+    "de-CH": ("’", "."),
+}
+
+
+def group_amount(value: Decimal, number_locale: str | None = None) -> str:
+    """``value`` (already rounded to two places) written with the thousands and decimal
+    marks of ``number_locale``; lakh/crore grouping for ``en-IN``; ``1,234.50`` when the
+    locale is unknown or None."""
+    thousands, decimal_mark = _SEPARATORS.get(number_locale or "", (",", "."))
+    sign = "-" if value < 0 else ""
+    whole, _, frac = f"{abs(value):.2f}".partition(".")
+    if number_locale == "en-IN" and len(whole) > 3:
+        head, tail = whole[:-3], whole[-3:]
+        pairs: list[str] = []
+        while len(head) > 2:
+            pairs.insert(0, head[-2:])
+            head = head[:-2]
+        groups = [head, *pairs, tail] if head else [*pairs, tail]
+    else:
+        groups = []
+        while len(whole) > 3:
+            groups.insert(0, whole[-3:])
+            whole = whole[:-3]
+        groups.insert(0, whole)
+    return f"{sign}{thousands.join(groups)}{decimal_mark}{frac}"
+
+
 def format_money(
     amount: Decimal | int | str | None,
     country: str | None,
     currency: str | None = None,
     *,
     signed_prefix: str = "",
+    number_locale: str | None = None,
 ) -> str:
     """`amount` with the country's symbol and two decimals, grouped by thousands
-    (e.g. "₹47,000.00", "AED 47,000.00"). Rounded half-up, never through a float."""
+    (e.g. "₹47,000.00", "AED 47,000.00"). Rounded half-up, never through a float.
+    ``number_locale`` is the company's number format (``locale.number_format``)."""
     value = Decimal(str(amount if amount is not None else "0")).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
-    return f"{signed_prefix}{currency_symbol(country, currency)}{value:,.2f}"
+    return (
+        f"{signed_prefix}{currency_symbol(country, currency)}{group_amount(value, number_locale)}"
+    )
 
 
 def _scales(pack: PayrollPack | None) -> tuple[tuple[int, str], ...]:

@@ -48,7 +48,7 @@ from app.modules.chat.schemas import (
     ChatThreadResponse,
 )
 from app.modules.hr.models import Employee
-from app.modules.identity.models import User
+from app.modules.identity.models import User, UserRole
 from app.modules.platform.service import AuditService, NotificationService
 
 logger = logging.getLogger(__name__)
@@ -56,6 +56,13 @@ logger = logging.getLogger(__name__)
 RETENTION_KEY = "chat.retention_days"
 ATTACHMENT_LIMIT_KEY = "chat.attachment_max_mb"
 SWEEP_BATCH = 500
+_DONE = {"edit": "edited", "delete": "deleted"}
+#: Package 23 (box 18, ``chat.group_creation``): which roles may start a group chat.
+GROUP_CREATORS: dict[str, frozenset[UserRole] | None] = {
+    "everyone": None,
+    "managers_and_hr": frozenset({UserRole.manager, UserRole.hr_admin, UserRole.owner}),
+    "hr_only": frozenset({UserRole.hr_admin, UserRole.owner}),
+}
 PEOPLE_LIMIT = 20
 
 
@@ -209,6 +216,11 @@ class ChatService:
         self, company_id: uuid.UUID, user: User, data: ChatThreadCreate
     ) -> ChatThreadResponse:
         me = self._me(company_id, user)
+        if data.kind == "group":
+            # Package 23 (box 18): who may start a group chat.
+            allowed = GROUP_CREATORS[self._setting(company_id, "chat.group_creation")]
+            if allowed is not None and user.role not in allowed:
+                raise ForbiddenError("Your company lets only some people start a group chat.")
         target_ids = [eid for eid in dict.fromkeys(data.member_employee_ids) if eid != me.id]
         if not target_ids:
             raise ValidationError("Choose at least one other person.")
@@ -597,7 +609,20 @@ class ChatService:
             raise NotFoundError("Message not found.")
         if msg.sender_employee_id != me.id:
             raise ForbiddenError(f"You can only {verb} your own messages.")
+        # Package 23 (box 18): chat.edit_window_minutes / chat.delete_window_minutes.
+        window = self._setting(company_id, f"chat.{verb}_window_minutes")
+        if window == "never":
+            raise ForbiddenError(f"Messages cannot be {_DONE[verb]} in this company once sent.")
+        if window != "always" and utcnow() > msg.created_at + timedelta(minutes=int(window)):
+            raise ForbiddenError(
+                f"A message can only be {_DONE[verb]} within {window} minutes of sending it."
+            )
         return msg
+
+    def _setting(self, company_id: uuid.UUID, key: str) -> Any:
+        from app.modules.identity.service import SettingsService
+
+        return SettingsService(self.db).value(company_id, key)
 
     def _changed(self, company_id: uuid.UUID, msg: ChatMessage, kind: str) -> None:
         event_stream.publish(
@@ -684,10 +709,26 @@ class ChatService:
     def my_settings(self, user: User) -> ChatSettingsResponse:
         me = self._me(user.company_id, user)
         row = self.repo.settings_for(user.company_id, me.id)
-        return ChatSettingsResponse.model_validate({"theme": row.theme if row else "plain"})
+        theme = row.theme if row else "plain"
+        # Package 23 (box 18): a background the company took off the list shows as plain.
+        if theme not in self._themes(user.company_id):
+            theme = "plain"
+        return ChatSettingsResponse.model_validate(
+            {"theme": theme, "available_themes": self._theme_list(user.company_id)}
+        )
+
+    def _themes(self, company_id: uuid.UUID) -> set[str]:
+        return set(self._theme_list(company_id))
+
+    def _theme_list(self, company_id: uuid.UUID) -> list[str]:
+        return ["plain", *self._setting(company_id, "chat.allowed_themes")]
 
     def update_my_settings(self, user: User, data: ChatSettingsUpdate) -> ChatSettingsResponse:
         me = self._me(user.company_id, user)
+        if data.theme not in self._themes(user.company_id):
+            raise ValidationError(
+                "Your company does not offer that chat background.", details={"field": "theme"}
+            )
         row = self.repo.settings_for(user.company_id, me.id)
         if row is None:
             row = ChatUserSettings(company_id=user.company_id, employee_id=me.id, theme=data.theme)
@@ -695,4 +736,6 @@ class ChatService:
         else:
             row.theme = data.theme
         self.db.commit()
-        return ChatSettingsResponse.model_validate({"theme": row.theme})
+        return ChatSettingsResponse.model_validate(
+            {"theme": row.theme, "available_themes": self._theme_list(user.company_id)}
+        )

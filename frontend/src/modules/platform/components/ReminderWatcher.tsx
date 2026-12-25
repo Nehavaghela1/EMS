@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
-import { listPendingReminders, type CalendarEvent } from "../api";
+import { getQuietHours, listPendingReminders, type CalendarEvent } from "../api";
 import { currentPermission, deliver, registerReminderWorker } from "../reminderDelivery";
 
 /**
@@ -63,6 +63,16 @@ export function ReminderWatcher() {
     refetchOnWindowFocus: true,
   });
 
+  // Package 23 (box 16): the server says whether my quiet hours are on now.
+  const quiet = useQuery({
+    queryKey: ["notifications-quiet-hours"],
+    queryFn: getQuietHours,
+    enabled,
+    refetchInterval: REFRESH_MS,
+    refetchOnWindowFocus: true,
+  });
+  const quietNow = quiet.data?.active ?? false;
+
   useEffect(() => {
     if (enabled && currentPermission() === "granted") void registerReminderWorker();
   }, [enabled]);
@@ -80,9 +90,9 @@ export function ReminderWatcher() {
           markSeen(r.id);
           const when = r.event_time ? `${r.event_date} · ${r.event_time.slice(0, 5)}` : r.event_date;
           void (async () => {
-            let channel: "system" | "in-app" = "in-app";
+            let channel: "system" | "in-app" | "held" = "in-app";
             try {
-              channel = (await deliver({ id: r.id, title: r.title, body: when })) ?? "in-app";
+              channel = (await deliver({ id: r.id, title: r.title, body: when }, quietNow)) ?? "in-app";
             } catch {
               channel = "in-app";
             }
@@ -94,7 +104,7 @@ export function ReminderWatcher() {
       );
     }
     return () => timers.forEach(clearTimeout);
-  }, [data]);
+  }, [data, quietNow]);
 
   if (due.length === 0) return null;
   return (

@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import ColumnElement, Text, and_, cast, delete, false, func, or_, select
+from sqlalchemy import ColumnElement, Text, and_, cast, delete, false, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.pagination import PageParams, paginate, resolve_sort
@@ -381,6 +381,41 @@ class EmployeeRepository:
                 Employee.deleted_at.is_(None),
             )
         )
+
+    def possible_duplicate_fields(
+        self,
+        company_id: uuid.UUID,
+        *,
+        phone: str | None,
+        personal_email: str | None,
+        first_name: str | None,
+        last_name: str | None,
+        match_on: list[str],
+    ) -> list[str]:
+        """Package 23 (box 2): which of ``match_on`` an existing, not deleted employee of
+        this company shares. Names the fields only, never the person or the value."""
+        found: list[str] = []
+        live = (Employee.company_id == company_id, Employee.deleted_at.is_(None))
+        checks = {
+            "phone": (phone, lambda: Employee.phone == phone),
+            "personal_email": (
+                personal_email,
+                lambda: func.lower(Employee.personal_email) == (personal_email or "").lower(),
+            ),
+            "full_name": (
+                first_name and last_name,
+                lambda: and_(
+                    func.lower(func.trim(Employee.first_name))
+                    == (first_name or "").strip().lower(),
+                    func.lower(func.trim(Employee.last_name)) == (last_name or "").strip().lower(),
+                ),
+            ),
+        }
+        for field in match_on:
+            value, predicate = checks[field]
+            if value and self.db.scalar(select(Employee.id).where(*live, predicate()).limit(1)):
+                found.append(field)
+        return found
 
     def get_by_activation_token_hash(self, token_hash: str) -> Employee | None:
         """Public activation preview/redeem (routes 10-11, WP-03) — cross-
@@ -1023,6 +1058,22 @@ class LetterRepository:
 
     def __init__(self, db: Session):
         self.db = db
+
+    def last_reference_seq(self, company_id: uuid.UUID, prefix: str, period: str) -> int | None:
+        """Package 23: the highest running number used in one series (prefix + period).
+        Takes a transaction lock on the company's letter numbering first, so two letters
+        issued at once never get the same number; the lock ends with the commit."""
+        self.db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+            {"k": f"letter-reference:{company_id}"},
+        )
+        return self.db.scalar(
+            select(func.max(LetterRequest.reference_seq)).where(
+                LetterRequest.company_id == company_id,
+                LetterRequest.reference_period == period,
+                LetterRequest.reference_number.like(f"{prefix}-%"),
+            )
+        )
 
     def add(self, row: LetterRequest) -> LetterRequest:
         self.db.add(row)

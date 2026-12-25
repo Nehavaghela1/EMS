@@ -34,42 +34,61 @@ def _words(text: str) -> set[str]:
     return set(_WORD.findall(spaced.lower()))
 
 
+def sensitive_kind(key: str, label: str = "") -> str | None:
+    """Which kind of sensitive data a column holds, "pan", "aadhaar" or "bank", from its
+    key or its label; None for an ordinary column. PAN and Aadhaar win over bank words,
+    so each company masking setting (package 23, box 20) reaches its own columns."""
+    words = _words(key) | _words(label)
+    if "pan" in words:
+        return "pan"
+    if words & {"aadhaar", "aadhar"}:
+        return "aadhaar"
+    if words & SENSITIVE_WORDS or any(pair <= words for pair in SENSITIVE_PAIRS):
+        return "bank"
+    return None
+
+
 def is_sensitive_column(key: str, label: str = "") -> bool:
     """Whether a column holds bank, PAN or Aadhaar data, from its key or its label."""
-    words = _words(key) | _words(label)
-    if words & SENSITIVE_WORDS:
-        return True
-    return any(pair <= words for pair in SENSITIVE_PAIRS)
+    return sensitive_kind(key, label) is not None
 
 
-def mask_value(value: str) -> str:
-    """Hide all but the last ``VISIBLE_TAIL`` letters and digits of a value.
+def mask_value(value: str, visible: int = VISIBLE_TAIL) -> str:
+    """Hide all but the last ``visible`` letters and digits of a value. ``visible`` is
+    the company's choice (box 20) and can only lower the product's ``VISIBLE_TAIL``:
+    a larger number is read as ``VISIBLE_TAIL``, so no setting can show more.
 
     A value already masked by its module stays masked: its masking characters are not
     letters or digits, so they are never counted as readable, and the tail it showed is
     the most it keeps. A short raw value is hidden completely, so a four-digit value is
     never shown in full.
     """
+    visible = max(0, min(visible, VISIBLE_TAIL))
     text = value.strip()
     if text == "":
         return ""
     readable = [c for c in text if c.isalnum()]
     pre_masked = any(not (c.isalnum() or c.isspace()) for c in text)
-    if not readable or (len(readable) <= VISIBLE_TAIL and not pre_masked):
+    if visible == 0 or not readable or (len(readable) <= VISIBLE_TAIL and not pre_masked):
         return MASK_CHAR * len(text)
-    tail = "".join(readable[-VISIBLE_TAIL:])
+    tail = "".join(readable[-visible:])
     return MASK_CHAR * (len(text) - len(tail)) + tail
 
 
 def build_view_rows(
-    columns: list[tuple[str, str]], rows: list[list[str]]
+    columns: list[tuple[str, str]],
+    rows: list[list[str]],
+    visible: dict[str, int] | None = None,
 ) -> tuple[list[str], list[list[str]]]:
     """The header and body of a view export: one cell per chosen column, in the view's
     order; sensitive columns masked; every cell made safe for a spreadsheet.
+    ``visible`` maps a kind ("bank", "pan", "aadhaar") to the company's tail length;
+    a kind not in it keeps the product's ``VISIBLE_TAIL``.
 
     A row with more or fewer cells than there are columns is cut or padded to the
     columns, so a file never carries a column the view did not choose."""
-    sensitive = [is_sensitive_column(key, label) for key, label in columns]
+    kinds = [sensitive_kind(key, label) for key, label in columns]
+    tails = visible or {}
     header = [csv_safe_cell(label) for _, label in columns]
     body: list[list[str]] = []
     width = len(columns)
@@ -77,7 +96,9 @@ def build_view_rows(
         cells = list(row[:width]) + [""] * max(0, width - len(row))
         body.append(
             [
-                csv_safe_cell(mask_value(cell) if sensitive[i] else cell)
+                csv_safe_cell(
+                    mask_value(cell, tails.get(kind, VISIBLE_TAIL)) if (kind := kinds[i]) else cell
+                )
                 for i, cell in enumerate(cells)
             ]
         )

@@ -448,8 +448,9 @@ class PaymentBatchService:
         batch.updated_at = now
         if all(i.payment_status == PAID for i in items.values()):
             run.status = PayrollRunStatus.paid
-        cfg = self.repo.config(company_id)
-        window = (cfg.unlock_window if cfg else None) or "until_paid"
+        from app.modules.identity.service import SettingsService
+
+        window = SettingsService(self.db).value(company_id, "payroll.unlock_window")
         self.audit.record(
             company_id=company_id,
             actor=actor,

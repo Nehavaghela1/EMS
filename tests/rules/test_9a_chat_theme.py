@@ -14,16 +14,16 @@ def test_plain_until_chosen_then_kept_per_person(
 ):
     _, h1 = _make_emp_user(db, company_a.company_id, "TH-1")
     _, h2 = _make_emp_user(db, company_a.company_id, "TH-2")
-    assert client.get(S, headers=h1).json() == {"theme": "plain"}
+    assert client.get(S, headers=h1).json()["theme"] == "plain"
     res = client.put(S, headers=h1, json={"theme": "dusk"})
     assert res.status_code == 200, res.text
-    assert res.json() == {"theme": "dusk"}
-    assert client.get(S, headers=h1).json() == {"theme": "dusk"}
+    assert res.json()["theme"] == "dusk"
+    assert client.get(S, headers=h1).json()["theme"] == "dusk"
     # Someone else's choice is untouched.
-    assert client.get(S, headers=h2).json() == {"theme": "plain"}
+    assert client.get(S, headers=h2).json()["theme"] == "plain"
     # Changing it again updates the one row.
-    assert client.put(S, headers=h1, json={"theme": "grid"}).json() == {"theme": "grid"}
-    assert client.get(S, headers=h1).json() == {"theme": "grid"}
+    assert client.put(S, headers=h1, json={"theme": "grid"}).json()["theme"] == "grid"
+    assert client.get(S, headers=h1).json()["theme"] == "grid"
 
 
 def test_only_supplied_themes_are_accepted(
@@ -32,7 +32,7 @@ def test_only_supplied_themes_are_accepted(
     _, h = _make_emp_user(db, company_a.company_id, "TH-3")
     for bad in ("galaxy", "", "PLAIN", "https://example.com/bg.png"):
         assert client.put(S, headers=h, json={"theme": bad}).status_code == 422
-    assert client.get(S, headers=h).json() == {"theme": "plain"}
+    assert client.get(S, headers=h).json()["theme"] == "plain"
 
 
 def test_needs_an_employee_profile(client: TestClient, company_a: TenantContext):

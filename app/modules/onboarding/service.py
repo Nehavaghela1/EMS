@@ -40,7 +40,7 @@ from app.core.permissions import has_permission
 from app.core.security import hash_token, issue_invite_token
 from app.core.template_catalogue import ONBOARDING_INVITE, render_text, unknown_fields
 from app.core.time import utcnow
-from app.core.timezone import company_today
+from app.core.timezone import company_timezone, company_today, local_date
 from app.db.rls import bind_tenant_to_session
 from app.modules.hr.models import Employee, EmploymentType
 from app.modules.identity.models import Company, PermissionLevel, PermissionScope, User
@@ -858,7 +858,12 @@ class OnboardingService:
             "candidate.role": candidate.position or "",
             "candidate.department": dept or "",
             "invite.link": link,
-            "invite.expires_on": write(expires_at.date()) if expires_at else "",
+            # The last day in the company's own time zone, not the UTC date.
+            "invite.expires_on": (
+                write(local_date(expires_at, company_timezone(self.db, company_id)))
+                if expires_at
+                else ""
+            ),
             "sender.name": sender,
         }
 

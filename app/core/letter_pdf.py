@@ -16,7 +16,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
 
-def letter_pdf(company_name: str, subject: str, body: str) -> bytes:
+def letter_pdf(company_name: str, subject: str, body: str, reference: str | None = None) -> bytes:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -33,7 +33,11 @@ def letter_pdf(company_name: str, subject: str, body: str) -> bytes:
         "LetterTitle", parent=styles["Heading3"], alignment=1, spaceBefore=8, spaceAfter=12
     )
     text = ParagraphStyle("LetterBody", parent=styles["BodyText"], fontSize=11, leading=16)
-    story = [Paragraph(escape(company_name), heading), Paragraph(escape(subject), title)]
+    story = [Paragraph(escape(company_name), heading)]
+    if reference:
+        # Package 23 (box 17): the letter's reference number, under the company name.
+        story.append(Paragraph(f"Ref: {escape(reference)}", text))
+    story.append(Paragraph(escape(subject), title))
     for paragraph in body.split("\n\n"):
         story.append(Paragraph(escape(paragraph).replace("\n", "<br/>"), text))
         story.append(Spacer(1, 8))

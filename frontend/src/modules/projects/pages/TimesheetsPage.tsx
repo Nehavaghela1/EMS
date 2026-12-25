@@ -9,7 +9,7 @@ import { listEmployees, type Employee } from "../../hr/api";
 import { useAuth } from "../../../app/auth-context";
 import { useToast } from "../../../app/toast-context";
 import { useTimer } from "../../../app/timer-context";
-import { formatDate, formatDateTime } from "../../../shared/utils/date";
+import { formatDate, formatDateTime, weekStartOf } from "../../../shared/utils/date";
 import { canGrant } from "../../../app/useCan";
 import { DataTable, type DataTableColumn } from "../../../shared/ui";
 import { ListHeader } from "../../../shared/components/ListHeader";
@@ -220,10 +220,8 @@ export function TimesheetsPage() {
   function isWeeklyOvertime(entry: TimeEntry): boolean {
     if (!entry.date) return false;
     const d = new Date(entry.date);
-    const day = d.getDay(); // 0 is Sunday, 1 is Monday...
-    const diffToMonday = day === 0 ? -6 : 1 - day;
-    const monday = new Date(d);
-    monday.setDate(d.getDate() + diffToMonday);
+    // The week runs from the company's first day (locale.week_start_day, package 23).
+    const monday = weekStartOf(d, user?.locale?.week_start_day ?? 1);
     monday.setHours(0, 0, 0, 0);
 
     const sunday = new Date(monday);
@@ -249,19 +247,18 @@ export function TimesheetsPage() {
   // Log Time Modal state
   const [showLogModal, setShowLogModal] = useState(false);
 
-  // Weekly calendar bar helper (Monday to Sunday of the current week)
+  // Weekly calendar bar: the current week, from the company's first day (package 23).
+  const weekStartDay = user?.locale?.week_start_day ?? 1;
   const currentWeekDays = useMemo(() => {
     const now = new Date();
-    const currentDay = now.getDay(); // 0 is Sunday, 1 is Monday...
-    const diffToMon = currentDay === 0 ? -6 : 1 - currentDay;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() + diffToMon);
+    const first = weekStartOf(now, weekStartDay);
 
     const days = [];
-    const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const isoNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     for (let i = 0; i < 7; i++) {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
+      const d = new Date(first);
+      d.setDate(first.getDate() + i);
+      const dayNames = isoNames.slice(weekStartDay - 1).concat(isoNames.slice(0, weekStartDay - 1));
       const iso = d.toISOString().slice(0, 10);
       const isToday = iso === now.toISOString().slice(0, 10);
       days.push({
@@ -273,7 +270,7 @@ export function TimesheetsPage() {
       });
     }
     return days;
-  }, []);
+  }, [weekStartDay]);
 
   // Compute daily hours mapped to dates
   const dailyHoursMap = useMemo(() => {

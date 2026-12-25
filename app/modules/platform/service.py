@@ -518,6 +518,37 @@ class NotificationService:
             entity_id=entity_id,
         )
 
+    def quiet_hours(self, user: User) -> Any:
+        """Package 23 (box 16): the caller's quiet hours and whether they are on now, in
+        the caller's own time zone (their ``locale.timezone`` override, else their
+        location's, else the company's). Every value comes from the settings engine."""
+        from app.core.quiet_hours import in_quiet_hours
+        from app.modules.hr.repository import EmployeeRepository
+        from app.modules.identity.service import SettingsService
+        from app.modules.platform.schemas import QuietHoursState
+
+        assert user.company_id is not None
+        me = EmployeeRepository(self.db).get_by_user_id(user.company_id, user.id)
+        settings = SettingsService(self.db)
+
+        def value(key: str) -> Any:
+            return settings.value_for(user.company_id, key, me)
+
+        tz = str(value("locale.timezone"))
+        if not value("notifications.quiet_hours_enabled"):
+            return QuietHoursState(enabled=False, active=False, timezone=tz)
+        start, end, days = (
+            str(value("notifications.quiet_hours_start")),
+            str(value("notifications.quiet_hours_end")),
+            str(value("notifications.quiet_days")),
+        )
+        active = in_quiet_hours(
+            utcnow(), tz, start, end, days, list(value("attendance.weekend_days"))
+        )
+        return QuietHoursState(
+            enabled=True, active=active, timezone=tz, start=start, end=end, days=days
+        )
+
     def list_notifications(
         self,
         company_id: uuid.UUID,
@@ -3088,7 +3119,15 @@ class SavedViewService:
             if view.entity != data.entity:
                 raise NotFoundError("Saved view not found.")
         columns = [(c.key, c.label) for c in data.columns]
-        header, body = build_view_rows(columns, [list(r) for r in data.rows])
+        # Box 20: the company may show less of each kind, never more (the floor holds in
+        # mask_value too, whatever a stored value says).
+        from app.modules.identity.service import SettingsService
+
+        values = SettingsService(self.db).values(actor.company_id)
+        visible = {
+            kind: int(values[f"data.mask_{kind}_visible"]) for kind in ("bank", "pan", "aadhaar")
+        }
+        header, body = build_view_rows(columns, [list(r) for r in data.rows], visible)
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(header)

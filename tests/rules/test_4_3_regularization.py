@@ -7,7 +7,7 @@ today is typed in.
 import re
 import threading
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -74,7 +74,14 @@ def _day(days_ago: int) -> date:
 
 
 def _at(day: date, hour: int, minute: int = 0, second: int = 0) -> datetime:
-    return datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=UTC)
+    """A wall-clock time on the company's clock, as the person types it: the record's
+    date is the company's date, so its times are read on that clock too (B8)."""
+    from zoneinfo import ZoneInfo
+
+    from app.core.settings_catalogue import SETTINGS
+
+    zone = ZoneInfo(SETTINGS["locale.timezone"].default)
+    return datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=zone)
 
 
 def _record(

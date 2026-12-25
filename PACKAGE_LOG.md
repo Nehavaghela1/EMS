@@ -272,3 +272,82 @@ Mutation testing (mutmut 3, one worker, against `tests/rules/test_21_onboarding.
 - convert: 67 killed, 45 survived. No survivor allows a partial conversion. Two real gaps (conversion tasks skipped, converted_at unset) were then killed by new O8 assertions, proven by a manual mutation. The rest are audit/error message wording, the row lock (`for_update`, not testable single-threaded) and `invite_token_hash = ""` vs None (no hash matches "").
 - invite (the batch count): 111 killed, 40 survived; _merge_values 24 killed, 31 survived (merge-field wording such as the department or role defaults). Listed as open, not fixed.
 - conversion_check (mandatory-docs gate): 22 killed, 7 survived, 110 not run. The gate itself is covered by the block/warn/off parametrised test.
+
+## Package 23 — The settings remainder (boxes 1, 2, 10, 14, 16, 17, 18, 19, 20)
+Branch: `feat/settings-23-remainder`      Cut from: main (c35966f, PR #205)
+Status: pushed, PR open (Neha merges). Package 22 (shift views) is the last one after this.
+Migrations: `a7c3e9f1b5d2` (copies each company's non-default unlock window, unlock approval and net-pay floor from `statutory_configs` into the settings registry, then drops the three columns) and `b8d4f0a2c6e3` (letter reference number, period and sequence columns on `letter_requests`, unique per company). Needs `alembic upgrade head`.
+No new tenant table. New route: `GET /notifications/quiet-hours` (view, own; 60/minute, 429 tested).
+
+Replaced (one way to do a thing):
+- `statutory_configs.unlock_window`, `.unlock_requires_approval`, `.min_net_pay_floor` → settings `payroll.unlock_window`, `payroll.unlock_requires_approval`, `payroll.min_net_pay_floor`. Columns dropped by `a7c3e9f1b5d2`; every reader (pay run steps, payment batches, payslip release) reads the setting. `grep -rn "\.unlock_window\|\.min_net_pay_floor\|unlock_window=" app tests` shows only settings keys and a model comment. Tests that set the old columns now use `tests/settings_helpers.set_company_setting`.
+- Lockout counting existed three times (login, role-change password check, two-step code) with the product constants → one `register_failed_attempt()` in `app/modules/identity/service.py` with each company's limit and lock time. `settings.MAX_LOGIN_ATTEMPTS`, `LOCKOUT_MINUTES` and `REFRESH_TOKEN_EXPIRE_DAYS` are now read only by `SignInPolicy.for_company(None)` (the platform admin's values).
+- Refresh tokens were created in four places with a fixed 7 days → `AuthService._create_refresh_token(user, ...)` (company session length and device limit) used by login, workspace switch and activation; refresh rotation uses the same session length. The cookie now lives `SESSION_DAYS_MAX` (90) days; the server-side token expiry ends the session (`test_P20` updated to say so).
+- `getMonday` in `ProjectsTimePage.tsx` → shared `weekStartOf(d, isoStart)` in `shared/utils/date.ts` (also used by `TimesheetsPage.tsx`). `grep -rn getMonday frontend/src` is empty.
+- Masking tail: `MASK_FLOOR_VISIBLE` in the catalogue is `view_masking.VISIBLE_TAIL` itself, so the floor and the export cannot drift apart.
+
+New shared code others must use, not rebuild:
+- `app/core/numbering.py`: `numbering_period(reset, today)`, `next_sequence(last)`, `format_reference(prefix, period, seq, digits)`. The next document series (offer letters, payslip numbers) should use it with its own advisory lock, as `LetterRepository.last_reference_seq` does.
+- `app/core/quiet_hours.py`: `in_quiet_hours(now, tz, start, end, days, weekend_days)` (overnight windows belong to the evening they start).
+- `SignInPolicy.for_company(db, company_id)`, `ip_in_networks()`, `current_request_ip()` in `app/modules/identity/service.py`.
+- `money_format.group_amount(value, number_locale)` and `format_money(..., number_locale=)`; `locale.company_number_locale(db, company_id, country)`.
+- `view_masking.sensitive_kind(key, label)` → "bank" / "pan" / "aadhaar"; `mask_value(value, visible)` can only show less than `VISIBLE_TAIL`.
+- `tests/settings_helpers.set_company_setting(db, company_id, **values)` for tests (double underscore = dot).
+
+Two security boundaries (both tested, both mutation-killed):
+- Masking: the choices are built under the floor (4, 2, 0), no custom value, and `mask_value` clamps to the floor whatever a stored value says. `test_M1_*`: "5", "6", "12", "all", "-1" refused 422; a stored 8 still shows 4.
+- Lockout: a network list that leaves out the address of the administrator saving it is refused 409 (an unreadable address is never enough). The saver holds configure on company permissions, so the last administrator can never lock themselves out. Emptying the list is always allowed; the list is not portable (never imported or copied). The other security settings cannot lock anyone out: a lock always ends (1 minute to 7 days), two-step can always be set up, an expired password still signs in once. `test_S5_last_administrator_cannot_lock_themselves_out`.
+
+Settings audit (S6/S73). Per box: before → added; rejected candidates and why.
+| Box | Before | Added | Now |
+|---|---|---|---|
+| 1 Organization | 9 | 5: week start day, number format, currency display, org chart levels, org chart details (on Departments, S62 merge) | 14 |
+| 2 People | 14 | 2: duplicate check (block/warn/off), duplicate match fields; employee code prefix made overridable by location and employment type | 16 |
+| 10 Payroll | 17 | 5: net-pay floor, recovery max instalments, bonus remainder default, unlock window, unlock needs approval (all moved or new, on Rounding and limits) | 22 |
+| 14 Assets | 0 | 4: recovery basis, recovery percent, salary recovery instalments, return photos | 4 |
+| 16 Notifications | 0 | 5: read retention days, quiet hours on, start, end, days (quiet hours overridable by employee, department, location; judged on the person's own time zone, `locale.timezone` now overridable by employee and location) | 5 |
+| 17 Documents and templates | 0 | 4: letter numbering on, prefix, reset (never/yearly/monthly), digits | 4 |
+| 18 Chat and engagement | 2 | 4: who may start groups, edit window, delete window, allowed backgrounds | 6 |
+| 19 Security and access | 1 | 7: shortest password, expiry, wrong passwords before lock, lock time, session length, devices at once, network list; two-step gains "administrators only" | 8 |
+| 20 Data | 0 | 3: bank, PAN, Aadhaar characters shown in exports | 3 |
+
+S62 per page (four-setting floor) in these boxes:
+- Merged: org chart → Departments; sessions and two-step → Sign-in; groups and appearance → Chat; masking → Retention and masking. Empty pages are hidden by the grid.
+- Below four, kept with a reason: People / Employee codes (3: format, prefix, next number; nothing else issues codes), People / Employee fields (2, and the substantial `EmployeeFieldsPage` screen), Notifications / Events (1, and the per-event table on `NotificationsPage`), Data / Retention and masking (3: one per sensitive kind; `ImportExportPage` is the substantial screen of the box).
+- Boxes outside this package that are still at 0 (Shift, Projects, Calendar, Approvals, Support) belong to their own packages (22 for shifts).
+
+Rejected candidates (nothing would read them, Rule 14, or they are permissions, not settings):
+- Organization: fiscal year (payroll tax year is statutory, leave year exists), address format and measurement units (nothing renders them), vacant positions (no position table), legal entities (needs a table and payroll split by entity: BLOCKERS B29).
+- People: mandatory fields at creation (already `EmployeeFieldsPage`), photo size limits (upload validator owns them), own-profile audit trail (always on).
+- Payroll: advance/loan rules, arrears method, revision approval chain (no engine consumes them).
+- Assets: per-category depreciation (exists on asset categories), who may assign (permission `hr.asset_assign`).
+- Notifications: digests (in-app only, no email channel to batch), reminder cadence (the Approvals box owns escalation).
+- Documents: e-signature, template approval, per-type retention (no feature); who may edit templates (permission `platform.templates`).
+- Chat: external participants (no guest accounts), pinned-message limit, emoji set, read receipts (always on, nothing to switch).
+- Security: SSO (no identity provider integration), company-defined roles (the permission matrix), second approver for permission changes, audit retention (fixed by policy), "locked until an admin unlocks" (could lock out the last administrator; refused on purpose).
+- Data: import duplicate strategy (each import screen already decides), export format (CSV only), exports audited (always), who may export (permission `platform.import_export`), export expiry (fixed 24 h job cleanup).
+
+Decisions the next package inherits:
+- Settings that change pay (`affects_pay`) cannot move while a run is processing (409) and never reach an approved period (S13; `test_Y4_*`).
+- An instalment recovery from asset damage goes through `PayrunStepsService.build_recovery` (origin `asset_damage`), never a second recovery path.
+- Letter reference: one series per (company, prefix, period), under `pg_advisory_xact_lock`; reference printed on the PDF.
+- Chat: a background taken off the allowed list shows as plain; the person's saved choice is kept.
+- A device signed out by the device limit has its session ended (expiry), not revoked, so it is not taken for a stolen token (which would sign the person out everywhere).
+
+B8 fixed here (CI was red from 00:00 to 05:30 IST): nine test files now use the company's date (`tests/date_helpers`), and `OnboardingService._merge_values` writes the invite expiry in the company's time zone (an IST user saw a day earlier after midnight). The 500-candidate vitest waits up to 10 s (slow CI runner).
+Two more app bugs hidden by a local database on IST (CI's is UTC): a regularization time is now judged on the company's clock (an entry between 00:00 and 05:30 IST was refused as "not on the record's date"), and a pushed hike's effective date is the company's date of `hike_push_at`. Full preflight green with `PGTZ=UTC` at 01:30 IST: 810 fast + 3528, vitest 920.
+
+Known problems left open:
+- Timesheet settings (package 14) are not company-aware: `TimeService._get_setting` returns catalogue defaults, and the time router passes a sync session to async service code (BLOCKERS B30). So `locale.week_start_day` reaches the timesheet screens through `/auth/me`, not the server's weekly grid.
+- `TimesheetsPage.tsx` still uses a fixed 40 h weekly overtime line (frontend list).
+- Network list is a text box on the settings grid; unconfirmed in a browser whether it shows several lines (frontend list).
+- Tests were written alongside the code, not strictly before it; the mutation results below are the proof they bite.
+
+Mutation testing (manual, one at a time, each reverted; `grep -rn MUTATION app tests frontend/src` empty):
+- Masking floor (`mask_value` clamp removed): killed by `test_M1_masking_floor_cannot_be_raised`.
+- Last-administrator lockout guard (check disabled): killed by `test_S5_last_administrator_cannot_lock_themselves_out`.
+- S13 processing guard (check disabled): killed by `test_Y4_pay_settings_wait_for_a_run_being_calculated`.
+- Numbering reset (monthly period returns the year): killed by `test_D1_periods_and_references` and `test_D2_issued_letters_are_numbered_in_their_series`.
+- Quiet hours in the person's own time zone (UTC used instead): killed by `test_N1_judged_on_the_persons_own_clock` and `test_N2_quiet_hours_follow_each_persons_own_timezone`.
+- Frontend hold during quiet hours removed: killed by `ReminderDelivery.test.tsx` "inside my quiet hours …".
+- Survived: none of the five.

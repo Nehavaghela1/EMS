@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -94,6 +95,15 @@ def valuation(
         rate_set=rate_percent is not None,
         months_elapsed=months,
     )
+
+
+def proposed_recovery(basis: str, percent: str, value: AssetValuation) -> Decimal:
+    """Package 23 (box 14): the recovery proposed for a damaged asset, from the company's
+    ``assets.recovery_basis`` and ``assets.recovery_percent``. Half-up to the cent."""
+    if basis == "none":
+        return Decimal("0.00")
+    amount = value.purchase_amount if basis == "purchase_cost" else value.current_value
+    return _money(Decimal(amount or 0) * Decimal(percent) / _HUNDRED)
 
 
 def is_leaving(emp: Employee) -> bool:
@@ -186,6 +196,11 @@ class AssetLifecycleService:
             code = f"{base}_{k}"
         return self.repo.add(AssetCategory(company_id=company_id, name=name, code=code))
 
+    def _settings(self, company_id: uuid.UUID) -> dict[str, Any]:
+        from app.modules.identity.service import SettingsService
+
+        return SettingsService(self.db).values(company_id)
+
     def value_of(self, company_id: uuid.UUID, asset: Asset) -> AssetValuation:
         cat = self.repo.category(company_id, asset.category_id) if asset.category_id else None
         return valuation(
@@ -274,6 +289,10 @@ class AssetLifecycleService:
                 "Hand the item to another head, not to yourself.", details={"field": "head_id"}
             )
         _check_photos(photos)
+        if not photos and self._settings(actor.company_id)["assets.return_photos"] == "required":
+            raise ValidationError(
+                "Attach at least one photo of the item.", details={"field": "photos"}
+            )
         ret = self.repo.add(
             AssetReturn(
                 company_id=actor.company_id,
@@ -345,7 +364,9 @@ class AssetLifecycleService:
             assignment.condition_in = defect_level or "good"
             asset.status = "damaged" if damaged else "available"
         if defect_level is not None:
-            value = self.value_of(actor.company_id, asset).current_value or Decimal("0.00")
+            valued = self.value_of(actor.company_id, asset)
+            value = valued.current_value or Decimal("0.00")
+            settings = self._settings(actor.company_id)
             self.repo.add(
                 AssetDamage(
                     company_id=actor.company_id,
@@ -353,7 +374,11 @@ class AssetLifecycleService:
                     defect_level=defect_level,
                     detail=detail,
                     assessed_value=value,
-                    proposed_recovery=value,
+                    proposed_recovery=proposed_recovery(
+                        settings["assets.recovery_basis"],
+                        settings["assets.recovery_percent"],
+                        valued,
+                    ),
                 )
             )
             asset.condition = defect_level
@@ -498,7 +523,9 @@ class AssetLifecycleService:
             # The F&F statement sums every assignment's recovery (effective_recovery_amount).
             assignment.recovery_amount = final
         else:
-            damage.payroll_adjustment_id = self._salary_deduction(actor, emp, asset, final, today)
+            damage.payroll_adjustment_id = self._salary_deduction(
+                actor, emp, asset, final, today, damage.id
+            )
         self.audit.record(
             company_id=actor.company_id,
             actor=actor,
@@ -542,12 +569,38 @@ class AssetLifecycleService:
         return self._case(actor.company_id, damage)
 
     def _salary_deduction(
-        self, actor: User, emp: Employee, asset: Asset, amount: Decimal, today: date
-    ) -> uuid.UUID:
+        self,
+        actor: User,
+        emp: Employee,
+        asset: Asset,
+        amount: Decimal,
+        today: date,
+        damage_id: uuid.UUID,
+    ) -> uuid.UUID | None:
         """Writes the recovery into the next pay run as a pending deduction; payroll owns
-        it from here (carry forward, part payment and override are payroll's)."""
+        it from here (carry forward, part payment and override are payroll's).
+
+        Package 23 (box 14): with ``assets.salary_recovery_instalments`` above one, the
+        amount becomes one of payroll's recovery plans (package 8) instead, taken month
+        by month and never below the take-home floor. Returns the adjustment's id, or
+        None for a plan (the plan's origin is this damage case)."""
         from app.modules.payroll.models import PayrollAdjustment, PayrollRunStatus
+        from app.modules.payroll.payrun_steps_service import PayrunStepsService
         from app.modules.payroll.repository import PayrollRunRepository
+
+        instalments = int(self._settings(actor.company_id)["assets.salary_recovery_instalments"])
+        if instalments > 1:
+            PayrunStepsService(self.db).build_recovery(
+                actor.company_id,
+                emp.id,
+                "asset_damage",
+                str(damage_id),
+                amount,
+                instalments,
+                comment=f"Asset recovery: {asset.asset_code} {asset.name}"[:200],
+                actor_id=actor.id,
+            )
+            return None
 
         runs = PayrollRunRepository(self.db)
         year, month = today.year, today.month

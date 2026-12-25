@@ -317,12 +317,9 @@ class StatutoryConfig(TenantBase):
     scheme_switches: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
-    unlock_window: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="until_paid", server_default=text("'until_paid'")
-    )
-    unlock_requires_approval: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
-    )
+    # Package 23: unlock_window, unlock_requires_approval and min_net_pay_floor moved to the
+    # settings registry (payroll.unlock_window, payroll.unlock_requires_approval,
+    # payroll.min_net_pay_floor); migration a7c3e9f1b5d2 copied the values and dropped them.
     # Package 9 Part C: "on_finalize" shows payslips to employees as soon as the run is
     # finalized (the behaviour before this package); "manual" waits for Release Payslips.
     payslip_release: Mapped[str] = mapped_column(
@@ -331,9 +328,6 @@ class StatutoryConfig(TenantBase):
     # Package 9 Part E: {component: day of the next month it is due}, set by the company.
     statutory_due_days: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
-    )
-    min_net_pay_floor: Mapped[Decimal] = mapped_column(
-        SANumeric(14, 2), nullable=False, default=Decimal("0"), server_default=text("0")
     )
     default_tax_regime: Mapped[TaxRegime] = mapped_column(
         SAEnum(TaxRegime, name="statutory_config_tax_regime"), nullable=False, default=TaxRegime.new

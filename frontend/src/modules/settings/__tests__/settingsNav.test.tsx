@@ -37,6 +37,8 @@ vi.mock("../../platform/api", () => ({
   globalSearch: vi.fn().mockResolvedValue({ data: { results: [] } }),
   // The shell's ReminderWatcher (package UI-03) reads pending calendar reminders.
   listPendingReminders: vi.fn().mockResolvedValue([]),
+  // Package 23: and whether the person is inside their quiet hours.
+  getQuietHours: vi.fn().mockResolvedValue({ enabled: false, active: false }),
 }));
 
 vi.mock("../../../shared/components/NotificationBell", () => ({

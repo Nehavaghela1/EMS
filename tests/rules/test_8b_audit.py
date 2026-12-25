@@ -22,11 +22,11 @@ from app.modules.payroll.models import (
     PayrollRun,
     PayrollRunStatus,
     PayrollRunType,
-    StatutoryConfig,
 )
 from app.modules.payroll.payrun_steps_service import PayrunStepsService
 from app.modules.platform.models import AuditLog
 from tests.conftest import TenantContext
+from tests.settings_helpers import set_company_setting
 
 API = "/api/v1/payroll"
 SECRET_WORDS = ("Diwali-secret-comment", "Unlock-secret-reason")
@@ -94,11 +94,9 @@ def _grant_configure(db: Session, tenant: TenantContext) -> None:
 
 
 def _set_policy(db: Session, tenant: TenantContext, window: str, approval: bool) -> None:
-    bind_tenant_to_session(db, company_id=tenant.company_id, is_platform_admin=False)
-    cfg = db.query(StatutoryConfig).filter_by(company_id=tenant.company_id).one()
-    cfg.unlock_window = window
-    cfg.unlock_requires_approval = approval
-    db.commit()
+    set_company_setting(db, tenant.company_id, payroll__unlock_window=window)
+    if window != "never":
+        set_company_setting(db, tenant.company_id, payroll__unlock_requires_approval=approval)
 
 
 def _audits(db: Session, tenant: TenantContext, action: str) -> list[AuditLog]:

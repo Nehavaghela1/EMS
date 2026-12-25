@@ -38,6 +38,7 @@ from app.core.document_layouts import (
 )
 from app.core.exit_reasons import EXIT_REASONS
 from app.core.onboarding_documents import CANDIDATE_DETAIL_FIELDS, ONBOARDING_DOCUMENT_TYPES
+from app.core.view_masking import VISIBLE_TAIL
 from app.modules.identity.models import PermissionLevel
 
 
@@ -432,11 +433,15 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         box="organization",
         page="locale",
         label="Time zone",
-        description="The company's local time zone.",
+        description="The company's local time zone. A location or one person may have "
+        "their own (an override): quiet hours then follow that person's own clock.",
         type=SettingType.timezone,
         default="Asia/Kolkata",
         permission="company.profile",
         change_level=PermissionLevel.operate,
+        # Package 23 (box 16): each person's own time zone, without a new column.
+        overridable=True,
+        override_scopes=("employee", "location"),
     ),
     SettingSpec(
         key="locale.date_format",
@@ -1112,10 +1117,16 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         "must set one up at their next sign-in.",
         type=SettingType.choice,
         default="optional",
-        choices=("optional", "required"),
-        choice_labels={"optional": "Optional", "required": "Required for everyone"},
+        choices=("optional", "admins", "required"),
+        choice_labels={
+            "optional": "Optional",
+            "admins": "Required for administrators",
+            "required": "Required for everyone",
+        },
         consequence={
             "optional": "People may turn on an authenticator app; nobody is made to.",
+            "admins": "The owner and HR administrators must set up an authenticator app at "
+            "their next sign-in; everyone else may choose.",
             "required": "Everyone must set up an authenticator app at their next sign-in.",
         },
         permission="company.permissions",
@@ -1129,7 +1140,9 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         page="employee_codes",
         label="Employee code prefix",
         portable=False,
-        description="Leave empty to use the company code.",
+        description="Leave empty to use the company code. A location or an employment "
+        "type may have its own prefix (a code series); the number keeps counting "
+        "company-wide, so no two people ever share a code.",
         type=SettingType.text,
         default="",
         allow_empty=True,
@@ -1137,6 +1150,9 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         pattern=r"[A-Za-z0-9-]+",
         permission="hr.employees",
         change_level=PermissionLevel.operate,
+        # Package 23 (box 2): code series per location or employment type.
+        overridable=True,
+        override_scopes=("location", "employment_type"),
     ),
     SettingSpec(
         key="hr.employee_code_separator",
@@ -2387,11 +2403,882 @@ _ONBOARDING_SETTINGS: tuple[SettingSpec, ...] = (
     ),
 )
 
+
+def _hh_mm(spec: SettingSpec, raw: Any) -> str:
+    """A ``custom_validator`` for a time of day written as HH:MM (24-hour clock)."""
+    text = raw.strip() if isinstance(raw, str) else ""
+    match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", text)
+    if match is None:
+        raise InvalidSettingValue(f"{spec.label} must be a time such as 21:30 (24-hour clock).")
+    return text
+
+
+def _ip_allowlist(spec: SettingSpec, raw: Any) -> str:
+    """A ``custom_validator`` for a list of IP addresses or networks (CIDR), separated by
+    commas, spaces or new lines. Returns them one per line, normalised, without repeats."""
+    import ipaddress
+
+    text = raw if isinstance(raw, str) else ""
+    parts = [p for p in re.split(r"[\s,]+", text.strip()) if p]
+    if len(parts) > 50:
+        raise InvalidSettingValue(f"{spec.label} may list at most 50 networks.")
+    seen: list[str] = []
+    for part in parts:
+        try:
+            net = str(ipaddress.ip_network(part, strict=False))
+        except ValueError as exc:
+            raise InvalidSettingValue(
+                f'"{part[:60]}" is not an IP address or network such as 203.0.113.0/24.'
+            ) from exc
+        if net not in seen:
+            seen.append(net)
+    return "\n".join(seen)
+
+
+#: The masking floor (package 23, box 20): how many trailing characters of a bank
+#: account, PAN or Aadhaar number a company may let an export show. A company may show
+#: fewer (mask more), never more. It is the view-level tail itself (``view_masking``),
+#: so the two can never drift apart; the choices below are built under it.
+MASK_FLOOR_VISIBLE = VISIBLE_TAIL
+MASK_SETTING_KEYS: tuple[str, ...] = (
+    "data.mask_bank_visible",
+    "data.mask_pan_visible",
+    "data.mask_aadhaar_visible",
+)
+_MASK_CHOICES = tuple(str(n) for n in (MASK_FLOOR_VISIBLE, 2, 0))
+_MASK_LABELS = {
+    n: ("Nothing shown" if n == "0" else f"Last {n} characters shown") for n in _MASK_CHOICES
+}
+
+
+def _mask_setting(key: str, what: str, example: str) -> SettingSpec:
+    return SettingSpec(
+        key=key,
+        section="data",
+        box="data",
+        page="retention",
+        label=f"{what} in exports",
+        description=(
+            f"How much of a {what} a list export shows. The product never shows more than "
+            f"the last {MASK_FLOOR_VISIBLE} characters; a company may hide more, never less."
+        ),
+        type=SettingType.choice,
+        default=str(MASK_FLOOR_VISIBLE),
+        choices=_MASK_CHOICES,
+        choice_labels=_MASK_LABELS,
+        consequence={
+            n: (
+                f"Exports show none of it: every character is hidden ({'*' * len(example)})."
+                if n == "0"
+                else f"Exports show only the last {n} characters, e.g. "
+                f"{'*' * (len(example) - int(n))}{example[-int(n) :]}."
+            )
+            for n in _MASK_CHOICES
+        },
+        permission="company.permissions",
+        portable=False,
+    )
+
+
+#: The longest session a company may choose (box 19). The refresh cookie lives this
+#: long; the server-side token expiry (the company's own value) is what ends a session.
+SESSION_DAYS_MAX = 90
+_WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_SECURITY = "company.permissions"
+_ASSETS = "hr.asset_damage_recovery"
+_NOTIFY = "platform.notifications_config"
+
+
+def _window_choice(key: str, label: str, verb: str, page: str = "chat") -> SettingSpec:
+    """Chat edit and delete windows (box 18): never, a time after sending, or always."""
+    labels = {
+        "never": "Never",
+        "5": "Within 5 minutes",
+        "15": "Within 15 minutes",
+        "60": "Within an hour",
+        "1440": "Within a day",
+        "always": "Any time",
+    }
+    return SettingSpec(
+        key=key,
+        section="chat",
+        box="chat",
+        page=page,
+        label=label,
+        description=f"How long after sending a person may {verb} their own message. "
+        "A custom value is minutes (1 to 10080, a week).",
+        type=SettingType.choice,
+        default="always",
+        choices=tuple(labels),
+        choice_labels=labels,
+        consequence={
+            "never": f"Nobody can {verb} a message once it is sent.",
+            "5": f"A person can {verb} their message for 5 minutes after sending it.",
+            "15": f"A person can {verb} their message for 15 minutes after sending it.",
+            "60": f"A person can {verb} their message for an hour after sending it.",
+            "1440": f"A person can {verb} their message for a day after sending it.",
+            "always": f"A person can {verb} their own message at any time.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 10080),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    )
+
+
+#: Package 23: the nine boxes no module package owned (1 Organization, 2 People,
+#: 10 Payroll, 14 Assets, 16 Notifications, 17 Documents, 18 Chat, 19 Security, 20 Data).
+#: Every setting here is read by the code it names in its description; candidates that
+#: nothing would read are rejected, with reasons, in PACKAGE_LOG "Package 23" (Rule 14).
+_REMAINDER_SETTINGS: tuple[SettingSpec, ...] = (
+    # -- Box 1 Organization: locale and formats -----------------------------------
+    SettingSpec(
+        key="locale.week_start_day",
+        section="locale",
+        box="organization",
+        page="locale",
+        label="Week starts on",
+        description="The first day of a week: the timesheet screens draw each week, and "
+        "add up weekly hours, from this day.",
+        type=SettingType.choice,
+        default="1",
+        choices=tuple(str(d) for d in range(1, 8)),
+        choice_labels={str(i + 1): n for i, n in enumerate(_WEEKDAY_NAMES)},
+        consequence={
+            str(i + 1): f"Weeks run {n} to {_WEEKDAY_NAMES[(i + 6) % 7]}: timesheet weeks and "
+            "weekly totals start on each " + n + "."
+            for i, n in enumerate(_WEEKDAY_NAMES)
+        },
+        permission="company.profile",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="locale.number_format",
+        section="locale",
+        box="organization",
+        page="locale",
+        label="Number format",
+        description="How amounts are grouped and which mark separates the decimals, on "
+        "screens and on documents.",
+        type=SettingType.choice,
+        default="country",
+        choices=("country", "en-IN", "en-US", "de-DE", "fr-FR", "de-CH"),
+        choice_labels={
+            "country": "As usual in our country",
+            "en-IN": "12,34,567.89",
+            "en-US": "1,234,567.89",
+            "de-DE": "1.234.567,89",
+            "fr-FR": "1 234 567,89",
+            "de-CH": "1’234’567.89",
+        },
+        consequence={
+            "country": "Amounts follow the company country's usual grouping.",
+            "en-IN": "Amounts are grouped in lakhs and crores: 12,34,567.89.",
+            "en-US": "Amounts are grouped in thousands with a decimal point: 1,234,567.89.",
+            "de-DE": "Amounts use dots for thousands and a comma for decimals: 1.234.567,89.",
+            "fr-FR": "Amounts use spaces for thousands and a comma for decimals: 1 234 567,89.",
+            "de-CH": "Amounts use apostrophes for thousands: 1’234’567.89.",
+        },
+        permission="company.profile",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="locale.currency_display",
+        section="locale",
+        box="organization",
+        page="locale",
+        label="Currency shown as",
+        description="Whether an amount carries the currency's symbol, its code or its name.",
+        type=SettingType.choice,
+        default="symbol",
+        choices=("symbol", "code", "name"),
+        choice_labels={"symbol": "Symbol (₹)", "code": "Code (INR)", "name": "Name (rupees)"},
+        consequence={
+            "symbol": "Amounts read like ₹45,000.00.",
+            "code": "Amounts read like INR 45,000.00: clearest when people work across currencies.",
+            "name": "Amounts read like 45,000.00 Indian rupees.",
+        },
+        permission="company.profile",
+        change_level=PermissionLevel.operate,
+    ),
+    # -- Box 1 Organization: org chart (merged into Departments, S62) ---------------
+    SettingSpec(
+        key="org_chart.max_levels",
+        section="departments",
+        box="organization",
+        page="departments",
+        label="Org chart shows this many levels",
+        description="How many reporting levels the org chart draws, counted from the top. "
+        "A custom value is a number of levels (1 to 20).",
+        type=SettingType.choice,
+        default="all",
+        choices=("all", "3", "4", "5", "6", "8"),
+        choice_labels={
+            "all": "Every level",
+            **{n: f"{n} levels" for n in ("3", "4", "5", "6", "8")},
+        },
+        consequence={
+            "all": "Everyone appears on the org chart, however deep the reporting line.",
+            **{
+                n: f"The org chart stops after {n} levels; people further down are left off."
+                for n in ("3", "4", "5", "6", "8")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 20),
+        permission="hr.departments",
+    ),
+    SettingSpec(
+        key="org_chart.node_details",
+        section="departments",
+        box="organization",
+        page="departments",
+        label="Org chart boxes show",
+        description="What each person's box on the org chart shows besides their name. "
+        "Nothing else (email, code, pay) is ever shown there.",
+        type=SettingType.choices,
+        default=["position", "department"],
+        choices=("position", "department"),
+        choice_labels={"position": "Position", "department": "Department"},
+        permission="hr.departments",
+    ),
+    # -- Box 2 People: duplicate detection ----------------------------------------
+    SettingSpec(
+        key="hr.duplicate_check",
+        section="employee_fields",
+        box="people",
+        page="employee_fields",
+        label="When a new employee looks like someone already here",
+        description="Checked when an employee is added by hand, by onboarding or by "
+        "import, on the details chosen below. The same work email is always refused.",
+        type=SettingType.choice,
+        default="warn",
+        choices=("block", "warn", "off"),
+        choice_labels={"block": "Refuse", "warn": "Add, and flag it", "off": "Do not check"},
+        consequence={
+            "block": "Refuse: the employee is not added while the details match someone else's.",
+            "warn": "Add, and flag it: the employee is added and the match is written to the "
+            "audit log for HR to check.",
+            "off": "Do not check: only the same work email is refused.",
+        },
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    SettingSpec(
+        key="hr.duplicate_match_on",
+        section="employee_fields",
+        box="people",
+        page="employee_fields",
+        label="Details that count as a match",
+        description="Any one of these, the same as an existing employee's, counts as a "
+        "possible duplicate.",
+        type=SettingType.choices,
+        default=["phone", "personal_email"],
+        choices=("phone", "personal_email", "full_name"),
+        choice_labels={
+            "phone": "Phone number",
+            "personal_email": "Personal email",
+            "full_name": "First and last name",
+        },
+        depends_on="hr.duplicate_check",
+        depends_on_values=("block", "warn"),
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    # -- Box 10 Payroll: rounding and limits ---------------------------------------
+    SettingSpec(
+        key="payroll.min_net_pay_floor",
+        section="payroll",
+        box="payroll",
+        page="rounding",
+        label="Lowest take-home pay a recovery may leave",
+        description="A recovery instalment (asset damage, an advance) is cut so take-home "
+        "pay never falls below this amount; the rest waits for the next month. 0 means no "
+        "floor.",
+        type=SettingType.decimal,
+        default=Decimal("0.00"),
+        minimum=Decimal("0"),
+        maximum=Decimal("100000000"),
+        places=2,
+        affects_pay=True,
+        permission="payroll.runs",
+    ),
+    SettingSpec(
+        key="payroll.recovery_max_instalments",
+        section="payroll",
+        box="payroll",
+        page="rounding",
+        label="Longest recovery plan",
+        description="The most monthly instalments one recovery plan may be spread over. "
+        "A custom value is a number of months (1 to 60).",
+        type=SettingType.choice,
+        default="no_limit",
+        choices=("no_limit", "1", "3", "6", "12", "24"),
+        choice_labels={
+            "no_limit": "No limit",
+            "1": "1 month (all at once)",
+            **{n: f"{n} months" for n in ("3", "6", "12", "24")},
+        },
+        consequence={
+            "no_limit": "A recovery may be spread over as many months as HR chooses.",
+            "1": "Every recovery is taken in one month, subject to the take-home floor.",
+            **{
+                n: f"A recovery plan longer than {n} months is refused."
+                for n in ("3", "6", "12", "24")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 60),
+        permission="payroll.runs",
+    ),
+    SettingSpec(
+        key="payroll.bonus_remainder_default",
+        section="payroll",
+        box="payroll",
+        page="rounding",
+        label="Unpaid part of a partly paid bonus",
+        description="What happens to the rest of a bonus paid only in part, when whoever "
+        "pays it does not choose.",
+        type=SettingType.choice,
+        default="drop",
+        choices=("carry_forward", "drop"),
+        choice_labels={"carry_forward": "Carry it to next month", "drop": "Do not pay it"},
+        consequence={
+            "carry_forward": "The rest becomes a new bonus in next month's payroll.",
+            "drop": "The rest is not paid; the bonus is closed at the amount paid.",
+        },
+        affects_pay=True,
+        permission="payroll.runs",
+    ),
+    SettingSpec(
+        key="payroll.unlock_window",
+        section="payroll",
+        box="payroll",
+        page="rounding",
+        label="Reopening a finalized payroll",
+        description="Whether, and until when, a finalized payroll run may be reopened for "
+        "a correction. Every attempt is audited, refused ones too.",
+        type=SettingType.choice,
+        default="until_paid",
+        choices=("never", "until_paid", "always"),
+        choice_labels={
+            "never": "Never",
+            "until_paid": "Until anyone is paid",
+            "always": "Any time",
+        },
+        consequence={
+            "never": "A finalized run can never be reopened; corrections go in next month.",
+            "until_paid": "A run can be reopened until a payment is marked paid or a payslip "
+            "is released; after that, corrections go in next month.",
+            "always": "A run can be reopened even after people are paid; a correction then "
+            "needs its own payment.",
+        },
+        permission="payroll.runs",
+    ),
+    SettingSpec(
+        key="payroll.unlock_requires_approval",
+        section="payroll",
+        box="payroll",
+        page="rounding",
+        label="Reopening needs a second person",
+        description="On: a reopen request waits until another person with payroll "
+        "configure rights approves it. Off: the person reopening it reopens it at once.",
+        type=SettingType.boolean,
+        default=False,
+        depends_on="payroll.unlock_window",
+        depends_on_values=("until_paid", "always"),
+        permission="payroll.runs",
+    ),
+    # -- Box 14 Assets: condition and recovery ------------------------------------
+    SettingSpec(
+        key="assets.recovery_basis",
+        section="assets",
+        box="assets",
+        page="condition",
+        label="Damage recovery is worked out from",
+        description="The amount proposed when a returned asset is damaged. Whoever decides "
+        "may still change it, with a reason.",
+        type=SettingType.choice,
+        default="current_value",
+        choices=("current_value", "purchase_cost", "none"),
+        choice_labels={
+            "current_value": "Its value today",
+            "purchase_cost": "What it cost",
+            "none": "Nothing proposed",
+        },
+        consequence={
+            "current_value": "The proposal is the asset's value after depreciation.",
+            "purchase_cost": "The proposal is the full purchase cost, however old the asset.",
+            "none": "Nothing is proposed: whoever decides enters the amount, with a reason.",
+        },
+        affects_pay=True,
+        permission=_ASSETS,
+    ),
+    SettingSpec(
+        key="assets.recovery_percent",
+        section="assets",
+        box="assets",
+        page="condition",
+        label="Share of that amount proposed",
+        description="The percentage of the amount above that is proposed for recovery. "
+        "A custom value is a whole percentage (1 to 100).",
+        type=SettingType.choice,
+        default="100",
+        choices=("100", "75", "50", "25"),
+        choice_labels={p: f"{p}%" for p in ("100", "75", "50", "25")},
+        consequence={
+            p: f"{p}% of the amount is proposed for recovery." for p in ("100", "75", "50", "25")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 100),
+        depends_on="assets.recovery_basis",
+        depends_on_values=("current_value", "purchase_cost"),
+        affects_pay=True,
+        permission=_ASSETS,
+    ),
+    SettingSpec(
+        key="assets.salary_recovery_instalments",
+        section="assets",
+        box="assets",
+        page="condition",
+        label="A salary recovery is taken over",
+        description="When damage is recovered from someone who is staying. More than one "
+        "month makes a recovery plan in payroll, which never takes pay below the "
+        "take-home floor. A custom value is a number of months (1 to 24).",
+        type=SettingType.choice,
+        default="1",
+        choices=("1", "2", "3", "6", "12"),
+        choice_labels={"1": "One month", **{n: f"{n} months" for n in ("2", "3", "6", "12")}},
+        consequence={
+            "1": "The whole amount is deducted in the next open payroll.",
+            **{
+                n: f"The amount is split into {n} monthly instalments in payroll's recovery plans."
+                for n in ("2", "3", "6", "12")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 24),
+        affects_pay=True,
+        permission=_ASSETS,
+    ),
+    SettingSpec(
+        key="assets.return_photos",
+        section="assets",
+        box="assets",
+        page="condition",
+        label="Photos when returning an asset",
+        description="Whether the person returning an asset must attach a photo of it.",
+        type=SettingType.choice,
+        default="optional",
+        choices=("required", "optional"),
+        choice_labels={"required": "Required", "optional": "Optional"},
+        consequence={
+            "required": "A return cannot be sent without at least one photo of the asset.",
+            "optional": "A return may be sent with or without photos.",
+        },
+        permission="hr.asset_assign",
+    ),
+    # -- Box 16 Notifications --------------------------------------------------------
+    SettingSpec(
+        key="notifications.read_retention_days",
+        section="notifications",
+        box="notifications",
+        page="events",
+        label="Keep read notifications for",
+        description="Read notifications older than this are deleted each night. Unread "
+        "ones are always kept. A custom value is days (7 to 730).",
+        type=SettingType.choice,
+        default="90",
+        choices=("30", "60", "90", "180", "365"),
+        choice_labels={d: f"{d} days" for d in ("30", "60", "90", "180", "365")},
+        consequence={
+            d: f"A notification is deleted {d} days after it was read."
+            for d in ("30", "60", "90", "180", "365")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(7, 730),
+        permission=_NOTIFY,
+    ),
+    SettingSpec(
+        key="notifications.quiet_hours_enabled",
+        section="notifications",
+        box="notifications",
+        page="quiet_hours",
+        label="Quiet hours",
+        description="During quiet hours no pop-up reaches a person's screen; notifications "
+        "still arrive in the app for later. Quiet hours follow each person's own time zone.",
+        type=SettingType.boolean,
+        default=False,
+        overridable=True,
+        override_scopes=("employee", "department", "location"),
+        permission=_NOTIFY,
+    ),
+    SettingSpec(
+        key="notifications.quiet_hours_start",
+        section="notifications",
+        box="notifications",
+        page="quiet_hours",
+        label="Quiet hours start",
+        description="In each person's own time zone. A custom value is a time, such as 21:30.",
+        type=SettingType.choice,
+        default="21:00",
+        choices=("18:00", "19:00", "20:00", "21:00", "22:00", "23:00"),
+        consequence={
+            t: f"Pop-ups stop at {t}, each person's own time."
+            for t in ("18:00", "19:00", "20:00", "21:00", "22:00", "23:00")
+        },
+        allow_custom=True,
+        custom_validator=_hh_mm,
+        depends_on="notifications.quiet_hours_enabled",
+        overridable=True,
+        override_scopes=("employee", "department", "location"),
+        permission=_NOTIFY,
+    ),
+    SettingSpec(
+        key="notifications.quiet_hours_end",
+        section="notifications",
+        box="notifications",
+        page="quiet_hours",
+        label="Quiet hours end",
+        description="In each person's own time zone. Earlier than the start means the "
+        "quiet hours run overnight. A custom value is a time, such as 06:30.",
+        type=SettingType.choice,
+        default="07:00",
+        choices=("05:00", "06:00", "07:00", "08:00", "09:00", "10:00"),
+        consequence={
+            t: f"Pop-ups start again at {t}, each person's own time."
+            for t in ("05:00", "06:00", "07:00", "08:00", "09:00", "10:00")
+        },
+        allow_custom=True,
+        custom_validator=_hh_mm,
+        depends_on="notifications.quiet_hours_enabled",
+        overridable=True,
+        override_scopes=("employee", "department", "location"),
+        permission=_NOTIFY,
+    ),
+    SettingSpec(
+        key="notifications.quiet_days",
+        section="notifications",
+        box="notifications",
+        page="quiet_hours",
+        label="Quiet hours apply on",
+        description="Which days the quiet hours cover. Weekend days are the company's "
+        "weekend (Attendance, Work week).",
+        type=SettingType.choice,
+        default="every_day",
+        choices=("every_day", "working_days", "working_days_and_weekends_all_day"),
+        choice_labels={
+            "every_day": "Every day",
+            "working_days": "Working days only",
+            "working_days_and_weekends_all_day": "Working days, and all weekend",
+        },
+        consequence={
+            "every_day": "The quiet hours apply every night, weekends included.",
+            "working_days": "The quiet hours apply on working days; weekends have none.",
+            "working_days_and_weekends_all_day": "The quiet hours apply on working days, "
+            "and weekend days are quiet all day.",
+        },
+        depends_on="notifications.quiet_hours_enabled",
+        overridable=True,
+        override_scopes=("employee", "department", "location"),
+        permission=_NOTIFY,
+    ),
+    # -- Box 17 Documents: numbering ------------------------------------------------
+    SettingSpec(
+        key="documents.letter_numbering",
+        section="documents",
+        box="documents",
+        page="numbering",
+        label="Number issued letters",
+        description="On: every letter issued from now gets a reference number in the "
+        "format below, printed with it. Letters already issued keep theirs (or none).",
+        type=SettingType.boolean,
+        default=False,
+        permission="platform.templates",
+    ),
+    SettingSpec(
+        key="documents.letter_number_prefix",
+        section="documents",
+        box="documents",
+        page="numbering",
+        label="Reference starts with",
+        description="Letters, digits, - and /, up to 15. For example HR/LTR.",
+        type=SettingType.text,
+        default="LTR",
+        max_length=15,
+        pattern=r"[A-Za-z0-9/-]+",
+        pattern_message="Reference prefix may use only letters, digits, - and /.",
+        depends_on="documents.letter_numbering",
+        portable=False,
+        permission="platform.templates",
+    ),
+    SettingSpec(
+        key="documents.letter_number_reset",
+        section="documents",
+        box="documents",
+        page="numbering",
+        label="Numbering starts again",
+        description="When the running number goes back to 1. The year and month are "
+        "taken in the company's time zone.",
+        type=SettingType.choice,
+        default="yearly",
+        choices=("never", "yearly", "monthly"),
+        choice_labels={"never": "Never", "yearly": "Every year", "monthly": "Every month"},
+        consequence={
+            "never": "One running number for ever: LTR-0001, LTR-0002 and on.",
+            "yearly": "The number starts at 1 each January and carries the year: LTR-2027-0001.",
+            "monthly": "The number starts at 1 each month and carries year and month: "
+            "LTR-2027-01-0001.",
+        },
+        depends_on="documents.letter_numbering",
+        permission="platform.templates",
+    ),
+    SettingSpec(
+        key="documents.letter_number_digits",
+        section="documents",
+        box="documents",
+        page="numbering",
+        label="Digits in the running number",
+        description="Zero-padded. A number that outgrows them simply gets longer.",
+        type=SettingType.choice,
+        default="4",
+        choices=("3", "4", "5", "6"),
+        choice_labels={"3": "001", "4": "0001", "5": "00001", "6": "000001"},
+        consequence={
+            "3": "Numbers read 001, 002 … 999, then 1000.",
+            "4": "Numbers read 0001, 0002 … 9999, then 10000.",
+            "5": "Numbers read 00001, 00002 … 99999, then 100000.",
+            "6": "Numbers read 000001, 000002 … 999999, then 1000000.",
+        },
+        depends_on="documents.letter_numbering",
+        permission="platform.templates",
+    ),
+    # -- Box 18 Chat (groups and appearance merged into Chat, S62) ----------------------
+    SettingSpec(
+        key="chat.group_creation",
+        section="chat",
+        box="chat",
+        page="chat",
+        label="Who may start a group chat",
+        description="Direct chats are open to everyone within their directory reach.",
+        type=SettingType.choice,
+        default="everyone",
+        choices=("everyone", "managers_and_hr", "hr_only"),
+        choice_labels={
+            "everyone": "Everyone",
+            "managers_and_hr": "Managers and HR",
+            "hr_only": "HR only",
+        },
+        consequence={
+            "everyone": "Anyone may start a group chat with people they can reach.",
+            "managers_and_hr": "Only managers, HR and the owner may start a group chat; "
+            "everyone may still be added to one.",
+            "hr_only": "Only HR and the owner may start a group chat.",
+        },
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    _window_choice("chat.edit_window_minutes", "Editing a sent message", "edit"),
+    _window_choice("chat.delete_window_minutes", "Deleting a sent message", "delete"),
+    SettingSpec(
+        key="chat.allowed_themes",
+        section="chat",
+        box="chat",
+        page="chat",
+        label="Chat backgrounds people may choose",
+        description="The plain background is always available. A person whose chosen "
+        "background is taken off the list sees the plain one.",
+        type=SettingType.choices,
+        default=["mist", "dusk", "mint", "dots", "grid"],
+        choices=("mist", "dusk", "mint", "dots", "grid"),
+        choice_labels={
+            "mist": "Mist",
+            "dusk": "Dusk",
+            "mint": "Mint",
+            "dots": "Dots",
+            "grid": "Grid",
+        },
+        permission="hr.employees",
+        change_level=PermissionLevel.operate,
+    ),
+    # -- Box 19 Security: sign-in policy (sessions and two-step merged in, S62) -------
+    SettingSpec(
+        key="security.password_min_length",
+        section="security",
+        box="security",
+        page="sign_in",
+        label="Shortest password",
+        description="Applies the next time someone sets a password. The product's own "
+        "minimum always applies too, so a company can ask for longer, never shorter. "
+        "A custom value is characters (up to 64).",
+        type=SettingType.choice,
+        default="10",
+        choices=("10", "12", "14", "16"),
+        choice_labels={n: f"{n} characters" for n in ("10", "12", "14", "16")},
+        consequence={
+            n: f"A new password must be at least {n} characters." for n in ("10", "12", "14", "16")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(10, 64),
+        permission=_SECURITY,
+    ),
+    SettingSpec(
+        key="security.password_expiry_days",
+        section="security",
+        box="security",
+        page="sign_in",
+        label="Passwords expire after",
+        description="An expired password still signs in once, and the person must then "
+        "choose a new one before doing anything else. A custom value is days (7 to 730).",
+        type=SettingType.choice,
+        default="never",
+        choices=("never", "30", "60", "90", "180", "365"),
+        choice_labels={
+            "never": "Never",
+            **{d: f"{d} days" for d in ("30", "60", "90", "180", "365")},
+        },
+        consequence={
+            "never": "Passwords do not expire.",
+            **{
+                d: f"{d} days after a password is set, its owner must choose a new one at "
+                "their next sign-in."
+                for d in ("30", "60", "90", "180", "365")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(7, 730),
+        permission=_SECURITY,
+    ),
+    SettingSpec(
+        key="security.lockout_attempts",
+        section="security",
+        box="security",
+        page="sign_in",
+        label="Wrong passwords before a lock",
+        description="An account is locked after this many wrong passwords in a row. "
+        "A custom value is attempts (3 to 20).",
+        type=SettingType.choice,
+        default="5",
+        choices=("3", "5", "10"),
+        choice_labels={n: f"{n} attempts" for n in ("3", "5", "10")},
+        consequence={
+            n: f"After {n} wrong passwords in a row the account locks." for n in ("3", "5", "10")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(3, 20),
+        permission=_SECURITY,
+    ),
+    SettingSpec(
+        key="security.lockout_minutes",
+        section="security",
+        box="security",
+        page="sign_in",
+        label="A locked account opens again after",
+        description="A lock always ends by itself, so nobody, the last administrator "
+        "included, can be locked out for good. A custom value is minutes (1 to 10080).",
+        type=SettingType.choice,
+        default="15",
+        choices=("5", "15", "30", "60", "240", "1440"),
+        choice_labels={
+            "5": "5 minutes",
+            "15": "15 minutes",
+            "30": "30 minutes",
+            "60": "1 hour",
+            "240": "4 hours",
+            "1440": "1 day",
+        },
+        consequence={
+            "5": "A locked account can try again after 5 minutes.",
+            "15": "A locked account can try again after 15 minutes.",
+            "30": "A locked account can try again after 30 minutes.",
+            "60": "A locked account can try again after an hour.",
+            "240": "A locked account can try again after 4 hours.",
+            "1440": "A locked account can try again the next day.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 10080),
+        permission=_SECURITY,
+    ),
+    SettingSpec(
+        key="security.session_days",
+        section="security",
+        box="security",
+        page="sign_in",
+        label="Stay signed in for",
+        description="How long a sign-in lasts on a device without signing in again. "
+        "Applies to sign-ins from now on. A custom value is days (1 to 90).",
+        type=SettingType.choice,
+        default="7",
+        choices=("1", "7", "14", "30"),
+        choice_labels={"1": "1 day", "7": "7 days", "14": "14 days", "30": "30 days"},
+        consequence={
+            "1": "People sign in again every day.",
+            "7": "People sign in again after a week.",
+            "14": "People sign in again after two weeks.",
+            "30": "People sign in again after a month.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, SESSION_DAYS_MAX),
+        permission=_SECURITY,
+    ),
+    SettingSpec(
+        key="security.max_sessions",
+        section="security",
+        box="security",
+        page="sign_in",
+        label="Devices signed in at once",
+        description="How many devices one person may be signed in on together. "
+        "A custom value is devices (1 to 20).",
+        type=SettingType.choice,
+        default="unlimited",
+        choices=("unlimited", "1", "2", "3", "5"),
+        choice_labels={
+            "unlimited": "No limit",
+            "1": "One device",
+            **{n: f"{n} devices" for n in ("2", "3", "5")},
+        },
+        consequence={
+            "unlimited": "A person may stay signed in on any number of devices.",
+            "1": "Signing in on a new device signs the person out everywhere else.",
+            **{
+                n: f"Signing in on a device beyond {n} signs out the one used longest ago."
+                for n in ("2", "3", "5")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 20),
+        permission=_SECURITY,
+    ),
+    SettingSpec(
+        key="security.ip_allowlist",
+        section="security",
+        box="security",
+        page="sign_in",
+        label="Sign in only from these networks",
+        description="IP addresses or networks (such as 203.0.113.0/24), separated by "
+        "commas or new lines. Empty means anywhere. A list that leaves out the address "
+        "of the administrator saving it is refused, so the company can never lock out "
+        "its last administrator. The platform admin is not held by it.",
+        type=SettingType.text,
+        default="",
+        allow_empty=True,
+        max_length=2000,
+        custom_validator=_ip_allowlist,
+        portable=False,
+        permission=_SECURITY,
+    ),
+    # -- Box 20 Data: retention and masking -----------------------------------------
+    _mask_setting("data.mask_bank_visible", "bank account number", "123456789012"),
+    _mask_setting("data.mask_pan_visible", "PAN", "ABCDE1234F"),
+    _mask_setting("data.mask_aadhaar_visible", "Aadhaar number", "123412341234"),
+)
+
 _SETTINGS = (
     *_SETTINGS,
     *_PAYSLIP_TEMPLATE_SETTINGS,
     _payslip_template_assignment(),
     *_ONBOARDING_SETTINGS,
+    *_REMAINDER_SETTINGS,
 )
 
 SETTINGS: Mapping[str, SettingSpec] = {spec.key: spec for spec in _SETTINGS}
@@ -2445,6 +3332,10 @@ def parse_value(spec: SettingSpec, raw: Any) -> Any:
             return ""
         if not value or len(value) > spec.max_length:
             raise InvalidSettingValue(f"{spec.label} must be 1 to {spec.max_length} characters.")
+        if spec.custom_validator is not None:
+            # Package 23: a text value with structure (an IP allowlist) is checked and
+            # normalised by its own validator.
+            return spec.custom_validator(spec, value)
         if spec.pattern is not None and not re.fullmatch(spec.pattern, value):
             raise InvalidSettingValue(
                 spec.pattern_message or f"{spec.label} may use only letters, digits and hyphens."

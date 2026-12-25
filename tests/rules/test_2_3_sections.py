@@ -28,6 +28,7 @@ from app.modules.identity.models import (
     UserRole,
 )
 from app.modules.platform.models import AuditLog
+from tests.date_helpers import default_company_today
 
 
 def _auth_headers(user: User) -> dict[str, str]:
@@ -1805,11 +1806,9 @@ def test_f4_utc_today_and_tomorrow_date_checks(
     """
     from datetime import timedelta
 
-    from app.core.time import utcnow
-
     staff_emp = profile_company["emp_staff"]
     hr_headers = _auth_headers(profile_company["hr_admin"])
-    today_utc = utcnow().date()
+    today_utc = default_company_today()  # the company's today (B8)
     tomorrow_utc = today_utc + timedelta(days=1)
 
     # Tomorrow gives 422

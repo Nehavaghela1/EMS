@@ -27,10 +27,10 @@ from app.modules.payroll.models import (
     PayrollRun,
     PayrollRunStatus,
     PayrollRunType,
-    StatutoryConfig,
 )
 from app.modules.payroll.payrun_steps_service import PayrunStepsService
 from tests.conftest import TenantContext
+from tests.settings_helpers import set_company_setting
 
 API = "/api/v1/payroll"
 
@@ -190,9 +190,7 @@ def test_a_recovery_instalment_is_one_deduction_line_capped_at_the_floor(
     db: Session, company_a: TenantContext
 ):
     emp_id = _employee(db, company_a)
-    cfg = db.query(StatutoryConfig).filter_by(company_id=company_a.company_id).one()
-    cfg.min_net_pay_floor = Decimal("15000.00")
-    db.commit()
+    set_company_setting(db, company_a.company_id, payroll__min_net_pay_floor="15000.00")
 
     svc = PayrunStepsService(db)
     rec = svc.create_recovery(company_a.company_id, emp_id, "loan", "LN-1", Decimal("50000"), 5)
@@ -214,9 +212,7 @@ def test_a_recovery_instalment_is_one_deduction_line_capped_at_the_floor(
 
 def test_a_recovery_instalment_taking_nothing_writes_no_line(db: Session, company_a: TenantContext):
     emp_id = _employee(db, company_a)
-    cfg = db.query(StatutoryConfig).filter_by(company_id=company_a.company_id).one()
-    cfg.min_net_pay_floor = Decimal("15000.00")
-    db.commit()
+    set_company_setting(db, company_a.company_id, payroll__min_net_pay_floor="15000.00")
 
     svc = PayrunStepsService(db)
     rec = svc.create_recovery(company_a.company_id, emp_id, "loan", "LN-2", Decimal("50000"), 5)

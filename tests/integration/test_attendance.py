@@ -17,6 +17,7 @@ from app.modules.time_leave.models import (
     AttendanceStatus,
     PunchDirection,
 )
+from tests.date_helpers import default_company_start_of_day
 
 
 def _create_employee(client, headers, **overrides) -> dict:
@@ -486,11 +487,11 @@ def test_self_approval_ban_prevents_user_from_approving_own_regularization(clien
     created = client.post("/api/v1/attendance/check-in", headers=hr_user_headers).json()
 
     # HR applies for regularization (4.3: at least one time, on the record's date, not future)
-    start_of_day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    start_of_day = default_company_start_of_day()
     req_resp = client.post(
         f"/api/v1/attendance/{created['id']}/regularize",
         headers=hr_user_headers,
-        json={"requested_check_in": start_of_day.isoformat(), "reason": "Forgot out punch"},
+        json={"requested_check_in": start_of_day, "reason": "Forgot out punch"},
     )
     assert req_resp.status_code == 201
     req_id = req_resp.json()["id"]

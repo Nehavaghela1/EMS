@@ -25,6 +25,7 @@ from app.modules.time_leave.models import (
     LeaveType,
 )
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 
 CALENDAR = "/api/v1/attendance/calendar"
 
@@ -386,10 +387,9 @@ def test_R6_pending_leave_looks_different(
 def test_R7_future_days_and_in_progress(
     client: TestClient, db: Session, company_a: TenantContext
 ) -> None:
-    now = utcnow()
-    m = now.month
-    y = now.year
-    today = now.date()
+    today = default_company_today()  # the company's today, as the calendar shows it (B8)
+    m = today.month
+    y = today.year
     emp = _create_employee(client, company_a.hr_headers)
     emp_headers, _ = _link_user_to_employee(db, company_a.company_id, emp["id"], UserRole.employee)
 

@@ -30,6 +30,7 @@ from tests.rules.test_5_8_bank_accounts import (  # noqa: F401  (fixtures)
     _seed_rates,
     world,
 )
+from tests.settings_helpers import set_company_setting
 
 RUNS = "/api/v1/payroll/runs"
 PAYOUT = {
@@ -269,21 +270,15 @@ def test_B3_mark_paid_records_who_when_and_the_run_paid(
 ) -> None:
     """G3: what mark-paid writes, line by line: paid date, who, the run paid once every
     line is paid, the audit row, and a second mark-paid refused with a reason."""
-    from sqlalchemy import select, update
+    from sqlalchemy import select
 
     from app.db.rls import bind_tenant_to_session
-    from app.modules.payroll.models import PayrollPaymentBatch, StatutoryConfig
+    from app.modules.payroll.models import PayrollPaymentBatch
     from app.modules.platform.models import AuditLog
 
     run = _approved(client, db, world, banks=("emp", "emp2", "manager"))
     _payout(client, world)
-    bind_tenant_to_session(db, company_id=world["ctx"].company_id, is_platform_admin=False)
-    db.execute(
-        update(StatutoryConfig)
-        .where(StatutoryConfig.company_id == world["ctx"].company_id)
-        .values(unlock_window="never")
-    )
-    db.commit()
+    set_company_setting(db, world["ctx"].company_id, payroll__unlock_window="never")
     first = client.post(
         _batches(run["id"]),
         json={"name": "One", "employee_ids": [world["emp"]["id"]]},

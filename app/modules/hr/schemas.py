@@ -1354,6 +1354,8 @@ class LetterOut(BaseModel):
     rejection_reason: str | None
     subject: str | None
     body: str | None
+    #: Package 23: the reference printed on the letter, when the company numbers letters.
+    reference_number: str | None = None
 
 
 class LetterTypeOut(BaseModel):

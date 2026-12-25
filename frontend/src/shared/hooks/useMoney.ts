@@ -10,6 +10,7 @@ export function useMoney(currency?: string | null) {
   const locale: MoneyLocale = {
     currency: currency ?? user?.locale?.currency ?? null,
     numberLocale: user?.locale?.number_locale ?? null,
+    currencyDisplay: user?.locale?.currency_display ?? null,
   };
   return {
     locale,

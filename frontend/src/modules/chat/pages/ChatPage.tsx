@@ -27,7 +27,7 @@ import { MemberPanel } from "../components/MemberPanel";
 import { reopenDock } from "../components/ChatDock";
 import { MessageList } from "../components/MessageList";
 import { ThreadList, threadFace, threadTitle } from "../components/ThreadList";
-import { CHAT_THEMES, chatThemeStyle, useChatTheme } from "../themes";
+import { chatThemeStyle, useChatTheme } from "../themes";
 import type { ChatThemeId } from "../api";
 
 const FALLBACK_POLL_MS = 15_000;
@@ -138,7 +138,7 @@ export function ChatPage() {
   });
 
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [theme, setTheme, themeError] = useChatTheme();
+  const [theme, setTheme, themeError, themeChoices] = useChatTheme();
   const startGroup = useMutation({
     mutationFn: ({ name, ids }: { name: string; ids: string[] }) =>
       createChatThread({ kind: "group", name, member_employee_ids: ids }),
@@ -237,7 +237,7 @@ export function ChatPage() {
                   onChange={(e) => setTheme(e.target.value as ChatThemeId)}
                   className="rounded-control border border-border bg-surface px-1.5 py-0.5 text-caption"
                 >
-                  {CHAT_THEMES.map((t) => (
+                  {themeChoices.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.label}
                     </option>

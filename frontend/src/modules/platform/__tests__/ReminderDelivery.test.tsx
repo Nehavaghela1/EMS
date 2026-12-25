@@ -24,6 +24,7 @@ vi.mock("../../../app/auth-context", () => ({
 
 let reminders: CalendarEvent[] = [];
 let posts: Record<string, unknown>[] = [];
+let quietActive = false;
 
 function adapter(config: InternalAxiosRequestConfig): Promise<AxiosResponse> {
   const method = (config.method ?? "get").toLowerCase();
@@ -31,6 +32,8 @@ function adapter(config: InternalAxiosRequestConfig): Promise<AxiosResponse> {
   const body = typeof config.data === "string" ? JSON.parse(config.data) : config.data;
   let data: unknown = [];
   if (url === "/calendar-events/reminders") data = reminders;
+  else if (url === "/notifications/quiet-hours")
+    data = { enabled: quietActive, active: quietActive, timezone: "Asia/Kolkata", start: "21:00", end: "07:00", days: "every_day" };
   else if (url === "/calendar-events" && method === "post") {
     posts.push(body as Record<string, unknown>);
     data = { ...body, id: "ev-new", reminded_at: null };
@@ -62,6 +65,7 @@ beforeEach(() => {
   } as unknown as CurrentUser;
   reminders = [];
   posts = [];
+  quietActive = false;
   permission = "default";
   visibility = "visible";
   requestPermission.mockClear();
@@ -211,5 +215,22 @@ describe("one channel per reminder", () => {
     });
     expect(await screen.findByRole("alertdialog", { name: "Reminder: Call r3" })).toBeInTheDocument();
     expect(showNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe("quiet hours (package 23, box 16)", () => {
+  it("inside my quiet hours a due reminder raises neither a popup nor a system notification", async () => {
+    quietActive = true;
+    permission = "granted";
+    visibility = "hidden";
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    reminders = [reminder("q1", new Date(Date.now() + 60_000))];
+    renderWith(<ReminderWatcher />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(61_000);
+    });
+    expect(showNotification).not.toHaveBeenCalled();
+    visibility = "visible";
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });

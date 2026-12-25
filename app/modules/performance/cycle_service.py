@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.time import utcnow
+from app.core.timezone import company_timezone, local_date
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
 from app.modules.payroll.schemas import SalaryAssignRequest
@@ -1263,7 +1264,9 @@ class CycleRunService:
         now = utcnow()
         for cycle in self.repo.cycles_due_for_hike_push(now):
             assert cycle.hike_push_at is not None
-            effective = cycle.hike_push_at.date()
+            # The push day in the company's own time zone, whatever zone the database
+            # session hands the timestamp back in.
+            effective = local_date(cycle.hike_push_at, company_timezone(self.db, cycle.company_id))
             salary_service = EmployeeSalaryService(self.db)
             all_done = True
             for h in self.repo.hikes(cycle.company_id, cycle.id):

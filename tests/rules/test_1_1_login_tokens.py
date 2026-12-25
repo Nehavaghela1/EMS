@@ -345,7 +345,11 @@ def test_P20_login_cookie_attributes(client, db, company_a):
     assert "HttpOnly" in set_cookie
     assert "SameSite=lax" in set_cookie or "samesite=lax" in set_cookie.lower()
     assert "Path=/api/v1/auth" in set_cookie
-    max_age_expected = settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
+    # Package 23: the cookie lives as long as the longest session a company may choose;
+    # the token's own expiry (the company's session length) ends the session.
+    from app.core.settings_catalogue import SESSION_DAYS_MAX
+
+    max_age_expected = SESSION_DAYS_MAX * 86400
     assert f"Max-Age={max_age_expected}" in set_cookie
 
 

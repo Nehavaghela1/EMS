@@ -2,6 +2,7 @@ import enum
 import logging
 import secrets
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -36,6 +37,7 @@ from app.core.permissions import (
     catalogue_default,
     has_permission,
 )
+from app.core.roles import HR_LEVEL_ROLES
 from app.core.security import (
     DUMMY_HASH,
     create_access_token,
@@ -308,6 +310,122 @@ def _generate_company_code(name: str) -> str:
     return f"{base or 'CO'}-{suffix}"
 
 
+IP_ALLOWLIST_KEY = "security.ip_allowlist"
+
+
+@dataclass(frozen=True)
+class SignInPolicy:
+    """Package 23 (box 19): one company's sign-in rules, read from the settings engine.
+    The platform admin (no company) always gets the product's own values. The product
+    floors in ``app.core.config`` always apply too: a company may be stricter, never
+    looser (a shorter password than the product minimum is never accepted)."""
+
+    lockout_attempts: int
+    lockout_minutes: int
+    password_min_length: int
+    password_expiry_days: int | None
+    session_days: int
+    max_sessions: int | None
+    allowlist: tuple[str, ...]
+
+    @classmethod
+    def for_company(cls, db: Session, company_id: uuid.UUID | None) -> "SignInPolicy":
+        if company_id is None:
+            return cls(
+                lockout_attempts=settings.MAX_LOGIN_ATTEMPTS,
+                lockout_minutes=settings.LOCKOUT_MINUTES,
+                password_min_length=settings.PASSWORD_MIN_LENGTH,
+                password_expiry_days=None,
+                session_days=settings.REFRESH_TOKEN_EXPIRE_DAYS,
+                max_sessions=None,
+                allowlist=(),
+            )
+        # Before sign-in there is no tenant yet: read this user's own company's values. A
+        # caller already bound to a tenant (a workspace switch) gets its binding back.
+        saved = db.info.get("tenant")
+        bind_tenant_to_session(db, company_id=company_id, is_platform_admin=False)
+        try:
+            v = SettingsService(db).values(company_id)
+        finally:
+            if saved is not None:
+                bind_tenant_to_session(db, *saved)
+        expiry, most = v["security.password_expiry_days"], v["security.max_sessions"]
+        return cls(
+            lockout_attempts=int(v["security.lockout_attempts"]),
+            lockout_minutes=int(v["security.lockout_minutes"]),
+            password_min_length=max(
+                int(v["security.password_min_length"]), settings.PASSWORD_MIN_LENGTH
+            ),
+            password_expiry_days=None if expiry == "never" else int(expiry),
+            session_days=int(v["security.session_days"]),
+            max_sessions=None if most == "unlimited" else int(most),
+            allowlist=tuple(n for n in v[IP_ALLOWLIST_KEY].split("\n") if n),
+        )
+
+    def allows_address(self, ip: str | None) -> bool:
+        """Empty list: anywhere. Otherwise the address must fall in one of the networks;
+        an address the server cannot read never does."""
+        if not self.allowlist:
+            return True
+        return ip_in_networks(ip, self.allowlist)
+
+    def password_expired(self, user: User, now: datetime) -> bool:
+        if self.password_expiry_days is None:
+            return False
+        since = user.password_changed_at or user.created_at
+        return since is not None and since <= now - timedelta(days=self.password_expiry_days)
+
+    def check_new_password(self, password: str) -> None:
+        if len(password) < self.password_min_length:
+            raise ValidationError(
+                f"Your company asks for a password of at least "
+                f"{self.password_min_length} characters.",
+                details={"field": "password", "min_length": self.password_min_length},
+            )
+
+
+def ip_in_networks(ip: str | None, networks: Iterable[str]) -> bool:
+    import ipaddress
+
+    if ip is None:
+        return False
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(address in ipaddress.ip_network(n, strict=False) for n in networks)
+
+
+def current_request_ip() -> str | None:
+    """The caller's address as the request middleware read it (``audit_context``)."""
+    from app.core.audit_context import audit_context_var
+
+    ctx = audit_context_var.get()
+    return ctx.ip_address if ctx is not None else None
+
+
+def register_failed_attempt(db: Session, user: User) -> bool:
+    """One wrong password or code: count it, and lock the account at the company's
+    limit for the company's time (box 19). The ACCOUNT_LOCKED row is written once, at
+    the attempt that locks. Returns whether the account is now locked. No commit."""
+    policy = SignInPolicy.for_company(db, user.company_id)
+    repo = UserRepository(db)
+    repo.increment_failed_attempts(user)
+    if user.failed_attempts == policy.lockout_attempts:
+        AuditService(db).record(
+            company_id=user.company_id,
+            actor=user,
+            action="ACCOUNT_LOCKED",
+            entity_type="user",
+            entity_id=user.id,
+            details={"email": user.email, "failed_attempts": user.failed_attempts},
+        )
+    if user.failed_attempts >= policy.lockout_attempts:
+        repo.lock(user, utcnow() + timedelta(minutes=policy.lockout_minutes))
+        return True
+    return False
+
+
 class AuthService:
     def __init__(self, db: Session):
         self.db = db
@@ -343,19 +461,8 @@ class AuthService:
         if not matched:
             locked_any = False
             for u in candidates:
-                self.user_repo.increment_failed_attempts(u)
-                if u.failed_attempts == settings.MAX_LOGIN_ATTEMPTS:
-                    # Write ACCOUNT_LOCKED audit row once, at the attempt that locks (F6)
-                    AuditService(self.db).record(
-                        company_id=u.company_id,
-                        actor=u,
-                        action="ACCOUNT_LOCKED",
-                        entity_type="user",
-                        entity_id=u.id,
-                        details={"email": u.email, "failed_attempts": u.failed_attempts},
-                    )
-                if u.failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-                    self.user_repo.lock(u, utcnow() + timedelta(minutes=settings.LOCKOUT_MINUTES))
+                # Each company's own limit and lock time (box 19); ACCOUNT_LOCKED once (F6).
+                if register_failed_attempt(self.db, u):
                     locked_any = True
 
             if candidates:
@@ -498,6 +605,22 @@ class AuthService:
             )
             raise CompanyInactiveError()
 
+        # Box 19: the company's network list and password expiry, after a proven password.
+        policy = SignInPolicy.for_company(self.db, user.company_id)
+        if not policy.allows_address(current_request_ip()):
+            sec_logger.warning(
+                "Login failed",
+                extra={
+                    "event": "login_failed",
+                    "reason": "network_not_allowed",
+                    "email_hash": email_hash_val,
+                    "company_id": str(user.company_id),
+                },
+            )
+            raise ForbiddenError("Your company does not allow sign-in from this network.")
+        if not user.must_change_password and policy.password_expired(user, utcnow()):
+            self.user_repo.update(user, user.company_id, must_change_password=True)
+
         # Transparent rehash-on-login (9.1): a stored hash that predates a
         # parameter increase is upgraded the moment we have the plaintext
         # to do it with — this is the only place that plaintext ever exists.
@@ -522,13 +645,7 @@ class AuthService:
         access_token = create_access_token(
             sub=str(user.id), company_id=str(user.company_id), role=user.role.value
         )
-        raw_refresh = generate_refresh_token()
-        self.token_repo.create(
-            user_id=user.id,
-            token_hash=hash_token(raw_refresh),
-            expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
-            device_info=device_info,
-        )
+        raw_refresh = self._create_refresh_token(user, device_info, commit=False)
 
         # F6 & F12: Successful login writes LOGIN_SUCCEEDED audit row in same transaction
         details: dict[str, Any] = {"email": user.email}
@@ -588,6 +705,10 @@ class AuthService:
             raise UnauthorizedError(INVALID_REFRESH_TOKEN_MESSAGE)
         if user.company is None or not user.company.is_active:
             raise UnauthorizedError(INVALID_REFRESH_TOKEN_MESSAGE)
+        # Box 19: a session cannot be carried on from outside the company's networks.
+        policy = SignInPolicy.for_company(self.db, user.company_id)
+        if not policy.allows_address(current_request_ip()):
+            raise UnauthorizedError(INVALID_REFRESH_TOKEN_MESSAGE)
 
         access_token = create_access_token(
             sub=str(user.id), company_id=str(user.company_id), role=user.role.value
@@ -596,7 +717,7 @@ class AuthService:
         new_token = self.token_repo.create(
             user_id=user.id,
             token_hash=hash_token(raw_refresh),
-            expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            expires_at=utcnow() + timedelta(days=policy.session_days),
             device_info=token_record.device_info,
         )
         self.token_repo.revoke(token_record, replaced_by=new_token)
@@ -706,7 +827,7 @@ class AuthService:
             company_id=str(target_user.company_id),
             role=target_user.role.value,
         )
-        raw_refresh = self._create_refresh_token(target_user.id, device_info, commit=False)
+        raw_refresh = self._create_refresh_token(target_user, device_info, commit=False)
 
         # Audit log WORKSPACE_SWITCHED
         actor_user = caller or target_user
@@ -732,15 +853,30 @@ class AuthService:
         return TokenResponse(access_token=access_token, token_type="bearer"), raw_refresh
 
     def _create_refresh_token(
-        self, user_id: uuid.UUID, device_info: str | None, commit: bool = True
+        self, user: User, device_info: str | None, commit: bool = True
     ) -> str:
+        """A new sign-in on a device: lasts the company's session length, and past the
+        company's device limit signs out the device used longest ago (box 19)."""
+        policy = SignInPolicy.for_company(self.db, user.company_id)
         raw_refresh = generate_refresh_token()
         self.token_repo.create(
-            user_id=user_id,
+            user_id=user.id,
             token_hash=hash_token(raw_refresh),
-            expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            expires_at=utcnow() + timedelta(days=policy.session_days),
             device_info=device_info,
         )
+        if policy.max_sessions is not None:
+            # Signed out by ending the session now, not by revoking it: presenting a
+            # revoked token means theft and signs the person out everywhere (9.2), and
+            # being over the device limit is not theft.
+            self.db.flush()
+            now = utcnow()
+            active = sorted(
+                (t for t in self.token_repo.get_active_by_user(user.id) if t.expires_at > now),
+                key=lambda t: t.created_at,
+            )
+            for old in active[: max(len(active) - policy.max_sessions, 0)]:
+                old.expires_at = now
         if commit:
             self.db.commit()
         return raw_refresh
@@ -769,8 +905,8 @@ class AuthService:
 
     def _locale(self, user: User) -> CompanyLocaleOut | None:
         """WP34: the company's money, date and identifier conventions for its screens."""
+        from app.core.locale import number_locale_for
         from app.core.payroll_packs import pack_for
-        from app.core.regions import number_locale
 
         company = user.company
         if user.role == UserRole.super_admin or company is None:
@@ -783,7 +919,9 @@ class AuthService:
             currency=company.currency,
             date_format=str(values["locale.date_format"]),
             timezone=str(values["locale.timezone"]),
-            number_locale=number_locale(company.country),
+            number_locale=number_locale_for(str(values["locale.number_format"]), company.country),
+            week_start_day=int(values["locale.week_start_day"]),
+            currency_display=str(values["locale.currency_display"]),
             tax_id_label=pack.tax_id_label if pack is not None else None,
             bank_identifier=pack.bank_identifier if pack is not None else None,
             branch_code_label=pack.branch_code_label if pack is not None else None,
@@ -833,6 +971,7 @@ class AuthService:
 
         if verify_password(data.new_password, user.hashed_password):
             raise ValidationError("New password must differ from current password.")
+        SignInPolicy.for_company(self.db, user.company_id).check_new_password(data.new_password)
 
         now = utcnow()
         self.user_repo.update(
@@ -840,6 +979,7 @@ class AuthService:
             user.company_id,
             hashed_password=hash_password(data.new_password),
             password_changed_at=now,
+            must_change_password=False,
         )
         for token in self.token_repo.get_active_by_user(user.id):
             self.token_repo.revoke(token)
@@ -910,6 +1050,7 @@ class AuthService:
         # (ii) New password must differ from current (do not check before code to avoid oracle)
         if verify_password(data.new_password, user.hashed_password):
             raise ValidationError("New password must differ from current password.")
+        SignInPolicy.for_company(self.db, comp_id).check_new_password(data.new_password)
 
         # (iii) Delete the code with one atomic compare-and-delete Lua script (no attempt increment)
         from app.core.otp import consume_otp_atomic
@@ -935,6 +1076,7 @@ class AuthService:
             failed_attempts=0,
             locked_until=None,
             password_changed_at=now,
+            must_change_password=False,
         )
         for token in self.token_repo.get_active_by_user(user.id):
             self.token_repo.revoke(token)
@@ -987,6 +1129,7 @@ class AuthService:
 
         if self.user_repo.get_by_username(employee.company_id, data.username):
             raise ConflictError("Username is already taken.")
+        SignInPolicy.for_company(self.db, employee.company_id).check_new_password(data.password)
 
         user = self.user_repo.create(
             company_id=employee.company_id,
@@ -1016,12 +1159,7 @@ class AuthService:
         access_token = create_access_token(
             sub=str(user.id), company_id=str(user.company_id), role=user.role.value
         )
-        raw_refresh = generate_refresh_token()
-        self.token_repo.create(
-            user_id=user.id,
-            token_hash=hash_token(raw_refresh),
-            expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
-        )
+        raw_refresh = self._create_refresh_token(user, None, commit=False)
         AuditService(self.db).record(
             company_id=employee.company_id,
             actor=user,
@@ -2145,19 +2283,7 @@ class RoleChangeService:
                 raise ForbiddenError("Password confirmation failed.")
 
             if not verify_password(data.current_password, actor.hashed_password):
-                self.user_repo.increment_failed_attempts(actor)
-                if actor.failed_attempts == settings.MAX_LOGIN_ATTEMPTS:
-                    self.audit.record(
-                        company_id=actor.company_id,
-                        actor=actor,
-                        action="ACCOUNT_LOCKED",
-                        entity_type="user",
-                        entity_id=actor.id,
-                        details={"email": actor.email, "failed_attempts": actor.failed_attempts},
-                    )
-                if actor.failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-                    lock_time = utcnow() + timedelta(minutes=settings.LOCKOUT_MINUTES)
-                    self.user_repo.lock(actor, lock_time)
+                register_failed_attempt(self.db, actor)
 
                 self.db.commit()
 
@@ -2885,7 +3011,27 @@ class SettingsService:
             except InvalidSettingValue as exc:
                 raise ValidationError(str(exc), details={"field": key}) from exc
         self._check_combinations(actor.company_id, parsed)
+        self._check_not_locking_out(actor, parsed)
         return parsed
+
+    def _check_not_locking_out(self, actor: User, parsed: dict[str, Any]) -> None:
+        """Box 19 lockout boundary: a security change may never leave the company with no
+        administrator able to sign in. Only the network list can do that (a lock always
+        ends, and two-step sign-in can always be set up), so a list that leaves out the
+        address of the administrator saving it is refused. That person holds configure
+        on the company's permissions, so at least one administrator always keeps access,
+        including when they are the last one."""
+        new = parsed.get(IP_ALLOWLIST_KEY)
+        if not new or new == self.values(actor.company_id)[IP_ALLOWLIST_KEY]:
+            return
+        ip = current_request_ip()
+        if not ip_in_networks(ip, new.split("\n")):
+            raise ConflictError(
+                "This list leaves out the address you are signing in from"
+                + (f" ({ip})" if ip else "")
+                + ", so it could lock every administrator out. Add your own network first.",
+                details={"field": IP_ALLOWLIST_KEY},
+            )
 
     def _check_combinations(self, company_id: uuid.UUID, parsed: dict[str, Any]) -> None:
         """Rules that span more than one setting, checked on the values after the save."""
@@ -3672,7 +3818,11 @@ class MfaService:
             return False
         # Before sign-in there is no tenant yet: read this user's own company's setting.
         bind_tenant_to_session(self.db, company_id=user.company_id, is_platform_admin=False)
-        return SettingsService(self.db).value(user.company_id, "security.mfa_policy") == "required"
+        policy = SettingsService(self.db).value(user.company_id, "security.mfa_policy")
+        if policy == "admins":
+            # Box 19: the people who can administer the company (owner, HR administrator).
+            return user.role in HR_LEVEL_ROLES
+        return bool(policy == "required")
 
     def challenge(self, user: User) -> Any | None:
         from app.core.security import create_mfa_token
@@ -3718,18 +3868,7 @@ class MfaService:
         return decrypt_field(bytes(blob), company_id=user.company_id, column=_MFA_COLUMN)
 
     def _fail(self, user: User) -> None:
-        self.user_repo.increment_failed_attempts(user)
-        if user.failed_attempts == settings.MAX_LOGIN_ATTEMPTS:
-            self.audit.record(
-                company_id=user.company_id,
-                actor=user,
-                action="ACCOUNT_LOCKED",
-                entity_type="user",
-                entity_id=user.id,
-                details={"email": user.email, "failed_attempts": user.failed_attempts},
-            )
-        if user.failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-            self.user_repo.lock(user, utcnow() + timedelta(minutes=settings.LOCKOUT_MINUTES))
+        register_failed_attempt(self.db, user)
         self.db.commit()
         raise UnauthorizedError("That code is not right.")
 

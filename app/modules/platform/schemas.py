@@ -80,6 +80,18 @@ class NotificationResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class QuietHoursState(BaseModel):
+    """Package 23 (box 16): the caller's own quiet hours, resolved by the server on the
+    caller's own clock (Rule 13). ``active`` says whether pop-ups are held right now."""
+
+    enabled: bool
+    active: bool
+    timezone: str
+    start: str | None = None
+    end: str | None = None
+    days: str | None = None
+
+
 class NotificationListResponse(BaseModel):
     items: list[NotificationResponse]
     page: int

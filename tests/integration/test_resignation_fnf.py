@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
 from app.db.seed.statutory_rates import seed_statutory_rates
+from tests.date_helpers import default_company_today
 from tests.integration.test_employees import _create_employee
 
 
@@ -17,7 +18,7 @@ def test_resignation_and_fnf_workflow(client: TestClient, db: Session, company_a
 
     from datetime import timedelta
 
-    today = utcnow().date()
+    today = default_company_today()
     res_date = today - timedelta(days=14)
     lwd_date = today
 

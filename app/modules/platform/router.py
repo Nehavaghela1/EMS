@@ -71,6 +71,7 @@ from app.modules.platform.schemas import (
     PayrollMonthStats,
     PlatformHealthStats,
     PlatformStatsOverview,
+    QuietHoursState,
     RateDraftApprove,
     RateDraftCreate,
     RateDraftDetail,
@@ -354,6 +355,17 @@ def list_notifications(
         has_next=params.page < pages,
         unread_count=unread_count,
     )
+
+
+@notifications_router.get("/quiet-hours", response_model=QuietHoursState)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def my_quiet_hours(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("platform.notifications", PermissionLevel.view)),
+):
+    """Package 23 (box 16): the caller's own quiet hours, on the caller's own clock."""
+    return NotificationService(db).quiet_hours(user)
 
 
 @notifications_router.put("/read-all", response_model=MarkAllReadResponse)

@@ -591,6 +591,7 @@ POLICY: dict[tuple[str, str], Any] = {
     # manager outside the reporting chain gets), so the route itself only needs a login.
     ("PUT", "/api/v1/leaves/{leave_id}"): AUTHENTICATED,
     ("GET", "/api/v1/notifications"): AUTHENTICATED,
+    ("GET", "/api/v1/notifications/quiet-hours"): AUTHENTICATED,
     ("PUT", "/api/v1/notifications/read-all"): AUTHENTICATED,
     ("PUT", "/api/v1/notifications/{notification_id}/read"): AUTHENTICATED,
     # 5.2: the one shared country and state list; any logged-in user may read it.

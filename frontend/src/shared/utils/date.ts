@@ -71,3 +71,20 @@ export function todayIso(): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
+
+/**
+ * Package 23: the first day of the week `d` falls in, when the company's weeks start on
+ * `isoStart` (`/auth/me` → `locale.week_start_day`, Monday = 1 … Sunday = 7). Local date.
+ */
+export function weekStartOf(d: Date, isoStart: number = 1): Date {
+  const iso = d.getDay() === 0 ? 7 : d.getDay();
+  const back = (iso - isoStart + 7) % 7;
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - back);
+  return start;
+}
+
+/** `d` as YYYY-MM-DD in local time. */
+export function isoDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}

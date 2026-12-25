@@ -43,6 +43,10 @@ export interface CompanyLocale {
   date_format: string;
   timezone: string;
   number_locale?: string | null;
+  /** Package 23: first day of the week, ISO (Monday = 1), from `locale.week_start_day`. */
+  week_start_day?: number;
+  /** Package 23: `locale.currency_display`. */
+  currency_display?: "symbol" | "code" | "name" | null;
   tax_id_label?: string | null;
   bank_identifier?: string | null;
   branch_code_label?: string | null;

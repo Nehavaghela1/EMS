@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import func, select
@@ -618,6 +619,29 @@ def get_policy_notice_days(
     return 30
 
 
+_DUPLICATE_FIELD_NAMES = {
+    "phone": "phone number",
+    "personal_email": "personal email",
+    "full_name": "first and last name",
+}
+
+
+def org_chart_levels(boss: dict[uuid.UUID, uuid.UUID | None]) -> dict[uuid.UUID, int]:
+    """Package 23: each person's level on the org chart, 1 at the top. A reporting loop
+    (which 2.2 refuses, but old data may hold) stops counting at the loop."""
+    levels: dict[uuid.UUID, int] = {}
+    for start in boss:
+        chain: list[uuid.UUID] = []
+        node: uuid.UUID | None = start
+        while node is not None and node not in levels and node not in chain:
+            chain.append(node)
+            node = boss.get(node)
+        base = levels.get(node, 0) if node is not None else 0
+        for offset, person in enumerate(reversed(chain), start=1):
+            levels[person] = base + offset
+    return levels
+
+
 class EmployeeService:
     """Routes 19-26 (10.3), employee_code generation (11.2)."""
 
@@ -630,7 +654,7 @@ class EmployeeService:
         self.user_repo = UserRepository(db)
         self.audit = AuditService(db)
 
-    def _next_employee_code(self, company_id: uuid.UUID) -> str:
+    def _next_employee_code(self, company_id: uuid.UUID, person: Any = None) -> str:
         """The next code in the company's format (6.2: prefix, separator and digits are
         company settings; an empty prefix means the company code). The number comes from
         the company's race-safe counter. A code already in use (possible after a format
@@ -641,9 +665,17 @@ class EmployeeService:
         separator = values["hr.employee_code_separator"]
         separator = "" if separator == "none" else separator
         digits = int(values["hr.employee_code_digits"])
+        # Package 23 (box 2): a location or employment type may have its own prefix (a
+        # code series); the number keeps counting company-wide.
+        settings = SettingsService(self.db)
+        own_prefix = (
+            settings.value_for(company_id, "hr.employee_code_prefix", person)
+            if person is not None
+            else values["hr.employee_code_prefix"]
+        )
         for _ in range(1000):
             seq, company_code = self.company_repo.increment_employee_seq(company_id)
-            prefix = values["hr.employee_code_prefix"] or company_code
+            prefix = own_prefix or company_code
             code = f"{prefix}{separator}{seq:0{digits}d}"
             if not self.repo.employee_code_taken(company_id, code):
                 return code
@@ -894,6 +926,43 @@ class EmployeeService:
             for level, key in NOTICE_PERIOD_KEYS.items()
         }
 
+    def _check_possible_duplicate(
+        self, company_id: uuid.UUID, data: EmployeeCreateRequest, actor: User
+    ) -> None:
+        """Package 23 (box 2, ``hr.duplicate_check``): refuse, or add and flag, a new
+        employee whose chosen details match someone already here. The audit row and the
+        error name the matching fields only, never the other person or the values."""
+        from app.modules.identity.service import SettingsService
+
+        values = SettingsService(self.db).values(company_id)
+        mode = values["hr.duplicate_check"]
+        if mode == "off":
+            return
+        fields = self.repo.possible_duplicate_fields(
+            company_id,
+            phone=data.phone,
+            personal_email=data.personal_email,
+            first_name=data.first_name,
+            last_name=data.last_name,
+            match_on=list(values["hr.duplicate_match_on"]),
+        )
+        if not fields:
+            return
+        names = ", ".join(_DUPLICATE_FIELD_NAMES[f] for f in fields)
+        if mode == "block":
+            raise ConflictError(
+                f"Someone in your company already has the same {names}.",
+                details={"duplicate_fields": fields},
+            )
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="EMPLOYEE_POSSIBLE_DUPLICATE",
+            entity_type="employee",
+            entity_id=None,
+            details={"fields": fields},
+        )
+
     def build_employee(
         self, company_id: uuid.UUID, data: EmployeeCreateRequest, actor: User
     ) -> tuple[Employee, str]:
@@ -919,7 +988,16 @@ class EmployeeService:
                 details={"field": "second_reporting_manager_id"},
             )
 
-        employee_code = self._next_employee_code(company_id)
+        self._check_possible_duplicate(company_id, data, actor)
+        employee_code = self._next_employee_code(
+            company_id,
+            SimpleNamespace(
+                id=None,
+                department_id=data.department_id,
+                location_id=data.location_id,
+                employment_type=data.employment_type,
+            ),
+        )
 
         # Work prompt 24: position, level and type resolve to list rows.
         lists: dict[str, Any] = {
@@ -1163,20 +1241,31 @@ class EmployeeService:
     def org_chart(self, company_id: uuid.UUID) -> list[OrgChartPerson]:
         """Everyone active, with who they report to (1.10). A manager outside the active
         set (left, or deactivated) is dropped, so the person shows at the top."""
+        from app.modules.identity.service import SettingsService
+
         people = OrgChartRepository(self.db).active_people(company_id)
         active = {e.id for e, _ in people}
         name_of = company_name_formatter(self.db, company_id)
+        values = SettingsService(self.db).values(company_id)
+        # Package 23 (box 1): what each box shows, and how many levels are drawn.
+        details = set(values["org_chart.node_details"])
+        boss = {
+            e.id: (e.reporting_manager_id if e.reporting_manager_id in active else None)
+            for e, _ in people
+        }
+        depth = org_chart_levels(boss)
+        limit = values["org_chart.max_levels"]
+        max_level = None if limit == "all" else int(limit)
         return [
             OrgChartPerson(
                 id=e.id,
                 name=name_of(e),
-                position=e.position,
-                department=dept,
-                reporting_manager_id=(
-                    e.reporting_manager_id if e.reporting_manager_id in active else None
-                ),
+                position=e.position if "position" in details else None,
+                department=dept if "department" in details else None,
+                reporting_manager_id=boss[e.id],
             )
             for e, dept in people
+            if max_level is None or depth[e.id] <= max_level
         ]
 
     def probation_history(
@@ -4081,6 +4170,7 @@ class LetterService:
             rejection_reason=row.rejection_reason,
             subject=row.subject,
             body=row.body,
+            reference_number=row.reference_number,
         )
 
     def _own_employee(self, user: User) -> Employee:
@@ -4177,9 +4267,31 @@ class LetterService:
 
     def _issue(self, user: User, employee: Employee, row: LetterRequest) -> None:
         row.subject, row.body = self._render(user, employee, row)
+        self._number(user.company_id, row)
         row.status = "issued"
         row.decided_by = user.id
         row.decided_at = utcnow()
+
+    def _number(self, company_id: uuid.UUID, row: LetterRequest) -> None:
+        """Package 23 (box 17): give the letter its reference when the company numbers
+        letters. The series restarts per ``documents.letter_number_reset``."""
+        from app.core.numbering import format_reference, next_sequence, numbering_period
+        from app.modules.identity.service import SettingsService
+
+        values = SettingsService(self.db).values(company_id)
+        if not values["documents.letter_numbering"]:
+            return
+        prefix = str(values["documents.letter_number_prefix"])
+        period = numbering_period(
+            str(values["documents.letter_number_reset"]),
+            company_today(self.db, company_id, now=utcnow()),
+        )
+        seq = next_sequence(self.repo.last_reference_seq(company_id, prefix, period))
+        row.reference_period = period
+        row.reference_seq = seq
+        row.reference_number = format_reference(
+            prefix, period, seq, int(values["documents.letter_number_digits"])
+        )
 
     def _notify(self, employee: Employee, row: LetterRequest, word: str, message: str) -> None:
         from app.modules.platform.service import NotificationService

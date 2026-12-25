@@ -687,6 +687,21 @@ export async function listPendingReminders(): Promise<CalendarEvent[]> {
   return data;
 }
 
+/** Package 23 (box 16): my quiet hours, worked out by the server on my own clock. */
+export interface QuietHoursState {
+  enabled: boolean;
+  active: boolean;
+  timezone: string;
+  start?: string | null;
+  end?: string | null;
+  days?: string | null;
+}
+
+export async function getQuietHours(): Promise<QuietHoursState> {
+  const { data } = await apiClient.get<QuietHoursState>("/notifications/quiet-hours");
+  return data;
+}
+
 export async function createCalendarEvent(input: CalendarEventInput): Promise<CalendarEvent> {
   const { data } = await apiClient.post<CalendarEvent>("/calendar-events", input);
   return data;
