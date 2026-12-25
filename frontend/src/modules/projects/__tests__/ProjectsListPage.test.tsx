@@ -7,6 +7,8 @@ import type { Project } from "../types";
 import { ToastProvider } from "../../../app/toast-context";
 import * as AuthContextModule from "../../../app/auth-context";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
 
 vi.mock("../api");
 vi.mock("../../../app/api-client", () => ({
@@ -78,11 +80,14 @@ function setupAuth(userRole = "hr_admin") {
 }
 
 function renderComponent() {
+  vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
   return render(
     <ToastProvider>
-      <MemoryRouter>
-        <ProjectsListPage />
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ProjectsListPage />
+        </MemoryRouter>
+      </QueryClientProvider>
     </ToastProvider>
   );
 }

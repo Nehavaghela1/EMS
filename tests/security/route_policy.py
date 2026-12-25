@@ -951,6 +951,13 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/saved-views"): AUTHENTICATED,
     ("PATCH", "/api/v1/saved-views/{view_id}"): AUTHENTICATED,
     ("DELETE", "/api/v1/saved-views/{view_id}"): AUTHENTICATED,
+    ("PUT", "/api/v1/saved-views/{view_id}/company-default"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
+    ("DELETE", "/api/v1/saved-views/{view_id}/company-default"): ROLES(
+        UserRole.owner, UserRole.hr_admin
+    ),
+    ("POST", "/api/v1/saved-views/export"): AUTHENTICATED,
     ("GET", "/api/v1/dashboard-layouts/{dashboard_type}"): AUTHENTICATED,
     ("PUT", "/api/v1/dashboard-layouts/{dashboard_type}"): AUTHENTICATED,
     ("GET", "/api/v1/calendar-events"): AUTHENTICATED,

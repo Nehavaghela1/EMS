@@ -675,9 +675,77 @@ class ImportResultOut(BaseModel):
 
 # --- Saved views (Zoho "Create View") ---
 
+#: Every list screen that takes a saved view (package 20, O24). A new list adds its key
+#: here and in ``frontend/src/shared/api/savedViews.ts``.
 SavedViewEntity = Literal[
-    "employees", "departments", "designations", "leaves", "attendance", "assets", "support_tickets"
+    "employees",
+    "departments",
+    "designations",
+    "grades",
+    "employment_types",
+    "locations",
+    "groups",
+    "leaves",
+    "attendance",
+    "regularizations",
+    "shifts",
+    "holidays",
+    "optional_holidays",
+    "assets",
+    "my_assets",
+    "asset_requests",
+    "asset_damage",
+    "asset_depreciation",
+    "asset_categories",
+    "support_tickets",
+    "payroll_runs",
+    "payroll_inputs",
+    "payroll_adjustments",
+    "bonuses",
+    "recoveries",
+    "payroll_holds",
+    "payslips",
+    "payments",
+    "payment_records",
+    "reimbursements",
+    "raises",
+    "settlements",
+    "letters",
+    "letter_requests",
+    "profile_changes",
+    "clearance_items",
+    "clearance_queue",
+    "projects",
+    "tasks",
+    "task_lists",
+    "issues",
+    "timesheets",
+    "time_entries",
+    "performance_cycles",
+    "appraisal_cycles",
+    "appraisal_templates",
+    "reviews",
+    "cycle_approvals",
+    "goals",
+    "team_goals",
+    "kras",
+    "skills",
+    "feedback",
+    "performance_summaries",
+    "approvals",
+    "approval_workflows",
+    "audit_log",
+    "people",
+    "candidates",
 ]
+SavedViewDensity = Literal["comfortable", "compact"]
+#: Widest a person may drag a column, and the narrowest, in pixels.
+MIN_COLUMN_WIDTH = 48
+MAX_COLUMN_WIDTH = 800
+#: Leading columns that may stay in place while the table scrolls sideways.
+MAX_FROZEN_COLUMNS = 2
+#: Rows one view export may carry; a larger list is narrowed with the view's conditions.
+MAX_EXPORT_ROWS = 10_000
 SavedViewVisibilityValue = Literal["private", "everyone", "specific"]
 SavedViewOperator = Literal[
     "equals",
@@ -751,6 +819,19 @@ class SavedViewShareOut(BaseModel):
     location_id: uuid.UUID | None
 
 
+class SavedViewLayout(BaseModel):
+    """How the table is drawn (O29, O30): column widths in pixels by column key, how
+    many leading columns stay put while scrolling sideways, and the row density."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    widths: dict[ViewFieldKey, Annotated[int, Field(ge=MIN_COLUMN_WIDTH, le=MAX_COLUMN_WIDTH)]] = (
+        Field(default_factory=dict, max_length=MAX_VIEW_COLUMNS)
+    )
+    frozen: int = Field(default=0, ge=0, le=MAX_FROZEN_COLUMNS)
+    density: SavedViewDensity = "comfortable"
+
+
 class SavedViewCreate(BaseModel):
     entity: SavedViewEntity
     name: ViewName
@@ -759,6 +840,7 @@ class SavedViewCreate(BaseModel):
     columns: list[ViewFieldKey]
     criteria: list[SavedViewCriterion] = Field(default_factory=list, max_length=MAX_VIEW_CRITERIA)
     shares: list[SavedViewShareIn] = Field(default_factory=list)
+    layout: SavedViewLayout = Field(default_factory=SavedViewLayout)
 
     @field_validator("columns")
     @classmethod
@@ -784,6 +866,7 @@ class SavedViewUpdate(BaseModel):
     columns: list[ViewFieldKey] | None = None
     criteria: list[SavedViewCriterion] | None = Field(default=None, max_length=MAX_VIEW_CRITERIA)
     shares: list[SavedViewShareIn] | None = None
+    layout: SavedViewLayout | None = None
 
     @field_validator("columns")
     @classmethod
@@ -796,14 +879,46 @@ class SavedViewOut(BaseModel):
     entity: str
     name: str
     is_default: bool
+    is_company_default: bool
     visibility: str
     columns: list[str]
     criteria: list[SavedViewCriterion]
+    layout: SavedViewLayout
     shares: list[SavedViewShareOut]
     created_by: uuid.UUID
     is_mine: bool
     created_at: datetime
     updated_at: datetime
+
+
+ExportCell = Annotated[str, StringConstraints(max_length=2000)]
+
+
+class SavedViewExportColumn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: ViewFieldKey
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class SavedViewExportIn(BaseModel):
+    """The list as it is on screen (O31): the view's columns in order, and the rows that
+    meet its conditions, each read as the text its cell shows. The server masks the
+    sensitive columns and makes every cell spreadsheet-safe; it never adds a column."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity: SavedViewEntity
+    view_id: uuid.UUID | None = None
+    columns: list[SavedViewExportColumn] = Field(min_length=1, max_length=MAX_VIEW_COLUMNS)
+    rows: list[list[ExportCell]] = Field(default_factory=list, max_length=MAX_EXPORT_ROWS)
+
+    @field_validator("columns")
+    @classmethod
+    def _distinct(cls, v: list[SavedViewExportColumn]) -> list[SavedViewExportColumn]:
+        if len({c.key for c in v}) != len(v):
+            raise ValueError("A column is listed twice.")
+        return v
 
 
 # --- Dashboard layouts and calendar (package UI-03) ---

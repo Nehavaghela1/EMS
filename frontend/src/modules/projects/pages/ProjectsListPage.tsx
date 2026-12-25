@@ -9,6 +9,9 @@ import { canGrant } from "../../../app/useCan";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { formatDate } from "../../../shared/utils/date";
 import { useMoney } from "../../../shared/hooks/useMoney";
+import { Button, DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 export function ProjectsListPage() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -126,6 +129,52 @@ export function ProjectsListPage() {
     cancelled: "badge-danger",
   };
 
+  const columns: DataTableColumn<Project>[] = [
+    { key: "code", header: "Code", render: (p) => <span className="badge badge-muted">{p.code}</span> },
+    {
+      key: "name",
+      header: "Project",
+      render: (p) => (
+        <Link to={`/projects/${p.id}`} className="font-semibold text-text-primary">
+          {p.name}
+        </Link>
+      ),
+    },
+    { key: "company", header: "Company", render: (p) => p.company_name ?? "" },
+    { key: "client", header: "Client", render: (p) => p.client_name ?? "" },
+    {
+      key: "status",
+      header: "Status",
+      render: (p) => <span className={`badge ${statusColors[p.status] || "badge-muted"}`}>{p.status.replace("_", " ")}</span>,
+    },
+    { key: "budget", header: "Budget", align: "right", render: (p) => (p.budget ? money(Number(p.budget)) : "N/A") },
+    {
+      key: "deadline",
+      header: "Deadline",
+      render: (p) => (p.deadline || p.end_date ? formatDate((p.deadline || p.end_date) as string) : "Unscheduled"),
+    },
+    { key: "description", header: "Description", render: (p) => p.description ?? "" },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (p) => (
+        <div className="flex justify-end gap-2">
+          <Link to={`/projects/${p.id}`} className="btn btn-secondary btn-sm">
+            View Workspace →
+          </Link>
+          {canManage && (
+            <Button size="sm" variant="ghost" onClick={() => openEditModal(p)} title="Edit Project">
+              Edit
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const list = useListView({ entity: "projects", columns, rows: projects, rowKey: (p: Project) => p.id });
+
   return (
     <div>
       <PageHeader
@@ -154,141 +203,20 @@ export function ProjectsListPage() {
         </div>
       </div>
 
-      {/* Projects Grid */}
       {loading ? (
         <p className="text-muted">Loading projects...</p>
-      ) : projects.length === 0 ? (
-        <div className="card text-center" style={{ padding: "3rem" }}>
-          <p className="text-muted">No projects found for the selected company and filter.</p>
-        </div>
       ) : (
-        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "1.25rem" }}>
-          {projects.map((proj) => (
-            <div
-              key={proj.id}
-              className="card stack"
-              style={{ justifyContent: "space-between", cursor: "pointer" }}
-              onDoubleClick={() => openEditModal(proj)}
-              title="Double-click to edit project"
-            >
-              <div className="stack" style={{ gap: "0.75rem" }}>
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap", marginBottom: "0.25rem" }}>
-                      <span className="badge badge-muted" style={{ fontSize: "0.75rem" }}>
-                        {proj.code}
-                      </span>
-                      {proj.company_name && (
-                        <span
-                          className="badge"
-                          style={{
-                            fontSize: "0.7rem",
-                            background: "rgba(37, 99, 235, 0.1)",
-                            color: "var(--color-primary, #2563eb)",
-                            border: "1px solid rgba(37, 99, 235, 0.2)",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                          }}
-                        >
-                          {proj.company_logo_url ? (
-                            <img
-                              src={proj.company_logo_url}
-                              alt={proj.company_name}
-                              style={{ width: "13px", height: "13px", objectFit: "contain", borderRadius: "2px" }}
-                            />
-                          ) : (
-                            <span>🏢</span>
-                          )}
-                          <span>{proj.company_name}</span>
-                        </span>
-                      )}
-                    </div>
-                    <h3 style={{ margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      <Link to={`/projects/${proj.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-                        {proj.name}
-                      </Link>
-                    </h3>
-                    {proj.client_name && <span className="text-muted" style={{ fontSize: "0.85rem", display: "block", marginTop: "2px" }}>Client: {proj.client_name}</span>}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span className={`badge ${statusColors[proj.status] || "badge-muted"}`}>
-                      {proj.status.replace("_", " ")}
-                    </span>
-                    {canManage && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{
-                          padding: "4px 6px",
-                          borderRadius: "4px",
-                          color: "#64748b",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEditModal(proj);
-                        }}
-                        title="Edit Project"
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                        </svg>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {proj.description && (
-                  <p className="text-muted" style={{ fontSize: "0.9rem", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                    {proj.description}
-                  </p>
-                )}
-              </div>
-
-              <div className="stack" style={{ gap: "0.75rem", marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border-color, #e2e8f0)" }}>
-                <div className="row" style={{ justifyContent: "space-between", fontSize: "0.85rem" }}>
-                  <span>Budget:</span>
-                  <strong>{proj.budget ? `${money(Number(proj.budget))}` : "N/A"}</strong>
-                </div>
-
-                {/* The burn bar showed a fixed 42% for every project (BUG-073); real spend is on
-                    the project's Overview, where the summary API computes it from approved time. */}
-
-                <div className="row" style={{ justifyContent: "space-between", fontSize: "0.85rem" }}>
-                  <span>Deadline:</span>
-                  <span className="text-muted">{proj.deadline || proj.end_date ? formatDate((proj.deadline || proj.end_date) as string) : "Unscheduled"}</span>
-                </div>
-                <div className="flex gap-2 items-center">
-                  <Link to={`/projects/${proj.id}`} className="btn btn-secondary btn-sm" style={{ flex: 1, textAlign: "center" }}>
-                    View Workspace →
-                  </Link>
-                  {canManage && (
-                    <button
-                      type="button"
-                      className="btn btn-outline btn-sm"
-                      style={{ padding: "0.35rem 0.65rem", display: "flex", alignItems: "center", gap: "4px" }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEditModal(proj);
-                      }}
-                      title="Edit Project"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                      </svg>
-                      Edit
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <>
+          <ListHeader list={list} />
+          <DataTable
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(p: Project) => p.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+            emptyTitle="No projects found for the selected company and filter."
+          />
+        </>
       )}
 
       {/* Create Modal */}

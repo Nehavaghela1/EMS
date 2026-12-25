@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { TeamGoalsPage } from "../pages/TeamGoalsPage";
@@ -5,6 +6,8 @@ import * as api from "../api";
 import * as hrApi from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+
+const freshClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 /**
  * UI-01 paired permission test. Both cases render the same page with the same network
@@ -94,9 +97,11 @@ function signIn(level: Level) {
 async function renderAs(level: Level) {
   signIn(level);
   render(
-    <ToastProvider>
+    <QueryClientProvider client={freshClient()}>
+      <ToastProvider>
       <TeamGoalsPage />
-    </ToastProvider>,
+    </ToastProvider>
+      </QueryClientProvider>,
   );
   expect(await screen.findByText("Ship the billing engine")).toBeInTheDocument();
   expect(screen.getByText("Mentor two juniors")).toBeInTheDocument();

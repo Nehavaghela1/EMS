@@ -1,30 +1,35 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCan } from "../../app/useCan";
 import { Button, Drawer } from "../ui";
 import { parseApiError } from "../api/errors";
 import {
+  clearCompanyDefaultView,
   createSavedView,
   deleteSavedView,
-  listSavedViews,
+  setCompanyDefaultView,
   updateSavedView,
   type Criterion,
   type CriterionOperator,
   type SavedView,
-  type SavedViewEntity,
   type SavedViewShare,
   type SavedViewVisibility,
+  type ViewDensity,
+  type ViewLayout,
 } from "../api/savedViews";
 import { listEmployees, listDepartments } from "../../modules/hr/api";
 import { listLocations } from "../../modules/identity/api";
-import { OPERATORS, type AppliedView } from "./savedViewRules";
+import { MAX_FROZEN_COLUMNS, OPERATORS } from "./savedViewRules";
+import { applied, type ListViewControl } from "./useListView";
 
 /**
- * "Create View" (UI-02 Job B), written once and placed on every list screen: pick a
- * saved view, or create one with a name, a default flag, who sees it, the columns in
- * order, and conditions joined by AND. The server decides who may read a view; this
- * only draws what it returns. Save, Edit and Delete need `platform.saved_views` at
- * operate: with a view grant they are not drawn at all (Rule A1).
+ * The view selector and its Edit link (O26), and the one drawer where a view is made or
+ * changed: name, default, who sees it, the columns in order, the conditions (AND), the
+ * frozen columns and row density, and, for HR, whether it is the company default (O33).
+ * This is the only column chooser in the product (O23): screens never draw their own.
+ * The server decides who may read a view; this only draws what it returns. Saving needs
+ * `platform.saved_views` at operate: with a view grant the Edit link and Save are not
+ * drawn at all (Rule 14). Rendered by `ListHeader`, never on its own.
  */
 
 export interface ViewColumn {
@@ -32,21 +37,15 @@ export interface ViewColumn {
   label: string;
 }
 
-interface Props {
-  entity: SavedViewEntity;
-  columns: ViewColumn[];
-  /** Fields the conditions may test; the columns when left out. */
-  fields?: ViewColumn[];
-  onChange: (view: AppliedView | null) => void;
-}
-
 interface Draft {
   id: string | null;
   name: string;
   is_default: boolean;
+  company_default: boolean;
   visibility: SavedViewVisibility;
   columns: string[];
   criteria: Criterion[];
+  layout: ViewLayout;
   userIds: string[];
   departmentIds: string[];
   roles: string[];
@@ -66,6 +65,17 @@ const VISIBILITY: { value: SavedViewVisibility; label: string }[] = [
   { value: "specific", label: "Specific users, departments, roles or locations" },
 ];
 
+export const FREEZE_OPTIONS: { value: number; label: string }[] = [
+  { value: 0, label: "No frozen columns" },
+  { value: 1, label: "Freeze the first column" },
+  { value: 2, label: "Freeze the first two columns" },
+];
+
+export const DENSITY_OPTIONS: { value: ViewDensity; label: string }[] = [
+  { value: "comfortable", label: "Comfortable" },
+  { value: "compact", label: "Compact" },
+];
+
 const MIN_CRITERIA_ROWS = 2;
 
 function blankCriterion(): Criterion {
@@ -78,30 +88,20 @@ function padCriteria(rows: Criterion[]): Criterion[] {
   return out;
 }
 
-function newDraft(columns: ViewColumn[]): Draft {
+/** A draft from what is on screen: the person's own view is edited in place, anything
+ * else (the standard view, a shared or company view) becomes a new view of their own. */
+function draftFrom(list: ListViewControl): Draft {
+  const own = list.saved ? list.views.find((v) => v.id === list.saved?.id && v.is_mine) : undefined;
+  const pick = (k: keyof SavedViewShare) => (own?.shares ?? []).map((s) => s[k]).filter((v): v is string => !!v);
   return {
-    id: null,
-    name: "",
-    is_default: false,
-    visibility: "private",
-    columns: columns.map((c) => c.key),
-    criteria: padCriteria([]),
-    userIds: [],
-    departmentIds: [],
-    roles: [],
-    locationIds: [],
-  };
-}
-
-function draftFrom(view: SavedView): Draft {
-  const pick = (k: keyof SavedViewShare) => view.shares.map((s) => s[k]).filter((v): v is string => !!v);
-  return {
-    id: view.id,
-    name: view.name,
-    is_default: view.is_default,
-    visibility: view.visibility,
-    columns: [...view.columns],
-    criteria: padCriteria(view.criteria),
+    id: own?.id ?? null,
+    name: own?.name ?? "",
+    is_default: own?.is_default ?? false,
+    company_default: own?.is_company_default ?? false,
+    visibility: own?.visibility ?? "private",
+    columns: [...list.live.columns],
+    criteria: padCriteria(list.live.criteria),
+    layout: { ...list.live.layout, widths: { ...list.live.layout.widths } },
     userIds: pick("user_id"),
     departmentIds: pick("department_id"),
     roles: pick("role"),
@@ -109,43 +109,33 @@ function draftFrom(view: SavedView): Draft {
   };
 }
 
-function applied(view: SavedView): AppliedView {
-  return { id: view.id, name: view.name, columns: view.columns, criteria: view.criteria };
-}
-
 function selectedValues(el: HTMLSelectElement): string[] {
   return Array.from(el.selectedOptions).map((o) => o.value);
 }
 
-export function SavedViews({ entity, columns, fields, onChange }: Props) {
-  const canSave = useCan("platform.saved_views", "operate");
-  const qc = useQueryClient();
-  const queryKey = ["saved-views", entity];
-  const viewsQuery = useQuery({ queryKey, queryFn: () => listSavedViews(entity) });
-  const views = useMemo(() => viewsQuery.data ?? [], [viewsQuery.data]);
+function shareRows(d: Draft): SavedViewShare[] {
+  if (d.visibility !== "specific") return [];
+  return [
+    ...d.userIds.map((user_id) => ({ user_id })),
+    ...d.departmentIds.map((department_id) => ({ department_id })),
+    ...d.roles.map((role) => ({ role })),
+    ...d.locationIds.map((location_id) => ({ location_id })),
+  ];
+}
 
-  const [selectedId, setSelectedId] = useState<string>("");
+export function viewOptionLabel(v: SavedView): string {
+  return v.is_company_default ? `${v.name} (company default)` : v.name;
+}
+
+export function SavedViews({ list }: { list: ListViewControl }) {
+  const canSave = useCan("platform.saved_views", "operate");
+  const canCompany = useCan("platform.company_views", "configure", "company");
+  const qc = useQueryClient();
+  const queryKey = ["saved-views", list.entity];
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const appliedDefault = useRef(false);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
 
-  // On first load the person's own default view, if any, is applied.
-  useEffect(() => {
-    if (appliedDefault.current || !viewsQuery.data) return;
-    appliedDefault.current = true;
-    const mine = viewsQuery.data.find((v) => v.is_mine && v.is_default);
-    if (mine) {
-      setSelectedId(mine.id);
-      onChangeRef.current(applied(mine));
-    }
-  }, [viewsQuery.data]);
-
-  const selected = views.find((v) => v.id === selectedId);
-  const conditionFields = fields ?? columns;
   const specific = draft?.visibility === "specific";
-
   // Share pickers load only when "specific" is chosen. The employee list is the
   // server's own scoped list, so it offers only people this person may see.
   const peopleQuery = useQuery({
@@ -165,38 +155,32 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
   });
 
   function choose(id: string) {
-    setSelectedId(id);
-    const view = views.find((v) => v.id === id);
-    onChange(view ? applied(view) : null);
+    const view = list.views.find((v) => v.id === id);
+    list.choose(view ? applied(view) : null);
   }
 
   const save = useMutation({
     mutationFn: async (d: Draft) => {
-      const shares: SavedViewShare[] =
-        d.visibility === "specific"
-          ? [
-              ...d.userIds.map((user_id) => ({ user_id })),
-              ...d.departmentIds.map((department_id) => ({ department_id })),
-              ...d.roles.map((role) => ({ role })),
-              ...d.locationIds.map((location_id) => ({ location_id })),
-            ]
-          : [];
       const body = {
         name: d.name.trim(),
         is_default: d.is_default,
         visibility: d.visibility,
         columns: d.columns,
         criteria: d.criteria.filter((c) => c.field !== ""),
-        shares,
+        shares: shareRows(d),
+        layout: d.layout,
       };
-      return d.id ? updateSavedView(d.id, body) : createSavedView({ entity, ...body });
+      let view = d.id ? await updateSavedView(d.id, body) : await createSavedView({ entity: list.entity, ...body });
+      if (canCompany && d.company_default !== view.is_company_default) {
+        view = d.company_default ? await setCompanyDefaultView(view.id) : await clearCompanyDefaultView(view.id);
+      }
+      return view;
     },
     onSuccess: async (view) => {
       await qc.invalidateQueries({ queryKey });
       setDraft(null);
       setError(null);
-      setSelectedId(view.id);
-      onChange(applied(view));
+      list.choose(applied(view));
     },
     onError: (err) => setError(parseApiError(err).message),
   });
@@ -205,8 +189,8 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
     mutationFn: (id: string) => deleteSavedView(id),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey });
-      setSelectedId("");
-      onChange(null);
+      setDraft(null);
+      list.choose(null);
     },
     onError: (err) => setError(parseApiError(err).message),
   });
@@ -238,6 +222,7 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
     update({ criteria: draft.criteria.map((c, i) => (i === index ? { ...c, ...patch } : c)) });
   }
 
+  const columns = list.viewColumns;
   // Chosen columns first in their order, then the rest, so the list reads as the table will.
   const orderedColumns = draft
     ? [
@@ -247,53 +232,59 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
     : [];
   const ready = !!draft && draft.name.trim() !== "" && draft.columns.length > 0;
   const label = (key: string) => columns.find((c) => c.key === key)?.label ?? key;
+  const selectId = `saved-view-${list.entity}`;
 
   return (
-    <div className="flex flex-wrap items-center gap-2" data-testid={`saved-views-${entity}`}>
-      <label className="text-sm text-text-muted" htmlFor={`saved-view-${entity}`}>
+    <div className="flex flex-wrap items-center gap-2" data-testid={`saved-views-${list.entity}`}>
+      <label className="text-sm text-text-muted" htmlFor={selectId}>
         View
       </label>
       <select
-        id={`saved-view-${entity}`}
-        value={selectedId}
+        id={selectId}
+        value={list.saved?.id ?? ""}
         onChange={(e) => choose(e.target.value)}
         className="border border-border-strong rounded-control px-2 py-1 text-sm bg-surface"
       >
         <option value="">Standard view</option>
-        {views.map((v) => (
+        {list.views.map((v) => (
           <option key={v.id} value={v.id}>
-            {v.name}
+            {viewOptionLabel(v)}
           </option>
         ))}
       </select>
       {canSave && (
         <Button
           size="sm"
-          variant="secondary"
+          variant="ghost"
           onClick={() => {
             setError(null);
-            setDraft(newDraft(columns));
+            setDraft(draftFrom(list));
           }}
         >
-          Create view
+          Edit
         </Button>
       )}
-      {canSave && selected?.is_mine && (
-        <>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setError(null);
-              setDraft(draftFrom(selected));
-            }}
-          >
-            Edit view
+      {list.dirty && (
+        <span className="flex items-center gap-1" data-testid="unsaved-view">
+          <span className="text-sm font-medium text-warning" role="status">
+            ● Unsaved changes
+          </span>
+          {canSave && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setError(null);
+                setDraft(draftFrom(list));
+              }}
+            >
+              Save view
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={list.reset}>
+            Reset
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => remove.mutate(selected.id)} disabled={remove.isPending}>
-            Delete view
-          </Button>
-        </>
+        </span>
       )}
       {error && !draft && (
         <span role="alert" className="text-sm text-danger">
@@ -304,11 +295,27 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
       <Drawer
         open={!!draft}
         onClose={closeDrawer}
-        title={draft?.id ? "Edit view" : "Create view"}
+        title={draft?.id ? "Edit view" : "Save as a new view"}
         footer={
           <div className="flex justify-end gap-2">
+            {draft?.id && canSave && (
+              <Button variant="danger" onClick={() => draft.id && remove.mutate(draft.id)} disabled={remove.isPending}>
+                Delete view
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => setDraft(null)}>
               Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={!draft || draft.columns.length === 0}
+              onClick={() => {
+                if (!draft) return;
+                list.applyLive({ columns: draft.columns, criteria: draft.criteria, layout: draft.layout });
+                setDraft(null);
+              }}
+            >
+              Apply without saving
             </Button>
             {canSave && (
               <Button variant="primary" onClick={() => draft && save.mutate(draft)} disabled={!ready || save.isPending}>
@@ -341,8 +348,25 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
 
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={draft.is_default} onChange={(e) => update({ is_default: e.target.checked })} />
-              Set as default
+              Set as my default
             </label>
+
+            {canCompany && (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={draft.company_default}
+                  onChange={(e) =>
+                    update(
+                      e.target.checked
+                        ? { company_default: true, visibility: "everyone" }
+                        : { company_default: false },
+                    )
+                  }
+                />
+                Company default: everyone sees this view before choosing their own
+              </label>
+            )}
 
             <fieldset className="flex flex-col gap-1 border-0 p-0 m-0">
               <legend className="text-sm font-medium mb-1">Who can see this view</legend>
@@ -353,15 +377,19 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
                     name="saved-view-visibility"
                     value={v.value}
                     checked={draft.visibility === v.value}
+                    disabled={draft.company_default && v.value !== "everyone"}
                     onChange={() => update({ visibility: v.value })}
                   />
                   {v.label}
                 </label>
               ))}
+              {draft.company_default && (
+                <p className="text-xs text-text-muted m-0">A company default view is shared with all employees.</p>
+              )}
             </fieldset>
 
             {specific && (
-              <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr" }}>
+              <div className="grid grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1">
                   <label htmlFor="saved-view-users" className="text-sm">Users</label>
                   <select
@@ -469,6 +497,45 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
                   );
                 })}
               </ul>
+              {draft.columns.length === 0 && <p className="text-sm text-danger m-0">Choose at least one column.</p>}
+              {draft.columns.length > 0 && (
+                <p className="text-xs text-text-muted m-0">Shows: {draft.columns.map(label).join(", ")}</p>
+              )}
+            </fieldset>
+
+            <fieldset className="flex flex-col gap-2 border-0 p-0 m-0">
+              <legend className="text-sm font-medium mb-1">Layout</legend>
+              <label className="flex items-center gap-2 text-sm">
+                <span className="w-32">Frozen columns</span>
+                <select
+                  aria-label="Frozen columns"
+                  value={draft.layout.frozen}
+                  onChange={(e) => update({ layout: { ...draft.layout, frozen: Math.min(Number(e.target.value), MAX_FROZEN_COLUMNS) } })}
+                  className="border border-border-strong rounded-control px-2 py-1 text-sm"
+                >
+                  {FREEZE_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <span className="w-32">Row density</span>
+                <select
+                  aria-label="Row density"
+                  value={draft.layout.density}
+                  onChange={(e) => update({ layout: { ...draft.layout, density: e.target.value as ViewDensity } })}
+                  className="border border-border-strong rounded-control px-2 py-1 text-sm"
+                >
+                  {DENSITY_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-xs text-text-muted m-0">Drag a column's edge in the table to change its width.</p>
             </fieldset>
 
             <fieldset className="flex flex-col gap-2 border-0 p-0 m-0">
@@ -486,7 +553,7 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
                       className="border border-border-strong rounded-control px-2 py-1 text-sm"
                     >
                       <option value="">Choose a field</option>
-                      {conditionFields.map((f) => (
+                      {list.fields.map((f) => (
                         <option key={f.key} value={f.key}>
                           {f.label}
                         </option>
@@ -532,14 +599,19 @@ export function SavedViews({ entity, columns, fields, onChange }: Props) {
                   Add condition
                 </Button>
               </div>
-              {draft.columns.length === 0 && <p className="text-sm text-danger m-0">Choose at least one column.</p>}
-              {draft.columns.length > 0 && (
-                <p className="text-xs text-text-muted m-0">Shows: {draft.columns.map(label).join(", ")}</p>
-              )}
             </fieldset>
           </div>
         )}
       </Drawer>
     </div>
   );
+}
+
+/** Saves what is on screen into the person's own view, in place (the header's Save). */
+export async function saveLiveIntoView(list: ListViewControl, viewId: string): Promise<SavedView> {
+  return updateSavedView(viewId, {
+    columns: list.live.columns,
+    criteria: list.live.criteria.filter((c) => c.field !== ""),
+    layout: list.live.layout,
+  });
 }

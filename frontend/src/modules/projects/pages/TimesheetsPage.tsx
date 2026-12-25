@@ -11,6 +11,10 @@ import { useToast } from "../../../app/toast-context";
 import { useTimer } from "../../../app/timer-context";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import { canGrant } from "../../../app/useCan";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { BulkActionsBar } from "../../../shared/components/BulkActionsBar";
+import { useListView } from "../../../shared/components/useListView";
 
 export function TimesheetsPage() {
   const [entries, setEntries] = useState<TimeEntry[]>([]);
@@ -39,12 +43,10 @@ export function TimesheetsPage() {
 
   // Approvals Queue: drawer + reject reason prompt + bulk selection
   const [drawerEntry, setDrawerEntry] = useState<TimeEntry | null>(null);
-  const [selectedEntryIds, setSelectedEntryIds] = useState<Set<string>>(new Set());
   const [rejectTarget, setRejectTarget] = useState<TimeEntry | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [rejectBusy, setRejectBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<Record<string, boolean>>({});
-  const [bulkBusy, setBulkBusy] = useState(false);
   const [actionMenuOpen, setActionMenuOpen] = useState<string | null>(null);
 
   const { user } = useAuth();
@@ -169,12 +171,6 @@ export function TimesheetsPage() {
         statusAction === "approved" ? "Time entry approved ✅" : "Time entry rejected.",
         statusAction === "approved" ? "success" : "info",
       );
-      // Deselect from bulk set if present
-      setSelectedEntryIds((prev) => {
-        const next = new Set(prev);
-        next.delete(entryId);
-        return next;
-      });
       // Close drawer/modal if the acted-on entry is open
       setDrawerEntry((prev) => (prev?.id === entryId ? null : prev));
       setRejectTarget(null);
@@ -188,26 +184,21 @@ export function TimesheetsPage() {
     }
   }
 
-  async function handleBulkApprove() {
-    if (selectedEntryIds.size === 0) return;
-    const idsToApprove = Array.from(selectedEntryIds);
-    setBulkBusy(true);
+  // Bulk approve (package 20): the shared bar hands over the selected rows; only
+  // submitted entries wait for approval, so the others are left as they are.
+  async function handleBulkApprove(rows: TimeEntry[]) {
+    const pending = rows.filter((r) => r.status === "submitted");
     let successCount = 0;
-    try {
-      for (const id of idsToApprove) {
-        try {
-          await approveRejectTimeEntry(id, "approved");
-          successCount++;
-        } catch (e) {
-          console.error(`Failed to approve ${id}`, e);
-        }
+    for (const entry of pending) {
+      try {
+        await approveRejectTimeEntry(entry.id, "approved");
+        successCount++;
+      } catch (e) {
+        console.error(`Failed to approve ${entry.id}`, e);
       }
-      notify(`Successfully approved ${successCount} timesheet entries!`, "success");
-      setSelectedEntryIds(new Set());
-      await loadData();
-    } finally {
-      setBulkBusy(false);
     }
+    notify(`Successfully approved ${successCount} timesheet entries!`, "success");
+    await loadData();
   }
 
   const statusBadges: Record<string, string> = {
@@ -301,6 +292,222 @@ export function TimesheetsPage() {
   const thisWeekTotalHours = useMemo(() => {
     return currentWeekDays.reduce((acc, d) => acc + (dailyHoursMap[d.iso] || 0), 0);
   }, [currentWeekDays, dailyHoursMap]);
+
+  function projectName(entry: TimeEntry): string {
+    return entry.project_name || projects.find((p) => p.id === entry.project_id)?.name || entry.project_id;
+  }
+
+  function overtimeBadge(entry: TimeEntry) {
+    return isWeeklyOvertime(entry) ? (
+      <span className="badge badge-warning ml-1" title="Approved hours exceed 40h in this calendar week">
+        Overtime
+      </span>
+    ) : null;
+  }
+
+  const myColumns: DataTableColumn<TimeEntry>[] = [
+    { key: "date", header: "Date", render: (entry) => <span className="font-medium">{formatDate(entry.date)}</span> },
+    {
+      key: "hours",
+      header: "Hours",
+      render: (entry) => (
+        <>
+          <span className="font-semibold">{entry.hours} hrs</span>
+          {overtimeBadge(entry)}
+        </>
+      ),
+    },
+    {
+      key: "billable",
+      header: "Billing",
+      render: (entry) => (
+        <span className={`badge ${entry.is_billable ? "badge-success" : "badge-muted"}`}>
+          {entry.is_billable ? "● Billable" : "○ Non-billable"}
+        </span>
+      ),
+    },
+    {
+      key: "project",
+      header: "Project & Task",
+      render: (entry) => (
+        <>
+          <div className="font-medium">{projectName(entry)}</div>
+          {entry.task_title && <div className="text-xs text-muted">{entry.task_title}</div>}
+        </>
+      ),
+    },
+    {
+      key: "description",
+      header: "Work Deliverable & Notes",
+      render: (entry) => <span className="whitespace-normal break-words">{entry.description || "—"}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (entry) => <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>{entry.status}</span>,
+    },
+    {
+      key: "actions",
+      header: "",
+      render: (entry) => (
+        <div onClick={(evt) => evt.stopPropagation()}>
+        {isManagerOrAdmin && (
+          <div style={{ position: "relative", textAlign: "right" }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ padding: "0.2rem 0.5rem" }}
+              onClick={(evt) => {
+                evt.stopPropagation();
+                setActionMenuOpen(actionMenuOpen === entry.id ? null : entry.id);
+              }}
+            >
+              •••
+            </button>
+            {actionMenuOpen === entry.id && (
+              <div
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: "100%",
+                  background: "#ffffff",
+                  border: "1px solid var(--color-border, #e2e8f0)",
+                  borderRadius: "8px",
+                  boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.1)",
+                  zIndex: 50,
+                  minWidth: "200px",
+                  padding: "6px 0",
+                  textAlign: "left"
+                }}
+                onMouseLeave={() => setActionMenuOpen(null)}
+              >
+                <button
+                  type="button"
+                  style={{ width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "transparent", fontSize: "0.84rem", fontWeight: 500, color: "#334155", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
+                  onClick={(evt) => {
+                    evt.stopPropagation();
+                    setDrawerEntry(entry);
+                    setActionMenuOpen(null);
+                  }}
+                >
+                  <span>🔍</span> <span>View Audit History</span>
+                </button>
+                <button
+                  type="button"
+                  style={{ width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "transparent", fontSize: "0.84rem", fontWeight: 500, color: "#334155", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
+                  onClick={(evt) => { evt.stopPropagation(); setDrawerEntry(entry); setActionMenuOpen(null); }}
+                >
+                  <span>✏️</span> <span>Admin Override</span>
+                </button>
+                <div style={{ height: "1px", background: "#e2e8f0", margin: "4px 0" }} />
+                <button
+                  type="button"
+                  style={{ width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "transparent", fontSize: "0.84rem", fontWeight: 500, color: "#dc2626", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
+                  onClick={(evt) => { evt.stopPropagation(); setRejectTarget(entry); setActionMenuOpen(null); }}
+                >
+                  <span>❌</span> <span>Reject with Note</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        </div>
+      ),
+    },
+  ];
+  const myList = useListView({ entity: "time_entries", columns: myColumns, rows: myEntries, rowKey: (e: TimeEntry) => e.id });
+
+  const teamColumns: DataTableColumn<TimeEntry>[] = [
+    {
+      key: "employee",
+      header: "Employee",
+      render: (entry) => {
+        const emp = employeeMap.get(entry.employee_id);
+        const empName = entry.employee_name || (emp ? `${emp.first_name} ${emp.last_name || ""}`.trim() : "Team Member");
+        const empCode = entry.employee_code || emp?.employee_code || null;
+        return (
+          <>
+            <div className="font-semibold">{empName}</div>
+            <div className="text-xs text-muted">
+              {emp?.position || "Staff"}
+              {empCode ? ` · ${empCode}` : ""}
+            </div>
+          </>
+        );
+      },
+    },
+    { key: "date", header: "Date", render: (entry) => <span className="font-medium">{formatDate(entry.date)}</span> },
+    {
+      key: "hours",
+      header: "Hours",
+      render: (entry) => (
+        <>
+          <span className="font-semibold">{entry.hours} hrs</span>
+          {overtimeBadge(entry)}
+        </>
+      ),
+    },
+    {
+      key: "billable",
+      header: "Billable",
+      render: (entry) =>
+        entry.is_billable ? <span className="badge badge-success">Billable</span> : <span className="badge badge-muted">Non-billable</span>,
+    },
+    {
+      key: "project",
+      header: "Project / Task",
+      render: (entry) => (
+        <>
+          <div className="font-medium">{projectName(entry)}</div>
+          {entry.task_title && <div className="text-xs text-muted">{entry.task_title}</div>}
+        </>
+      ),
+    },
+    {
+      key: "description",
+      header: "Description",
+      render: (entry) => <span className="whitespace-normal break-words">{entry.description || "—"}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (entry) => <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>{entry.status}</span>,
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      align: "right",
+      render: (entry) =>
+        entry.status === "submitted" ? (
+          <div className="row-end gap-1" onClick={(evt) => evt.stopPropagation()}>
+            <button
+              type="button"
+              className="btn btn-xs btn-success"
+              disabled={actionBusy[entry.id]}
+              title="Direct Approve"
+              onClick={() => handleApproveReject(entry.id, "approved")}
+            >
+              {actionBusy[entry.id] ? "⏳" : "✓ Approve"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-danger"
+              disabled={actionBusy[entry.id]}
+              title="Direct Reject (Prompt reason)"
+              onClick={() => {
+                setRejectTarget(entry);
+                setRejectReason("");
+              }}
+            >
+              ✕ Reject
+            </button>
+          </div>
+        ) : (
+          <span className="text-xs text-muted">—</span>
+        ),
+    },
+  ];
+  const teamList = useListView({ entity: "timesheets", columns: teamColumns, rows: teamEntries, rowKey: (e: TimeEntry) => e.id });
 
   return (
     <div>
@@ -441,150 +648,29 @@ export function TimesheetsPage() {
               </div>
             </div>
 
-            <div className="table-wrap">
+            <div className="p-4">
               {loading ? (
                 <div className="empty-state">Loading logs...</div>
-              ) : myEntries.length === 0 ? (
-                <div className="empty-state">
-                  <p>No time entries recorded yet.</p>
-{canLog && (
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowLogModal(true)}>
-                    Log your first time entry
-                  </button>
-                  )}
-                </div>
               ) : (
-                <table className="data-table" style={{ width: "100%" }}>
-                  <thead>
-                    <tr>
-                      <th style={{ width: "120px" }}>Date</th>
-                      <th style={{ width: "120px" }}>Hours</th>
-                      <th style={{ width: "130px" }}>Billing</th>
-                      <th style={{ width: "240px" }}>Project & Task</th>
-                      <th>Work Deliverable & Notes</th>
-                      <th style={{ width: "120px" }}>Status</th>
-                      <th style={{ width: "60px" }}></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {myEntries.map((entry) => {
-                      const isOT = isWeeklyOvertime(entry);
-                      const projName = entry.project_name || projects.find(p => p.id === entry.project_id)?.name || entry.project_id;
-                      return (
-                        <tr
-                          key={entry.id}
-                          onClick={() => setDrawerEntry(entry)}
-                          style={{
-                            cursor: "pointer",
-                            background: drawerEntry?.id === entry.id ? "var(--color-primary-subtle, #eff6ff)" : undefined
-                          }}
-                          title="Click to inspect time entry details"
-                        >
-                          <td className="font-medium" style={{ color: "#334155" }}>{formatDate(entry.date)}</td>
-                          <td>
-                            <span className="font-semibold" style={{ fontSize: "14px", color: "#0f172a" }}>{entry.hours} hrs</span>
-                            {isOT && (
-                              <span
-                                className="badge"
-                                style={{ marginLeft: "6px", background: "#fef3c7", color: "#b45309", fontSize: "10px", padding: "1px 6px" }}
-                                title="Approved hours exceed 40h in this calendar week"
-                              >
-                                Overtime
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            {entry.is_billable ? (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 8px", background: "#dcfce7", color: "#15803d", borderRadius: "12px", fontSize: "11px", fontWeight: 600 }}>
-                                ● Billable
-                              </span>
-                            ) : (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 8px", background: "#f1f5f9", color: "#64748b", borderRadius: "12px", fontSize: "11px", fontWeight: 600 }}>
-                                ○ Non-billable
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            <div className="font-medium" style={{ fontSize: "0.88rem", color: "#1e293b" }}>{projName}</div>
-                            {entry.task_title && (
-                              <div className="text-xs text-muted">{entry.task_title}</div>
-                            )}
-                          </td>
-                          <td style={{ maxWidth: "300px", whiteSpace: "normal", wordBreak: "break-word", color: "#475569" }}>
-                            {entry.description || <span className="text-faint">—</span>}
-                          </td>
-                          <td>
-                            <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>
-                              {entry.status}
-                            </span>
-                          </td>
-                          <td>
-                            {isManagerOrAdmin && (
-                              <div style={{ position: "relative", textAlign: "right" }}>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-ghost"
-                                  style={{ padding: "0.2rem 0.5rem" }}
-                                  onClick={(evt) => {
-                                    evt.stopPropagation();
-                                    setActionMenuOpen(actionMenuOpen === entry.id ? null : entry.id);
-                                  }}
-                                >
-                                  •••
-                                </button>
-                                {actionMenuOpen === entry.id && (
-                                  <div
-                                    style={{
-                                      position: "absolute",
-                                      right: 0,
-                                      top: "100%",
-                                      background: "#ffffff",
-                                      border: "1px solid var(--color-border, #e2e8f0)",
-                                      borderRadius: "8px",
-                                      boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.1)",
-                                      zIndex: 50,
-                                      minWidth: "200px",
-                                      padding: "6px 0",
-                                      textAlign: "left"
-                                    }}
-                                    onMouseLeave={() => setActionMenuOpen(null)}
-                                  >
-                                    <button
-                                      type="button"
-                                      style={{ width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "transparent", fontSize: "0.84rem", fontWeight: 500, color: "#334155", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
-                                      onClick={(evt) => {
-                                        evt.stopPropagation();
-                                        setDrawerEntry(entry);
-                                        setActionMenuOpen(null);
-                                      }}
-                                    >
-                                      <span>🔍</span> <span>View Audit History</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      style={{ width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "transparent", fontSize: "0.84rem", fontWeight: 500, color: "#334155", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
-                                      onClick={(evt) => { evt.stopPropagation(); setDrawerEntry(entry); setActionMenuOpen(null); }}
-                                    >
-                                      <span>✏️</span> <span>Admin Override</span>
-                                    </button>
-                                    <div style={{ height: "1px", background: "#e2e8f0", margin: "4px 0" }} />
-                                    <button
-                                      type="button"
-                                      style={{ width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "transparent", fontSize: "0.84rem", fontWeight: 500, color: "#dc2626", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
-                                      onClick={(evt) => { evt.stopPropagation(); setRejectTarget(entry); setActionMenuOpen(null); }}
-                                    >
-                                      <span>❌</span> <span>Reject with Note</span>
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <>
+                  <ListHeader list={myList} />
+                  <DataTable
+                    columns={myList.columns}
+                    rows={myList.rows}
+                    rowKey={(e: TimeEntry) => e.id}
+                    layout={myList.layout}
+                    onResize={myList.setWidth}
+                    onRowClick={setDrawerEntry}
+                    emptyTitle="No time entries recorded yet."
+                    emptyAction={
+                      canLog ? (
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowLogModal(true)}>
+                          Log your first time entry
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                </>
               )}
             </div>
           </div>
@@ -979,196 +1065,34 @@ export function TimesheetsPage() {
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <span className="text-xs text-muted">{pendingEntries.length} pending requests</span>
-              {selectedEntryIds.size > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-success"
-                  onClick={handleBulkApprove}
-                  disabled={bulkBusy}
-                  title="Approve all selected timesheets"
-                >
-                  {bulkBusy ? "Approving..." : `✅ Approve Selected (${selectedEntryIds.size})`}
-                </button>
-              )}
-              {pendingEntries.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline"
-                  onClick={async () => {
-                    try {
-                      for (const p of pendingEntries) {
-                        await handleApproveReject(p.id, "approved");
-                      }
-                      notify(`Batch approved ${pendingEntries.length} timesheet entries!`, "success");
-                    } catch {
-                      notify("Failed during batch approval", "error");
-                    }
-                  }}
-                  title="1-Click Approve all pending timesheet submissions"
-                >
-                  ⚡ Batch Approve All ({pendingEntries.length})
-                </button>
-              )}
             </div>
           </div>
 
-          <div className="table-wrap">
-            {teamEntries.length === 0 ? (
-              <div className="empty-state">No timesheet entries found.</div>
-            ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: "40px", textAlign: "center" }}>
-                      <input
-                        type="checkbox"
-                        checked={pendingEntries.length > 0 && pendingEntries.every(p => selectedEntryIds.has(p.id))}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedEntryIds(new Set(pendingEntries.map(p => p.id)));
-                          } else {
-                            setSelectedEntryIds(new Set());
-                          }
-                        }}
-                        disabled={pendingEntries.length === 0}
-                        title="Select all pending"
-                        style={{ cursor: "pointer" }}
-                      />
-                    </th>
-                    <th>Employee</th>
-                    <th>Date</th>
-                    <th>Hours</th>
-                    <th>Billable</th>
-                    <th>Project / Task</th>
-                    <th>Description</th>
-                    <th>Status</th>
-                    <th style={{ textAlign: "right" }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {teamEntries.map((entry) => {
-                    const emp = employeeMap.get(entry.employee_id);
-                    const empName =
-                      entry.employee_name ||
-                      (emp ? `${emp.first_name} ${emp.last_name || ""}`.trim() : "Team Member");
-                    const empCode = entry.employee_code || emp?.employee_code || null;
-                    const isPending = entry.status === "submitted";
-                    const isBusy = actionBusy[entry.id];
-                    const isOT = isWeeklyOvertime(entry);
-                    const projName = entry.project_name || projects.find(p => p.id === entry.project_id)?.name || entry.project_id;
-                    const isSelected = selectedEntryIds.has(entry.id);
-
-                    return (
-                      <tr
-                        key={entry.id}
-                        style={{
-                          cursor: "pointer",
-                          background: drawerEntry?.id === entry.id
-                            ? "var(--color-primary-subtle, #eff6ff)"
-                            : isSelected
-                            ? "rgba(59, 130, 246, 0.05)"
-                            : undefined
-                        }}
-                        title="Click to open inspection drawer"
-                        onClick={() => setDrawerEntry(entry)}
-                      >
-                        <td style={{ textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
-                          {isPending ? (
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={(e) => {
-                                const next = new Set(selectedEntryIds);
-                                if (e.target.checked) {
-                                  next.add(entry.id);
-                                } else {
-                                  next.delete(entry.id);
-                                }
-                                setSelectedEntryIds(next);
-                              }}
-                              style={{ cursor: "pointer" }}
-                            />
-                          ) : (
-                            <span className="text-faint">—</span>
-                          )}
-                        </td>
-                        <td>
-                          <div className="font-semibold">{empName}</div>
-                          <div className="text-xs text-muted">
-                            {emp?.position || "Staff"}
-                            {empCode ? ` · ${empCode}` : ""}
-                          </div>
-                        </td>
-                        <td className="font-medium">{formatDate(entry.date)}</td>
-                        <td>
-                          <span className="font-semibold">{entry.hours} hrs</span>
-                          {isOT && (
-                            <span
-                              className="badge"
-                              style={{ marginLeft: "6px", background: "#fef3c7", color: "#b45309", fontSize: "10px", padding: "1px 6px" }}
-                              title="Approved hours exceed 40h in this calendar week"
-                            >
-                              Overtime
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          {entry.is_billable ? (
-                            <span className="badge badge-success">Billable</span>
-                          ) : (
-                            <span className="badge badge-muted">Non-billable</span>
-                          )}
-                        </td>
-                        <td>
-                          <div className="font-medium" style={{ fontSize: "0.85rem" }}>{projName}</div>
-                          {entry.task_title && (
-                            <div className="text-xs text-muted">{entry.task_title}</div>
-                          )}
-                        </td>
-                        <td style={{ maxWidth: "180px", whiteSpace: "normal", wordBreak: "break-word" }}>
-                          {entry.description || <span className="text-faint">—</span>}
-                        </td>
-                        <td>
-                          <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>
-                            {entry.status}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
-                          {isPending ? (
-                            <div className="row-end" style={{ gap: "6px" }}>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-success"
-                                disabled={isBusy}
-                                title="Direct Approve"
-                                onClick={() => handleApproveReject(entry.id, "approved")}
-                              >
-                                {isBusy ? "⏳" : "✓ Approve"}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-danger"
-                                disabled={isBusy}
-                                title="Direct Reject (Prompt reason)"
-                                onClick={() => {
-                                  setRejectTarget(entry);
-                                  setRejectReason("");
-                                }}
-                              >
-                                ✕ Reject
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
+          <ListHeader list={teamList} />
+          <BulkActionsBar
+            list={teamList}
+            noun={{ one: "entry", many: "entries" }}
+            actions={[
+              {
+                id: "approve",
+                label: "Approve",
+                permission: { key: "projects.time_entries", level: "operate", scope: "team" },
+                confirm: (n) => `Approve ${n} selected ${n === 1 ? "entry" : "entries"}? Only submitted entries are approved.`,
+                run: handleBulkApprove,
+              },
+            ]}
+          />
+          <DataTable
+            columns={teamList.columns}
+            rows={teamList.rows}
+            rowKey={(e: TimeEntry) => e.id}
+            layout={teamList.layout}
+            onResize={teamList.setWidth}
+            selection={teamList.selection}
+            selectLabel={(e: TimeEntry) => `Select ${e.employee_name || "entry"} ${e.date}`}
+            onRowClick={setDrawerEntry}
+            emptyTitle="No timesheet entries found."
+          />
         </div>
       )}
 

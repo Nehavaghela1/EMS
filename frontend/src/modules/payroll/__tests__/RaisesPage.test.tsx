@@ -2,10 +2,12 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AxiosError, type AxiosResponse } from "axios";
 import { RaisesPage } from "../pages/RaisesPage";
 import * as payroll from "../api";
 import * as hr from "../../hr/api";
+import * as savedViews from "../../../shared/api/savedViews";
 import * as AuthContextModule from "../../../app/auth-context";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
 // Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
@@ -43,16 +45,20 @@ function as(role: AuthContextModule.UserRole, id = "u-hr") {
 }
 
 function renderPage(path = "/payroll/raises") {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <RaisesPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <RaisesPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 describe("9.2 Raises page", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
     vi.spyOn(hr, "listEmployees").mockResolvedValue({
       items: [{ id: "e1", first_name: "Asha", last_name: "Rao", employee_code: "E1" }],
       total: 1,
@@ -68,7 +74,7 @@ describe("9.2 Raises page", () => {
     vi.spyOn(payroll, "listRaises").mockResolvedValue([RAISE]);
     const propose = vi.spyOn(payroll, "proposeRaise").mockResolvedValue(RAISE);
     renderPage();
-    const row = within(await screen.findByRole("table", { name: "Raises" })).getAllByRole("row")[1];
+    const row = within(within(await screen.findByRole("region", { name: "Raises" })).getByRole("table")).getAllByRole("row")[1];
     expect(within(row).getByText("₹6,00,000.00")).toBeInTheDocument();
     expect(within(row).getByText("₹6,60,000.00")).toBeInTheDocument();
     expect(within(row).getByText("Waiting for approval")).toBeInTheDocument();
@@ -107,7 +113,7 @@ describe("9.2 Raises page", () => {
     as("manager", "u-mgr");
     vi.spyOn(payroll, "listRaises").mockResolvedValue([{ ...RAISE, current_ctc: null, proposed_ctc: null, proposed_by: "u-mgr" }]);
     renderPage();
-    const table = await screen.findByRole("table", { name: "Raises" });
+    const table = within(await screen.findByRole("region", { name: "Raises" })).getByRole("table");
     expect(within(table).queryByText("Current CTC")).not.toBeInTheDocument();
     expect(within(screen.getByLabelText("Raise as")).queryByRole("option", { name: "New yearly CTC" })).not.toBeInTheDocument();
     expect(within(table).getByRole("button", { name: "Cancel the raise for Asha Rao" })).toBeInTheDocument();

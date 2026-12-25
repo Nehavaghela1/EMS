@@ -3,8 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
-import { SavedViews } from "../../../shared/components/SavedViews";
-import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
@@ -126,7 +126,6 @@ export function LeavePage() {
     setFilterEmployee(employeeIdParam ? { id: employeeIdParam, name: employeeNameParam || "Selected Employee" } : null);
   }, [employeeIdParam, employeeNameParam]);
   const { page, limit, setPage } = usePagination();
-  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const leavesQuery = useQuery({
     queryKey: ["leaves", { status: statusFilter, employee_id: filterEmployee?.id, page, limit }],
     queryFn: () => listLeaves({ status: statusFilter || undefined, employee_id: filterEmployee?.id, page, limit }),
@@ -310,6 +309,15 @@ export function LeavePage() {
     },
   ];
 
+  const list = useListView({
+    entity: "leaves",
+    columns,
+    rows: leavesQuery.data?.items,
+    rowKey: (l: Leave) => l.id,
+    loadAllRows: () =>
+      loadEveryPage((p, size) => listLeaves({ status: statusFilter || undefined, employee_id: filterEmployee?.id, page: p, limit: size })),
+  });
+
   return (
     <div>
       {user?.employee && (
@@ -435,12 +443,12 @@ export function LeavePage() {
           ))}
         </select>
       </div>
-      <div className="mb-3">
-        <SavedViews entity="leaves" columns={viewColumnsOf(columns)} onChange={setSavedView} />
-      </div>
+      <ListHeader list={list} />
       <DataTable
-        columns={applyViewColumns(columns, savedView)}
-        page={leavesQuery.data ? { ...leavesQuery.data, items: applyViewCriteria(leavesQuery.data.items, savedView, cellText(columns)) } : undefined}
+        columns={list.columns}
+        page={leavesQuery.data ? { ...leavesQuery.data, items: list.rows } : undefined}
+        layout={list.layout}
+        onResize={list.setWidth}
         isLoading={leavesQuery.isLoading}
         isError={leavesQuery.isError}
         error={leavesQuery.error}

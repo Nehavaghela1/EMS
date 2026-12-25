@@ -11,6 +11,8 @@ import {
   type DataTableColumn,
 } from "../../../shared/ui";
 import { Can } from "../../../app/Can";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { parseApiError } from "../../../shared/api/errors";
 import {
   createMultiRaterType,
@@ -142,6 +144,12 @@ export function AppraisalTemplatesPage() {
   ];
 
   const templates = templatesQuery.data ?? [];
+  const list = useListView({
+    entity: "appraisal_templates",
+    columns,
+    rows: templatesQuery.data,
+    rowKey: (t: AppraisalTemplate) => t.id,
+  });
   const raterTypes = typesQuery.data ?? [];
 
   return (
@@ -176,6 +184,7 @@ export function AppraisalTemplatesPage() {
 
       {tab === "templates" ? (
         <Card>
+          <ListHeader list={list} />
           {templatesQuery.isLoading ? (
             <p role="status">Loading templates…</p>
           ) : templatesQuery.isError ? (
@@ -183,7 +192,13 @@ export function AppraisalTemplatesPage() {
           ) : templates.length === 0 ? (
             <EmptyState title="No templates yet" description="No appraisal template has been created." />
           ) : (
-            <DataTable<AppraisalTemplate> columns={columns} rows={templates} rowKey={(t) => t.id} />
+            <DataTable<AppraisalTemplate>
+              columns={list.columns}
+              rows={list.rows}
+              rowKey={(t) => t.id}
+              layout={list.layout}
+              onResize={list.setWidth}
+            />
           )}
         </Card>
       ) : (

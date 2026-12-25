@@ -3,8 +3,10 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
-import { SavedViews } from "../../../shared/components/SavedViews";
-import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { BulkActionsBar } from "../../../shared/components/BulkActionsBar";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
+import { Button, Select } from "../../../shared/ui";
 import { useDebounce } from "../../../shared/hooks/useDebounce";
 import { useToast } from "../../../app/toast-context";
 import { useCan } from "../../../app/useCan";
@@ -20,6 +22,8 @@ import {
   downloadEmployeeExport,
   type Employee,
   type BulkActionResponse,
+  type EmployeeExportRequestParams,
+  type ListEmployeesParams,
 } from "../api";
 import { updateUserRole } from "../../identity/api";
 
@@ -27,6 +31,7 @@ export function EmployeeListPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const canCreate = useCan("hr.employees", "operate", "company");
+  const canExportFile = useCan("hr.employee_export", "operate", "team");
   const { page, limit, setPage } = usePagination();
   const [q, setQ] = useState(searchParams.get("q") || "");
   const debouncedQ = useDebounce(q);
@@ -39,7 +44,8 @@ export function EmployeeListPage() {
   const countFilter = designationId || gradeId || employmentTypeId;
   const [roleFilter, setRoleFilter] = useState(""); // "" | "owner" | "hr_admin" | "employee"
   const [sort, setSort] = useState<string | null>(null);
-  const [savedView, setSavedView] = useState<AppliedView | null>(null);
+  // Employee status is a server filter (was a client-side "view" over one page).
+  const [statusFilter, setStatusFilter] = useState<"active" | "inactive" | "all">("active");
 
   // Role promotion / revoke confirmation state
   const [roleConfirm, setRoleConfirm] = useState<{ emp: Employee; action: "promote" | "demote" } | null>(null);
@@ -57,20 +63,22 @@ export function EmployeeListPage() {
     queryFn: () => listDepartments({ page: 1, limit: 100 }),
   });
 
+  // The server filters, shared by the page query, the list Export (every page) and the
+  // import-file export job.
+  const serverFilters: EmployeeExportRequestParams = {
+    q: debouncedQ || undefined,
+    department_id: departmentId || undefined,
+    designation_id: designationId || undefined,
+    grade_id: gradeId || undefined,
+    employment_type_id: employmentTypeId || undefined,
+    role: roleFilter || undefined,
+    is_active: statusFilter === "all" ? undefined : statusFilter === "active",
+  };
+  const filters: ListEmployeesParams = { ...serverFilters, sort: sort ?? undefined };
+
   const employeesQuery = useQuery({
-    queryKey: ["employees", { q: debouncedQ, departmentId, designationId, gradeId, employmentTypeId, role: roleFilter, sort, page, limit }],
-    queryFn: () =>
-      listEmployees({
-        q: debouncedQ || undefined,
-        department_id: departmentId || undefined,
-        designation_id: designationId || undefined,
-        grade_id: gradeId || undefined,
-        employment_type_id: employmentTypeId || undefined,
-        role: roleFilter || undefined,
-        sort: sort ?? undefined,
-        page,
-        limit,
-      }),
+    queryKey: ["employees", { ...filters, page, limit }],
+    queryFn: () => listEmployees({ ...filters, page, limit }),
     placeholderData: (prev) => prev,
   });
 
@@ -122,37 +130,11 @@ export function EmployeeListPage() {
     return palettes[idx];
   }
 
-  // Selection state for Zoho-style bulk operations
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [viewDropdownOpen, setViewDropdownOpen] = useState(false);
-  const [viewSearchQuery, setViewSearchQuery] = useState("");
-  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-
-  const viewDropdownRef = useRef<HTMLDivElement>(null);
-  const headerMenuRef = useRef<HTMLDivElement>(null);
-
-  // Close popups on click outside
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (viewDropdownRef.current && !viewDropdownRef.current.contains(event.target as Node)) {
-        setViewDropdownOpen(false);
-      }
-      if (headerMenuRef.current && !headerMenuRef.current.contains(event.target as Node)) {
-        setHeaderMenuOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, []);
-
   // Bulk actions breakdown modal state
   const [bulkResults, setBulkResults] = useState<{
     actionTitle: string;
     result: BulkActionResponse;
   } | null>(null);
-  const [bulkLoading, setBulkLoading] = useState(false);
 
   // Export progress modal state
   const [exportState, setExportState] = useState<{
@@ -176,97 +158,26 @@ export function EmployeeListPage() {
     return () => clearTimeout(timer);
   }, [exportState.loading]);
 
-  // Zoho custom views
-  const [activeViewFilter, setActiveViewFilter] = useState<
-    "all" | "active" | "inactive" | "incomplete" | "portal_enabled" | "portal_disabled" | "yet_to_accept"
-  >("active");
-
-  const [activeViewsList, setActiveViewsList] = useState([
-    { id: "all", label: "All Employees", star: false },
-    { id: "active", label: "Active Employees", star: true },
-    { id: "inactive", label: "Exited Employees", star: false },
-    { id: "incomplete", label: "Incomplete Employees", star: false },
-    { id: "portal_enabled", label: "Portal Enabled Employees", star: false },
-    { id: "portal_disabled", label: "Portal Disabled Employees", star: false },
-    { id: "yet_to_accept", label: "Yet to Accept Portal Invite Employees", star: false },
-  ]);
-
-  // Bulk actions handlers (F5 & F6, F-2 cap at 100)
-  async function handleBulkDeactivate() {
-    if (selectedIds.size === 0) return;
-    if (selectedIds.size > 100) {
-      notify("Bulk actions are limited to a maximum of 100 employees at a time.", "error");
-      return;
-    }
-    setBulkLoading(true);
-    try {
-      const res = await bulkDeactivateEmployees(Array.from(selectedIds));
-      setBulkResults({ actionTitle: "Bulk Deactivate", result: res });
-      await queryClient.invalidateQueries({ queryKey: ["employees"] });
-      setSelectedIds(new Set());
-    } catch (err) {
-      const parsed = parseApiError(err);
-      notify(parsed.message || "Failed to bulk deactivate employees.", "error");
-    } finally {
-      setBulkLoading(false);
-    }
+  // Bulk actions (F5 & F6). The shared bar caps each run at 100 (F-2) and asks first;
+  // the results modal is the outcome of every run.
+  async function runBulk(
+    actionTitle: string,
+    action: (ids: string[]) => Promise<BulkActionResponse>,
+    rows: Employee[],
+  ) {
+    const res = await action(rows.map((e) => e.id));
+    setBulkResults({ actionTitle, result: res });
+    await queryClient.invalidateQueries({ queryKey: ["employees"] });
   }
 
-  async function handleBulkReactivate() {
-    if (selectedIds.size === 0) return;
-    if (selectedIds.size > 100) {
-      notify("Bulk actions are limited to a maximum of 100 employees at a time.", "error");
-      return;
-    }
-    setBulkLoading(true);
-    try {
-      const res = await bulkReactivateEmployees(Array.from(selectedIds));
-      setBulkResults({ actionTitle: "Bulk Reactivate", result: res });
-      await queryClient.invalidateQueries({ queryKey: ["employees"] });
-      setSelectedIds(new Set());
-    } catch (err) {
-      const parsed = parseApiError(err);
-      notify(parsed.message || "Failed to bulk reactivate employees.", "error");
-    } finally {
-      setBulkLoading(false);
-    }
-  }
-
-  async function handleBulkResendInvite() {
-    if (selectedIds.size === 0) return;
-    if (selectedIds.size > 100) {
-      notify("Bulk actions are limited to a maximum of 100 employees at a time.", "error");
-      return;
-    }
-    setBulkLoading(true);
-    try {
-      const res = await bulkResendInviteEmployees(Array.from(selectedIds));
-      setBulkResults({ actionTitle: "Bulk Resend Invite", result: res });
-      await queryClient.invalidateQueries({ queryKey: ["employees"] });
-      setSelectedIds(new Set());
-    } catch (err) {
-      const parsed = parseApiError(err);
-      notify(parsed.message || "Failed to resend invites.", "error");
-    } finally {
-      setBulkLoading(false);
-    }
-  }
-
-  // Export handler (F7: server-side async export with polling and auto-download)
-  async function handleExportEmployees(onlySelected = false) {
-    setHeaderMenuOpen(false);
+  // The import-file export (F7): a server job that writes the re-importable employee
+  // file (the import template's columns), polled and downloaded when ready. It is a
+  // different file from the list header's Export, which is the view as on screen.
+  async function handleExportEmployees(employeeIds?: string[]) {
     setExportState({ loading: true, jobId: null, status: "REQUESTING", error: null });
 
     try {
-      const targetIds = onlySelected && selectedIds.size > 0 ? Array.from(selectedIds) : undefined;
-      const exportParams: any = {
-        q: debouncedQ || undefined,
-        department_id: departmentId || undefined,
-        role: roleFilter || undefined,
-        employee_ids: targetIds,
-      };
-      if (activeViewFilter === "active") exportParams.is_active = true;
-      if (activeViewFilter === "inactive") exportParams.is_active = false;
+      const exportParams: EmployeeExportRequestParams = { ...serverFilters, employee_ids: employeeIds };
 
       const { job_id } = await requestEmployeeExport(exportParams);
       exportCancelledRef.current = false;
@@ -324,55 +235,7 @@ export function EmployeeListPage() {
     notify("Export cancelled. You can start it again at any time.", "info");
   }
 
-  function handleExportSelected() {
-    handleExportEmployees(selectedIds.size > 0);
-  }
-
-  function handleSelectRow(id: string) {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }
-
   const columns: DataTableColumn<Employee>[] = [
-    {
-      key: "select_checkbox",
-      label: (
-        <input
-          type="checkbox"
-          checked={
-            (employeesQuery.data?.items.length ?? 0) > 0 &&
-            employeesQuery.data?.items.every((e) => selectedIds.has(e.id))
-          }
-          onChange={(evt) => {
-            const allItems = employeesQuery.data?.items || [];
-            if (evt.target.checked) {
-              setSelectedIds(new Set(allItems.map((e) => e.id)));
-            } else {
-              setSelectedIds(new Set());
-            }
-          }}
-          onClick={(evt) => evt.stopPropagation()}
-          style={{ cursor: "pointer", width: "16px", height: "16px", accentColor: "#2563eb" }}
-          title="Select All"
-        />
-      ),
-      render: (e) => (
-        <input
-          type="checkbox"
-          checked={selectedIds.has(e.id)}
-          onChange={() => handleSelectRow(e.id)}
-          onClick={(evt) => evt.stopPropagation()}
-          style={{ cursor: "pointer", width: "16px", height: "16px", accentColor: "#2563eb" }}
-        />
-      ),
-    },
     {
       key: "employee_name",
       label: "EMPLOYEE NAME",
@@ -506,540 +369,54 @@ export function EmployeeListPage() {
     },
   ];
 
+  const list = useListView({
+    entity: "employees",
+    columns,
+    rows: employeesQuery.data?.items,
+    rowKey: (e: Employee) => e.id,
+    loadAllRows: () => loadEveryPage((p, size) => listEmployees({ ...filters, page: p, limit: size })),
+  });
+  const bulkPermission = { key: "hr.employees", level: "operate", scope: "company" } as const;
+
   return (
     <div style={{ background: "#ffffff", borderRadius: "8px", border: "1px solid #e2e8f0", padding: "20px" }}>
-      {/* Top Zoho Payroll Header: View Dropdown on left, Action buttons on right */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px", flexWrap: "wrap", gap: "12px", position: "relative" }}>
-        
-        {/* Left: Zoho Custom View Dropdown */}
-        <div ref={viewDropdownRef} style={{ position: "relative" }}>
-          <button
-            type="button"
-            onClick={() => setViewDropdownOpen(!viewDropdownOpen)}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "8px",
-              fontSize: "1.25rem",
-              fontWeight: 700,
-              color: "#0f172a",
-              border: "none",
-              background: "transparent",
-              cursor: "pointer",
-              padding: "4px 8px",
-              borderRadius: "6px",
-            }}
-          >
-            <span>{activeViewsList.find((v) => v.id === activeViewFilter)?.label || "Active Employees"}</span>
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#64748b"
-              strokeWidth="2.5"
-              style={{ transform: viewDropdownOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
-
-          {/* Zoho People Custom Views Modal / Popover (Matching Screenshot 2) */}
-          {viewDropdownOpen && (
-            <div
-              style={{
-                position: "absolute",
-                top: "100%",
-                left: 0,
-                marginTop: "6px",
-                width: "300px",
-                background: "#ffffff",
-                borderRadius: "8px",
-                boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)",
-                border: "1px solid #e2e8f0",
-                zIndex: 60,
-                padding: "8px 0",
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Search view inside */}
-              <div style={{ padding: "6px 12px 10px", borderBottom: "1px solid #f1f5f9" }}>
-                <div style={{ position: "relative" }}>
-                  <input
-                    type="text"
-                    placeholder="Search view..."
-                    value={viewSearchQuery}
-                    onChange={(e) => setViewSearchQuery(e.target.value)}
-                    autoFocus
-                    style={{
-                      width: "100%",
-                      padding: "6px 10px 6px 28px",
-                      fontSize: "0.82rem",
-                      borderRadius: "6px",
-                      border: "1px solid #cbd5e1",
-                      outline: "none",
-                      background: "#f8fafc",
-                    }}
-                  />
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#94a3b8"
-                    strokeWidth="2.5"
-                    style={{ position: "absolute", left: "9px", top: "50%", transform: "translateY(-50%)" }}
-                  >
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                  </svg>
-                </div>
-              </div>
-
-              {/* View Options List */}
-              <div style={{ maxHeight: "280px", overflowY: "auto", padding: "4px 0" }}>
-                {activeViewsList
-                  .filter((v) => v.label.toLowerCase().includes(viewSearchQuery.toLowerCase()))
-                  .map((item) => {
-                    const isSelected = activeViewFilter === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={() => {
-                          setActiveViewFilter(item.id as any);
-                          setViewDropdownOpen(false);
-                          setPage(1);
-                        }}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "8px 14px",
-                          fontSize: "0.84rem",
-                          fontWeight: isSelected ? 600 : 400,
-                          color: isSelected ? "#2563eb" : "#334155",
-                          background: isSelected ? "#eff6ff" : "transparent",
-                          cursor: "pointer",
-                          transition: "background 0.1s",
-                        }}
-                        onMouseEnter={(e) => {
-                          if (!isSelected) e.currentTarget.style.background = "#f8fafc";
-                        }}
-                        onMouseLeave={(e) => {
-                          if (!isSelected) e.currentTarget.style.background = "transparent";
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                          {isSelected && (
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.5">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          )}
-                          {!isSelected && <span style={{ width: "14px" }} />}
-                          <span>{item.label}</span>
-                        </div>
-                        <span
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveViewsList((prev) =>
-                              prev.map((v) => (v.id === item.id ? { ...v, star: !v.star } : v))
-                            );
-                          }}
-                          style={{
-                            cursor: "pointer",
-                            color: item.star ? "#f59e0b" : "#cbd5e1",
-                            fontSize: "1rem",
-                            lineHeight: 1,
-                          }}
-                          title={item.star ? "Unstar view" : "Star view"}
-                        >
-                          {item.star ? "★" : "☆"}
-                        </span>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right Zoho Action Toolbar */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", position: "relative" }}>
-          {canCreate && (
-            <button
-              className="btn btn-primary"
-              style={{
-                borderRadius: "6px",
-                padding: "7px 14px",
-                fontSize: "0.85rem",
-                fontWeight: 600,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-                background: "#2563eb",
-                borderColor: "#2563eb",
-              }}
-              onClick={() => navigate("/employees/new")}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              <span>Add</span>
-            </button>
-          )}
-
-          {/* Zoho 3-Dot More Action Menu Button & Popover */}
-          <div ref={headerMenuRef} style={{ position: "relative" }}>
-            <button
-              type="button"
-              className="btn btn-outline"
-              style={{
-                padding: "6px 12px",
-                color: "#64748b",
-                borderRadius: "6px",
-                background: headerMenuOpen ? "#f1f5f9" : "#ffffff",
-                border: "1px solid #cbd5e1",
-                cursor: "pointer",
-                fontWeight: 700,
-              }}
-              title="More actions"
-              onClick={() => setHeaderMenuOpen(!headerMenuOpen)}
-            >
-              •••
-            </button>
-
-            {headerMenuOpen && (
-              <div
-                style={{
-                  position: "absolute",
-                  right: 0,
-                  top: "100%",
-                  marginTop: "6px",
-                  background: "#ffffff",
-                  borderRadius: "8px",
-                  boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)",
-                  border: "1px solid #e2e8f0",
-                  zIndex: 70,
-                  minWidth: "210px",
-                  padding: "6px 0",
-                  textAlign: "left",
-                }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    padding: "9px 14px",
-                    border: "none",
-                    background: "transparent",
-                    fontSize: "0.84rem",
-                    fontWeight: 500,
-                    color: "#334155",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                  }}
-                  onClick={handleExportSelected}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="7 10 12 15 17 10" />
-                    <line x1="12" y1="15" x2="12" y2="3" />
-                  </svg>
-                  <span>Export All Employees (CSV)</span>
-                </button>
-
-                {canCreate && (
-                  <button
-                    type="button"
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      padding: "9px 14px",
-                      border: "none",
-                      background: "transparent",
-                      fontSize: "0.84rem",
-                      fontWeight: 500,
-                      color: "#334155",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "10px",
-                    }}
-                    onClick={() => {
-                      setHeaderMenuOpen(false);
-                      navigate("/employees/new");
-                    }}
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2">
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                      <polyline points="17 8 12 3 7 8" />
-                      <line x1="12" y1="3" x2="12" y2="15" />
-                    </svg>
-                    <span>Import Employees</span>
-                  </button>
-                )}
-
-                <div style={{ height: "1px", background: "#f1f5f9", margin: "4px 0" }} />
-
-                <button
-                  type="button"
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    padding: "9px 14px",
-                    border: "none",
-                    background: "transparent",
-                    fontSize: "0.84rem",
-                    fontWeight: 500,
-                    color: "#334155",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                  }}
-                  onClick={() => {
-                    setHeaderMenuOpen(false);
-                    queryClient.invalidateQueries({ queryKey: ["employees"] });
-                    notify("Employee directory refreshed.", "success");
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2">
-                    <polyline points="23 4 23 10 17 10" />
-                    <polyline points="1 20 1 14 7 14" />
-                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-                  </svg>
-                  <span>Refresh List</span>
-                </button>
-
-                <button
-                  type="button"
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    padding: "9px 14px",
-                    border: "none",
-                    background: "transparent",
-                    fontSize: "0.84rem",
-                    fontWeight: 500,
-                    color: "#334155",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                  }}
-                  onClick={() => {
-                    setHeaderMenuOpen(false);
-                    notify("Column preferences and layout settings saved.", "info");
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2">
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
-                  <span>Customize Columns</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Filter Icon button */}
-          <button
-            type="button"
-            className="btn btn-outline"
-            style={{ padding: "7px 10px", color: "#64748b", borderRadius: "6px" }}
-            title="Toggle Filters"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      {/* Zoho People Selection Bulk Actions Bar (Matching Screenshot 3) */}
-      {selectedIds.size > 0 ? (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            background: "#f8fafc",
-            border: "1px solid #cbd5e1",
-            borderRadius: "6px",
-            padding: "8px 14px",
-            marginBottom: "16px",
-            flexWrap: "wrap",
-            gap: "10px",
-          }}
-        >
-          {/* Action buttons on left */}
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            {/* Bulk Deactivate Button */}
-            <button
-              type="button"
-              disabled={bulkLoading}
-              onClick={handleBulkDeactivate}
-              className="btn btn-sm btn-outline"
-              style={{
-                borderColor: "#fca5a5",
-                color: "#dc2626",
-                background: "#fef2f2",
-                fontWeight: 600,
-              }}
-            >
-              {bulkLoading ? "Processing…" : "Bulk Deactivate"}
-            </button>
-
-            {/* Bulk Reactivate Button */}
-            <button
-              type="button"
-              disabled={bulkLoading}
-              onClick={handleBulkReactivate}
-              className="btn btn-sm btn-outline"
-              style={{
-                borderColor: "#86efac",
-                color: "#16a34a",
-                background: "#f0fdf4",
-                fontWeight: 600,
-              }}
-            >
-              {bulkLoading ? "Processing…" : "Bulk Reactivate"}
-            </button>
-
-            {/* Bulk Resend Invite Button */}
-            <button
-              type="button"
-              disabled={bulkLoading}
-              onClick={handleBulkResendInvite}
-              className="btn btn-sm btn-outline"
-              style={{
-                borderColor: "#93c5fd",
-                color: "#2563eb",
-                background: "#eff6ff",
-                fontWeight: 600,
-              }}
-            >
-              {bulkLoading ? "Processing…" : "Resend Invites"}
-            </button>
-
-            {/* Quick Export Selected */}
-            <button
-              type="button"
-              disabled={exportState.loading}
-              onClick={() => handleExportEmployees(true)}
-              className="btn btn-sm btn-outline"
-              style={{
-                borderColor: "#cbd5e1",
-                color: "#334155",
-                background: "#ffffff",
-                fontWeight: 500,
-              }}
-            >
-              {exportState.loading ? "Exporting…" : "Export Selected"}
-            </button>
-          </div>
-
-          {/* Right counter and dismiss: "X Selected  Esc ✕" */}
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            {selectedIds.size > 100 && (
-              <span style={{ fontSize: "0.82rem", fontWeight: 600, color: "#dc2626" }}>
-                ⚠️ Maximum 100 selectable for bulk actions
-              </span>
-            )}
-            <span style={{ fontSize: "0.85rem", fontWeight: 600, color: selectedIds.size > 100 ? "#dc2626" : "#2563eb" }}>
-              {selectedIds.size} Selected
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedIds(new Set())}
-              style={{
-                background: "transparent",
-                border: "none",
-                fontSize: "0.82rem",
-                color: "#dc2626",
-                cursor: "pointer",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                fontWeight: 500,
-              }}
-              title="Clear selection"
-            >
-              <span>Esc</span>
-              <span style={{ fontSize: "1rem", lineHeight: 1 }}>✕</span>
-            </button>
-          </div>
-        </div>
-      ) : (
-        /* Standard Sub-toolbar: Search + Quick Department Filter */
-        <div style={{ display: "flex", gap: "10px", marginBottom: "16px", flexWrap: "wrap", alignItems: "center" }}>
-          <div style={{ position: "relative", flex: 1, minWidth: "220px", maxWidth: "340px" }}>
-            <input
-              placeholder="Search in Employee…"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setPage(1);
-              }}
-              style={{
-                paddingLeft: "32px",
-                height: "36px",
-                borderRadius: "6px",
-                fontSize: "0.85rem",
-                background: "#f8fafc",
-                border: "1px solid #e2e8f0",
-              }}
-            />
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#94a3b8"
-              strokeWidth="2"
-              style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)" }}
-            >
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-          </div>
-
-          {(
-            <select
-              value={departmentId}
-              onChange={(e) => {
-                setDepartmentId(e.target.value);
-                setPage(1);
-              }}
-              style={{
-                height: "36px",
-                borderRadius: "6px",
-                border: "1px solid #e2e8f0",
-                fontSize: "0.84rem",
-                padding: "0 10px",
-                minWidth: "160px",
-                background: "#f8fafc",
-              }}
-            >
-              <option value="">All Departments</option>
-              {departmentsQuery.data?.items.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-
-          <select
-            value={roleFilter}
+      <div style={{ display: "flex", gap: "10px", marginBottom: "16px", flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ position: "relative", flex: 1, minWidth: "220px", maxWidth: "340px" }}>
+          <input
+            placeholder="Search in Employee…"
+            value={q}
             onChange={(e) => {
-              setRoleFilter(e.target.value);
+              setQ(e.target.value);
+              setPage(1);
+            }}
+            style={{
+              paddingLeft: "32px",
+              height: "36px",
+              borderRadius: "6px",
+              fontSize: "0.85rem",
+              background: "#f8fafc",
+              border: "1px solid #e2e8f0",
+            }}
+          />
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#94a3b8"
+            strokeWidth="2"
+            style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)" }}
+          >
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+        </div>
+
+        {(
+          <select
+            value={departmentId}
+            onChange={(e) => {
+              setDepartmentId(e.target.value);
               setPage(1);
             }}
             style={{
@@ -1048,16 +425,54 @@ export function EmployeeListPage() {
               border: "1px solid #e2e8f0",
               fontSize: "0.84rem",
               padding: "0 10px",
+              minWidth: "160px",
               background: "#f8fafc",
             }}
           >
-            <option value="">All Roles</option>
-            <option value="owner">👑 Owner</option>
-            <option value="hr_admin">🛡️ HR Admin</option>
-            <option value="employee">Employee</option>
+            <option value="">All Departments</option>
+            {departmentsQuery.data?.items.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
           </select>
-        </div>
-      )}
+        )}
+
+
+        <select
+          value={roleFilter}
+          onChange={(e) => {
+            setRoleFilter(e.target.value);
+            setPage(1);
+          }}
+          style={{
+            height: "36px",
+            borderRadius: "6px",
+            border: "1px solid #e2e8f0",
+            fontSize: "0.84rem",
+            padding: "0 10px",
+            background: "#f8fafc",
+          }}
+        >
+          <option value="">All Roles</option>
+          <option value="owner">👑 Owner</option>
+          <option value="hr_admin">🛡️ HR Admin</option>
+          <option value="employee">Employee</option>
+        </select>
+        <Select
+          aria-label="Employee status"
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value as "active" | "inactive" | "all");
+            setPage(1);
+          }}
+          className="w-48"
+        >
+          <option value="active">Active employees</option>
+          <option value="inactive">Exited employees</option>
+          <option value="all">All employees</option>
+        </Select>
+      </div>
 
       {countFilter && (
         <p className="text-muted" style={{ margin: "0 0 0.5rem" }}>
@@ -1067,35 +482,73 @@ export function EmployeeListPage() {
           </button>
         </p>
       )}
-      <div className="mb-3">
-        <SavedViews entity="employees" columns={viewColumnsOf(columns)} onChange={setSavedView} />
-      </div>
+      <ListHeader
+        list={list}
+        actions={
+          <>
+            {canExportFile && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={exportState.loading}
+                title="The employee file in the import template's columns, to edit and import back"
+                onClick={() => void handleExportEmployees()}
+              >
+                {exportState.loading ? "Exporting…" : "Export import file"}
+              </Button>
+            )}
+            {canCreate && (
+              <Button size="sm" variant="primary" onClick={() => navigate("/employees/new")}>
+                + Add
+              </Button>
+            )}
+          </>
+        }
+      />
+      <BulkActionsBar<Employee>
+        list={list}
+        noun={{ one: "employee", many: "employees" }}
+        actions={[
+          {
+            id: "deactivate",
+            label: "Deactivate",
+            permission: bulkPermission,
+            danger: true,
+            max: 100,
+            confirm: (n) => `Deactivate ${n} ${n === 1 ? "employee" : "employees"}? They can no longer sign in.`,
+            run: (rows) => runBulk("Bulk Deactivate", bulkDeactivateEmployees, rows),
+          },
+          {
+            id: "reactivate",
+            label: "Reactivate",
+            permission: bulkPermission,
+            max: 100,
+            confirm: (n) => `Reactivate ${n} ${n === 1 ? "employee" : "employees"}?`,
+            run: (rows) => runBulk("Bulk Reactivate", bulkReactivateEmployees, rows),
+          },
+          {
+            id: "resend",
+            label: "Resend invites",
+            permission: bulkPermission,
+            max: 100,
+            confirm: (n) => `Resend the portal invite to ${n} ${n === 1 ? "employee" : "employees"}?`,
+            run: (rows) => runBulk("Bulk Resend Invite", bulkResendInviteEmployees, rows),
+          },
+          {
+            id: "export",
+            label: "Export selected",
+            permission: { key: "hr.employee_export", level: "operate", scope: "team" },
+            run: (rows) => handleExportEmployees(rows.map((e) => e.id)),
+          },
+        ]}
+      />
       <DataTable
-        columns={applyViewColumns(columns, savedView)}
-        page={(() => {
-          const raw = employeesQuery.data;
-          if (!raw) return raw;
-          let items = raw.items;
-          if (activeViewFilter === "active") {
-            items = items.filter((e) => e.is_active);
-          } else if (activeViewFilter === "inactive") {
-            items = items.filter((e) => !e.is_active);
-          } else if (activeViewFilter === "incomplete") {
-            items = items.filter((e) => !e.department_id || !e.position);
-          } else if (activeViewFilter === "portal_enabled") {
-            items = items.filter((e) => e.is_active && e.user_id !== null);
-          } else if (activeViewFilter === "portal_disabled") {
-            items = items.filter((e) => !e.is_active || e.user_id === null);
-          } else if (activeViewFilter === "yet_to_accept") {
-            items = items.filter((e) => e.invitation_status === "sent");
-          }
-          if (roleFilter) {
-            const cleanRole = roleFilter.toLowerCase();
-            items = items.filter((e) => !e.system_role || e.system_role.toLowerCase() === cleanRole);
-          }
-          items = applyViewCriteria(items, savedView, cellText(columns));
-          return { ...raw, items };
-        })()}
+        columns={list.columns}
+        page={employeesQuery.data ? { ...employeesQuery.data, items: list.rows } : undefined}
+        layout={list.layout}
+        onResize={list.setWidth}
+        selection={list.selection}
+        selectLabel={(e) => `Select ${e.first_name}${e.last_name ? " " + e.last_name : ""}`}
         isLoading={employeesQuery.isLoading}
         isError={employeesQuery.isError}
         error={employeesQuery.error}

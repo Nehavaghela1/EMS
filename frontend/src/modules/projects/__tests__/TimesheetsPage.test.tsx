@@ -9,6 +9,8 @@ import { ToastProvider } from "../../../app/toast-context";
 import { TimerProvider } from "../../../app/timer-context";
 import * as AuthContextModule from "../../../app/auth-context";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -94,12 +96,15 @@ function setupAuth(userRole = "hr_admin", employeeId: string = "emp-mgr") {
 }
 
 function renderComponent() {
+  vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
   return render(
     <ToastProvider>
       <TimerProvider>
-        <MemoryRouter>
-          <TimesheetsPage />
-        </MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter>
+            <TimesheetsPage />
+          </MemoryRouter>
+        </QueryClientProvider>
       </TimerProvider>
     </ToastProvider>
   );

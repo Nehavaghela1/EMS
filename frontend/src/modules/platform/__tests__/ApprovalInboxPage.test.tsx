@@ -5,6 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { ApprovalInboxPage } from "../pages/ApprovalInboxPage";
 import * as platformApi from "../api";
 import type { ApprovalInboxItem } from "../api";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
+import * as AuthContextModule from "../../../app/auth-context";
 
 const ITEM: ApprovalInboxItem = {
   id: "r1",
@@ -21,10 +24,21 @@ const ITEM: ApprovalInboxItem = {
 };
 
 function renderPage() {
+  vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: { id: "u1", email: "hr@acme.test", role: "hr_admin", company_id: "c", grants: {} } as unknown as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
   return render(
-    <MemoryRouter initialEntries={["/approvals"]}>
-      <ApprovalInboxPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={["/approvals"]}>
+        <ApprovalInboxPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

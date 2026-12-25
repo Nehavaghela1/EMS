@@ -338,6 +338,9 @@ describe("Sub-feature 2.2: Onboarding & Directory Frontend", () => {
 
     const resendBtn = await screen.findByRole("button", { name: /Resend Invites/i });
     await user.click(resendBtn);
+    // The shared bulk bar asks first, naming the count.
+    expect(await screen.findByText("Resend the portal invite to 1 employee?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Resend invites (1)" }));
 
     await waitFor(() => {
       expect(HrApi.bulkResendInviteEmployees).toHaveBeenCalledWith(["emp-2"]);

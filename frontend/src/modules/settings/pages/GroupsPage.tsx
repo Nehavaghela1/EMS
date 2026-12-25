@@ -23,6 +23,9 @@ import {
 } from "../../hr/api";
 import { useCan } from "../../../app/useCan";
 import { Select } from "../../../shared/ui";
+import { DataTable, type DataTableColumn } from "../../../shared/ui/DataTable";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 /**
  * Groups (phase 3, package 3.2; API Spec 10.2c).
@@ -269,6 +272,24 @@ export function GroupsPage() {
     </button>
   ) : undefined;
 
+  const columns: DataTableColumn<GroupListItem>[] = [
+    {
+      key: "name",
+      header: "Name",
+      render: (g) => (
+        <>
+          <button type="button" onClick={() => open(g.id)} className="text-indigo-700 hover:underline">
+            {g.name}
+          </button>
+          {g.is_system && <span className="ml-2 text-xs text-slate-400">Kept by EMS Pro</span>}
+        </>
+      ),
+    },
+    { key: "description", header: "Description", render: (g) => <span className="text-slate-600">{g.description ?? ""}</span> },
+    { key: "member_count", header: "Members", align: "right", render: (g) => g.member_count },
+  ];
+  const list = useListView({ entity: "groups", columns, rows: groups ?? undefined, rowKey: (g: GroupListItem) => g.id });
+
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
@@ -286,6 +307,7 @@ export function GroupsPage() {
           </p>
         )}
 
+        {!draft && <ListHeader list={list} />}
         {!draft &&
           (groups === null ? (
             !error && <p className="text-slate-400">Loading groups…</p>
@@ -295,29 +317,13 @@ export function GroupsPage() {
               {canEdit ? "Create one to target announcements and policies at the right people." : ""}
             </p>
           ) : (
-            <table className="w-full text-left text-sm border-t border-slate-200">
-              <thead className="text-slate-500">
-                <tr className="border-b border-slate-200">
-                  <th className="py-2 pr-4 font-medium">Name</th>
-                  <th className="py-2 pr-4 font-medium">Description</th>
-                  <th className="py-2 pr-4 font-medium text-right">Members</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map((g) => (
-                  <tr key={g.id} className="border-b border-slate-200">
-                    <td className="py-2 pr-4">
-                      <button type="button" onClick={() => open(g.id)} className="text-indigo-700 hover:underline">
-                        {g.name}
-                      </button>
-                      {g.is_system && <span className="ml-2 text-xs text-slate-400">Kept by EMS Pro</span>}
-                    </td>
-                    <td className="py-2 pr-4 text-slate-600">{g.description ?? ""}</td>
-                    <td className="py-2 pr-4 text-right">{g.member_count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <DataTable<GroupListItem>
+              columns={list.columns}
+              rows={list.rows}
+              rowKey={(g) => g.id}
+              layout={list.layout}
+              onResize={list.setWidth}
+            />
           ))}
 
         {draft && (

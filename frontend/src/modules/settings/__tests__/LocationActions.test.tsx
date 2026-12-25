@@ -8,6 +8,12 @@ import { LocationFormPage } from "../pages/LocationFormPage";
 import * as identity from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { INDIA_LOCALE } from "../../../test-utils/locale";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+/** Package 20: the list header loads saved views through react-query. */
+function testQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
 
 /** Package 1.10 (closes the 1.6 gaps): edit with country, head office, deactivate / reactivate. */
 
@@ -36,7 +42,7 @@ describe("1.10 Location actions", () => {
   });
 
   it("the head office has no deactivate or set-as-head-office button", async () => {
-    render(<MemoryRouter><LocationListPage /></MemoryRouter>);
+    render(<QueryClientProvider client={testQueryClient()}><MemoryRouter><LocationListPage /></MemoryRouter></QueryClientProvider>);
     await screen.findByText("Pune Branch");
     const hq = row("HQ");
     expect(within(hq).queryByRole("button", { name: /deactivate/i })).not.toBeInTheDocument();
@@ -49,7 +55,7 @@ describe("1.10 Location actions", () => {
     const head = vi.spyOn(identity, "setHeadOffice").mockResolvedValue(BR);
     const off = vi.spyOn(identity, "deactivateLocation").mockResolvedValue(undefined);
     const on = vi.spyOn(identity, "reactivateLocation").mockResolvedValue(undefined);
-    render(<MemoryRouter><LocationListPage /></MemoryRouter>);
+    render(<QueryClientProvider client={testQueryClient()}><MemoryRouter><LocationListPage /></MemoryRouter></QueryClientProvider>);
     await screen.findByText("Pune Branch");
     await user.click(within(row("PNQ")).getByRole("button", { name: "Set as head office" }));
     expect(head).toHaveBeenCalledWith("br");
@@ -68,7 +74,7 @@ describe("1.10 Location actions", () => {
         data: { error: { code: "conflict", message: "Employees are still assigned to this location.", details: null, request_id: "r" } },
       } as AxiosResponse),
     );
-    render(<MemoryRouter><LocationListPage /></MemoryRouter>);
+    render(<QueryClientProvider client={testQueryClient()}><MemoryRouter><LocationListPage /></MemoryRouter></QueryClientProvider>);
     await user.click(await screen.findByRole("button", { name: "Deactivate Pune Branch" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Employees are still assigned to this location.");
   });
@@ -77,12 +83,12 @@ describe("1.10 Location actions", () => {
     const user = userEvent.setup();
     const update = vi.spyOn(identity, "updateLocation").mockResolvedValue(BR);
     render(
-      <MemoryRouter initialEntries={["/settings/locations/br/edit"]}>
+      <QueryClientProvider client={testQueryClient()}><MemoryRouter initialEntries={["/settings/locations/br/edit"]}>
         <Routes>
           <Route path="/settings/locations/:id/edit" element={<LocationFormPage />} />
           <Route path="/settings/locations" element={<p>List</p>} />
         </Routes>
-      </MemoryRouter>,
+      </MemoryRouter></QueryClientProvider>,
     );
     const country = await screen.findByLabelText("Country (2-letter code)");
     expect(await screen.findByDisplayValue("Pune Branch")).toBeInTheDocument();

@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import type { Page } from "../api/pagination";
 import { parseApiError } from "../api/errors";
 import { EmptyState } from "./EmptyState";
+import { ResizeHandle, gridCells, type GridLayoutProps } from "./gridLayout";
+import { nodeText } from "./savedViewRules";
 
 export interface DataTableColumn<T> {
   key: string;
@@ -10,7 +12,7 @@ export interface DataTableColumn<T> {
   render: (row: T) => ReactNode;
 }
 
-interface Props<T> {
+interface Props<T> extends GridLayoutProps<T> {
   columns: DataTableColumn<T>[];
   page?: Page<T>;
   isLoading: boolean;
@@ -47,7 +49,17 @@ export function DataTable<T>({
   rowKey,
   onRowClick,
   onRowDoubleClick,
+  layout,
+  onResize,
+  selection,
+  selectLabel,
 }: Props<T>) {
+  const grid = gridCells(
+    columns.map((c) => c.key),
+    layout,
+    !!selection,
+  );
+  const span = columns.length + (selection ? 1 : 0);
   function headerClick(col: DataTableColumn<T>) {
     if (!col.sortable) return;
     const descending = sort === `-${col.key}`;
@@ -64,25 +76,43 @@ export function DataTable<T>({
   return (
     <div className="stack">
       <div className="table-wrap">
-        <table className="data-table">
+        <table className={`data-table ${grid.tableClass}`.trim()}>
           <thead>
             <tr>
-              {columns.map((col) => (
-                <th
-                  key={col.key}
-                  className={col.sortable ? "sortable" : undefined}
-                  onClick={() => headerClick(col)}
-                >
-                  {col.label}
-                  {sortIndicator(col)}
+              {selection && (
+                <th className={grid.selectCell.className} style={grid.selectCell.style}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all shown rows"
+                    checked={selection.allSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = selection.someSelected;
+                    }}
+                    onChange={selection.toggleAll}
+                  />
                 </th>
-              ))}
+              )}
+              {columns.map((col) => {
+                const cell = grid.cell(col.key);
+                return (
+                  <th
+                    key={col.key}
+                    className={`grid-th ${col.sortable ? "sortable" : ""} ${cell.className}`.trim()}
+                    style={cell.style}
+                    onClick={() => headerClick(col)}
+                  >
+                    {col.label}
+                    {sortIndicator(col)}
+                    {onResize && <ResizeHandle columnKey={col.key} label={nodeText(col.label) || col.key} onResize={onResize} />}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={columns.length}>
+                <td colSpan={span}>
                   <div className="row" style={{ padding: "var(--space-4) 0" }}>
                     <div className="spinner" />
                     <span className="text-muted">Loading…</span>
@@ -92,7 +122,7 @@ export function DataTable<T>({
             )}
             {!isLoading && isError && (
               <tr>
-                <td colSpan={columns.length}>
+                <td colSpan={span}>
                   <div className="alert alert-error" style={{ margin: "var(--space-2) 0" }}>
                     {parseApiError(error).message}
                   </div>
@@ -101,7 +131,7 @@ export function DataTable<T>({
             )}
             {!isLoading && !isError && page && page.items.length === 0 && (
               <tr>
-                <td colSpan={columns.length}>
+                <td colSpan={span}>
                   <EmptyState message={emptyMessage} />
                 </td>
               </tr>
@@ -116,9 +146,24 @@ export function DataTable<T>({
                   style={onRowClick || onRowDoubleClick ? { cursor: "pointer" } : undefined}
                   title={onRowDoubleClick ? "Double-click to open details" : undefined}
                 >
-                  {columns.map((col) => (
-                    <td key={col.key}>{col.render(row)}</td>
-                  ))}
+                  {selection && (
+                    <td className={grid.selectCell.className} style={grid.selectCell.style} onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={selectLabel ? selectLabel(row) : "Select row"}
+                        checked={selection.isSelected(row)}
+                        onChange={() => selection.toggle(row)}
+                      />
+                    </td>
+                  )}
+                  {columns.map((col) => {
+                    const cell = grid.cell(col.key);
+                    return (
+                      <td key={col.key} className={cell.className || undefined} style={cell.style}>
+                        {col.render(row)}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
           </tbody>

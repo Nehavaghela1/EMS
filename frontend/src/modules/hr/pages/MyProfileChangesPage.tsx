@@ -4,6 +4,9 @@ import { parseApiError } from "../../../shared/api/errors";
 import { getCompanySettings } from "../../identity/api";
 import { cancelProfileChange, listMyProfileChanges, requestProfileChange, type ProfileChange } from "../api";
 import { useCan } from "../../../app/useCan";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 /**
  * My profile changes (phase 4, package 4.3). The fields the company has set to need
@@ -52,6 +55,26 @@ export function MyProfileChangesPage() {
     }
     reload().catch(() => setRequests([]));
   }, [canRequest]);
+
+  const columns: DataTableColumn<ProfileChange>[] = [
+    {
+      key: "change",
+      header: "Change",
+      render: (r) => r.fields.map((f) => `${LABELS[f] ?? f}: ${r.changes[f]}`).join(", "),
+    },
+    { key: "status", header: "Status", render: (r) => STATUS[r.status] },
+    {
+      key: "actions",
+      header: "",
+      render: (r) =>
+        r.status === "pending" && canChange ? (
+          <button type="button" onClick={() => cancel(r.id)} className="text-sm text-red-700 hover:underline">
+            Cancel
+          </button>
+        ) : null,
+    },
+  ];
+  const list = useListView({ entity: "profile_changes", columns, rows: requests, rowKey: (r: ProfileChange) => r.id });
 
   const changes = Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim() !== ""));
   const waiting = requests.some((r) => r.status === "pending");
@@ -174,36 +197,17 @@ export function MyProfileChangesPage() {
           {requests.length === 0 ? (
             <p className="text-sm text-slate-600">No change requests yet.</p>
           ) : (
-            <table className="w-full text-left text-sm border-t border-slate-200">
-              <thead className="text-slate-500">
-                <tr className="border-b border-slate-200">
-                  <th className="py-2 pr-4 font-medium">Change</th>
-                  <th className="py-2 pr-4 font-medium">Status</th>
-                  <th className="py-2 pr-4 font-medium" />
-                </tr>
-              </thead>
-              <tbody>
-                {requests.map((r) => (
-                  <tr key={r.id} className="border-b border-slate-200">
-                    <td className="py-2 pr-4">
-                      {r.fields.map((f) => `${LABELS[f] ?? f}: ${r.changes[f]}`).join(", ")}
-                    </td>
-                    <td className="py-2 pr-4">{STATUS[r.status]}</td>
-                    <td className="py-2 pr-4">
-                      {r.status === "pending" && canChange && (
-                        <button
-                          type="button"
-                          onClick={() => cancel(r.id)}
-                          className="text-sm text-red-700 hover:underline"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <>
+              <ListHeader list={list} />
+              <DataTable
+                columns={list.columns}
+                rows={list.rows}
+                rowKey={(r) => r.id}
+                layout={list.layout}
+                onResize={list.setWidth}
+                emptyTitle="No requests in this view"
+              />
+            </>
           )}
         </section>
       </div>

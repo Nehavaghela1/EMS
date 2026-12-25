@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -128,8 +128,10 @@ describe("Sub-feature 2.1: Departments Frontend", () => {
 
     expect(await screen.findByText("Engineering")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /\+ new department/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /edit/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
+    // The list header's own "Edit" (the saved view) is not a row action: look in the table.
+    const table = screen.getByRole("table");
+    expect(within(table).queryByRole("button", { name: /edit/i })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
   });
 
   it("Rule 2: validates required name and rejects empty or whitespace-only name", async () => {

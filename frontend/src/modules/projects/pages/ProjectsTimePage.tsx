@@ -7,6 +7,9 @@ import {
   type UtilizationResponse,
   type WeeklyGridResponse,
 } from "../api/projectsTimeApi";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 type TabKey = "weekly" | "utilization" | "plan_vs_actual" | "issues";
 
@@ -62,6 +65,13 @@ export function ProjectsTimePage() {
         .catch(() => setError("Failed to load issues"));
     }
   }, [tab, weekStart]);
+
+  const issueColumns: DataTableColumn<IssueItem>[] = [
+    { key: "title", header: "Title", render: (i) => <span className="font-medium">{i.title}</span> },
+    { key: "severity", header: "Severity", render: (i) => i.severity },
+    { key: "status", header: "Status", render: (i) => i.status },
+  ];
+  const issueList = useListView({ entity: "issues", columns: issueColumns, rows: issues, rowKey: (i: IssueItem) => i.id });
 
   const handlePause = async () => {
     const res = await projectsTimeApi.pauseTimer(pauseNote || undefined);
@@ -294,25 +304,16 @@ export function ProjectsTimePage() {
       )}
 
       {tab === "issues" && (
-        <div className="border rounded-lg overflow-hidden">
-          <table className="min-w-full text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-3 py-2 text-left">Title</th>
-                <th className="px-3 py-2 text-left">Severity</th>
-                <th className="px-3 py-2 text-left">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {issues.map((issue) => (
-                <tr key={issue.id} className="border-t">
-                  <td className="px-3 py-2 font-medium">{issue.title}</td>
-                  <td className="px-3 py-2">{issue.severity}</td>
-                  <td className="px-3 py-2">{issue.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div>
+          <ListHeader list={issueList} />
+          <DataTable
+            columns={issueList.columns}
+            rows={issueList.rows}
+            rowKey={(i: IssueItem) => i.id}
+            layout={issueList.layout}
+            onResize={issueList.setWidth}
+            emptyTitle="No issues"
+          />
         </div>
       )}
     </div>

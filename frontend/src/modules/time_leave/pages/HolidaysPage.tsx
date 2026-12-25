@@ -23,7 +23,11 @@ import {
   updateHoliday,
   type Holiday,
   type HolidayCreateInput,
+  type OptionalHolidayClaim,
 } from "../api";
+import { DataTable, type DataTableColumn } from "../../../shared/ui/DataTable";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 /**
  * Holidays (4.7, WP38). Everyone sees the year's list and their own optional holidays,
@@ -134,6 +138,131 @@ export function HolidaysPage() {
 
   const optional = optionalQuery.data;
 
+  const holidayColumns: DataTableColumn<Holiday>[] = [
+    {
+      key: "date",
+      header: "Date",
+      render: (h) => (
+        <span className={`whitespace-nowrap ${h.date < today ? "text-slate-400" : ""}`}>
+          {formatDate(h.date)} <span className="text-slate-400">{weekday(h.date)}</span>
+        </span>
+      ),
+    },
+    {
+      key: "name",
+      header: "Holiday",
+      render: (h) => (
+        <div className={h.date < today ? "text-slate-400" : ""}>
+          <div className="font-medium">{h.name}</div>
+          {h.description && <div className="text-xs text-slate-500">{h.description}</div>}
+        </div>
+      ),
+    },
+    {
+      key: "type",
+      header: "Type",
+      render: (h) => (
+        <>
+          {h.is_optional ? (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Optional</span>
+          ) : (
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800">Day off</span>
+          )}
+          {claimOf[h.id] && <span className="ml-2 text-xs text-indigo-700">Taken by you</span>}
+        </>
+      ),
+    },
+    ...(isHr
+      ? [
+          {
+            key: "applies_to",
+            header: "Applies to",
+            render: (h: Holiday) => <span className="text-slate-600">{appliesTo(h)}</span>,
+          },
+        ]
+      : []),
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (h) => {
+        const past = h.date < today;
+        const claimId = claimOf[h.id];
+        const canTake = h.id in claimOf;
+        return (
+          <span className="whitespace-nowrap">
+            {canTake && !past && !claimId && (
+              <button
+                type="button"
+                className="mr-3 text-indigo-600 hover:underline"
+                onClick={() => run(() => takeOptionalHoliday(h.id), `${h.name} taken.`)}
+              >
+                Take
+              </button>
+            )}
+            {claimId && !past && (
+              <button
+                type="button"
+                className="mr-3 text-slate-500 hover:underline"
+                onClick={() => run(() => cancelOptionalHoliday(claimId), "Cancelled.")}
+              >
+                Cancel
+              </button>
+            )}
+            {isHr && (
+              <>
+                <button type="button" className="mr-3 text-indigo-600 hover:underline" onClick={() => setEditing(h)}>
+                  Edit
+                </button>
+                {!past && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${h.name}`}
+                    className="text-red-600 hover:underline"
+                    onClick={() => {
+                      if (confirm(`Remove ${h.name}?`)) void run(() => deleteHoliday(h.id), "Holiday removed.");
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </>
+            )}
+          </span>
+        );
+      },
+    },
+  ];
+
+  const claimColumns: DataTableColumn<OptionalHolidayClaim>[] = [
+    { key: "holiday_date", header: "Date", render: (c) => formatDate(c.holiday_date) },
+    { key: "holiday_name", header: "Holiday", render: (c) => c.holiday_name },
+    { key: "employee_name", header: "Employee", render: (c) => c.employee_name },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (c) =>
+        c.holiday_date >= today && (
+          <button
+            type="button"
+            className="text-slate-500 hover:underline"
+            onClick={() => run(() => cancelOptionalHoliday(c.id), "Cancelled.")}
+          >
+            Cancel
+          </button>
+        ),
+    },
+  ];
+
+  const holidayList = useListView({ entity: "holidays", columns: holidayColumns, rows: holidays, rowKey: (h: Holiday) => h.id });
+  const claimList = useListView({
+    entity: "optional_holidays",
+    columns: claimColumns,
+    rows: claimsQuery.data,
+    rowKey: (c: OptionalHolidayClaim) => c.id,
+  });
+
   return (
     <div className="flex h-full flex-col bg-slate-50">
       <PageHeader
@@ -227,136 +356,35 @@ export function HolidaysPage() {
         )}
 
         {tab === "taken" && isHr ? (
-          <div className="rounded-lg border border-slate-200 bg-white">
-            <table className="min-w-full text-sm">
-              <thead className="text-left text-slate-500">
-                <tr>
-                  <th className="px-4 py-2">Date</th>
-                  <th className="px-4 py-2">Holiday</th>
-                  <th className="px-4 py-2">Employee</th>
-                  <th className="px-4 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {(claimsQuery.data ?? []).map((c) => (
-                  <tr key={c.id} className="border-t border-slate-100">
-                    <td className="px-4 py-2">{formatDate(c.holiday_date)}</td>
-                    <td className="px-4 py-2">{c.holiday_name}</td>
-                    <td className="px-4 py-2">{c.employee_name}</td>
-                    <td className="px-4 py-2 text-right">
-                      {c.holiday_date >= today && (
-                        <button
-                          type="button"
-                          className="text-slate-500 hover:underline"
-                          onClick={() => run(() => cancelOptionalHoliday(c.id), "Cancelled.")}
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {claimsQuery.data?.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
-                      Nobody has taken an optional holiday in {year}.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          <div>
+            <ListHeader list={claimList} />
+            {claimsQuery.isLoading ? (
+              <p className="p-6 text-slate-400">Loading…</p>
+            ) : (
+              <DataTable<OptionalHolidayClaim>
+                columns={claimList.columns}
+                rows={claimList.rows}
+                rowKey={(c) => c.id}
+                layout={claimList.layout}
+                onResize={claimList.setWidth}
+                emptyTitle={`Nobody has taken an optional holiday in ${year}.`}
+              />
+            )}
           </div>
         ) : (
-          <div className="rounded-lg border border-slate-200 bg-white">
+          <div>
+            <ListHeader list={holidayList} />
             {holidaysQuery.isLoading ? (
               <p className="p-6 text-slate-400">Loading…</p>
-            ) : holidays.length === 0 ? (
-              <p className="p-6 text-center text-slate-400">No holidays in {year} yet.</p>
             ) : (
-              <table className="min-w-full text-sm">
-                <thead className="text-left text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2">Date</th>
-                    <th className="px-4 py-2">Holiday</th>
-                    <th className="px-4 py-2">Type</th>
-                    {isHr && <th className="px-4 py-2">Applies to</th>}
-                    <th className="px-4 py-2" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {holidays.map((h) => {
-                    const past = h.date < today;
-                    const claimId = claimOf[h.id];
-                    const canTake = h.id in claimOf;
-                    return (
-                      <tr key={h.id} className={`border-t border-slate-100 ${past ? "text-slate-400" : ""}`}>
-                        <td className="whitespace-nowrap px-4 py-2">
-                          {formatDate(h.date)} <span className="text-slate-400">{weekday(h.date)}</span>
-                        </td>
-                        <td className="px-4 py-2">
-                          <div className="font-medium">{h.name}</div>
-                          {h.description && <div className="text-xs text-slate-500">{h.description}</div>}
-                        </td>
-                        <td className="px-4 py-2">
-                          {h.is_optional ? (
-                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Optional</span>
-                          ) : (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800">
-                              Day off
-                            </span>
-                          )}
-                          {claimId && <span className="ml-2 text-xs text-indigo-700">Taken by you</span>}
-                        </td>
-                        {isHr && <td className="px-4 py-2 text-slate-600">{appliesTo(h)}</td>}
-                        <td className="whitespace-nowrap px-4 py-2 text-right">
-                          {canTake && !past && !claimId && (
-                            <button
-                              type="button"
-                              className="mr-3 text-indigo-600 hover:underline"
-                              onClick={() => run(() => takeOptionalHoliday(h.id), `${h.name} taken.`)}
-                            >
-                              Take
-                            </button>
-                          )}
-                          {claimId && !past && (
-                            <button
-                              type="button"
-                              className="mr-3 text-slate-500 hover:underline"
-                              onClick={() => run(() => cancelOptionalHoliday(claimId), "Cancelled.")}
-                            >
-                              Cancel
-                            </button>
-                          )}
-                          {isHr && (
-                            <>
-                              <button
-                                type="button"
-                                className="mr-3 text-indigo-600 hover:underline"
-                                onClick={() => setEditing(h)}
-                              >
-                                Edit
-                              </button>
-                              {!past && (
-                                <button
-                                  type="button"
-                                  aria-label={`Remove ${h.name}`}
-                                  className="text-red-600 hover:underline"
-                                  onClick={() => {
-                                    if (confirm(`Remove ${h.name}?`))
-                                      void run(() => deleteHoliday(h.id), "Holiday removed.");
-                                  }}
-                                >
-                                  Remove
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <DataTable<Holiday>
+                columns={holidayList.columns}
+                rows={holidayList.rows}
+                rowKey={(h) => h.id}
+                layout={holidayList.layout}
+                onResize={holidayList.setWidth}
+                emptyTitle={`No holidays in ${year} yet.`}
+              />
             )}
           </div>
         )}

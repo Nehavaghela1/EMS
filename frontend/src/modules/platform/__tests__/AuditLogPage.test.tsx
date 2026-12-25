@@ -4,6 +4,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { AuditLogPage } from "../pages/AuditLogPage";
 import * as platform from "../api";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
+import * as AuthContextModule from "../../../app/auth-context";
 
 /** Package 1.10 (closes the 3.5 audit-log screen gaps). */
 
@@ -32,10 +35,21 @@ const PAGE: platform.AuditLogListResponse = {
 };
 
 function renderPage() {
+  vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: { id: "u1", email: "hr@acme.test", role: "hr_admin", company_id: "c", grants: {} } as unknown as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
   return render(
-    <MemoryRouter>
-      <AuditLogPage pollMs={1} />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter>
+        <AuditLogPage pollMs={1} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -50,7 +64,7 @@ describe("1.10 Audit log", () => {
     renderPage();
     expect(await screen.findByText("EMPLOYEE_CREATED")).toBeInTheDocument();
     expect(screen.getByText("hr@acme.test")).toBeInTheDocument();
-    expect(screen.getByText("30 entries · page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("30 total · page 1 of 2")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => expect(fetch).toHaveBeenLastCalledWith({ page: 2, limit: 25 }));
   });

@@ -2,12 +2,14 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MyProfileChangesPage } from "../pages/MyProfileChangesPage";
 import * as hrApi from "../api";
 import * as identityApi from "../../identity/api";
 import type { ProfileChange } from "../api";
 import type { CompanySetting } from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
+import * as savedViews from "../../../shared/api/savedViews";
 
 type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
 
@@ -70,15 +72,18 @@ const WAITING: ProfileChange = {
 
 function renderPage() {
   return render(
-    <MemoryRouter initialEntries={["/profile/changes"]}>
-      <MyProfileChangesPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={["/profile/changes"]}>
+        <MyProfileChangesPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 describe("Package 4.3: MyProfileChangesPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
     signInEmployee();
   });
 

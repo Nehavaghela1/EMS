@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { parseApiError } from "../../../shared/api/errors";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { decideApproval, getApprovalInbox, type ApprovalInboxItem } from "../api";
 
 /**
@@ -44,6 +47,70 @@ export function ApprovalInboxPage() {
     }
   }
 
+  const columns: DataTableColumn<ApprovalInboxItem>[] = [
+    {
+      key: "requester",
+      header: "From",
+      render: (item) => (
+        <>
+          {item.requester_name}
+          <div className="text-xs text-slate-400">{item.requester_code}</div>
+        </>
+      ),
+    },
+    {
+      key: "summary",
+      header: "Request",
+      render: (item) => (
+        <>
+          {item.summary}
+          <div className="text-xs text-slate-400">
+            {item.form_label}
+            {item.level_count > 1 ? ` · level ${item.level} of ${item.level_count}` : ""}
+          </div>
+        </>
+      ),
+    },
+    {
+      key: "comment",
+      header: "Comment",
+      render: (item) => (
+        <input
+          aria-label={`Comment for ${item.requester_name}`}
+          value={comments[item.id] ?? ""}
+          onChange={(e) => setComments((c) => ({ ...c, [item.id]: e.target.value }))}
+          maxLength={500}
+          className="border border-slate-300 rounded px-2 py-1 text-sm w-full"
+        />
+      ),
+    },
+    {
+      key: "actions",
+      header: "",
+      render: (item) => (
+        <div className="whitespace-nowrap">
+          <button
+            type="button"
+            disabled={busy === item.id}
+            onClick={() => decide(item, true)}
+            className="px-3 py-1 bg-indigo-600 text-white text-sm rounded-md mr-2 disabled:opacity-50"
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            disabled={busy === item.id}
+            onClick={() => decide(item, false)}
+            className="px-3 py-1 border border-slate-300 text-sm rounded-md disabled:opacity-50"
+          >
+            Reject
+          </button>
+        </div>
+      ),
+    },
+  ];
+  const list = useListView({ entity: "approvals", columns, rows: items ?? undefined, rowKey: (item: ApprovalInboxItem) => item.id });
+
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
@@ -62,63 +129,18 @@ export function ApprovalInboxPage() {
         <p className="text-sm text-slate-500 mb-4">Requests waiting for your decision.</p>
         {items === null ? (
           !error && <p className="text-slate-400">Loading…</p>
-        ) : items.length === 0 ? (
-          <p className="text-sm text-slate-600">Nothing is waiting for you.</p>
         ) : (
-          <table className="w-full text-left text-sm border-t border-slate-200">
-            <thead className="text-slate-500">
-              <tr className="border-b border-slate-200">
-                <th className="py-2 pr-4 font-medium">From</th>
-                <th className="py-2 pr-4 font-medium">Request</th>
-                <th className="py-2 pr-4 font-medium">Comment</th>
-                <th className="py-2 pr-4 font-medium" />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id} className="border-b border-slate-200 align-top">
-                  <td className="py-2 pr-4">
-                    {item.requester_name}
-                    <div className="text-xs text-slate-400">{item.requester_code}</div>
-                  </td>
-                  <td className="py-2 pr-4">
-                    {item.summary}
-                    <div className="text-xs text-slate-400">
-                      {item.form_label}
-                      {item.level_count > 1 ? ` · level ${item.level} of ${item.level_count}` : ""}
-                    </div>
-                  </td>
-                  <td className="py-2 pr-4">
-                    <input
-                      aria-label={`Comment for ${item.requester_name}`}
-                      value={comments[item.id] ?? ""}
-                      onChange={(e) => setComments((c) => ({ ...c, [item.id]: e.target.value }))}
-                      maxLength={500}
-                      className="border border-slate-300 rounded px-2 py-1 text-sm w-full"
-                    />
-                  </td>
-                  <td className="py-2 pr-4 whitespace-nowrap">
-                    <button
-                      type="button"
-                      disabled={busy === item.id}
-                      onClick={() => decide(item, true)}
-                      className="px-3 py-1 bg-indigo-600 text-white text-sm rounded-md mr-2 disabled:opacity-50"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy === item.id}
-                      onClick={() => decide(item, false)}
-                      className="px-3 py-1 border border-slate-300 text-sm rounded-md disabled:opacity-50"
-                    >
-                      Reject
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <>
+            <ListHeader list={list} />
+            <DataTable
+              columns={list.columns}
+              rows={list.rows}
+              rowKey={(item: ApprovalInboxItem) => item.id}
+              layout={list.layout}
+              onResize={list.setWidth}
+              emptyTitle="Nothing is waiting for you."
+            />
+          </>
         )}
       </div>
     </div>

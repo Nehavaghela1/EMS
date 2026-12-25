@@ -6,6 +6,9 @@ import { listEmployees, type Employee } from "../../hr/api";
 import { cancelRaise, listRaises, proposeRaise, type RaiseProposal, type RaiseStatus } from "../api";
 import { canGrant } from "../../../app/useCan";
 import { useMoney } from "../../../shared/hooks/useMoney";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 /**
  * Raises (phase 9, package 9.2). Propose a raise in percent or as a new CTC; it goes to
@@ -84,6 +87,43 @@ export function RaisesPage() {
     }
   }
 
+  const columns: DataTableColumn<RaiseProposal>[] = [
+    {
+      key: "employee",
+      header: "Employee",
+      render: (r) => (
+        <>
+          {r.employee_name} <span className="text-sm">{r.employee_code}</span>
+        </>
+      ),
+    },
+    { key: "raise", header: "Raise", align: "right", render: (r) => `${r.increment_percent}%` },
+    ...(isHr
+      ? ([
+          { key: "current_ctc", header: "Current CTC", align: "right", render: (r) => money(r.current_ctc) },
+          { key: "new_ctc", header: "New CTC", align: "right", render: (r) => money(r.proposed_ctc) },
+        ] satisfies DataTableColumn<RaiseProposal>[])
+      : []),
+    { key: "starts_on", header: "Starts on", render: (r) => new Date(r.effective_from).toLocaleDateString() },
+    { key: "status", header: "Status", render: (r) => STATUS_LABEL[r.status] },
+    {
+      key: "actions",
+      header: "",
+      render: (r) =>
+        r.status === "pending" && (isHr || r.proposed_by === user?.id) ? (
+          <button
+            type="button"
+            className="btn btn-link"
+            aria-label={`Cancel the raise for ${r.employee_name}`}
+            onClick={() => void cancel(r.id)}
+          >
+            Cancel
+          </button>
+        ) : null,
+    },
+  ];
+  const list = useListView({ entity: "raises", columns, rows: rows ?? undefined, rowKey: (r: RaiseProposal) => r.id });
+
   return (
     <div className="stack">
       {error && (
@@ -145,47 +185,16 @@ export function RaisesPage() {
 
       {rows && rows.length === 0 && <p>No raises yet.</p>}
       {rows && rows.length > 0 && (
-        <div className="card">
-          <table className="table" aria-label="Raises">
-            <thead>
-              <tr>
-                <th>Employee</th>
-                <th style={{ textAlign: "right" }}>Raise</th>
-                {isHr && <th style={{ textAlign: "right" }}>Current CTC</th>}
-                {isHr && <th style={{ textAlign: "right" }}>New CTC</th>}
-                <th>Starts on</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    {r.employee_name} <span className="text-sm">{r.employee_code}</span>
-                  </td>
-                  <td style={{ textAlign: "right" }}>{r.increment_percent}%</td>
-                  {isHr && <td style={{ textAlign: "right" }}>{money(r.current_ctc)}</td>}
-                  {isHr && <td style={{ textAlign: "right" }}>{money(r.proposed_ctc)}</td>}
-                  <td>{new Date(r.effective_from).toLocaleDateString()}</td>
-                  <td>{STATUS_LABEL[r.status]}</td>
-                  <td>
-                    {r.status === "pending" && (isHr || r.proposed_by === user?.id) && (
-                      <button
-                        type="button"
-                        className="btn btn-link"
-                        aria-label={`Cancel the raise for ${r.employee_name}`}
-                        onClick={() => void cancel(r.id)}
-                      >
-                        Cancel
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <section className="card" aria-label="Raises">
+          <ListHeader list={list} />
+          <DataTable<RaiseProposal>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(r) => r.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
+        </section>
       )}
     </div>
   );

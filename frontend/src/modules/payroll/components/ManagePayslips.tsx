@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, DataTable, Select } from "../../../shared/ui";
+import { Button, Card, DataTable, Select, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { BulkActionsBar, type BulkAction } from "../../../shared/components/BulkActionsBar";
+import { useListView } from "../../../shared/components/useListView";
 import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 import { listDepartments } from "../../hr/api";
@@ -33,7 +36,7 @@ function YesNo({ yes }: { yes: boolean }) {
 /**
  * Package 9 Part C (P53): release, hold back, send and generate a finalized run's payslips.
  * One send button per delivery channel the server reports as set up, nothing for the others
- * (Rule 14). Bulk actions apply to the ticked rows only.
+ * (Rule 14). Bulk actions (the shared bulk bar) apply to the ticked rows only.
  */
 export function ManagePayslips({
   runId,
@@ -51,8 +54,6 @@ export function ManagePayslips({
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [filters, setFilters] = useState<RunPayslipFilters>({});
   const [search, setSearch] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -80,23 +81,63 @@ export function ManagePayslips({
     );
   }, [runId]);
 
-  const all = rows ?? [];
-  const allPicked = all.length > 0 && all.every((r) => picked.includes(r.employee_id));
-  const toggle = (id: string) =>
-    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const columns: DataTableColumn<RunPayslipRow>[] = [
+    { key: "code", header: "Employee Number", render: (r) => r.employee_code },
+    {
+      key: "name",
+      header: "Employee Name",
+      render: (r) => (
+        <span>
+          {r.name}
+          {!r.active && <span className="ml-2 text-caption text-text-muted">(relieved)</span>}
+        </span>
+      ),
+    },
+    { key: "dept", header: "Department", render: (r) => r.department ?? "—" },
+    { key: "loc", header: "Location", render: (r) => r.location ?? "—" },
+    { key: "month", header: "Month", render: (r) => `${MONTHS[r.month - 1]} ${r.year}` },
+    { key: "rel", header: "Payslip Released", render: (r) => <YesNo yes={r.released} /> },
+    { key: "mail", header: "Email Sent", render: (r) => <YesNo yes={r.email_sent} /> },
+  ];
+  const list = useListView({ entity: "payslips", columns, rows: rows ?? undefined, rowKey: (r: RunPayslipRow) => r.employee_id });
 
-  const run = async (action: () => Promise<string>) => {
-    setBusy(true);
-    try {
-      notify(await action(), "success");
-      setPicked([]);
+  /** A bulk action on the ticked rows: say what the server did, then reload. A refusal
+   * is shown by the bulk bar. */
+  const bulk =
+    (action: (ids: string[]) => Promise<string>) =>
+    async (picked: RunPayslipRow[]) => {
+      notify(await action(picked.map((r) => r.employee_id)), "success");
       await load();
-    } catch (err) {
-      notify(parseApiError(err).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  };
+    };
+  const bulkActions: BulkAction<RunPayslipRow>[] = [
+    {
+      id: "release",
+      label: "Release Payslips",
+      run: bulk(async (ids) => `${(await releasePayslips(runId, ids)).updated} payslips released.`),
+    },
+    {
+      id: "hold",
+      label: "Hold Back Payslips",
+      run: bulk(async (ids) => `${(await holdBackPayslips(runId, ids)).updated} payslips held back.`),
+    },
+    ...channels.map((c) => ({
+      id: `send-${c.key}`,
+      label: c.label,
+      run: bulk(async (ids) => {
+        const r = await deliverPayslips(runId, c.key, ids);
+        const skipped = r.skipped.length ? ` ${r.skipped.length} not sent: ${r.skipped[0].reason}.` : "";
+        return `${r.sent} payslips sent.${skipped}`;
+      }),
+    })),
+    {
+      id: "generate",
+      label: "Generate",
+      run: bulk(async (ids) => {
+        await generatePayslips(runId, ids);
+        return "Payslips generated.";
+      }),
+    },
+  ];
 
   return (
     <Card
@@ -163,62 +204,8 @@ export function ManagePayslips({
         </form>
       </div>
 
-      {canOperate && (
-        <div className="flex flex-wrap items-center gap-2" aria-label="Bulk actions">
-          <span className="text-caption text-text-muted">{picked.length} selected</span>
-          <Button
-            disabled={busy || picked.length === 0}
-            onClick={() =>
-              void run(async () => {
-                const r = await releasePayslips(runId, picked);
-                return `${r.updated} payslips released.`;
-              })
-            }
-          >
-            Release Payslips
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={busy || picked.length === 0}
-            onClick={() =>
-              void run(async () => {
-                const r = await holdBackPayslips(runId, picked);
-                return `${r.updated} payslips held back.`;
-              })
-            }
-          >
-            Hold Back Payslips
-          </Button>
-          {channels.map((c) => (
-            <Button
-              key={c.key}
-              variant="secondary"
-              disabled={busy || picked.length === 0}
-              onClick={() =>
-                void run(async () => {
-                  const r = await deliverPayslips(runId, c.key, picked);
-                  const skipped = r.skipped.length ? ` ${r.skipped.length} not sent: ${r.skipped[0].reason}.` : "";
-                  return `${r.sent} payslips sent.${skipped}`;
-                })
-              }
-            >
-              {c.label}
-            </Button>
-          ))}
-          <Button
-            variant="secondary"
-            disabled={busy || picked.length === 0}
-            onClick={() =>
-              void run(async () => {
-                await generatePayslips(runId, picked);
-                return "Payslips generated.";
-              })
-            }
-          >
-            Generate
-          </Button>
-        </div>
-      )}
+      <ListHeader list={list} />
+      {canOperate && <BulkActionsBar list={list} noun={{ one: "payslip", many: "payslips" }} actions={bulkActions} />}
 
       {error ? (
         <p role="alert" className="m-0 text-body text-danger">
@@ -227,56 +214,15 @@ export function ManagePayslips({
       ) : rows === null ? (
         <p className="m-0 text-caption text-text-muted">Loading payslips…</p>
       ) : (
-        <DataTable
-          columns={[
-            ...(canOperate
-              ? [
-                  {
-                    key: "pick",
-                    header: "",
-                    render: (r: RunPayslipRow) => (
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${r.name}`}
-                        checked={picked.includes(r.employee_id)}
-                        onChange={() => toggle(r.employee_id)}
-                      />
-                    ),
-                  },
-                ]
-              : []),
-            { key: "code", header: "Employee Number", render: (r: RunPayslipRow) => r.employee_code },
-            {
-              key: "name",
-              header: "Employee Name",
-              render: (r: RunPayslipRow) => (
-                <span>
-                  {r.name}
-                  {!r.active && <span className="ml-2 text-caption text-text-muted">(relieved)</span>}
-                </span>
-              ),
-            },
-            { key: "dept", header: "Department", render: (r: RunPayslipRow) => r.department ?? "—" },
-            { key: "loc", header: "Location", render: (r: RunPayslipRow) => r.location ?? "—" },
-            { key: "month", header: "Month", render: (r: RunPayslipRow) => `${MONTHS[r.month - 1]} ${r.year}` },
-            { key: "rel", header: "Payslip Released", render: (r: RunPayslipRow) => <YesNo yes={r.released} /> },
-            { key: "mail", header: "Email Sent", render: (r: RunPayslipRow) => <YesNo yes={r.email_sent} /> },
-          ]}
-          rows={all}
+        <DataTable<RunPayslipRow>
+          columns={list.columns}
+          rows={list.rows}
           rowKey={(r) => r.employee_id}
           emptyTitle="No payslips match"
+          layout={list.layout}
+          onResize={list.setWidth}
+          {...(canOperate ? { selection: list.selection, selectLabel: (r: RunPayslipRow) => `Select ${r.name}` } : {})}
         />
-      )}
-      {canOperate && all.length > 0 && (
-        <div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setPicked(allPicked ? [] : all.map((r) => r.employee_id))}
-          >
-            {allPicked ? "Clear selection" : `Select all ${all.length}`}
-          </Button>
-        </div>
       )}
     </Card>
   );

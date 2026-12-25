@@ -14,6 +14,8 @@ import {
 import { useCan } from "../../../app/useCan";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import { parseApiError } from "../../../shared/api/errors";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import {
   chargeAssetDamage,
   createAssetCategory,
@@ -106,8 +108,9 @@ export function MyAssetsPage() {
 
   const columns: DataTableColumn<AssetAssignmentItem>[] = [
     { key: "asset_code", header: "Code", render: (a) => <span className="font-mono text-xs">{a.asset_code}</span> },
-    { key: "asset_name", header: "Asset", render: (a) => a.asset_name },
-    { key: "asset_category", header: "Category", render: (a) => a.asset_category },
+    // The register's column keys, so a view saved on the "assets" list means the same here.
+    { key: "name", header: "Asset", render: (a) => a.asset_name },
+    { key: "category", header: "Category", render: (a) => a.asset_category },
     { key: "assigned_on", header: "Assigned on", render: (a) => a.assigned_on },
     {
       key: "return",
@@ -122,15 +125,23 @@ export function MyAssetsPage() {
         ),
     },
   ];
+  const list = useListView({ entity: "my_assets", columns, rows: open, rowKey: (a: AssetAssignmentItem) => a.id });
 
   return (
     <PageShell>
       <ErrorLine error={error} />
       <Card>
+        <ListHeader list={list} />
         {open.length === 0 ? (
           <EmptyState title="No assets with you" description="Assets the company gives you appear here." />
         ) : (
-          <DataTable<AssetAssignmentItem> columns={columns} rows={open} rowKey={(a) => a.id} />
+          <DataTable<AssetAssignmentItem>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(a) => a.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
         )}
       </Card>
       {(returns.data ?? []).length > 0 && (
@@ -257,6 +268,7 @@ export function AssetApprovalsPage() {
         ),
     },
   ];
+  const list = useListView({ entity: "asset_requests", columns, rows: inbox.data, rowKey: (r: AssetReturn) => r.id });
 
   return (
     <PageShell>
@@ -274,10 +286,17 @@ export function AssetApprovalsPage() {
             <option value="rejected">Rejected</option>
           </Select>
         </div>
+        <ListHeader list={list} />
         {(inbox.data ?? []).length === 0 ? (
           <EmptyState title="Nothing here" description="Returns handed to you appear here." />
         ) : (
-          <DataTable<AssetReturn> columns={columns} rows={inbox.data ?? []} rowKey={(r) => r.id} />
+          <DataTable<AssetReturn>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(r) => r.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
         )}
       </Card>
 
@@ -427,6 +446,8 @@ export function AssetCategoriesPage() {
     });
   }
 
+  const list = useListView({ entity: "asset_categories", columns, rows: cats.data, rowKey: (c: AssetCategory) => c.id });
+
   const set = (patch: Partial<CategoryDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
 
   return (
@@ -440,10 +461,17 @@ export function AssetCategoriesPage() {
         </div>
       )}
       <Card>
+        <ListHeader list={list} />
         {(cats.data ?? []).length === 0 ? (
           <EmptyState title="No categories yet" description="Every asset belongs to a category." />
         ) : (
-          <DataTable<AssetCategory> columns={columns} rows={cats.data ?? []} rowKey={(c) => c.id} />
+          <DataTable<AssetCategory>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(c) => c.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
         )}
       </Card>
       {canEdit && (
@@ -555,6 +583,8 @@ export function AssetDamagePage() {
     },
   ];
 
+  const list = useListView({ entity: "asset_damage", columns, rows: cases.data, rowKey: (c: AssetDamageCase) => c.damage.id });
+
   const overriding = amount.trim().length > 0;
 
   return (
@@ -565,10 +595,17 @@ export function AssetDamagePage() {
           <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} />
           Undecided only
         </label>
+        <ListHeader list={list} />
         {(cases.data ?? []).length === 0 ? (
           <EmptyState title="No damage cases" description="Damage a head reports on a return appears here." />
         ) : (
-          <DataTable<AssetDamageCase> columns={columns} rows={cases.data ?? []} rowKey={(c) => c.damage.id} />
+          <DataTable<AssetDamageCase>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(c) => c.damage.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
         )}
       </Card>
 
@@ -650,14 +687,22 @@ export function AssetDepreciationPage() {
       render: (a) => (a.valuation?.current_value != null ? money(a.valuation.current_value) : "—"),
     },
   ];
+  const list = useListView({ entity: "asset_depreciation", columns, rows: assets.data, rowKey: (a: AssetWithValue) => a.id });
 
   return (
     <PageShell>
       <Card>
+        <ListHeader list={list} />
         {(assets.data ?? []).length === 0 ? (
           <EmptyState title="No assets" description="Assets with a purchase amount and a category rate show their value here." />
         ) : (
-          <DataTable<AssetWithValue> columns={columns} rows={assets.data ?? []} rowKey={(a) => a.id} />
+          <DataTable<AssetWithValue>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(a) => a.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
         )}
       </Card>
     </PageShell>

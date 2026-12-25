@@ -3,14 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, DataTable, Drawer, EmptyState, FormRow, PageHeader, Select, type DataTableColumn } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
-import { SavedViews } from "../../../shared/components/SavedViews";
-import {
-  applyViewColumns,
-  applyViewCriteria,
-  cellText,
-  viewColumnsOf,
-  type AppliedView,
-} from "../../../shared/components/savedViewRules";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { formatDateTime } from "../../../shared/utils/date";
 import {
   getSupportTicket,
@@ -33,7 +27,6 @@ const FIELD = "w-full rounded-md border border-border bg-surface px-3 py-2 text-
 export function SupportPage() {
   const canRaise = useCan("platform.support", "operate", "company");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [view, setView] = useState<AppliedView | null>(null);
   const tickets = useQuery({ queryKey: TICKETS_KEY, queryFn: listSupportTickets });
 
   const columns: DataTableColumn<SupportTicket>[] = [
@@ -44,6 +37,7 @@ export function SupportPage() {
     { key: "raised_by", header: "Raised by", render: (t) => t.raised_by ?? "—" },
     { key: "updated_at", header: "Last update", render: (t) => formatDateTime(t.updated_at) },
   ];
+  const list = useListView({ entity: "support_tickets", columns, rows: tickets.data, rowKey: (t: SupportTicket) => t.id });
 
   return (
     <div className="flex flex-col gap-6">
@@ -71,11 +65,13 @@ export function SupportPage() {
         )}
         {tickets.data && tickets.data.length > 0 && (
           <div className="flex flex-col gap-3">
-            <SavedViews entity="support_tickets" columns={viewColumnsOf(columns)} onChange={setView} />
+            <ListHeader list={list} />
             <DataTable<SupportTicket>
-              columns={applyViewColumns(columns, view)}
-              rows={applyViewCriteria(tickets.data, view, cellText(columns))}
+              columns={list.columns}
+              rows={list.rows}
               rowKey={(t) => t.id}
+              layout={list.layout}
+              onResize={list.setWidth}
               onRowClick={(t) => setOpenId(t.id)}
             />
           </div>

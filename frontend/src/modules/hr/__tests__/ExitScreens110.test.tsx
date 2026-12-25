@@ -7,6 +7,7 @@ import { SettingsPage } from "../../identity/pages/SettingsPage";
 import { ClearanceQueuePage } from "../pages/ClearanceQueuePage";
 import * as hr from "../api";
 import * as identity from "../../identity/api";
+import * as savedViews from "../../../shared/api/savedViews";
 import * as AuthContextModule from "../../../app/auth-context";
 import * as ToastContextModule from "../../../app/toast-context";
 
@@ -98,8 +99,22 @@ describe("1.10 exit screens", () => {
       pages: 1,
       has_next: false,
     } as never);
-    render(<MemoryRouter><ClearanceQueuePage /></MemoryRouter>);
-    const table = await screen.findByRole("table", { name: "Clearance queue" });
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: { id: "u2", email: "hr@acme.test", role: "hr_admin", company_id: "c", is_active: true, must_change_password: false, employee: null, permissions: [] },
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter><ClearanceQueuePage /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const region = await screen.findByRole("region", { name: "Clearance queue" });
+    const table = within(region).getByRole("table");
     const row = within(table).getAllByRole("row")[1];
     expect(within(row).getByRole("link", { name: "Ravi Nair" })).toHaveAttribute("href", "/employees/e9");
     expect(within(row).getAllByLabelText("Done")).toHaveLength(1);

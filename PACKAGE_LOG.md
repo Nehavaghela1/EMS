@@ -186,3 +186,34 @@ Known problems left open:
 - B27 (who last changed an appraisal-cycle step), B28 (one named template per layout, PROVISIONAL).
 - Final settlement statements are not frozen at issue (only the regular payslip is); they are drawn when HR produces them.
 - The screens were not opened in a browser in this session (no browser available); see the PR.
+
+
+## Package 20 — Lists and views everywhere
+Branch: `feat/views-20-lists`      Cut from: main (5e068fc, PR #202 merged)
+Status: pushed, PR open (Neha merges)
+Suite: preflight on 2ecf588 green: 4139 passed, 1 skipped; vitest 910 passed (+1 test added after, 13/13 in its file).
+Self-check: 1–6 pass; 7 partial — no browser in this session, screens listed in the PR for Neha.
+
+Replaced (one way to do a thing):
+- replaced the per-screen `<SavedViews entity columns onChange>` with `ListHeader` on 36 list files (`grep -rl "<ListHeader" frontend/src/modules`); SavedViews is imported only by ListHeader. One column chooser: the SavedViews drawer.
+- EmployeeListPage: bespoke checkbox column + bulk bar, client-side "custom views" dropdown, ••• menu (dead Customize Columns / Refresh), dead Filter icon → BulkActionsBar + an Employee status server filter. 1,380 → 833 lines.
+- ManagePayslips selection bar and TimesheetsPage Approve Selected / Batch Approve All → BulkActionsBar.
+- Similar but different, kept: employee import-file export (re-importable template), audit-log compliance export (generic Export hidden there), bank statement downloads.
+
+New shared code others must use, not rebuild:
+- `useListView({ entity, columns, rows, rowKey, fields?, readField?, loadAllRows? })` in `frontend/src/shared/components/useListView.ts`; `loadEveryPage(fetchPage)` for paged lists.
+- `ListHeader` props: `list`, `scope?: { value, onChange, permission: { key, level? }, supported? }`, `actions?`, `noExport?`.
+- `BulkActionsBar` props: `list`, `noun?: { one, many }`, `actions: { id, label, permission?, danger?, confirm?(n), max?, run(rows) }[]`.
+- Opt in, one line: `const list = useListView({ entity: "candidates", columns, rows, rowKey: (r: Row) => r.id });` then `<ListHeader list={list} />` and the table gets `columns={list.columns} rows={list.rows} layout={list.layout} onResize={list.setWidth}` (+ `selection={list.selection}` with a bulk bar).
+- A new list adds its entity key in `app/modules/platform/schemas.py` `SavedViewEntity` and `SAVED_VIEW_ENTITIES` in `frontend/src/shared/api/savedViews.ts` (`candidates` is already there for package 21).
+- `app/core/view_masking.py` — masking of bank/IFSC/PAN/Aadhaar columns in any view export.
+
+Decisions the next package inherits:
+- One entity per screen: two screens never share a key (split: cycle_approvals, team_goals, payment_records, my_assets). Conditions on fields a screen lacks are ignored.
+- Starting view: own default → company default (platform.company_views, HR) → standard. A company default is always shared with everyone.
+- Export = the view as on screen through POST /saved-views/export (platform.list_export), audited, masked server-side, max 10,000 rows.
+- Row scope selector only where the list's server call takes a scope; no converted screen had one, so none is drawn yet.
+
+Known problems left open:
+- Not converted, with reasons in the PR: super-admin platform screens (no saved-view permission), dashboards, roster grid (package 22), PayrunSubStepRecords workbench, FnF picker, PIPs/roster/hikes/competencies (no entity yet), ClientPortal, approval-flow cards, clearance checklist editor, settings forms/matrices.
+- Converted screens lost small touches: goal row dimming (rejected), timesheet row tint, project card logo badge, project double-click edit.

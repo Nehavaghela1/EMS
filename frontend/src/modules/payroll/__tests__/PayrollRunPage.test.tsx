@@ -12,6 +12,8 @@ import * as hrApi from "../../hr/api";
 import * as identityApi from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
 // Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
 import { INDIA_LOCALE } from "../../../test-utils/locale";
@@ -113,12 +115,15 @@ const mockRunDetail: payrollApi.PayrollRunDetail = {
 };
 
 function renderPage() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
-      <ToastProvider>
-        <PayrollRunPage />
-      </ToastProvider>
-    </MemoryRouter>
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <ToastProvider>
+          <PayrollRunPage />
+        </ToastProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 }
 
@@ -133,6 +138,7 @@ async function openHistoryRun(month: number, year: number) {
 describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
     vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
       user: {
         id: "user-1",

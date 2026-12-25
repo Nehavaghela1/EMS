@@ -11,6 +11,8 @@ import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
 import { TimerProvider } from "../../../app/timer-context";
 import type { Project, ProjectDocument, ProjectSummary } from "../../projects/types";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
 
 vi.mock("../../projects/api", async () => {
   const actual = await vi.importActual<typeof import("../../projects/api")>("../../projects/api");
@@ -124,14 +126,17 @@ describe("Sub-feature 3.3: project documents (ProjectDetailPage)", () => {
   });
 
   const openDocumentsTab = async (user: ReturnType<typeof userEvent.setup>) => {
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
     render(
       <ToastProvider>
         <TimerProvider>
-          <MemoryRouter initialEntries={["/projects/proj-123"]}>
-            <Routes>
-              <Route path="/projects/:id" element={<ProjectDetailPage />} />
-            </Routes>
-          </MemoryRouter>
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <MemoryRouter initialEntries={["/projects/proj-123"]}>
+              <Routes>
+                <Route path="/projects/:id" element={<ProjectDetailPage />} />
+              </Routes>
+            </MemoryRouter>
+          </QueryClientProvider>
         </TimerProvider>
       </ToastProvider>
     );

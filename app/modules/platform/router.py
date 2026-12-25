@@ -85,6 +85,7 @@ from app.modules.platform.schemas import (
     RegionResponse,
     SavedViewCreate,
     SavedViewEntity,
+    SavedViewExportIn,
     SavedViewOut,
     SavedViewUpdate,
     SignedUrlResponse,
@@ -1333,6 +1334,54 @@ def delete_saved_view(
 ):
     SavedViewService(db).delete_view(user, view_id)
     return Response(status_code=204)
+
+
+@saved_views_router.put("/{view_id}/company-default", response_model=SavedViewOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def set_company_default_view(
+    request: Request,
+    view_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "platform.company_views", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    return SavedViewService(db).set_company_default(user, view_id)
+
+
+@saved_views_router.delete("/{view_id}/company-default", response_model=SavedViewOut)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def clear_company_default_view(
+    request: Request,
+    view_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "platform.company_views", PermissionLevel.configure, PermissionScope.company
+        )
+    ),
+):
+    return SavedViewService(db).clear_company_default(user, view_id)
+
+
+@saved_views_router.post("/export")
+@limiter.limit("20/minute", key_func=get_user_or_ip_key)
+def export_saved_view(
+    request: Request,
+    data: SavedViewExportIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("platform.list_export", PermissionLevel.operate, PermissionScope.own)
+    ),
+):
+    file_name, text = SavedViewService(db).export_view(user, data)
+    return Response(
+        content=text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+    )
 
 
 # --- Dashboard layouts (package UI-03) ---

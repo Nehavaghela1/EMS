@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, DataTable, Drawer, EmptyState, FormRow, RadioGroup } from "../../../shared/ui";
+import { Button, Card, DataTable, Drawer, EmptyState, FormRow, RadioGroup, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
@@ -17,6 +19,7 @@ import {
   updatePaymentBatch,
   type PaymentBatch,
   type PaymentBatchDetail,
+  type PaymentBatchEmployee,
   type PendingPayments,
 } from "../api/paymentBatches";
 
@@ -183,6 +186,21 @@ export function ManagePayments({
     if (!selected) return;
     await run(() => downloadBatchStatement(runId, selected.id, format));
   }
+
+  // The batch's employees: the shared list view (package 20).
+  const employeeColumns: DataTableColumn<PaymentBatchEmployee>[] = [
+    { key: "code", header: "Employee Number", render: (r) => r.employee_code },
+    { key: "name", header: "Name", render: (r) => r.name },
+    { key: "bank", header: "Bank", render: (r) => r.bank_name ?? "—" },
+    { key: "acct", header: "Account", render: (r) => (r.account_last4 ? `XXXX${r.account_last4}` : "—") },
+    { key: "amount", header: "Amount", align: "right", render: (r) => money(r.amount) },
+  ];
+  const list = useListView({
+    entity: "payments",
+    columns: employeeColumns,
+    rows: selected?.employees,
+    rowKey: (r: PaymentBatchEmployee) => r.employee_id,
+  });
 
   if (loading) {
     return (
@@ -354,22 +372,17 @@ export function ManagePayments({
                   emptyTitle="No payment instructions"
                 />
               ) : (
-                <DataTable
-                  columns={[
-                    { key: "code", header: "Employee Number", render: (r) => r.employee_code },
-                    { key: "name", header: "Name", render: (r) => r.name },
-                    { key: "bank", header: "Bank", render: (r) => r.bank_name ?? "—" },
-                    {
-                      key: "acct",
-                      header: "Account",
-                      render: (r) => (r.account_last4 ? `XXXX${r.account_last4}` : "—"),
-                    },
-                    { key: "amount", header: "Amount", align: "right", render: (r) => money(r.amount) },
-                  ]}
-                  rows={selected.employees}
-                  rowKey={(r) => r.employee_id}
-                  emptyTitle="Nobody in this batch"
-                />
+                <>
+                  <ListHeader list={list} />
+                  <DataTable<PaymentBatchEmployee>
+                    columns={list.columns}
+                    rows={list.rows}
+                    rowKey={(r) => r.employee_id}
+                    emptyTitle="Nobody in this batch"
+                    layout={list.layout}
+                    onResize={list.setWidth}
+                  />
+                </>
               )}
             </div>
           </Card>

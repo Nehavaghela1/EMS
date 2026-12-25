@@ -2,6 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
 import { PayrollInputsPage } from "../pages/PayrollInputsPage";
 import * as payroll from "../api";
 import * as hr from "../../hr/api";
@@ -35,10 +37,13 @@ function signInPayrollStaff() {
 }
 
 function renderPage() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
-      <PayrollInputsPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <PayrollInputsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -46,6 +51,7 @@ describe("Package 8.6: Payroll inputs", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     signInPayrollStaff();
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
     vi.spyOn(hr, "listEmployees").mockResolvedValue({ items: [EMP], total: 1, page: 1, limit: 200, pages: 1 } as unknown as Awaited<ReturnType<typeof hr.listEmployees>>);
     vi.spyOn(payroll, "getPayrollReadiness").mockResolvedValue({
       month: 11,

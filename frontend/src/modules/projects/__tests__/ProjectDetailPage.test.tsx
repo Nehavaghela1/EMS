@@ -18,6 +18,8 @@ import * as AuthContextModule from "../../../app/auth-context";
 import userEvent from "@testing-library/user-event";
 import { AxiosError, type AxiosResponse } from "axios";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -196,14 +198,17 @@ function setupAuth(userRole = "hr_admin", employeeId = "emp-1") {
 }
 
 function renderComponent() {
+  vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
   return render(
     <ToastProvider>
       <TimerProvider>
-        <MemoryRouter initialEntries={["/projects/proj-1"]}>
-          <Routes>
-            <Route path="/projects/:id" element={<ProjectDetailPage />} />
-          </Routes>
-        </MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={["/projects/proj-1"]}>
+            <Routes>
+              <Route path="/projects/:id" element={<ProjectDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
       </TimerProvider>
     </ToastProvider>
   );

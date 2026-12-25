@@ -2,11 +2,13 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MyLettersPage } from "../pages/MyLettersPage";
 import { LetterRequestsPage } from "../pages/LetterRequestsPage";
 import * as hrApi from "../api";
 import type { Letter, LetterTypeInfo } from "../api";
 import * as AuthContextModule from "../../../app/auth-context";
+import * as savedViews from "../../../shared/api/savedViews";
 
 type Grants = NonNullable<AuthContextModule.CurrentUser["grants"]>;
 
@@ -67,6 +69,7 @@ function letter(over: Partial<Letter>): Letter {
 describe("Package 6.4: letters", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
     vi.spyOn(hrApi, "listLetterTypes").mockResolvedValue(TYPES);
   });
 
@@ -76,9 +79,11 @@ describe("Package 6.4: letters", () => {
     vi.spyOn(hrApi, "listMyLetters").mockResolvedValue([]);
     const send = vi.spyOn(hrApi, "requestLetter").mockResolvedValue(letter({}));
     render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
         <MyLettersPage />
-      </MemoryRouter>,
+      </MemoryRouter>
+      </QueryClientProvider>,
     );
     const select = await screen.findByLabelText("Letter");
     await waitFor(() => expect(screen.getByRole("option", { name: "Bonafide certificate" })).toBeInTheDocument());
@@ -102,9 +107,11 @@ describe("Package 6.4: letters", () => {
     const download = vi.spyOn(hrApi, "downloadLetter").mockResolvedValue();
     const cancel = vi.spyOn(hrApi, "cancelLetter").mockResolvedValue(letter({ status: "cancelled" }));
     render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
         <MyLettersPage />
-      </MemoryRouter>,
+      </MemoryRouter>
+      </QueryClientProvider>,
     );
     await user.click(await screen.findByRole("button", { name: "Download Bonafide certificate" }));
     expect(download).toHaveBeenCalledWith("a");
@@ -119,9 +126,11 @@ describe("Package 6.4: letters", () => {
     const issue = vi.spyOn(hrApi, "issueLetter").mockResolvedValue(letter({ status: "issued" }));
     const reject = vi.spyOn(hrApi, "rejectLetter").mockResolvedValue(letter({ status: "rejected" }));
     render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
         <LetterRequestsPage />
-      </MemoryRouter>,
+      </MemoryRouter>
+      </QueryClientProvider>,
     );
     const issues = await screen.findAllByRole("button", { name: "Issue" });
     await user.click(issues[0]);
@@ -147,9 +156,11 @@ describe("Package 6.4: letters", () => {
     } as unknown as Awaited<ReturnType<typeof hrApi.listEmployees>>);
     const direct = vi.spyOn(hrApi, "issueLetterDirectly").mockResolvedValue(letter({ status: "issued" }));
     render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
         <LetterRequestsPage />
-      </MemoryRouter>,
+      </MemoryRouter>
+      </QueryClientProvider>,
     );
     await user.type(await screen.findByLabelText("Employee"), "Old");
     await user.click(screen.getByLabelText(/only former employees/i));

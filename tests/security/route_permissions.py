@@ -1490,6 +1490,17 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/saved-views/{view_id}"): RouteRequirement(
         "platform.saved_views", PermissionLevel.operate, PermissionScope.own
     ),
+    # Package 20: the company default view is configured company-wide; the export is
+    # the caller's own list, masked server-side.
+    ("PUT", "/api/v1/saved-views/{view_id}/company-default"): RouteRequirement(
+        "platform.company_views", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/saved-views/{view_id}/company-default"): RouteRequirement(
+        "platform.company_views", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/saved-views/export"): RouteRequirement(
+        "platform.list_export", PermissionLevel.operate, PermissionScope.own
+    ),
     ("GET", "/api/v1/dashboard-layouts/{dashboard_type}"): RouteRequirement(
         "platform.dashboard_layouts", PermissionLevel.view, PermissionScope.own
     ),
