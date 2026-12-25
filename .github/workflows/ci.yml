@@ -98,7 +98,16 @@ jobs:
         working-directory: frontend
         run: npx vitest run
 
-  backend:
+  # The backend used to be one job: the fast tests, then the whole suite
+  # (fast tests included, so those ran twice), ~36 minutes end to end.
+  # Now: one job for lint, types, migrations and the fast directories, and
+  # four shards that split every other test file between them, all at once.
+  # Each test file runs exactly once, on one job (scripts/ci_shard.py).
+
+  # Lint, types, migrations, and the fast directories (unit, security,
+  # isolation). These are not repeated by any shard; they finish first, so
+  # they are still the early failure signal.
+  backend-fast:
     runs-on: ubuntu-latest
 
     services:
@@ -126,7 +135,6 @@ jobs:
           --health-retries 10
 
     steps:
-      # 1. Checkout, set up Python 3.12
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
@@ -134,50 +142,140 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      # 2. Install dependencies (cached)
       - name: Install dependencies
         run: pip install -e ".[dev]"
 
-      # 3. Lint
+      # TEMPORARY (perf/ci-speed measurement, removed before merge).
+      - name: Argon2 cost on this runner
+        run: |
+          nproc
+          python - <<'PY'
+          import time
+          from argon2 import PasswordHasher
+          for m, t, p in [(65536, 3, 4), (65536, 3, 2), (65536, 3, 1), (32, 1, 4), (16, 1, 2), (8, 1, 1)]:
+              h = PasswordHasher(memory_cost=m, time_cost=t, parallelism=p)
+              x = h.hash("warm")
+              n = 20 if m > 1000 else 2000
+              s = time.perf_counter()
+              for _ in range(n):
+                  x = h.hash("Password123!")
+              a = (time.perf_counter() - s) / n
+              s = time.perf_counter()
+              for _ in range(n):
+                  h.verify(x, "Password123!")
+              b = (time.perf_counter() - s) / n
+              print(f"m={m} t={t} p={p}: hash {a*1000:.3f} ms, verify {b*1000:.3f} ms")
+          PY
+
       - name: ruff check
         run: ruff check .
 
-      # 4. Formatting
       - name: ruff format --check
         run: ruff format --check .
 
-      # 5. Type check (enforced)
       - name: mypy
         run: mypy app/
 
-      # 6. Postgres + Redis are already up as service containers above.
+      # Every test file is on exactly one shard or in a fast directory.
+      - name: Check the shard split
+        run: python scripts/ci_shard.py --shards 4 --check
+
+      # Postgres + Redis are already up as service containers above.
       - name: Wait for Postgres and Redis
         run: |
           pg_isready -h localhost -p 5432 -U ems_owner -d ems_pro_test
           python -c "import redis; redis.Redis.from_url('redis://localhost:6379/0').ping(); print('redis: PONG')"
 
-      # 7-8. Bootstrap ems_app + grants, then migrate — via scripts/setup.sh,
-      # not a separate copy of the same sequence. That's the whole point
-      # (WP-15): CI and a developer's machine run the identical script, so
-      # they cannot diverge the way this ordering did before. The database
-      # already exists (POSTGRES_DB above), so setup.sh's own
-      # create-if-absent step no-ops here; bootstrapping still runs before
-      # migrating, which is why the audit_logs REVOKE now succeeds.
+      # Bootstrap ems_app + grants, then migrate — via scripts/setup.sh,
+      # not a separate copy of the same sequence (WP-15): CI and a
+      # developer's machine run the identical script. Every job builds its
+      # own database from scratch here; no job reads another's data.
       - name: Set up database (scripts/setup.sh)
         run: scripts/setup.sh
 
       - name: Check models match migrations
         run: alembic check
 
-      # 9. Fast tests first (unit, security, isolation) before the full suite.
-      - name: pytest (fast)
-        run: pytest -q tests/unit tests/security tests/isolation
+      - name: pytest (fast directories)
+        run: pytest -q -rs tests/unit tests/security tests/isolation
 
-      # 10. Full test suite as ems_app, so RLS is genuinely exercised once it exists (WP-04+).
-      - name: pytest
-        # No --cov: nothing here gates on the coverage number, it was only
-        # printed, and the instrumentation measurably slows the run. Add it
-        # back as a separate non-blocking job if the number is ever wanted.
-        # -q -rs instead of -v: one line instead of one per test, and the
-        # reasons for skips still show. Failures print in full either way.
-        run: pytest -q -rs
+  # Everything outside the fast directories, split by FILE across four
+  # shards. The split is deterministic (same file, same shard, every run)
+  # and balanced on recorded seconds (tests/ci_shard_weights.json).
+  backend-shard:
+    runs-on: ubuntu-latest
+    strategy:
+      # Let every shard finish: one red shard should not hide another's
+      # failures.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ems_owner
+          POSTGRES_PASSWORD: ci_ems_owner_only
+          POSTGRES_DB: ems_pro_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ems_owner -d ems_pro_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      # Postgres + Redis are already up as service containers above.
+      - name: Wait for Postgres and Redis
+        run: |
+          pg_isready -h localhost -p 5432 -U ems_owner -d ems_pro_test
+          python -c "import redis; redis.Redis.from_url('redis://localhost:6379/0').ping(); print('redis: PONG')"
+
+      # Bootstrap ems_app + grants, then migrate — via scripts/setup.sh,
+      # not a separate copy of the same sequence (WP-15): CI and a
+      # developer's machine run the identical script. Every job builds its
+      # own database from scratch here; no job reads another's data.
+      - name: Set up database (scripts/setup.sh)
+        run: scripts/setup.sh
+
+      # Full suite as ems_app, so RLS is genuinely exercised. No --cov: it
+      # was only printed and slows the run. -q -rs: one line per run, skip
+      # reasons still shown, failures printed in full.
+      - name: pytest (shard ${{ matrix.shard }} of 4)
+        run: pytest -q -rs $(python scripts/ci_shard.py --shards 4 --index ${{ matrix.shard }})
+
+  # One result under the old name: green only when the fast job and every
+  # shard passed. Branch protection (if ever added) can require "backend"
+  # and never needs to know how many shards there are.
+  backend:
+    runs-on: ubuntu-latest
+    needs: [backend-fast, backend-shard]
+    if: always()
+    steps:
+      - name: All backend jobs passed
+        run: |
+          echo "backend-fast: ${{ needs.backend-fast.result }}"
+          echo "backend-shard: ${{ needs.backend-shard.result }}"
+          test "${{ needs.backend-fast.result }}" = success
+          test "${{ needs.backend-shard.result }}" = success
