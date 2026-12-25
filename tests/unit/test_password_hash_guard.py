@@ -104,7 +104,8 @@ def test_the_hasher_uses_the_configured_cost(monkeypatch):
     hashed = security.hash_password("Correct-horse-1")
     assert hashed.startswith("$argon2id$v=19$m=65536,t=3,p=4$")
     assert security.verify_password("Correct-horse-1", hashed)
-    assert security.dummy_hash().startswith("$argon2id$v=19$m=65536,t=3,p=4$")
+    # The login timing dummy (9.3) stays a literal at the production cost.
+    assert security.DUMMY_HASH.startswith("$argon2id$v=19$m=65536,t=3,p=4$")
 
 
 def test_the_hasher_refuses_a_weak_cost_in_production(monkeypatch):

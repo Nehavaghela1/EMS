@@ -45,16 +45,13 @@ def _hasher() -> PasswordHasher:
     return _hasher_for(*_cost())
 
 
-@functools.cache
-def _dummy_hash_for(memory_cost: int, time_cost: int, parallelism: int) -> str:
-    return _hasher_for(memory_cost, time_cost, parallelism).hash(secrets.token_urlsafe(16))
-
-
-def dummy_hash() -> str:
-    """A hash of a throwaway random value, checked when no user matches the
-    email so login takes the same time either way (9.3). Made with the
-    configured cost, so it always costs what a real user's hash costs."""
-    return _dummy_hash_for(*_cost())
+# A fixed hash of a throwaway value, used to keep login timing constant when no
+# user matches the email (9.3). Generated once with the production parameters
+# (Spec 9.1); not the hash of any real password.
+DUMMY_HASH = (
+    "$argon2id$v=19$m=65536,t=3,p=4$"
+    "DgfRdr9QpZS/t3rQvv5Kyg$oRNLIsCSTykE+YhgLLqm8QRQVas+B2yQE+dqG6FXAsM"
+)
 
 
 def hash_password(plain: str) -> str:
@@ -71,11 +68,6 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 def needs_rehash(hashed: str) -> bool:
     return _hasher().check_needs_rehash(hashed)
-
-
-# Made once at import, so the first unknown-email login is not slower than
-# the rest.
-dummy_hash()
 
 
 def create_access_token(*, sub: str, company_id: str, role: str) -> str:
