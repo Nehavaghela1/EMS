@@ -10,22 +10,21 @@ import {
 import { DataTable, type DataTableColumn } from "../../../shared/ui";
 import { ListHeader } from "../../../shared/components/ListHeader";
 import { useListView } from "../../../shared/components/useListView";
+import { useAuth } from "../../../app/auth-context";
+import { isoDate, weekStartOf } from "../../../shared/utils/date";
 
 type TabKey = "weekly" | "utilization" | "plan_vs_actual" | "issues";
 
-function getMonday(d: Date): string {
-  const copy = new Date(d);
-  const day = copy.getDay();
-  const diff = copy.getDate() - day + (day === 0 ? -6 : 1);
-  copy.setDate(diff);
-  return copy.toISOString().slice(0, 10);
-}
-
 export function ProjectsTimePage() {
+  const { user } = useAuth();
   const [tab, setTab] = useState<TabKey>("weekly");
   const [timer, setTimer] = useState<RunningTimer | null>(null);
   const [pauseNote, setPauseNote] = useState("");
-  const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
+  // Package 23: weeks start on the company's day (locale.week_start_day); the server
+  // aligns any date it is sent to the same day.
+  const [weekStart, setWeekStart] = useState(() =>
+    isoDate(weekStartOf(new Date(), user?.locale?.week_start_day ?? 1)),
+  );
   const [grid, setGrid] = useState<WeeklyGridResponse | null>(null);
   const [utilization, setUtilization] = useState<UtilizationResponse | null>(null);
   const [planVsActual, setPlanVsActual] = useState<PlanVsActualResponse | null>(null);

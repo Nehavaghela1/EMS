@@ -37,6 +37,52 @@ ALLOW_LIST: dict[str, str] = {
         for key in SETTINGS
         if key.startswith("onboarding.")
     },
+    # Package 23: the nine remaining boxes are drawn by the settings engine from the
+    # catalogue; no hand-written page names these keys.
+    **{
+        key: f"Settings engine: /settings/box/{SETTINGS[key].box}/{SETTINGS[key].page}."
+        for key in (
+            "locale.week_start_day",
+            "locale.number_format",
+            "locale.currency_display",
+            "org_chart.max_levels",
+            "org_chart.node_details",
+            "hr.duplicate_check",
+            "hr.duplicate_match_on",
+            "payroll.min_net_pay_floor",
+            "payroll.recovery_max_instalments",
+            "payroll.bonus_remainder_default",
+            "payroll.unlock_window",
+            "payroll.unlock_requires_approval",
+            "assets.recovery_basis",
+            "assets.recovery_percent",
+            "assets.salary_recovery_instalments",
+            "assets.return_photos",
+            "notifications.read_retention_days",
+            "notifications.quiet_hours_enabled",
+            "notifications.quiet_hours_start",
+            "notifications.quiet_hours_end",
+            "notifications.quiet_days",
+            "documents.letter_numbering",
+            "documents.letter_number_prefix",
+            "documents.letter_number_reset",
+            "documents.letter_number_digits",
+            "chat.group_creation",
+            "chat.edit_window_minutes",
+            "chat.delete_window_minutes",
+            "chat.allowed_themes",
+            "security.password_min_length",
+            "security.password_expiry_days",
+            "security.lockout_attempts",
+            "security.lockout_minutes",
+            "security.session_days",
+            "security.max_sessions",
+            "security.ip_allowlist",
+            "data.mask_bank_visible",
+            "data.mask_pan_visible",
+            "data.mask_aadhaar_visible",
+        )
+    },
 }
 
 

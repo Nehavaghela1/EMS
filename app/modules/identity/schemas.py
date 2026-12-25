@@ -619,8 +619,13 @@ class CompanyLocaleOut(BaseModel):
     currency: str
     date_format: str
     timezone: str
-    #: BCP 47 locale for grouping numbers (India groups in its own way), from the country.
+    #: BCP 47 locale for grouping numbers: the company's ``locale.number_format``, or the
+    #: country's usual one (India groups in its own way).
     number_locale: str | None = None
+    #: Package 23: the first day of the week, ISO (Monday = 1), from ``locale.week_start_day``.
+    week_start_day: int = 1
+    #: Package 23: "symbol", "code" or "name", from ``locale.currency_display``.
+    currency_display: str = "symbol"
     #: The employee tax identifier's name ("PAN"), or None where the country has none.
     tax_id_label: str | None = None
     #: How a bank account is identified: "ifsc", "iban", or None (not payroll ready).

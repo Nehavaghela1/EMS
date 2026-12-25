@@ -5915,6 +5915,13 @@ class TaxWorksheetService:
         city_pin = f"{company.city or ''} {company.pincode or ''}".strip() if company else ""
         ws_country = company.country if company else None
         ws_pack = pack_for(ws_country)
+        # Package 23 (box 1): amounts follow the company's number format.
+        from app.core.locale import company_number_locale
+
+        _money = functools.partial(
+            format_money,
+            number_locale=company_number_locale(self.db, actor.company_id, ws_country),
+        )
 
         month_names = [
             "January",
@@ -5934,32 +5941,32 @@ class TaxWorksheetService:
         period_title = f"{m_name} {year}"
 
         gross_rows = [
-            ("Monthly Gross Salary", format_money(worksheet.total_gross.actual, ws_country)),
+            ("Monthly Gross Salary", _money(worksheet.total_gross.actual, ws_country)),
             (
                 "Gross Salary (Annualized: 12 Months)",
-                format_money(worksheet.total_gross.total, ws_country),
+                _money(worksheet.total_gross.total, ws_country),
             ),
-            ("Income from Other Sources", format_money(0, ws_country)),
-            ("Gross Total Income", format_money(worksheet.total_gross.total, ws_country)),
+            ("Income from Other Sources", _money(0, ws_country)),
+            ("Gross Total Income", _money(worksheet.total_gross.total, ws_country)),
             (
                 "Less: Standard Deduction under Section 16(ia)",
-                format_money(worksheet.standard_deduction.total, ws_country, signed_prefix="- "),
+                _money(worksheet.standard_deduction.total, ws_country, signed_prefix="- "),
             ),
         ]
 
         tax_rows = [
             (
                 f"Tax as per Slabs ({worksheet.regime})",
-                format_money(worksheet.gross_tax_liability, ws_country),
+                _money(worksheet.gross_tax_liability, ws_country),
             ),
             (
                 "Less: Tax Rebate under Section 87A",
-                format_money(worksheet.rebate_87a, ws_country, signed_prefix="- "),
+                _money(worksheet.rebate_87a, ws_country, signed_prefix="- "),
             ),
-            ("Net Tax before Cess", format_money(worksheet.tax_after_rebate, ws_country)),
+            ("Net Tax before Cess", _money(worksheet.tax_after_rebate, ws_country)),
             (
                 "Health & Education Cess (4%)",
-                format_money(worksheet.health_education_cess, ws_country),
+                _money(worksheet.health_education_cess, ws_country),
             ),
         ]
 
@@ -5980,10 +5987,10 @@ class TaxWorksheetService:
             designation=worksheet.designation or "—",
             pan=worksheet.pan_number or "—",
             gross_income_rows=gross_rows,
-            net_taxable_income=format_money(worksheet.total_taxable_income, ws_country),
+            net_taxable_income=_money(worksheet.total_taxable_income, ws_country),
             tax_liability_rows=tax_rows,
-            total_tax_payable=format_money(worksheet.total_tax_payable, ws_country),
-            monthly_tds=format_money(monthly_tds_val, ws_country),
+            total_tax_payable=_money(worksheet.total_tax_payable, ws_country),
+            monthly_tds=_money(monthly_tds_val, ws_country),
             tax_id_label=(ws_pack.tax_id_label if ws_pack else None) or "Tax ID",
         )
 

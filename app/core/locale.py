@@ -91,3 +91,18 @@ def company_name_formatter(db: Session, company_id: uuid.UUID) -> Callable[[Name
         return format_name(person.first_name, person.last_name, order)
 
     return name_of
+
+
+# -- Package 23 (box 1): number format ---------------------------------------------------
+
+
+def number_locale_for(choice: str, country: str | None) -> str | None:
+    """The BCP 47 locale amounts are grouped with: the company's ``locale.number_format``,
+    or its country's usual one when that is ``country``."""
+    from app.core.regions import number_locale
+
+    return number_locale(country) if choice == "country" else choice
+
+
+def company_number_locale(db: Session, company_id: uuid.UUID, country: str | None) -> str | None:
+    return number_locale_for(str(_setting(db, company_id, "locale.number_format")), country)

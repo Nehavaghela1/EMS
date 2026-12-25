@@ -13,6 +13,8 @@ export type MoneyDigits = "2" | "auto" | "0";
 export interface MoneyLocale {
   currency?: string | null;
   numberLocale?: string | null;
+  /** Package 23: the company's `locale.currency_display` — "symbol", "code" or "name". */
+  currencyDisplay?: "symbol" | "code" | "name" | null;
 }
 
 function fractionDigits(digits: MoneyDigits): { minimumFractionDigits: number; maximumFractionDigits: number } {
@@ -36,6 +38,7 @@ export function formatMoney(value: unknown, locale: MoneyLocale, digits: MoneyDi
   return new Intl.NumberFormat(numberLocale, {
     style: "currency",
     currency: locale.currency,
+    currencyDisplay: locale.currencyDisplay ?? "symbol",
     ...fractionDigits(digits),
   })
     .format(n)
