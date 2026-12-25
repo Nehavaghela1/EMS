@@ -1995,9 +1995,27 @@ class SavedViewRepository:
             self.db.add(SavedViewShare(company_id=view.company_id, view_id=view.id, **share))
         self.db.flush()
 
+    def clear_company_default(self, company_id: uuid.UUID, entity: str) -> None:
+        """Unmark the list's company default view, if it has one."""
+        self.db.execute(
+            update(SavedView)
+            .where(
+                SavedView.company_id == company_id,
+                SavedView.entity == entity,
+                SavedView.is_company_default.is_(True),
+            )
+            .values(is_company_default=False)
+            .execution_options(synchronize_session=False)
+        )
+        self.db.flush()
+        for obj in self.db.identity_map.values():
+            if isinstance(obj, SavedView):
+                self.db.expire(obj, ["is_company_default"])
+
     def soft_delete(self, view: SavedView, when: datetime) -> None:
         view.deleted_at = when
         view.is_default = False
+        view.is_company_default = False
         self.db.flush()
 
 

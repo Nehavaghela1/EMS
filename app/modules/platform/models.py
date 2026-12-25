@@ -444,16 +444,36 @@ class SavedView(TenantBase):
             unique=True,
             postgresql_where=text("is_default AND deleted_at IS NULL"),
         ),
+        # Package 20 (O33): at most one company default view per list.
+        Index(
+            "uq_saved_views_one_company_default",
+            "company_id",
+            "entity",
+            unique=True,
+            postgresql_where=text("is_company_default AND deleted_at IS NULL"),
+        ),
+        CheckConstraint(
+            "NOT is_company_default OR visibility = 'everyone'",
+            name="ck_saved_views_company_default_everyone",
+        ),
     )
 
     entity: Mapped[str] = mapped_column(Text, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    #: What everyone in the company sees on this list before choosing a view of their own.
+    is_company_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     visibility: Mapped[SavedViewVisibility] = mapped_column(
         Enum(SavedViewVisibility, name="saved_view_visibility"), nullable=False
     )
     columns_json: Mapped[list] = mapped_column(JSONB, nullable=False)
     criteria_json: Mapped[list] = mapped_column(JSONB, nullable=False)
+    #: Package 20 (O29, O30): column widths, frozen leading columns and row density.
+    layout_json: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
     created_by: Mapped[uuid.UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )

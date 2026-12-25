@@ -255,7 +255,7 @@ def test_validation_errors(
     dept_b = _department(db, company_b.company_id, "Other co dept")
     dept_a = _department(db, company_a.company_id, "Own dept")
     bad = [
-        _body(entity="payslips"),
+        _body(entity="not_a_list"),
         _body(name="   "),
         _body(name="x" * 101),
         _body(columns=[]),
@@ -279,7 +279,7 @@ def test_validation_errors(
     for body in bad:
         resp = client.post(URL, json=body, headers=h)
         assert resp.status_code == 422, (body, resp.status_code, resp.text)
-    assert client.get(URL, params={"entity": "payslips"}, headers=h).status_code == 422
+    assert client.get(URL, params={"entity": "not_a_list"}, headers=h).status_code == 422
 
     view_id = client.post(URL, json=_body(), headers=h).json()["id"]
     # entity cannot change; a specific visibility needs shares.

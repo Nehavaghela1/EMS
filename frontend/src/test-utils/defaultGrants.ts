@@ -254,6 +254,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "view",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.list_export": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     }
   },
   "hr_admin": {
@@ -721,6 +726,16 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "configure",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.company_views": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "platform.list_export": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     }
   },
   "manager": {
@@ -998,6 +1013,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "view",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.list_export": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     }
   },
   "owner": {
@@ -1490,6 +1510,16 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "configure",
       "mode": "default",
       "scope": "company"
+    },
+    "platform.company_views": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "platform.list_export": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
     }
   }
 };

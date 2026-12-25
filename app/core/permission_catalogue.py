@@ -642,6 +642,24 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
         },
     ),
+    # Package 20 (O33): choose the view everyone sees on a list before they make their own.
+    "platform.company_views": (
+        "Company default list views",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
+    # Package 20 (O31): download a list as it is on screen. Masked columns stay masked.
+    "platform.list_export": (
+        "Export a list view",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.manager: (PermissionLevel.operate, PermissionScope.own),
+            UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
+        },
+    ),
     "platform.search": (
         "Global search",
         {

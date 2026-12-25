@@ -2842,7 +2842,7 @@ class SavedViewService:
     # --- shaping ---
 
     def _out(self, view: Any, shares: list[Any], user: User) -> "SavedViewOut":
-        from app.modules.platform.schemas import SavedViewOut, SavedViewShareOut
+        from app.modules.platform.schemas import SavedViewLayout, SavedViewOut, SavedViewShareOut
 
         mine = view.created_by == user.id
         return SavedViewOut(
@@ -2850,9 +2850,11 @@ class SavedViewService:
             entity=view.entity,
             name=view.name,
             is_default=view.is_default,
+            is_company_default=bool(view.is_company_default),
             visibility=view.visibility.value,
             columns=list(view.columns_json),
             criteria=list(view.criteria_json),
+            layout=SavedViewLayout.model_validate(view.layout_json or {}),
             shares=[
                 SavedViewShareOut(
                     user_id=s.user_id,
@@ -2953,6 +2955,7 @@ class SavedViewService:
                 visibility=SavedViewVisibility(data.visibility),
                 columns_json=list(data.columns),
                 criteria_json=[c.model_dump() for c in data.criteria],
+                layout_json=data.layout.model_dump(),
                 created_by=actor.id,
                 created_at=now,
                 updated_at=now,
@@ -2991,6 +2994,11 @@ class SavedViewService:
             ]
         if visibility == SavedViewVisibility.specific and not shares:
             raise ValidationError("Choose who the view is shared with.")
+        if view.is_company_default and visibility != SavedViewVisibility.everyone:
+            raise ValidationError(
+                "This view is the company default, so it stays shared with all employees. "
+                "Clear the company default first."
+            )
 
         if data.is_default:
             self.repo.clear_defaults(actor.company_id, actor.id, view.entity, keep_id=view.id)
@@ -3002,6 +3010,8 @@ class SavedViewService:
             view.columns_json = list(data.columns)
         if data.criteria is not None:
             view.criteria_json = [c.model_dump() for c in data.criteria]
+        if data.layout is not None:
+            view.layout_json = data.layout.model_dump()
         view.visibility = visibility
         view.updated_at = utcnow()
         self.repo.replace_shares(view, shares)
@@ -3015,6 +3025,89 @@ class SavedViewService:
         self.repo.soft_delete(view, utcnow())
         self._audit(actor, "SAVED_VIEW_DELETED", view, share_count)
         self.db.commit()
+
+    # --- company default (O33) ---
+
+    def _readable_view(self, user: User, view_id: uuid.UUID) -> tuple[Any, list[Any]]:
+        """A view the caller may read, else 404: another company's view, a missing one and
+        a colleague's private one all look the same."""
+        view = self.repo.get(user.company_id, view_id)
+        if view is None:
+            raise NotFoundError("Saved view not found.")
+        shares = self.repo.shares_for(user.company_id, [view.id])[view.id]
+        department_id, location_id = self._audience(user)
+        if not self._can_read(view, shares, user, department_id, location_id):
+            raise NotFoundError("Saved view not found.")
+        return view, shares
+
+    def set_company_default(self, actor: User, view_id: uuid.UUID) -> "SavedViewOut":
+        """Make a view what everyone sees on its list before choosing their own. Only a
+        view shared with all employees may be the company default; the list's previous
+        company default, if any, stops being one."""
+        from app.modules.platform.models import SavedViewVisibility
+
+        view, shares = self._readable_view(actor, view_id)
+        if view.visibility != SavedViewVisibility.everyone:
+            raise ValidationError(
+                "Share the view with all employees before making it the company default."
+            )
+        if not view.is_company_default:
+            self.repo.clear_company_default(actor.company_id, view.entity)
+            view.is_company_default = True
+            view.updated_at = utcnow()
+            self.db.flush()
+            self._audit(actor, "SAVED_VIEW_COMPANY_DEFAULT_SET", view, len(shares))
+            self.db.commit()
+        return self._out(view, shares, actor)
+
+    def clear_company_default(self, actor: User, view_id: uuid.UUID) -> "SavedViewOut":
+        view, shares = self._readable_view(actor, view_id)
+        if view.is_company_default:
+            view.is_company_default = False
+            view.updated_at = utcnow()
+            self.db.flush()
+            self._audit(actor, "SAVED_VIEW_COMPANY_DEFAULT_CLEARED", view, len(shares))
+            self.db.commit()
+        return self._out(view, shares, actor)
+
+    # --- export (O31, O34) ---
+
+    def export_view(self, actor: User, data: Any) -> tuple[str, str]:
+        """The list as it is on screen, as CSV text, and a file name. Exactly the columns
+        sent, in their order; sensitive columns masked whatever they are called; every
+        cell spreadsheet-safe. A named view must be one the caller may read, on this
+        list. Audited without any cell value."""
+        import csv
+        import io
+
+        from app.core.view_masking import build_view_rows, is_sensitive_column
+
+        if data.view_id is not None:
+            view, _ = self._readable_view(actor, data.view_id)
+            if view.entity != data.entity:
+                raise NotFoundError("Saved view not found.")
+        columns = [(c.key, c.label) for c in data.columns]
+        header, body = build_view_rows(columns, [list(r) for r in data.rows])
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(header)
+        writer.writerows(body)
+        AuditService(self.db).record(
+            company_id=actor.company_id,
+            actor=actor,
+            action="SAVED_VIEW_EXPORTED",
+            entity_type="saved_view",
+            entity_id=data.view_id,
+            details={
+                "entity": data.entity,
+                "columns": len(columns),
+                "rows": len(body),
+                "masked_columns": sum(1 for k, label in columns if is_sensitive_column(k, label)),
+            },
+        )
+        self.db.commit()
+        stamp = utcnow().strftime("%Y%m%d-%H%M")
+        return f"{data.entity}-{stamp}.csv", "\ufeff" + out.getvalue()
 
 
 # --- Dashboard layouts (package UI-03) ---
