@@ -1970,3 +1970,46 @@ table.table tbody tr:hover {
     padding: 0 var(--space-6);
   }
 }
+
+/* Package 20 (O29, O30): saved-view layout on every list table. */
+.grid-compact th,
+.grid-compact td {
+  padding-top: var(--spacing-1);
+  padding-bottom: var(--spacing-1);
+}
+.grid-frozen {
+  position: sticky;
+  z-index: 1;
+  background: var(--color-surface);
+}
+thead .grid-frozen {
+  z-index: 2;
+  background: var(--color-surface-subtle);
+}
+.grid-frozen-last {
+  box-shadow: 2px 0 0 var(--color-border);
+}
+.grid-th {
+  position: relative;
+}
+.grid-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.grid-resize:hover,
+.grid-resize:focus-visible {
+  background: var(--color-border-strong);
+}
+.grid-select {
+  width: 40px;
+  min-width: 40px;
+}

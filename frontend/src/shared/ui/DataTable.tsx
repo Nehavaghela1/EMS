@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { EmptyState } from "./EmptyState";
+import { ResizeHandle, gridCells, type GridLayoutProps } from "../components/gridLayout";
 
 export interface DataTableColumn<T> {
   key: string;
@@ -9,7 +10,7 @@ export interface DataTableColumn<T> {
   render: (row: T, index: number) => ReactNode;
 }
 
-export interface DataTableProps<T> {
+export interface DataTableProps<T> extends GridLayoutProps<T> {
   columns: DataTableColumn<T>[];
   rows: T[];
   rowKey: (row: T, index: number) => string;
@@ -33,6 +34,10 @@ export function DataTable<T>({
   emptyDescription,
   emptyAction,
   onRowClick,
+  layout,
+  onResize,
+  selection,
+  selectLabel,
 }: DataTableProps<T>) {
   if (rows.length === 0) {
     return (
@@ -45,12 +50,20 @@ export function DataTable<T>({
   }
 
   const hasWidths = columns.some((c) => Boolean(c.widthClass));
+  const grid = gridCells(
+    columns.map((c) => c.key),
+    layout,
+    !!selection,
+  );
+  const compact = layout?.density === "compact";
+  const pad = compact ? "px-4 py-1" : "px-4 py-3";
 
   return (
     <div className="w-full overflow-x-auto border border-border rounded-card bg-surface">
       <table className={`w-full border-collapse text-body ${hasWidths ? "table-fixed" : ""}`.trim()}>
         {hasWidths ? (
           <colgroup>
+            {selection ? <col className="w-10" /> : null}
             {columns.map((col) => (
               <col key={col.key} className={col.widthClass} />
             ))}
@@ -58,14 +71,32 @@ export function DataTable<T>({
         ) : null}
         <thead>
           <tr className="bg-surface-subtle border-b border-border">
-            {columns.map((col) => (
-              <th
-                key={col.key}
-                className={`px-4 py-3 text-label font-medium text-text-secondary whitespace-nowrap ${ALIGN_CLASSES[col.align ?? "left"]}`}
-              >
-                {col.header}
+            {selection && (
+              <th className={`${pad} ${grid.selectCell.className}`} style={grid.selectCell.style}>
+                <input
+                  type="checkbox"
+                  aria-label="Select all shown rows"
+                  checked={selection.allSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = selection.someSelected;
+                  }}
+                  onChange={selection.toggleAll}
+                />
               </th>
-            ))}
+            )}
+            {columns.map((col) => {
+              const cell = grid.cell(col.key);
+              return (
+                <th
+                  key={col.key}
+                  style={cell.style}
+                  className={`grid-th ${pad} text-label font-medium text-text-secondary whitespace-nowrap ${ALIGN_CLASSES[col.align ?? "left"]} ${cell.className}`.trim()}
+                >
+                  {col.header}
+                  {onResize && <ResizeHandle columnKey={col.key} label={col.header || col.key} onResize={onResize} />}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
@@ -77,24 +108,37 @@ export function DataTable<T>({
                 onRowClick ? "cursor-pointer" : ""
               }`.trim()}
             >
-              {columns.map((col, colIndex) =>
-                colIndex === 0 ? (
+              {selection && (
+                <td className={`${pad} ${grid.selectCell.className}`} style={grid.selectCell.style} onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    aria-label={selectLabel ? selectLabel(row) : "Select row"}
+                    checked={selection.isSelected(row)}
+                    onChange={() => selection.toggle(row)}
+                  />
+                </td>
+              )}
+              {columns.map((col, colIndex) => {
+                const cell = grid.cell(col.key);
+                return colIndex === 0 ? (
                   <th
                     key={col.key}
                     scope="row"
-                    className={`px-4 py-3 text-body font-normal text-text-primary ${ALIGN_CLASSES[col.align ?? "left"]}`}
+                    style={cell.style}
+                    className={`${pad} text-body font-normal text-text-primary ${ALIGN_CLASSES[col.align ?? "left"]} ${cell.className}`.trim()}
                   >
                     {col.render(row, index)}
                   </th>
                 ) : (
                   <td
                     key={col.key}
-                    className={`px-4 py-3 text-body text-text-primary ${ALIGN_CLASSES[col.align ?? "left"]}`}
+                    style={cell.style}
+                    className={`${pad} text-body text-text-primary ${ALIGN_CLASSES[col.align ?? "left"]} ${cell.className}`.trim()}
                   >
                     {col.render(row, index)}
                   </td>
-                ),
-              )}
+                );
+              })}
             </tr>
           ))}
         </tbody>
