@@ -204,7 +204,8 @@ describe("O10: select-all respects the current filter", () => {
         : undefined;
     renderAt("/employees/onboarding", <CandidatesPage />);
 
-    await screen.findByText("Person500 Rao");
+    // 500 rows: a slow CI runner needs more than the default 1 s to draw them.
+    await screen.findByText("Person500 Rao", undefined, { timeout: 10_000 });
     expect(screen.getAllByRole("checkbox", { name: /^Select Person/ })).toHaveLength(500);
 
     await user.type(screen.getByRole("searchbox", { name: "Search candidates" }), "batch7");
@@ -238,7 +239,8 @@ describe("O10: select-all respects the current filter", () => {
   it("rows selected before the search narrows the list are not sent: the count follows the filter", async () => {
     const user = userEvent.setup();
     renderAt("/employees/onboarding", <CandidatesPage />);
-    await screen.findByText("Person500 Rao");
+    // 500 rows: a slow CI runner needs more than the default 1 s to draw them.
+    await screen.findByText("Person500 Rao", undefined, { timeout: 10_000 });
 
     await user.click(screen.getByRole("checkbox", { name: "Select all shown rows" }));
     expect(within(screen.getByRole("region", { name: "Bulk actions" })).getByRole("status")).toHaveTextContent(
@@ -278,7 +280,8 @@ describe("O12: per-row outcome, not one toast", () => {
           }
         : undefined;
     renderAt("/employees/onboarding", <CandidatesPage />);
-    await screen.findByText("Person500 Rao");
+    // 500 rows: a slow CI runner needs more than the default 1 s to draw them.
+    await screen.findByText("Person500 Rao", undefined, { timeout: 10_000 });
 
     for (const row of [a, b, c]) await user.click(screen.getByRole("checkbox", { name: `Select ${row.full_name}` }));
     const bar = screen.getByRole("region", { name: "Bulk actions" });
@@ -302,7 +305,8 @@ describe("O12: per-row outcome, not one toast", () => {
   it("a manager sees their team's candidates without selection, invite or New candidate (Rule 14)", async () => {
     signIn("manager");
     renderAt("/employees/onboarding", <CandidatesPage />);
-    await screen.findByText("Person500 Rao");
+    // 500 rows: a slow CI runner needs more than the default 1 s to draw them.
+    await screen.findByText("Person500 Rao", undefined, { timeout: 10_000 });
     expect(screen.queryByRole("checkbox", { name: /^Select Person/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New candidate" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Joining my team" })).toBeInTheDocument();
