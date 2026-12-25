@@ -2,7 +2,7 @@ import functools
 import hashlib
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import jwt
 from argon2 import PasswordHasher
@@ -127,3 +127,13 @@ def generate_refresh_token() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def issue_invite_token(days: int | None = None) -> tuple[str, str, datetime]:
+    """THE one way an invite link's secret is made (package 21, O13): the raw secret for
+    the link, the SHA-256 hash that is stored, and when it stops working. Employee
+    activation and candidate invites both call this; only the hash ever reaches the
+    database, and the raw secret only ever reaches the email."""
+    raw = generate_refresh_token()
+    valid_days = settings.INVITE_TOKEN_EXPIRE_DAYS if days is None else days
+    return raw, hash_token(raw), utcnow() + timedelta(days=valid_days)

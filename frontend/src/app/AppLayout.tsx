@@ -457,6 +457,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { label: "Org chart", icon: "🌳", to: "/org-chart" },
     { label: "Announcements", icon: "📢", to: "/announcements" },
     { label: "Exit clearance queue", icon: "🚪", to: "/exits/clearance" },
+    { label: "Onboarding", icon: "🧭", to: "/employees/onboarding" },
     { label: "Audit log", icon: "📜", to: "/settings/audit-log" },
     { label: "Company & Locale", icon: "🏛️", to: "/settings/company" },
     { label: "Groups", icon: "👪", to: "/settings/groups" },

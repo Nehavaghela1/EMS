@@ -118,9 +118,15 @@ export const MODULE_NAV: ModuleNav[] = [
         { label: "My documents", to: "/letters", need: need("hr.letters", "view", ANY) },
         { label: "My requests", to: "/profile/changes", need: need("hr.profile_changes", "view", ANY) },
       ],
-      team: [{ label: "My team", to: "/employees", need: need("hr.employees", "view", TEAM) }],
+      team: [
+        { label: "My team", to: "/employees", need: need("hr.employees", "view", TEAM) },
+        // Package 21 (O3): a manager sees the candidates joining their own team.
+        { label: "Joining my team", to: "/employees/onboarding", need: need("hr.onboarding", "view", TEAM) },
+      ],
       org: [
         { label: "Directory", to: "/employees", need: need("hr.employees", "view", ORG) },
+        // Package 21 (O1, O2): one item; its four pages carry their own sub-navigation.
+        { label: "Onboarding", to: "/employees/onboarding", need: need("hr.onboarding", "view", ORG) },
         { label: "Offboarding", to: "/exits/clearance", need: need("hr.clearance", "view", ORG) },
         { label: "Groups", to: "/settings/groups", need: need("hr.groups", "view", ORG) },
       ],
@@ -262,7 +268,7 @@ export const NOT_BUILT_YET: Record<string, Partial<Record<NavScope, string[]>>> 
   home: { team: ["Department dashboard"] },
   employees: {
     team: ["Team documents", "Probation due"],
-    org: ["Insights", "HR Process", "Delegation", "Onboarding"],
+    org: ["Insights", "HR Process", "Delegation"],
   },
   leave: { my: ["Apply", "My balance", "My requests"], team: ["Team balances"], org: ["Leave reports"] },
   attendance: { my: ["Regularize"], team: ["Approvals"], org: ["Rotation", "Penalties"] },

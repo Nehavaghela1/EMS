@@ -37,6 +37,7 @@ from app.core.document_layouts import (
     PORTAL_DOCUMENT_CHOICES,
 )
 from app.core.exit_reasons import EXIT_REASONS
+from app.core.onboarding_documents import CANDIDATE_DETAIL_FIELDS, ONBOARDING_DOCUMENT_TYPES
 from app.modules.identity.models import PermissionLevel
 
 
@@ -1189,6 +1190,10 @@ _SETTINGS: tuple[SettingSpec, ...] = (
             minimum=Decimal("0"),
             maximum=Decimal("365"),
             permission="company.notice_period",
+            # Package 21 (box 4): a department, location or employment type may have its
+            # own notice period, read for each new hire through the override engine.
+            overridable=True,
+            override_scopes=("department", "location", "employment_type"),
         )
         for level in ("L1", "L2", "L3")
     ),
@@ -2019,7 +2024,375 @@ def _payslip_template_assignment() -> SettingSpec:
     )
 
 
-_SETTINGS = (*_SETTINGS, *_PAYSLIP_TEMPLATE_SETTINGS, _payslip_template_assignment())
+def _uuid_text(spec: SettingSpec, raw: Any) -> str:
+    """A ``custom_validator`` for a choice whose custom value names a row by its id."""
+    import uuid as _uuid
+
+    try:
+        return str(_uuid.UUID(str(raw)))
+    except ValueError as exc:
+        raise InvalidSettingValue(f"{spec.label} must name a template.") from exc
+
+
+_ONBOARD = "hr.onboarding_setup"
+_GATE3 = ("block", "warn", "off")
+
+#: Package 21: box 3 (Onboarding). Every setting here is read by the onboarding service
+#: or the probation decision; nothing on this list is a switch that does nothing (Rule
+#: 14). Rejected candidates and why are in PACKAGE_LOG "Package 21".
+_ONBOARDING_SETTINGS: tuple[SettingSpec, ...] = (
+    # -- Pre-joining -------------------------------------------------------------
+    SettingSpec(
+        key="onboarding.portal_access_days",
+        section="onboarding",
+        box="onboarding",
+        page="pre_joining",
+        label="When a candidate can be converted",
+        description=(
+            "Converting a candidate creates their employee record and sends their account "
+            "invitation, so it gives them the employee portal. This sets how many days "
+            "before the joining date that may happen."
+        ),
+        type=SettingType.choice,
+        default="7",
+        choices=("any_time", "30", "14", "7", "3", "1", "0"),
+        choice_labels={
+            "any_time": "Any time",
+            "30": "30 days before joining",
+            "14": "14 days before joining",
+            "7": "7 days before joining",
+            "3": "3 days before joining",
+            "1": "The day before joining",
+            "0": "On the joining date",
+        },
+        consequence={
+            "any_time": "A candidate can be converted, and get the portal, whenever HR is ready.",
+            "30": "Conversion, and portal access, opens 30 days before the joining date.",
+            "14": "Conversion, and portal access, opens 14 days before the joining date.",
+            "7": "Conversion, and portal access, opens 7 days before the joining date.",
+            "3": "Conversion, and portal access, opens 3 days before the joining date.",
+            "1": "Conversion, and portal access, opens the day before the joining date.",
+            "0": "Conversion, and portal access, opens only on the joining date itself.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 365),
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.invite_link_valid_days",
+        section="onboarding",
+        box="onboarding",
+        page="pre_joining",
+        label="Invite link works for",
+        description="Days a candidate's invite link works. Re-inviting starts a fresh link.",
+        type=SettingType.integer,
+        default=14,
+        minimum=Decimal("1"),
+        maximum=Decimal("90"),
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.default_invite_timing",
+        section="onboarding",
+        box="onboarding",
+        page="pre_joining",
+        label="When an invite goes, unless chosen",
+        description="What the invite screen starts on. HR can still pick another time.",
+        type=SettingType.choice,
+        default="now",
+        choices=("now", "week_before_joining", "day_before_joining"),
+        choice_labels={
+            "now": "Send now",
+            "week_before_joining": "A week before joining",
+            "day_before_joining": "The day before joining",
+        },
+        consequence={
+            "now": "Invites go out as soon as HR presses Invite.",
+            "week_before_joining": "Invites are scheduled for 7 days before each joining "
+            "date and can be cancelled until then.",
+            "day_before_joining": "Invites are scheduled for the day before each joining "
+            "date and can be cancelled until then.",
+        },
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.required_candidate_details",
+        section="onboarding",
+        box="onboarding",
+        page="pre_joining",
+        label="Details the candidate must give",
+        description="The pre-joining form cannot be submitted without these.",
+        type=SettingType.choices,
+        default=[
+            "date_of_birth",
+            "current_address",
+            "emergency_contact_name",
+            "emergency_contact_phone",
+        ],
+        choices=tuple(CANDIDATE_DETAIL_FIELDS),
+        choice_labels=dict(CANDIDATE_DETAIL_FIELDS),
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.invite_template",
+        section="onboarding",
+        box="onboarding",
+        page="pre_joining",
+        label="Invite email template",
+        description=(
+            "Which invite template a candidate gets. Set it for a department, location or "
+            "employment type on the Onboarding templates page to give them their own."
+        ),
+        type=SettingType.choice,
+        default="default",
+        choices=("default",),
+        choice_labels={"default": "The template marked as default"},
+        consequence={"default": "Candidates get the invite template marked as the default."},
+        allow_custom=True,
+        custom_validator=_uuid_text,
+        overridable=True,
+        override_scopes=("department", "location", "employment_type"),
+        permission=_ONBOARD,
+    ),
+    # -- Documents checklist -----------------------------------------------------
+    SettingSpec(
+        key="onboarding.mandatory_documents",
+        section="onboarding_documents",
+        box="onboarding",
+        page="documents",
+        label="Mandatory documents",
+        description="Every new candidate's checklist asks for these, marked mandatory.",
+        type=SettingType.choices,
+        default=["id_proof", "address_proof", "photo"],
+        choices=tuple(ONBOARDING_DOCUMENT_TYPES),
+        choice_labels=dict(ONBOARDING_DOCUMENT_TYPES),
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.optional_documents",
+        section="onboarding_documents",
+        box="onboarding",
+        page="documents",
+        label="Optional documents",
+        description="Asked for too, but never block anything. A type in both lists is mandatory.",
+        type=SettingType.choices,
+        default=["education_certificates", "previous_employment", "bank_proof"],
+        choices=tuple(ONBOARDING_DOCUMENT_TYPES),
+        choice_labels=dict(ONBOARDING_DOCUMENT_TYPES),
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.document_verifier",
+        section="onboarding_documents",
+        box="onboarding",
+        page="documents",
+        label="Who verifies documents",
+        description="Who may mark a candidate's document verified or rejected.",
+        type=SettingType.choice,
+        default="hr",
+        choices=("hr", "hr_or_manager"),
+        choice_labels={"hr": "HR only", "hr_or_manager": "HR or the reporting manager"},
+        consequence={
+            "hr": "Only HR verifies or rejects documents; managers see them read-only.",
+            "hr_or_manager": "HR, or the manager the candidate will report to, verifies "
+            "or rejects documents.",
+        },
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.mandatory_documents_gate",
+        section="onboarding_documents",
+        box="onboarding",
+        page="documents",
+        label="Mandatory documents not verified",
+        description="What happens on Convert while a mandatory document is not verified.",
+        type=SettingType.choice,
+        default="block",
+        choices=_GATE3,
+        choice_labels={"block": "Block conversion", "warn": "Warn", "off": "Do not check"},
+        consequence={
+            "block": "Block conversion: the candidate cannot become an employee until every "
+            "mandatory document is verified.",
+            "warn": "Warn: Convert lists the missing documents and goes ahead only when HR "
+            "confirms.",
+            "off": "Do not check: conversion goes ahead whatever the documents say.",
+        },
+        permission=_ONBOARD,
+    ),
+    # -- Tasks and buddy ---------------------------------------------------------
+    SettingSpec(
+        key="onboarding.blocking_tasks_gate",
+        section="onboarding_tasks",
+        box="onboarding",
+        page="tasks_buddy",
+        label="Blocking tasks still open",
+        description="What happens on Convert while a task marked 'blocks conversion' is open.",
+        type=SettingType.choice,
+        default="block",
+        choices=_GATE3,
+        choice_labels={"block": "Block conversion", "warn": "Warn", "off": "Do not check"},
+        consequence={
+            "block": "Block conversion: every task marked as blocking must be done or "
+            "skipped first.",
+            "warn": "Warn: Convert lists the open tasks and goes ahead only when HR confirms.",
+            "off": "Do not check: the 'blocks conversion' mark on a task is ignored.",
+        },
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.task_due_from",
+        section="onboarding_tasks",
+        box="onboarding",
+        page="tasks_buddy",
+        label="Task due dates count from",
+        description="The day a task's due offset (for example -3 or +5 days) counts from.",
+        type=SettingType.choice,
+        default="joining_date",
+        choices=("joining_date", "task_created"),
+        choice_labels={"joining_date": "The joining date", "task_created": "The day it is created"},
+        consequence={
+            "joining_date": "A task due at -3 days is due three days before the joining date.",
+            "task_created": "A task due at +3 days is due three days after it is created "
+            "(on invite or conversion); a negative offset means the day it is created.",
+        },
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.manager_task_fallback",
+        section="onboarding_tasks",
+        box="onboarding",
+        page="tasks_buddy",
+        label="Manager tasks with no manager",
+        description="Who gets a manager's checklist task when the candidate has no manager.",
+        type=SettingType.choice,
+        default="hr",
+        choices=("hr", "admin", "keep"),
+        choice_labels={"hr": "HR", "admin": "The company admin", "keep": "Leave it to the manager"},
+        consequence={
+            "hr": "The task is created for HR instead.",
+            "admin": "The task is created for the company admin instead.",
+            "keep": "The task stays a manager task and waits until a manager is set.",
+        },
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.buddy_rule",
+        section="onboarding_tasks",
+        box="onboarding",
+        page="tasks_buddy",
+        label="Onboarding buddy",
+        description="How a new joiner gets a buddy: a colleague they can ask anything.",
+        type=SettingType.choice,
+        default="none",
+        choices=("none", "hr_picks", "senior_in_department"),
+        choice_labels={
+            "none": "No buddy",
+            "hr_picks": "HR picks one",
+            "senior_in_department": "The longest-serving colleague in their department",
+        },
+        consequence={
+            "none": "Candidates have no buddy and the buddy field is not shown.",
+            "hr_picks": "HR chooses a buddy on the candidate record.",
+            "senior_in_department": "On conversion, unless HR chose one, the buddy is the "
+            "longest-serving active employee in the same department, other than the manager.",
+        },
+        permission=_ONBOARD,
+    ),
+    # -- Probation ---------------------------------------------------------------
+    SettingSpec(
+        key="onboarding.probation_months",
+        section="probation",
+        box="onboarding",
+        page="probation",
+        label="Probation length",
+        description=(
+            "The probation a converted candidate starts with, from their joining date. Set "
+            "it for a department, location or employment type to give them their own."
+        ),
+        type=SettingType.choice,
+        default="6",
+        choices=("0", "3", "6", "12"),
+        choice_labels={"0": "No probation", "3": "3 months", "6": "6 months", "12": "12 months"},
+        consequence={
+            "0": "Converted candidates start with no probation period.",
+            "3": "Probation ends 3 months after the joining date.",
+            "6": "Probation ends 6 months after the joining date.",
+            "12": "Probation ends 12 months after the joining date.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 24),
+        overridable=True,
+        override_scopes=("department", "location", "employment_type"),
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.probation_extensions",
+        section="probation",
+        box="onboarding",
+        page="probation",
+        label="Probation may be extended",
+        description="How many times one person's probation may be extended.",
+        type=SettingType.choice,
+        default="unlimited",
+        choices=("never", "once", "twice", "unlimited"),
+        choice_labels={
+            "never": "Never",
+            "once": "Once",
+            "twice": "Up to twice",
+            "unlimited": "As often as needed",
+        },
+        consequence={
+            "never": "A probation decision can confirm or not confirm, never extend.",
+            "once": "A probation can be extended one time; after that it must be decided.",
+            "twice": "A probation can be extended up to two times.",
+            "unlimited": "A probation can be extended as often as the decision maker chooses.",
+        },
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.probation_max_extension_months",
+        section="probation",
+        box="onboarding",
+        page="probation",
+        label="Longest single extension",
+        description="How far one extension may move the probation end date.",
+        type=SettingType.choice,
+        default="no_limit",
+        choices=("1", "3", "6", "no_limit"),
+        choice_labels={"1": "1 month", "3": "3 months", "6": "6 months", "no_limit": "No limit"},
+        consequence={
+            "1": "An extension may move the end date by at most 1 month.",
+            "3": "An extension may move the end date by at most 3 months.",
+            "6": "An extension may move the end date by at most 6 months.",
+            "no_limit": "An extension may set any later end date.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 24),
+        depends_on="onboarding.probation_extensions",
+        depends_on_values=("once", "twice", "unlimited"),
+        permission=_ONBOARD,
+    ),
+    SettingSpec(
+        key="onboarding.probation_reminder_days",
+        section="probation",
+        box="onboarding",
+        page="probation",
+        label="Remind HR before probation ends",
+        description="Days before a probation end date that HR and the owner are notified.",
+        type=SettingType.integer,
+        default=14,
+        minimum=Decimal("1"),
+        maximum=Decimal("60"),
+        permission=_ONBOARD,
+    ),
+)
+
+_SETTINGS = (
+    *_SETTINGS,
+    *_PAYSLIP_TEMPLATE_SETTINGS,
+    _payslip_template_assignment(),
+    *_ONBOARDING_SETTINGS,
+)
 
 SETTINGS: Mapping[str, SettingSpec] = {spec.key: spec for spec in _SETTINGS}
 

@@ -33,6 +33,10 @@ PUBLIC_ROUTES: set[tuple[str, str]] = {
     ("GET", "/api/v1/files/download/{file_id}"),
     ("GET", "/api/v1/industry-presets"),
     ("GET", "/health"),
+    # Package 21: a candidate's pre-joining form, keyed by the invite secret in the body.
+    ("POST", "/api/v1/onboarding/join/view"),
+    ("POST", "/api/v1/onboarding/join/details"),
+    ("POST", "/api/v1/onboarding/join/upload"),
 }
 
 PLATFORM_ROUTES: set[tuple[str, str]] = {
@@ -1187,4 +1191,52 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/platform/support/tickets/{ticket_id}/messages"): ROLES(UserRole.super_admin),
     ("PUT", "/api/v1/platform/support/tickets/{ticket_id}/status"): ROLES(UserRole.super_admin),
     ("POST", "/api/v1/platform/support/tickets/{ticket_id}/retry"): ROLES(UserRole.super_admin),
+    # Package 21: onboarding. hr.onboarding: owner and HR operate company-wide, a manager
+    # views their team; hr.onboarding_invite and hr.onboarding_setup: owner and HR only.
+    ("GET", "/api/v1/onboarding/config"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/onboarding/candidates"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("POST", "/api/v1/onboarding/candidates"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/onboarding/candidates/{candidate_id}"): ROLES(
+        UserRole.hr_admin, UserRole.manager
+    ),
+    ("PATCH", "/api/v1/onboarding/candidates/{candidate_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/onboarding/candidates/{candidate_id}/withdraw"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/onboarding/candidates/{candidate_id}/convert"): ROLES(UserRole.hr_admin),
+    (
+        "POST",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/verify",
+    ): ROLES(UserRole.hr_admin, UserRole.manager),
+    (
+        "POST",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/reject",
+    ): ROLES(UserRole.hr_admin, UserRole.manager),
+    (
+        "POST",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/upload",
+    ): ROLES(UserRole.hr_admin),
+    (
+        "GET",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/file",
+    ): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/onboarding/tasks"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("PUT", "/api/v1/onboarding/tasks/{task_id}/status"): ROLES(
+        UserRole.hr_admin, UserRole.manager
+    ),
+    ("POST", "/api/v1/onboarding/invites"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/onboarding/invites"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/onboarding/invites/{invite_id}/cancel"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/onboarding/invite-templates"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/onboarding/invite-templates/preview"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/onboarding/invite-templates"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/onboarding/invite-templates/{template_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/onboarding/invite-templates/{template_id}/default"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/onboarding/invite-templates/{template_id}"): ROLES(UserRole.hr_admin),
+    ("GET", "/api/v1/onboarding/task-templates"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/onboarding/task-templates"): ROLES(UserRole.hr_admin),
+    ("PUT", "/api/v1/onboarding/task-templates/{template_id}"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/onboarding/task-templates/{template_id}"): ROLES(UserRole.hr_admin),
+    # The candidate's own pre-joining form: no account yet, the invite secret in the body.
+    ("POST", "/api/v1/onboarding/join/view"): PUBLIC,
+    ("POST", "/api/v1/onboarding/join/details"): PUBLIC,
+    ("POST", "/api/v1/onboarding/join/upload"): PUBLIC,
 }

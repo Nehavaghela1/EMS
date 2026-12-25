@@ -206,6 +206,43 @@ _TEMPLATES = (
 
 TEMPLATES: Mapping[str, TemplateSpec] = {t.key: t for t in _TEMPLATES}
 
+#: Package 21 (O15–O18): the candidate invite email. Deliberately NOT in ``TEMPLATES``:
+#: a company keeps several named invite templates (``onboarding_invite_templates``) and
+#: edits them in the Onboarding area, not on the generic Templates screen. Same engine:
+#: these merge fields, ``render_text`` (an unknown or empty field renders empty, never
+#: as the raw ``{{ token }}``) and ``unknown_fields`` (refused on save).
+ONBOARDING_INVITE = TemplateSpec(
+    key="onboarding.invite",
+    label="Candidate invite email",
+    description="Sent to a candidate with the link to their pre-joining form.",
+    kind="email",
+    fields=(
+        MergeField("candidate.first_name", "The candidate's first name", "Asha"),
+        MergeField("candidate.full_name", "The candidate's full name", "Asha Rao"),
+        _COMPANY,
+        MergeField("candidate.joining_date", "Date of joining", "2027-01-04", "date"),
+        MergeField("candidate.role", "The role they are joining as", "Senior Accountant"),
+        MergeField("candidate.department", "The department they join", "Finance"),
+        MergeField(
+            "invite.link",
+            "The link to their pre-joining form (never shown in a preview)",
+            "https://ems.example/join#…",
+        ),
+        MergeField("invite.expires_on", "The last day the link works", "2027-01-01", "date"),
+        MergeField("sender.name", "Who sent the invite", "Priya Shah"),
+    ),
+    default_subject="Welcome to {{ company.name }}: your joining details",
+    default_body=(
+        "Hi {{ candidate.first_name }},\n\n"
+        "We are delighted that you are joining {{ company.name }} as {{ candidate.role }} "
+        "on {{ candidate.joining_date }}.\n\n"
+        "Before your first day, please fill in your details and upload your documents "
+        "here:\n{{ invite.link }}\n\n"
+        "The link works until {{ invite.expires_on }}.\n\n"
+        "Regards,\n{{ sender.name }}"
+    ),
+)
+
 
 def placeholders(text: str) -> set[str]:
     """Every merge field a text names."""

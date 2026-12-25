@@ -107,6 +107,12 @@ celery_app.conf.beat_schedule = {
     },
     # Package 19 (A3): a support ticket whose send failed, or was never queued, is tried
     # again every ten minutes, up to five attempts; the super admin sees each failure.
+    # Package 21 (O14): a scheduled candidate invite goes out on its day; cancellable
+    # until then.
+    "send-scheduled-candidate-invites-every-15-minutes": {
+        "task": "app.workers.tasks.hr.send_scheduled_candidate_invites_task",
+        "schedule": crontab(minute="*/15"),
+    },
     "retry-support-deliveries-every-10-minutes": {
         "task": "app.workers.tasks.platform.retry_support_deliveries_task",
         "schedule": crontab(minute="*/10"),

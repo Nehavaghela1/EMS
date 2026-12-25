@@ -30,6 +30,13 @@ ALLOW_LIST: dict[str, str] = {
         for key in SETTINGS
         if key.startswith("payslip_template.") or key == "payroll.payslip_template"
     },
+    # Package 21: box 3 (Onboarding) is drawn by the settings engine from the catalogue;
+    # the onboarding templates screen links to its pre_joining page for the overrides.
+    **{
+        key: "Settings engine: /settings/box/onboarding/<page>."
+        for key in SETTINGS
+        if key.startswith("onboarding.")
+    },
 }
 
 

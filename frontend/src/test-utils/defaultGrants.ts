@@ -160,6 +160,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "platform.list_export": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.notifications": {
       "level": "operate",
       "mode": "default",
@@ -254,11 +259,6 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "view",
       "mode": "default",
       "scope": "company"
-    },
-    "platform.list_export": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "own"
     }
   },
   "hr_admin": {
@@ -369,6 +369,21 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "hr.letters_issue": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.onboarding": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.onboarding_invite": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.onboarding_setup": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -487,37 +502,12 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
-    "performance.cycles": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.templates": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.multirater": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.publish": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "company"
-    },
     "performance.assignment": {
       "level": "configure",
       "mode": "default",
       "scope": "company"
     },
-    "performance.normalization": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.hike": {
+    "performance.cycles": {
       "level": "configure",
       "mode": "default",
       "scope": "company"
@@ -527,7 +517,27 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "performance.hike": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.multirater": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.normalization": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "performance.pips": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.publish": {
       "level": "operate",
       "mode": "default",
       "scope": "company"
@@ -539,6 +549,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "performance.summaries": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.templates": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -567,6 +582,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "platform.company_views": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "platform.dashboard": {
       "level": "view",
       "mode": "default",
@@ -592,6 +612,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "platform.list_export": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.notifications": {
       "level": "operate",
       "mode": "default",
@@ -607,11 +632,6 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
-    "platform.support": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "company"
-    },
     "platform.saved_views": {
       "level": "operate",
       "mode": "default",
@@ -619,6 +639,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "platform.search": {
       "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
+    "platform.support": {
+      "level": "operate",
       "mode": "default",
       "scope": "company"
     },
@@ -726,16 +751,6 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "configure",
       "mode": "default",
       "scope": "company"
-    },
-    "platform.company_views": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "platform.list_export": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "own"
     }
   },
   "manager": {
@@ -793,6 +808,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "operate",
       "mode": "default",
       "scope": "own"
+    },
+    "hr.onboarding": {
+      "level": "view",
+      "mode": "default",
+      "scope": "team"
     },
     "hr.pan": {
       "level": "operate",
@@ -859,12 +879,12 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "team"
     },
-    "performance.hike": {
+    "performance.goals": {
       "level": "operate",
       "mode": "default",
       "scope": "team"
     },
-    "performance.goals": {
+    "performance.hike": {
       "level": "operate",
       "mode": "default",
       "scope": "team"
@@ -916,6 +936,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "platform.jobs": {
       "level": "view",
+      "mode": "default",
+      "scope": "own"
+    },
+    "platform.list_export": {
+      "level": "operate",
       "mode": "default",
       "scope": "own"
     },
@@ -1013,11 +1038,6 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "view",
       "mode": "default",
       "scope": "company"
-    },
-    "platform.list_export": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "own"
     }
   },
   "owner": {
@@ -1156,6 +1176,21 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "hr.onboarding": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.onboarding_invite": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "hr.onboarding_setup": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "hr.pan": {
       "level": "operate",
       "mode": "default",
@@ -1271,37 +1306,12 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
-    "performance.cycles": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.templates": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.multirater": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.publish": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "company"
-    },
     "performance.assignment": {
       "level": "configure",
       "mode": "default",
       "scope": "company"
     },
-    "performance.normalization": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "performance.hike": {
+    "performance.cycles": {
       "level": "configure",
       "mode": "default",
       "scope": "company"
@@ -1311,7 +1321,27 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "performance.hike": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.multirater": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.normalization": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "performance.pips": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.publish": {
       "level": "operate",
       "mode": "default",
       "scope": "company"
@@ -1323,6 +1353,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "performance.summaries": {
       "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
+    "performance.templates": {
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -1351,6 +1386,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "own"
     },
+    "platform.company_views": {
+      "level": "configure",
+      "mode": "default",
+      "scope": "company"
+    },
     "platform.dashboard": {
       "level": "view",
       "mode": "default",
@@ -1376,6 +1416,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "platform.list_export": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "own"
+    },
     "platform.notifications": {
       "level": "operate",
       "mode": "default",
@@ -1391,11 +1436,6 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
-    "platform.support": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "company"
-    },
     "platform.saved_views": {
       "level": "operate",
       "mode": "default",
@@ -1403,6 +1443,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "platform.search": {
       "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
+    "platform.support": {
+      "level": "operate",
       "mode": "default",
       "scope": "company"
     },
@@ -1510,16 +1555,6 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "level": "configure",
       "mode": "default",
       "scope": "company"
-    },
-    "platform.company_views": {
-      "level": "configure",
-      "mode": "default",
-      "scope": "company"
-    },
-    "platform.list_export": {
-      "level": "operate",
-      "mode": "default",
-      "scope": "own"
     }
   }
 };

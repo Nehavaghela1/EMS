@@ -31,6 +31,7 @@ from app.modules.hr.router import (
 )
 from app.modules.identity.router import companies_router, users_router
 from app.modules.identity.router import router as auth_router
+from app.modules.onboarding.router import router as onboarding_router
 from app.modules.payroll.payrun_steps_router import payrun_steps_router
 from app.modules.payroll.router import (
     adjustments_router,
@@ -221,6 +222,7 @@ app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
 app.include_router(support_router, prefix=settings.API_V1_PREFIX)
 app.include_router(platform_support_router, prefix=settings.API_V1_PREFIX)
+app.include_router(onboarding_router, prefix=settings.API_V1_PREFIX)
 
 # One client, reused across requests (redis-py pools connections internally).
 # Short timeouts so a dead Redis makes /health fail fast, not hang.
