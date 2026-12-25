@@ -163,6 +163,24 @@ describe("who may reach each surface", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
   });
 
+  it("a box tile shows its setting count and how many were changed", async () => {
+    signIn("owner");
+    vi.spyOn(engineApi, "getEngineSettings").mockResolvedValue({
+      settings: [],
+      boxes: [
+        { ...ALL_BOXES.find((b) => b.id === "payroll")!, setting_count: 4, changed_count: 2 },
+        { ...ALL_BOXES.find((b) => b.id === "people")!, setting_count: 1, changed_count: 0 },
+      ],
+    });
+    openGuarded("/settings/hr", HrSettingsPage);
+    const region = await screen.findByRole("region", { name: "HR Settings boxes" });
+    const [payroll, people] = within(region).getAllByRole("link").filter((a) => a.getAttribute("href")?.startsWith("/settings/box/"));
+    expect(people).toHaveAttribute("href", "/settings/box/people");
+    expect(within(payroll).getByText("2 changed")).toBeInTheDocument();
+    expect(within(payroll).getByText("4 settings")).toBeInTheDocument();
+    expect(within(people).queryByText(/changed/)).not.toBeInTheDocument();
+  });
+
   it("a surface whose boxes are all hidden says so instead of drawing an empty grid", async () => {
     signIn("owner");
     vi.spyOn(engineApi, "getEngineSettings").mockResolvedValue({ settings: [], boxes: [] });

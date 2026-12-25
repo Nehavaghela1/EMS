@@ -12,14 +12,20 @@ import {
   SETTINGS_QUERY_KEY,
   type SearchResult,
 } from "../engine/api";
-import { BOX_ICONS, boxPath } from "../engine/boxes";
+import { boxPath } from "../engine/boxes";
 import { changedOn, valueLabel } from "../engine/format";
 import { downloadSettingsExport, ImportSettingsDrawer } from "../engine/ImportSettingsDrawer";
+import { SETTINGS_SURFACES, type SettingsSurface } from "../engine/surfaces";
+import { canOpen } from "../../../app/routeAccess";
+import { LinkTile } from "../components/SurfaceBoxGrid";
+
+const SURFACE_ICONS: Record<SettingsSurface, string> = { employee: "👤", manager: "🧑‍🤝‍🧑", hr: "👥", admin: "🏢" };
 
 /**
- * `/settings` (package 11, S19–S26): a grid of boxes, not a form. Only boxes holding a
- * setting this person may see are returned by the server, so an empty box or one they
- * may not open is never drawn (S21, S72). Search finds boxes and single settings (S22).
+ * `/settings`: the chooser. It links to each settings surface this person may open
+ * (`/settings/my`, `/team`, `/hr`, `/admin`); the boxes themselves live on those four
+ * screens. Search, "only what we changed", recent changes and import/export stay here
+ * because they cross every surface (S22).
  */
 export function SettingsHomePage() {
   const { user } = useAuth();
@@ -56,13 +62,8 @@ export function SettingsHomePage() {
   }, [term]);
 
   const boxes = all.data?.boxes ?? [];
-  const shownBoxes = useMemo(
-    () =>
-      term.length < 2
-        ? boxes
-        : boxes.filter((b) => `${b.name} ${b.description}`.toLowerCase().includes(term)),
-    [boxes, term],
-  );
+  // A surface is offered when it opens for this person (the same rule the route uses).
+  const surfaces = SETTINGS_SURFACES.filter((s) => canOpen(user, s.path));
   const changed = useMemo(
     () => (all.data?.settings ?? []).filter((s) => s.source === "company" || (s.override_count ?? 0) > 0),
     [all.data],
@@ -210,52 +211,10 @@ export function SettingsHomePage() {
       )}
 
       {all.data && !changedOnly && (
-        <section aria-label="Settings boxes" className="flex flex-col gap-3">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {shownBoxes.map((b) => (
-              <Link
-                key={b.id}
-                to={boxPath(b.id)}
-                className="settings-tile ems-rise-in flex gap-3 rounded-card border border-border bg-surface p-4 text-text-primary no-underline hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <span aria-hidden="true" className="text-2xl leading-none">
-                  {BOX_ICONS[b.id] ?? "⚙️"}
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col gap-1">
-                  <span className="flex items-center gap-2">
-                    <span className="text-body font-semibold">{b.name}</span>
-                    {b.changed_count > 0 && (
-                      <span
-                        className="rounded-full bg-accent-bg px-2 text-caption font-medium text-accent"
-                        title={`${b.changed_count} customised`}
-                      >
-                        {b.changed_count} changed
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-caption text-text-secondary">{b.description}</span>
-                  <span className="text-caption text-text-muted">
-                    {b.setting_count} setting{b.setting_count === 1 ? "" : "s"}
-                  </span>
-                </span>
-              </Link>
-            ))}
-            <Link
-              to="/settings/account"
-              className="settings-tile flex gap-3 rounded-card border border-border bg-surface p-4 text-text-primary no-underline hover:border-accent"
-            >
-              <span aria-hidden="true" className="text-2xl leading-none">
-                👤
-              </span>
-              <span className="flex flex-col gap-1">
-                <span className="text-body font-semibold">My account</span>
-                <span className="text-caption text-text-secondary">Your profile, password and sign-in security.</span>
-              </span>
-            </Link>
-          </div>
-          {term.length >= 2 && shownBoxes.length === 0 && (
-            <p className="m-0 text-caption text-text-muted">No box matches “{q.trim()}”.</p>
-          )}
+        <section aria-label="Settings areas" className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {surfaces.map((s) => (
+            <LinkTile key={s.id} to={s.path} icon={SURFACE_ICONS[s.id]} title={s.label} description={s.description} />
+          ))}
         </section>
       )}
 

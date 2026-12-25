@@ -177,21 +177,27 @@ beforeEach(() => {
 });
 
 describe("11 settings home", () => {
-  it("draws one tile per box the server returned, with its counts, and nothing else", async () => {
+  it("is the chooser: links to each settings surface this person may open, and draws no box tile", async () => {
     renderAt("/settings");
-    const grid = await screen.findByRole("region", { name: "Settings boxes" });
-    const tiles = within(grid).getAllByRole("link");
-    expect(tiles.map((t) => t.getAttribute("href"))).toEqual([
-      "/settings/box/payroll",
-      "/settings/box/people",
-      "/settings/account",
+    const areas = await screen.findByRole("region", { name: "Settings areas" });
+    expect(within(areas).getAllByRole("link").map((t) => t.getAttribute("href"))).toEqual([
+      "/settings/my",
+      "/settings/team",
+      "/settings/hr",
+      "/settings/admin",
     ]);
-    expect(within(tiles[0]).getByText("2 changed")).toBeInTheDocument();
-    expect(within(tiles[0]).getByText("4 settings")).toBeInTheDocument();
-    expect(within(tiles[1]).queryByText(/changed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Payroll/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Settings boxes" })).not.toBeInTheDocument();
   });
 
-  it("search filters the tiles and lists matching settings from the server, linking to the row", async () => {
+  it("an employee is offered only My Settings", async () => {
+    signIn("employee");
+    renderAt("/settings");
+    const areas = await screen.findByRole("region", { name: "Settings areas" });
+    expect(within(areas).getAllByRole("link").map((t) => t.getAttribute("href"))).toEqual(["/settings/my"]);
+  });
+
+  it("search lists matching settings from the server, linking to the row", async () => {
     const search = vi.spyOn(engineApi, "searchSettings").mockResolvedValue([
       {
         key: PAY_RULE.key,
@@ -205,7 +211,7 @@ describe("11 settings home", () => {
     ]);
     const user = userEvent.setup();
     renderAt("/settings");
-    await screen.findByRole("region", { name: "Settings boxes" });
+    await screen.findByRole("region", { name: "Settings areas" });
     await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "pay");
     const matches = await screen.findByRole("region", { name: "Matching settings" });
     expect(await within(matches).findByRole("link", { name: /Pay day/ })).toHaveAttribute(
@@ -213,13 +219,11 @@ describe("11 settings home", () => {
       "/settings/box/payroll/pay_basis#payroll.pay_day_rule",
     );
     expect(search).toHaveBeenCalledWith("pay");
-    const grid = screen.getByRole("region", { name: "Settings boxes" });
-    expect(within(grid).queryByRole("link", { name: /People/ })).not.toBeInTheDocument();
 
-    // Escape clears the search first, and the full grid comes back.
+    // Escape clears the search first, and the matches go away.
     await user.keyboard("{Escape}");
     expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("");
-    expect(within(screen.getByRole("region", { name: "Settings boxes" })).getByRole("link", { name: /People/ })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Matching settings" })).not.toBeInTheDocument();
   });
 
   it("'Only what we changed' lists the settings with a company value or an override", async () => {
@@ -251,7 +255,7 @@ describe("11 settings home", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Settings could not be loaded.");
     await user.click(within(alert).getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("region", { name: "Settings boxes" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Settings areas" })).toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(2);
   });
 
