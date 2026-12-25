@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ManagePayments } from "./ManagePayments";
 import { PayrollOutcome } from "./PayrollOutcome";
 import { ManagePayslips } from "./ManagePayslips";
+import { RunPaymentRecords } from "./RunPaymentRecords";
 import { PayrunSixStepShell } from "./PayrunSixStepShell";
 import { PayrunSummaryBand } from "./PayrunSummaryBand";
 import { PayrunActivityRail } from "./PayrunActivityRail";
@@ -189,6 +190,7 @@ export function PayrunSixStepSection({
           <div id="manage-payments">
             <ManagePayments runId={run.id} periodLabel={periodLabel} canOperate={canOperate} />
           </div>
+          <RunPaymentRecords runId={run.id} />
         </div>
       )}
     </section>

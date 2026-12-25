@@ -5,6 +5,7 @@ import { useToast } from "../../../app/toast-context";
 import { parseApiError } from "../../../shared/api/errors";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import { getStatutoryConfig, type StatutoryConfig } from "../api";
+import { PayoutAccountCard } from "./PayoutAccountCard";
 import {
   createPaymentBatch,
   deletePaymentBatch,
@@ -206,6 +207,7 @@ export function ManagePayments({
 
   return (
     <section aria-label="Manage payments" className="flex flex-col gap-4">
+      <PayoutAccountCard />
       <Card title={`Employee Payables — ${periodLabel}`}>
         <div className="flex flex-wrap items-baseline gap-6">
           <div>
