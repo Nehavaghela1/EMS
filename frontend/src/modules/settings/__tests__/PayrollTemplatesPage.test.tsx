@@ -315,12 +315,17 @@ describe("Settings → Payroll → Payslip and letter templates", () => {
     const save = vi.spyOn(payroll, "saveDocumentTemplate").mockResolvedValue(kinds()[0]);
     renderPage();
     await preview();
+    const drawn = vi.mocked(payroll.getPayslipPreviewData).mock.calls.length;
     const name = screen.getByLabelText("Template name");
     await user.clear(name);
     await user.type(name, "Head office");
+    // The preview redraws after the change; the name is never part of what it draws.
+    await waitFor(() => expect(vi.mocked(payroll.getPayslipPreviewData).mock.calls.length).toBeGreaterThan(drawn));
+    expect(vi.mocked(payroll.getPayslipPreviewData).mock.calls.map((c) => c[2])).not.toContainEqual(
+      expect.objectContaining({ name: expect.anything() }),
+    );
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(save).toHaveBeenCalledWith("payslip", "standard", { name: "Head office" });
-    expect(vi.mocked(payroll.getPayslipPreviewData).mock.lastCall?.[2]).toEqual({});
   });
 
   it("Set as default sends the kind and layout and says so", async () => {
