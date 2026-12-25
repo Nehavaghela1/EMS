@@ -185,6 +185,12 @@ export function AppraisalCycleDetailPage() {
           ))}
       </div>
 
+      {tab === "setup" && cycle.state === "draft" && cycle.steps.length > 0 && cycle.steps.every((s) => s.completed) && (
+        // The cycle never starts by itself: say what to do once the last step is done.
+        <p role="status" className="m-0 rounded-control bg-accent-bg px-3 py-2 text-body text-accent">
+          All steps done — click Submit cycle, then Start cycle.
+        </p>
+      )}
       {tab === "setup" && (
         <StepGate
           steps={cycle.steps.map((s) => ({
