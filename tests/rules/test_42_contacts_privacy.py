@@ -129,11 +129,12 @@ def test_T5_T7_privacy_celebrations_and_isolation(
     # Update privacy choices
     p = client.put(
         "/api/v1/me/privacy",
-        json={"share_birthday": False, "share_anniversary": True, "share_mobile": False},
+        json={"birthday": "hr", "work_anniversary": "company", "mobile_number": "hr"},
         headers=company_a.employee_headers,
     )
-    assert p.status_code == 200
-    assert p.json()["share_birthday"] is False
+    assert p.status_code == 200, p.text
+    choices = {f["field"]: f["choice"] for f in p.json()["fields"]}
+    assert choices == {"birthday": "hr", "work_anniversary": "company", "mobile_number": "hr"}
 
     # Celebrations endpoint works
     cel = client.get("/api/v1/people/celebrations?days=7", headers=company_a.hr_headers)
