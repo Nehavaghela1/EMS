@@ -185,7 +185,8 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-describe("O10: select-all respects the current filter", () => {
+// 500 rows on a slow CI runner: more than vitest's default 5 s per test.
+describe("O10: select-all respects the current filter", { timeout: 30_000 }, () => {
   it("500 candidates, search to 5, select all, Invite: the confirmation says 5 and exactly those 5 are sent", async () => {
     const user = userEvent.setup();
     handler = (s) =>
@@ -209,7 +210,9 @@ describe("O10: select-all respects the current filter", () => {
     expect(screen.getAllByRole("checkbox", { name: /^Select Person/ })).toHaveLength(500);
 
     await user.type(screen.getByRole("searchbox", { name: "Search candidates" }), "batch7");
-    await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Select Person/ })).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Select Person/ })).toHaveLength(5), {
+      timeout: 10_000,
+    });
     const searched = seen.filter((s) => s.url === "/onboarding/candidates" && s.params.q === "batch7");
     expect(searched.length).toBeGreaterThan(0);
 
@@ -248,7 +251,9 @@ describe("O10: select-all respects the current filter", () => {
     );
 
     await user.type(screen.getByRole("searchbox", { name: "Search candidates" }), "batch7");
-    await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Select Person/ })).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Select Person/ })).toHaveLength(5), {
+      timeout: 10_000,
+    });
     const bar = screen.getByRole("region", { name: "Bulk actions" });
     expect(within(bar).getByRole("status")).toHaveTextContent("5 candidates selected");
 

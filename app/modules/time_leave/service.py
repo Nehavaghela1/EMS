@@ -22,6 +22,7 @@ from app.core.pagination import PageParams
 from app.core.regions import COUNTRY_REGIONS_MAP
 from app.core.roles import HR_LEVEL_ROLES
 from app.core.time import utcnow
+from app.core.timezone import company_timezone, local_date
 from app.core.upload_validation import validate_document_upload
 from app.modules.hr.models import Employee, ResignationStatus
 from app.modules.hr.repository import DepartmentRepository, EmployeeRepository
@@ -1214,9 +1215,12 @@ class AttendanceService:
         effective_in = check_in or record.check_in
         if check_out is not None and effective_in is not None and check_out <= effective_in:
             raise ValidationError("The check-out time must be after the check-in time.")
-        if check_in is not None and check_in.date() != record.date:
+        # The record's date is the company's date, so each time is read on the company's
+        # clock, whatever zone it was sent or stored in.
+        zone = company_timezone(self.db, record.company_id)
+        if check_in is not None and local_date(check_in, zone) != record.date:
             raise ValidationError("The check-in time must fall on the date of the record.")
-        if check_out is not None and check_out.date() not in (
+        if check_out is not None and local_date(check_out, zone) not in (
             record.date,
             record.date + timedelta(days=1),
         ):

@@ -335,6 +335,7 @@ Decisions the next package inherits:
 - A device signed out by the device limit has its session ended (expiry), not revoked, so it is not taken for a stolen token (which would sign the person out everywhere).
 
 B8 fixed here (CI was red from 00:00 to 05:30 IST): nine test files now use the company's date (`tests/date_helpers`), and `OnboardingService._merge_values` writes the invite expiry in the company's time zone (an IST user saw a day earlier after midnight). The 500-candidate vitest waits up to 10 s (slow CI runner).
+Two more app bugs hidden by a local database on IST (CI's is UTC): a regularization time is now judged on the company's clock (an entry between 00:00 and 05:30 IST was refused as "not on the record's date"), and a pushed hike's effective date is the company's date of `hike_push_at`. Full preflight green with `PGTZ=UTC` at 01:30 IST: 810 fast + 3528, vitest 920.
 
 Known problems left open:
 - Timesheet settings (package 14) are not company-aware: `TimeService._get_setting` returns catalogue defaults, and the time router passes a sync session to async service code (BLOCKERS B30). So `locale.week_start_day` reaches the timesheet screens through `/auth/me`, not the server's weekly grid.
