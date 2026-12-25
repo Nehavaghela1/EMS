@@ -6,7 +6,7 @@ import { apiClient } from "../../app/api-client";
  * decided by the server (platform service), never by what this client sends.
  */
 
-export type SavedViewEntity = "employees" | "departments" | "designations" | "leaves" | "attendance" | "assets";
+export type SavedViewEntity = "employees" | "departments" | "designations" | "leaves" | "attendance" | "assets" | "support_tickets";
 export type SavedViewVisibility = "private" | "everyone" | "specific";
 export type CriterionOperator =
   | "equals"

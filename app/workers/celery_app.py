@@ -105,4 +105,10 @@ celery_app.conf.beat_schedule = {
         "task": "app.workers.tasks.performance.push_due_hikes_task",
         "schedule": crontab(),
     },
+    # Package 19 (A3): a support ticket whose send failed, or was never queued, is tried
+    # again every ten minutes, up to five attempts; the super admin sees each failure.
+    "retry-support-deliveries-every-10-minutes": {
+        "task": "app.workers.tasks.platform.retry_support_deliveries_task",
+        "schedule": crontab(minute="*/10"),
+    },
 }

@@ -26,6 +26,10 @@ export const ROUTE_ACCESS = {
   "/admin/payroll": { roles: ["super_admin"], reason: PLATFORM },
   "/admin/activity": { roles: ["super_admin"], reason: PLATFORM },
   "/admin/health": { roles: ["super_admin"], reason: PLATFORM },
+  // Package 19 (S52): where tickets go and the desk. GET /platform/support/* (super admin).
+  "/admin/support": { roles: ["super_admin"], reason: PLATFORM },
+  // Package 19 (S46): GET /support/tickets (support_router.py).
+  "/settings/support": { key: "platform.support", level: "view", scope: "company" },
 
   "/attendance": { key: "time_leave.attendance", level: "view" },
   "/leaves": { key: "time_leave.leaves", level: "view" },

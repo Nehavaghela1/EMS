@@ -584,3 +584,100 @@ class ApprovalDelegation(TenantBase):
     created_by: Mapped[uuid.UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
+
+
+# -- support (package 19, SETTINGS_SPEC S46–S52) ----------------------------------------
+
+SUPPORT_TICKET_STATUSES = ("open", "in_progress", "waiting_on_company", "resolved", "closed")
+SUPPORT_DELIVERY_STATUSES = ("pending", "sent", "failed")
+SUPPORT_MESSAGE_SIDES = ("company", "support")
+
+
+class SupportTicket(TenantBase):
+    """RLS: Yes. A ticket a company admin raised to the product's support team (S46).
+    Saved before any send is tried, so a failed send never loses it (A3); the delivery
+    columns record what happened and drive the retry."""
+
+    __tablename__ = "support_tickets"
+    __table_args__ = (
+        Index("ix_support_tickets_company_id", "company_id"),
+        Index("uq_support_tickets_company_number", "company_id", "number", unique=True),
+        Index("ix_support_tickets_delivery_status", "delivery_status"),
+        CheckConstraint(
+            _in_list("status", SUPPORT_TICKET_STATUSES), name="ck_support_tickets_status"
+        ),
+        CheckConstraint(
+            _in_list("delivery_status", SUPPORT_DELIVERY_STATUSES),
+            name="ck_support_tickets_delivery_status",
+        ),
+    )
+
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="open")
+    raised_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    attachment_file_ids: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    delivery_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="pending"
+    )
+    delivery_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    #: Why the last send failed, in words safe to show the super admin (never a secret).
+    delivery_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SupportTicketMessage(TenantBase):
+    """RLS: Yes. One reply in a ticket's thread (S51), from the company or from support."""
+
+    __tablename__ = "support_ticket_messages"
+    __table_args__ = (
+        Index("ix_support_ticket_messages_company_id", "company_id"),
+        Index("ix_support_ticket_messages_ticket", "ticket_id"),
+        CheckConstraint(
+            _in_list("side", SUPPORT_MESSAGE_SIDES), name="ck_support_ticket_messages_side"
+        ),
+    )
+
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    author_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    side: Mapped[str] = mapped_column(String(10), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class SupportDestination(TimeStampedBase):
+    """RLS: No — platform configuration (S48), read and written only through the super
+    admin's platform routes and the delivery task; no company route selects it. The row
+    with ``company_id`` NULL is the platform default; a row with a company is that
+    company's override (S49)."""
+
+    __tablename__ = "support_destinations"
+    __table_args__ = (
+        Index(
+            "uq_support_destinations_company",
+            "company_id",
+            unique=True,
+            postgresql_where=text("company_id IS NOT NULL"),
+        ),
+    )
+
+    company_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=True
+    )
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    subject_template: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    body_template: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )

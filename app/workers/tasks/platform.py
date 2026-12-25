@@ -295,3 +295,37 @@ def sweep_calendar_reminders_task() -> dict[str, int]:
         raise
     finally:
         db.close()
+
+
+@celery_app.task(name="app.workers.tasks.platform.deliver_support_ticket_task")
+def deliver_support_ticket_task(ticket_id: str) -> dict:
+    """Package 19 (A3): send one saved support ticket. The ticket is committed before
+    this is queued, so a failure here only marks it failed for the retry sweep."""
+    from app.modules.platform.support_service import SupportDeliveryService
+
+    db = get_task_db_session()
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        status = SupportDeliveryService(db).deliver(uuid.UUID(ticket_id))
+        return {"status": status}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.tasks.platform.retry_support_deliveries_task")
+def retry_support_deliveries_task() -> dict:
+    """Package 19 (A3): every ten minutes, retry tickets still pending or failed."""
+    from app.modules.platform.support_service import SupportDeliveryService
+
+    db = get_task_db_session()
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        return {"tried": SupportDeliveryService(db).retry_due()}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

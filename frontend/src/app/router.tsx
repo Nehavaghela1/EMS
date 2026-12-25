@@ -102,6 +102,8 @@ import { MySettingsPage } from "../modules/settings/pages/MySettingsPage";
 import { TeamSettingsPage } from "../modules/settings/pages/TeamSettingsPage";
 import { HrSettingsPage } from "../modules/settings/pages/HrSettingsPage";
 import { AdminSettingsPage } from "../modules/settings/pages/AdminSettingsPage";
+import { SupportPage } from "../modules/settings/support/SupportPage";
+import { PlatformSupportPage } from "../modules/platform/pages/PlatformSupportPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
@@ -236,6 +238,22 @@ export function AppRouter() {
         element={
           <Protected path="/admin/health">
             <PlatformHealthPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/admin/support"
+        element={
+          <Protected path="/admin/support">
+            <PlatformSupportPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/support"
+        element={
+          <Protected path="/settings/support">
+            <SupportPage />
           </Protected>
         }
       />

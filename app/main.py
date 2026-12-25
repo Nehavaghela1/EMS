@@ -89,6 +89,7 @@ from app.modules.platform.router import (
     templates_router,
 )
 from app.modules.platform.router import router as jobs_router
+from app.modules.platform.support_router import platform_support_router, support_router
 from app.modules.projects.router import router as projects_router
 from app.modules.time_leave.router import (
     attendance_policies_router,
@@ -218,6 +219,8 @@ app.include_router(performance_skills_router, prefix=settings.API_V1_PREFIX)
 app.include_router(performance_methods_router, prefix=settings.API_V1_PREFIX)
 app.include_router(assets_router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat_router, prefix=settings.API_V1_PREFIX)
+app.include_router(support_router, prefix=settings.API_V1_PREFIX)
+app.include_router(platform_support_router, prefix=settings.API_V1_PREFIX)
 
 # One client, reused across requests (redis-py pools connections internally).
 # Short timeouts so a dead Redis makes /health fail fast, not hang.

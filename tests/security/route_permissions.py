@@ -1896,4 +1896,21 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/performance/review-extensions/{extension_id}/decide"): RouteRequirement(
         "performance.cycles", PermissionLevel.operate, PermissionScope.company
     ),
+    # Package 19 (S46, S51): the company admin's support tickets. Reading is view, raising
+    # and replying is operate; both company-wide (the company's tickets, not one person's).
+    ("GET", "/api/v1/support/categories"): RouteRequirement(
+        "platform.support", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/support/tickets"): RouteRequirement(
+        "platform.support", PermissionLevel.view, PermissionScope.company
+    ),
+    ("GET", "/api/v1/support/tickets/{ticket_id}"): RouteRequirement(
+        "platform.support", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/support/tickets"): RouteRequirement(
+        "platform.support", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/support/tickets/{ticket_id}/messages"): RouteRequirement(
+        "platform.support", PermissionLevel.operate, PermissionScope.company
+    ),
 }

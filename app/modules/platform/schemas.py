@@ -676,7 +676,7 @@ class ImportResultOut(BaseModel):
 # --- Saved views (Zoho "Create View") ---
 
 SavedViewEntity = Literal[
-    "employees", "departments", "designations", "leaves", "attendance", "assets"
+    "employees", "departments", "designations", "leaves", "attendance", "assets", "support_tickets"
 ]
 SavedViewVisibilityValue = Literal["private", "everyone", "specific"]
 SavedViewOperator = Literal[

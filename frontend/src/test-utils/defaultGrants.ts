@@ -602,6 +602,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "mode": "default",
       "scope": "company"
     },
+    "platform.support": {
+      "level": "operate",
+      "mode": "default",
+      "scope": "company"
+    },
     "platform.saved_views": {
       "level": "operate",
       "mode": "default",
@@ -1363,6 +1368,11 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
     },
     "platform.regions": {
       "level": "view",
+      "mode": "default",
+      "scope": "company"
+    },
+    "platform.support": {
+      "level": "operate",
       "mode": "default",
       "scope": "company"
     },

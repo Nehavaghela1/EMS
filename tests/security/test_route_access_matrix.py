@@ -12,6 +12,7 @@ from tests.conftest import _make_tenant, _make_user_headers
 from tests.security.route_policy import (
     AUTH_ROUTES,
     AUTHENTICATED,
+    HIDDEN_PLATFORM_ROUTES,
     PLATFORM_ROUTES,
     POLICY,
     PUBLIC,
@@ -202,9 +203,11 @@ def test_wrong_role_returns_403(client: TestClient, discovered_routes, role_test
         for role in disallowed_roles:
             headers = role_test_headers[role]
             response = client.request(m, resolved_path, headers=headers)
-            if response.status_code != 403:
+            # S52: a hidden platform route answers a company user 404, not 403.
+            expected = 404 if (m, p) in HIDDEN_PLATFORM_ROUTES else 403
+            if response.status_code != expected:
                 failures.append(
-                    f"Expected 403 for {role.value} on {m} {p} (resolved: {resolved_path}), "
+                    f"Expected {expected} for {role.value} on {m} {p} (resolved: {resolved_path}), "
                     f"got {response.status_code}: {response.text[:100]}"
                 )
 
