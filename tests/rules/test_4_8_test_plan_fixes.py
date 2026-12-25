@@ -12,7 +12,7 @@ from datetime import date, timedelta
 
 from app.core.time import utcnow
 from app.modules.identity.models import UserRole
-from tests.integration.test_leaves import _create_leave_type
+from tests.integration.test_leaves import _create_leave_type, _leave_year_starts_this_month
 from tests.rules.test_4_2_punch import CHECK_IN, CHECK_OUT, _create_employee, _link_user_to_employee
 from tests.rules.test_4_3_regularization import ATT, _at, _day, _record, org
 
@@ -91,6 +91,7 @@ def _next_weekday(days: int = 7):
 
 
 def test_half_day_leave_needs_a_session(client, db, org) -> None:
+    _leave_year_starts_this_month(db, org["ctx"])  # B26
     lt = _leave_type(client, org["ctx"].hr_headers)
     day = _next_weekday().isoformat()
     base = {

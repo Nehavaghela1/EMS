@@ -9,8 +9,10 @@ from datetime import timedelta
 
 from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
+from app.core.timezone import company_today
+from app.db.rls import bind_tenant_to_session
 from app.modules.hr.models import Employee
-from app.modules.identity.models import User, UserRole
+from app.modules.identity.models import CompanySettings, LeaveYearType, User, UserRole
 from app.modules.time_leave.models import Attendance
 from tests.date_helpers import past_working_day
 
@@ -63,18 +65,48 @@ def _next_weekday(iso_weekday: int, start_offset: int = 1):
     return d
 
 
-def _next_friday_through_monday():
+def _next_friday_through_monday(db, ctx):
+    """Set the company's leave year to start this month; return the next Fri-Mon."""
+    _leave_year_starts_this_month(db, ctx)
     friday = _next_weekday(5)
     return friday, friday + timedelta(days=3)
 
 
-def _next_monday_through_friday():
+def _next_mon_fri():
+    """The next Monday to Friday after today. Pure dates: it sets nothing.
+
+    No look-back: a window moved into the past is refused as "in the past".
+    Whether the window sits in one leave year depends on the company's leave
+    year, so on its own this is safe only where the test has made sure of
+    that (a calendar-year test pinned to mid-year with ``@pytest.mark.today``).
+    """
     monday = _next_weekday(1)
-    friday = monday + timedelta(days=4)
-    if monday.year != friday.year:
-        monday = monday - timedelta(days=7)
-        friday = monday + timedelta(days=4)
-    return monday, friday
+    return monday, monday + timedelta(days=4)
+
+
+def _leave_year_starts_this_month(db, ctx) -> int:
+    """Make the company's leave year start on the 1st of the current month.
+
+    Today is then in the first month of its leave year, and the next leave
+    year starts twelve months later, so any window in the next ~11 months is
+    in the future and inside this one leave year, on every date of the year
+    (B26). Any fixed start month has about ten days a year where no future
+    Mon-Fri window stays in the current leave year. Returns the leave year
+    label, which is today's year.
+    """
+    today = company_today(db, ctx.company_id)
+    bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
+    row = db.query(CompanySettings).filter(CompanySettings.company_id == ctx.company_id).one()
+    row.leave_year_type = LeaveYearType.financial
+    row.leave_year_start_month = today.month
+    db.commit()
+    return today.year
+
+
+def _next_monday_through_friday(db, ctx):
+    """Set the company's leave year to start this month; return the next Mon-Fri."""
+    _leave_year_starts_this_month(db, ctx)
+    return _next_mon_fri()
 
 
 # --- The eight validations, in order (Spec 11.3) ---------------------------
@@ -101,7 +133,7 @@ def test_validation_2_caller_must_be_self_hr_or_manager(client, company_a, db):
     other = _create_employee(client, company_a.hr_headers, email="other@leaveco.com")
     other_headers = _link_user_to_employee(db, company_a.company_id, other["id"], UserRole.employee)
 
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
     resp = client.post(
         "/api/v1/leaves",
         headers=other_headers,
@@ -142,7 +174,7 @@ def test_validation_4_leave_type_must_exist_in_this_company(client, company_a, d
     own_headers = _link_user_to_employee(
         db, company_a.company_id, employee["id"], UserRole.employee
     )
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
 
     resp = client.post(
         "/api/v1/leaves",
@@ -208,7 +240,7 @@ def test_validation_6_max_consecutive_days_not_exceeded(client, company_a, db):
         max_consecutive_days=3,
         annual_allowance="30",
     )
-    monday, friday = _next_monday_through_friday()  # 5 consecutive weekdays
+    monday, friday = _next_monday_through_friday(db, company_a)  # 5 consecutive weekdays
 
     resp = client.post(
         "/api/v1/leaves",
@@ -230,7 +262,7 @@ def test_validation_7_overlapping_leave_returns_409_naming_conflicting_dates(cli
         db, company_a.company_id, employee["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="30")
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
 
     first = client.post(
         "/api/v1/leaves",
@@ -269,7 +301,7 @@ def test_validation_8_insufficient_balance_is_rejected_but_unpaid_leave_is_never
     own_headers = _link_user_to_employee(
         db, company_a.company_id, employee["id"], UserRole.employee
     )
-    monday, friday = _next_monday_through_friday()  # 5 working days requested
+    monday, friday = _next_monday_through_friday(db, company_a)  # 5 working days requested
 
     small_paid = _create_leave_type(
         client, company_a.hr_headers, name="Tiny Leave", annual_allowance="2"
@@ -312,7 +344,8 @@ def test_total_days_excludes_weekends(client, company_a, db):
         db, company_a.company_id, employee["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="30")
-    friday, monday = _next_friday_through_monday()  # Fri, Sat, Sun, Mon = 4 calendar days
+    # Fri, Sat, Sun, Mon = 4 calendar days
+    friday, monday = _next_friday_through_monday(db, company_a)
 
     resp = client.post(
         "/api/v1/leaves",
@@ -334,7 +367,7 @@ def test_leave_spanning_a_company_holiday_counts_one_day_fewer(client, company_a
         db, company_a.company_id, employee["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="30")
-    monday, friday = _next_monday_through_friday()  # 5 working days
+    monday, friday = _next_monday_through_friday(db, company_a)  # 5 working days
 
     wednesday = monday + timedelta(days=2)
     holiday_resp = client.post(
@@ -366,7 +399,7 @@ def test_approving_a_leave_creates_on_leave_attendance_for_exactly_the_working_d
         db, company_a.company_id, employee["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="30")
-    friday, monday = _next_friday_through_monday()
+    friday, monday = _next_friday_through_monday(db, company_a)
 
     apply_resp = client.post(
         "/api/v1/leaves",
@@ -413,7 +446,8 @@ def test_cancelling_an_approved_leave_reverses_attendance_and_restores_balance(
         db, company_a.company_id, employee["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="10")
-    monday, friday = _next_monday_through_friday()
+    year = _leave_year_starts_this_month(db, company_a)
+    monday, friday = _next_mon_fri()
 
     apply_resp = client.post(
         "/api/v1/leaves",
@@ -430,7 +464,6 @@ def test_cancelling_an_approved_leave_reverses_attendance_and_restores_balance(
         f"/api/v1/leaves/{leave_id}", headers=company_a.hr_headers, json={"status": "approved"}
     )
 
-    year = monday.year if monday.month >= 4 else monday.year - 1
     mid_balance = client.get(
         f"/api/v1/leaves/balance/{employee['id']}?year={year}", headers=company_a.hr_headers
     ).json()
@@ -467,7 +500,7 @@ def test_employee_can_cancel_their_own_pending_leave_but_not_an_approved_one(cli
         db, company_a.company_id, employee["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="10")
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
 
     pending = client.post(
         "/api/v1/leaves",
@@ -526,7 +559,7 @@ def test_manager_can_approve_their_reports_leave_but_not_an_unrelated_employees(
         db, company_a.company_id, outsider["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="10")
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
 
     report_leave = client.post(
         "/api/v1/leaves",
@@ -579,7 +612,7 @@ def test_hr_rejecting_a_leave_requires_a_reason_and_sends_an_email(
         db, company_a.company_id, employee["id"], UserRole.employee
     )
     leave_type = _create_leave_type(client, company_a.hr_headers, annual_allowance="10")
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
 
     leave = client.post(
         "/api/v1/leaves",

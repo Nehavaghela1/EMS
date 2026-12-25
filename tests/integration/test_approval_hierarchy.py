@@ -12,6 +12,7 @@ from app.modules.performance.models import PerformancePIP
 from tests.conftest import TenantContext, days_ago, upload_receipt
 from tests.date_helpers import default_company_today
 from tests.integration.test_employees import _create_employee
+from tests.integration.test_leaves import _leave_year_starts_this_month
 
 
 def _link_user_to_employee(
@@ -128,6 +129,7 @@ def test_leave_approval_a_direct_manager_approves(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """a) Leave: direct reporting manager approves -> allowed"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
     leave_id = _create_pending_leave(client, company_a, h["emp_headers"])
 
@@ -142,6 +144,7 @@ def test_leave_approval_b_non_reporting_manager_forbidden(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """b) Leave: non-reporting manager approves -> 403"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
     leave_id = _create_pending_leave(client, company_a, h["emp_headers"])
 
@@ -155,6 +158,7 @@ def test_leave_approval_c_employee_self_approval_forbidden(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """c) Leave: employee approves own leave -> 403"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
     leave_id = _create_pending_leave(client, company_a, h["emp_headers"])
 
@@ -168,6 +172,7 @@ def test_leave_approval_d_hr_admin_own_company_allowed(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """d) Leave: hr_admin approves in own company -> allowed"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
     leave_id = _create_pending_leave(client, company_a, h["emp_headers"])
 
@@ -182,6 +187,8 @@ def test_leave_approval_e_cross_company_denied(
     client: TestClient, db: Session, company_a: TenantContext, company_b: TenantContext
 ):
     """e) Leave: cross-company manager or hr_admin -> 403 or 404"""
+    _leave_year_starts_this_month(db, company_a)  # B26
+    _leave_year_starts_this_month(db, company_b)  # B26
     h = _setup_hierarchy(client, db, company_a)
     leave_id = _create_pending_leave(client, company_a, h["emp_headers"])
 
@@ -195,6 +202,7 @@ def test_leave_approval_f_second_approval_conflict(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """f) Leave: approving already approved leave -> 409 or clear error"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
     leave_id = _create_pending_leave(client, company_a, h["emp_headers"])
 
@@ -213,6 +221,7 @@ def test_leave_approval_g_old_manager_revoked_after_hierarchy_change(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """g) Leave: after HR changes reporting manager, old manager can no longer approve"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
 
     # Change reporting manager to other_mgr
@@ -242,6 +251,7 @@ def test_leave_approval_h_senior_in_chain_allowed_or_report(
     """h) Leave: senior in reporting chain (manager's manager) approves ->
     product owner expected allowed
     """
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
     leave_id = _create_pending_leave(client, company_a, h["emp_headers"])
 
@@ -255,6 +265,7 @@ def test_leave_approval_j_inactive_manager_denied(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """j) Leave: terminated/inactive manager -> 401 or 403"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     h = _setup_hierarchy(client, db, company_a)
     # Deactivate direct manager
     direct_emp = db.get(Employee, uuid.UUID(h["direct"]["id"]))
