@@ -339,3 +339,43 @@ def test_D2_each_company_has_its_own_series(
         client.get(f"{LETTERS}/{b_first['id']}/pdf", headers=company_a.hr_headers).status_code
         == 404
     )
+
+
+# ------------------------------------------------------------------------------ I1
+
+
+def test_I1_another_companys_value_override_and_history(
+    client: TestClient, db: Session, company_a: TenantContext, company_b: TenantContext
+):
+    """Package 23 keys use the one settings engine: another tenant's value, override and
+    history entry are invisible, and its override cannot be removed (404)."""
+    key = "notifications.quiet_hours_enabled"
+    b = company_b.hr_headers
+    emp_b, _ = _emp(client, db, company_b, UserRole.employee, first_name="Bo")
+    b_emp = str(emp_b.id)
+    _ok(client.put(f"{BASE}/{key}", json={"value": True}, headers=b))
+    made = _ok(
+        client.post(
+            f"{BASE}/{key}/overrides",
+            json={"scope_type": "employee", "scope_value": b_emp, "value": False},
+            headers=b,
+        )
+    )
+    b_id = made["overrides"][0]["id"]
+
+    a = company_a.hr_headers
+    mine = {s["key"]: s for s in _ok(client.get(BASE, headers=a))["settings"]}
+    assert mine[key]["source"] == "default" and mine[key]["value"] is False
+    assert _ok(client.get(f"{BASE}/{key}/overrides", headers=a))["overrides"] == []
+    assert client.delete(f"{BASE}/{key}/overrides/{b_id}", headers=a).status_code == 404
+    assert _ok(client.get(f"{BASE}/{key}/history", headers=a))["entries"] == []
+    effective = client.get(f"{BASE}/{key}/effective", params={"employee_id": b_emp}, headers=a)
+    assert effective.status_code == 404
+    pointed = client.post(
+        f"{BASE}/{key}/overrides",
+        json={"scope_type": "employee", "scope_value": b_emp, "value": True},
+        headers=a,
+    )
+    assert pointed.status_code in (404, 422)
+    still = _ok(client.get(f"{BASE}/{key}/overrides", headers=b))
+    assert [o["id"] for o in still["overrides"]] == [b_id]
