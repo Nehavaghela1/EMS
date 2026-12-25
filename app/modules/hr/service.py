@@ -1,7 +1,7 @@
 import logging
 import uuid
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -32,7 +32,7 @@ from app.core.payroll_packs import (
 )
 from app.core.regions import DEFAULT_COUNTRY
 from app.core.roles import HR_LEVEL_ROLES
-from app.core.security import generate_refresh_token, hash_token
+from app.core.security import issue_invite_token
 from app.core.time import utcnow
 from app.core.timezone import company_today
 from app.modules.hr.asset_service import effective_recovery_amount
@@ -861,6 +861,47 @@ class EmployeeService:
     ) -> tuple[Employee, str]:
         """Route 20. employee_code (11.2) and the activation token are both
         generated inside the one transaction this method commits (6.7)."""
+        employee, raw_token = self.build_employee(company_id, data, actor)
+        self.db.commit()
+        DashboardService.invalidate_company_dashboards(company_id)
+        sent_to = self._send_activation_email(company_id, employee, raw_token)
+        return employee, sent_to
+
+    def _notice_defaults_for(
+        self,
+        company_id: uuid.UUID,
+        *,
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None,
+        employment_type: Any,
+    ) -> dict[str, int]:
+        """The L1/L2/L3 notice defaults one new hire gets: each through the override
+        engine (``SettingsService.value_for``), so an override for their department,
+        location or employment type beats the company value."""
+        from types import SimpleNamespace
+
+        from app.modules.identity.service import NOTICE_PERIOD_KEYS, SettingsService
+
+        person = SimpleNamespace(
+            id=None,
+            department_id=department_id,
+            location_id=location_id,
+            employment_type=employment_type,
+        )
+        settings_service = SettingsService(self.db)
+        return {
+            level: int(settings_service.value_for(company_id, key, person))
+            for level, key in NOTICE_PERIOD_KEYS.items()
+        }
+
+    def build_employee(
+        self, company_id: uuid.UUID, data: EmployeeCreateRequest, actor: User
+    ) -> tuple[Employee, str]:
+        """Everything route 20 writes, flushed but NOT committed, with the raw activation
+        secret for the email. The caller owns the commit and sends the email after it:
+        ``create_employee`` for one hire by hand, and the onboarding conversion (package
+        21, O7), which adds the candidate link and tasks to the same transaction so all
+        of it is written or none of it is."""
         if self.repo.get_by_email(company_id, data.email):
             raise ConflictError("An employee with this email already exists in your company.")
         self._validate_department(company_id, data.department_id)
@@ -879,11 +920,6 @@ class EmployeeService:
             )
 
         employee_code = self._next_employee_code(company_id)
-
-        # Company notice defaults come from the settings registry (package 2.2).
-        from app.modules.identity.service import CompanyService
-
-        company_notice_defaults = CompanyService(self.db).get_notice_period_defaults(company_id)
 
         # Work prompt 24: position, level and type resolve to list rows.
         lists: dict[str, Any] = {
@@ -907,8 +943,16 @@ class EmployeeService:
             data.custom_fields,
             creating=True,
         )
+        # Notice defaults come from the settings registry (package 2.2), per person since
+        # package 21 (box 4): a department, location or employment type override wins.
+        company_notice_defaults = self._notice_defaults_for(
+            company_id,
+            department_id=data.department_id,
+            location_id=data.location_id,
+            employment_type=lists.get("employment_type", data.employment_type),
+        )
 
-        raw_token = generate_refresh_token()
+        raw_token, token_hash, expires_at = issue_invite_token()
         employee = self.repo.create(
             company_id=company_id,
             employee_code=employee_code,
@@ -940,8 +984,8 @@ class EmployeeService:
             is_attendance_exempt=data.is_attendance_exempt,
             nationality=data.nationality,
             invitation_status=InvitationStatus.sent,
-            activation_token_hash=hash_token(raw_token),
-            activation_expires_at=utcnow() + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
+            activation_token_hash=token_hash,
+            activation_expires_at=expires_at,
         )
         self._record_career(company_id, employee, {}, actor, data.hire_date)
         field_service.save_values(company_id, employee.id, custom_values)
@@ -954,10 +998,7 @@ class EmployeeService:
             entity_id=employee.id,
             details={"employee_code": employee_code, "email": employee.email},
         )
-        self.db.commit()
-        DashboardService.invalidate_company_dashboards(company_id)
-        sent_to = self._send_activation_email(company_id, employee, raw_token)
-        return employee, sent_to
+        return employee, raw_token
 
     def import_row(
         self, company_id: uuid.UUID, row: dict[str, str | None], actor: User
@@ -1621,12 +1662,12 @@ class EmployeeService:
             raise ConflictError("Cannot resend invite to a deactivated employee.")
         if employee.invitation_status == InvitationStatus.activated:
             raise ConflictError("Employee account is already activated.")
-        raw_token = generate_refresh_token()
+        raw_token, token_hash, expires_at = issue_invite_token()
         self.repo.update(
             employee,
             invitation_status=InvitationStatus.sent,
-            activation_token_hash=hash_token(raw_token),
-            activation_expires_at=utcnow() + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
+            activation_token_hash=token_hash,
+            activation_expires_at=expires_at,
         )
         self.audit.record(
             company_id=company_id,
@@ -1884,13 +1925,12 @@ class EmployeeService:
                     sp.commit()
                     continue
 
-                raw_token = generate_refresh_token()
+                raw_token, token_hash, expires_at = issue_invite_token()
                 self.repo.update(
                     emp,
                     invitation_status=InvitationStatus.sent,
-                    activation_token_hash=hash_token(raw_token),
-                    activation_expires_at=utcnow()
-                    + timedelta(days=settings.INVITE_TOKEN_EXPIRE_DAYS),
+                    activation_token_hash=token_hash,
+                    activation_expires_at=expires_at,
                 )
                 self.audit.record(
                     company_id=company_id,
@@ -2385,6 +2425,46 @@ class EmployeeService:
         self.db.commit()
         return employee
 
+    #: ``onboarding.probation_extensions``: how many extensions one probation may have.
+    _EXTENSION_LIMITS: dict[str, int | None] = {
+        "never": 0,
+        "once": 1,
+        "twice": 2,
+        "unlimited": None,
+    }
+
+    def _check_probation_extension(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        previous_end: date,
+        new_end: date,
+    ) -> None:
+        """Package 21 (box 3): the company's limits on extending a probation, how many
+        times and how far at once."""
+        from dateutil.relativedelta import relativedelta
+
+        from app.modules.identity.service import SettingsService
+
+        settings_service = SettingsService(self.db)
+        limit = self._EXTENSION_LIMITS[
+            settings_service.value(company_id, "onboarding.probation_extensions")
+        ]
+        if limit is not None:
+            done = OrgChartRepository(self.db).count_probation_extensions(company_id, employee_id)
+            if done >= limit:
+                raise ConflictError(
+                    "This probation cannot be extended again under the company's probation "
+                    f"settings (at most {limit} extension{'s' if limit != 1 else ''})."
+                )
+        longest = settings_service.value(company_id, "onboarding.probation_max_extension_months")
+        if longest != "no_limit" and new_end > previous_end + relativedelta(months=int(longest)):
+            raise ValidationError(
+                f"One extension may move the probation end date by at most {longest} "
+                "month(s) under the company's probation settings.",
+                details={"field": "new_end_date"},
+            )
+
     def decide_probation(
         self,
         company_id: uuid.UUID,
@@ -2428,6 +2508,7 @@ class EmployeeService:
                 )
             if not reason:
                 raise ValidationError("A reason is required when extending probation.")
+            self._check_probation_extension(company_id, employee.id, previous_end, new_end)
             employee.probation_end_date = new_end
             employee.probation_status = "extended"
         elif outcome == "confirmed":

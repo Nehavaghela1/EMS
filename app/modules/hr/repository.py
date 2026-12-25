@@ -1248,6 +1248,21 @@ class OrgChartRepository:
             ).all()
         )
 
+    def count_probation_extensions(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> int:
+        """How many times this person's probation has been extended (package 21)."""
+        return int(
+            self.db.scalar(
+                select(func.count())
+                .select_from(ProbationDecision)
+                .where(
+                    ProbationDecision.company_id == company_id,
+                    ProbationDecision.employee_id == employee_id,
+                    ProbationDecision.outcome == "extended",
+                )
+            )
+            or 0
+        )
+
 
 PeopleListModel = type[Designation] | type[Grade] | type[EmploymentTypeOption]
 PeopleListRow = Designation | Grade | EmploymentTypeOption

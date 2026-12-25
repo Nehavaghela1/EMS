@@ -842,7 +842,7 @@ class FileRepository:
     def create(
         self,
         company_id: uuid.UUID,
-        uploaded_by: uuid.UUID,
+        uploaded_by: uuid.UUID | None,
         file_name: str,
         file_type: str,
         file_size: int,

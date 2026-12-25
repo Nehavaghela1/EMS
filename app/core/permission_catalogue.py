@@ -122,6 +122,31 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.employee: (PermissionLevel.view, PermissionScope.own),
         },
     ),
+    # Package 21 (O3, Part G 2): onboarding. A manager sees the candidates joining their
+    # own team, read-only; only HR and the owner invite, and a company may widen that on
+    # the Roles and permissions screen.
+    "hr.onboarding": (
+        "Onboarding: candidates, their documents and tasks",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.manager: (PermissionLevel.view, PermissionScope.team),
+        },
+    ),
+    "hr.onboarding_invite": (
+        "Invite, re-invite and schedule invites to candidates",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
+    "hr.onboarding_setup": (
+        "Onboarding invite templates, task checklist and settings",
+        {
+            UserRole.owner: (PermissionLevel.configure, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
+        },
+    ),
     "hr.fnf": (
         "Full-and-final settlement",
         {

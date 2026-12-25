@@ -1927,4 +1927,93 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/support/tickets/{ticket_id}/messages"): RouteRequirement(
         "platform.support", PermissionLevel.operate, PermissionScope.company
     ),
+    # Package 21: onboarding. Reading candidates is view at own reach (the service narrows
+    # a manager to the candidates joining their team); changing one is HR's operate at
+    # company reach. Verify/reject and task status are view: the company's settings decide
+    # in the service whether the candidate's manager may act (box 3), and everyone else is
+    # refused there.
+    ("GET", "/api/v1/onboarding/config"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/onboarding/candidates"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/onboarding/candidates"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/onboarding/candidates/{candidate_id}"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PATCH", "/api/v1/onboarding/candidates/{candidate_id}"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/onboarding/candidates/{candidate_id}/withdraw"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("POST", "/api/v1/onboarding/candidates/{candidate_id}/convert"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.operate, PermissionScope.company
+    ),
+    (
+        "POST",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/verify",
+    ): RouteRequirement("hr.onboarding", PermissionLevel.view, PermissionScope.own),
+    (
+        "POST",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/reject",
+    ): RouteRequirement("hr.onboarding", PermissionLevel.view, PermissionScope.own),
+    (
+        "POST",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/upload",
+    ): RouteRequirement("hr.onboarding", PermissionLevel.operate, PermissionScope.company),
+    (
+        "GET",
+        "/api/v1/onboarding/candidates/{candidate_id}/documents/{document_id}/file",
+    ): RouteRequirement("hr.onboarding", PermissionLevel.view, PermissionScope.own),
+    ("GET", "/api/v1/onboarding/tasks"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.view, PermissionScope.own
+    ),
+    ("PUT", "/api/v1/onboarding/tasks/{task_id}/status"): RouteRequirement(
+        "hr.onboarding", PermissionLevel.view, PermissionScope.own
+    ),
+    # Inviting is its own key (Part G 2): HR and the owner by default, widened per company.
+    ("POST", "/api/v1/onboarding/invites"): RouteRequirement(
+        "hr.onboarding_invite", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/onboarding/invites"): RouteRequirement(
+        "hr.onboarding_invite", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/onboarding/invites/{invite_id}/cancel"): RouteRequirement(
+        "hr.onboarding_invite", PermissionLevel.operate, PermissionScope.company
+    ),
+    ("GET", "/api/v1/onboarding/invite-templates"): RouteRequirement(
+        "hr.onboarding_invite", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/onboarding/invite-templates/preview"): RouteRequirement(
+        "hr.onboarding_invite", PermissionLevel.view, PermissionScope.company
+    ),
+    # Writing templates and the checklist is configuration.
+    ("POST", "/api/v1/onboarding/invite-templates"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/onboarding/invite-templates/{template_id}"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("POST", "/api/v1/onboarding/invite-templates/{template_id}/default"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/onboarding/invite-templates/{template_id}"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("GET", "/api/v1/onboarding/task-templates"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/onboarding/task-templates"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("PUT", "/api/v1/onboarding/task-templates/{template_id}"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
+    ),
+    ("DELETE", "/api/v1/onboarding/task-templates/{template_id}"): RouteRequirement(
+        "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
+    ),
 }

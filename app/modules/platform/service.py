@@ -791,7 +791,8 @@ class FileService:
     def upload_file(
         self,
         company_id: uuid.UUID,
-        user_id: uuid.UUID,
+        # None for a public upload: a candidate's own document (package 21).
+        user_id: uuid.UUID | None,
         file_name: str,
         file_type: str,
         file_bytes: bytes,
