@@ -5,12 +5,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, hash_password
-from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
 from app.modules.performance.models import PerformancePIP
 from tests.conftest import TenantContext, days_ago, upload_receipt
-from tests.date_helpers import default_company_today
+from tests.date_helpers import default_company_start_of_day, default_company_today
 from tests.integration.test_employees import _create_employee
 from tests.integration.test_leaves import _leave_year_starts_this_month
 
@@ -293,11 +292,11 @@ def _create_pending_regularization(client: TestClient, emp_headers: dict) -> str
     att_id = checkin.json()["id"]
 
     # 4.3 rules: a request names at least one time, on the record's date and not in the future.
-    start_of_day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    start_of_day = default_company_start_of_day()
     reg = client.post(
         f"/api/v1/attendance/{att_id}/regularize",
         headers=emp_headers,
-        json={"requested_check_in": start_of_day.isoformat(), "reason": "Forgot check-out"},
+        json={"requested_check_in": start_of_day, "reason": "Forgot check-out"},
     )
     assert reg.status_code == 201, reg.text
     return reg.json()["id"]

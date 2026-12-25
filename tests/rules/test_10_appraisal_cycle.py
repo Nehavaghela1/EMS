@@ -25,6 +25,7 @@ from app.modules.performance.models import (
 )
 from app.modules.platform.models import AuditLog
 from tests.conftest import TenantContext
+from tests.date_helpers import default_company_today
 
 API = "/api/v1/performance"
 
@@ -834,7 +835,7 @@ def test_A5_A7_A10_hike_budget_then_the_scheduled_push_writes_one_revision(
     assert len(rows) == 2
     newest = max(rows, key=lambda s: s.effective_from)
     assert newest.ctc == Decimal("645000.00") and newest.effective_to is None
-    assert newest.effective_from == utcnow().date()
+    assert newest.effective_from == default_company_today()
     hikes = client.get(f"{API}/appraisal-cycles/{cid}/hikes", headers=hr).json()
     assert {h["status"] for h in hikes} == {"pushed"}
     assert client.get(f"{API}/appraisal-cycles/{cid}", headers=hr).json()["hike_pushed_at"]

@@ -41,3 +41,17 @@ def company_today_for(db, company_id) -> date:
     from app.core.timezone import company_today
 
     return company_today(db, company_id)
+
+
+def default_company_start_of_day(day: date | None = None) -> str:
+    """The first minute of ``day`` (default: the company's today) on the default company
+    clock, as an ISO time with its offset. A regularization time must fall on the record's
+    date, which is the company's date: midnight UTC is the wrong day from 00:00 to 05:30
+    IST (BLOCKERS B8)."""
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+
+    from app.core.settings_catalogue import SETTINGS
+
+    zone = ZoneInfo(SETTINGS["locale.timezone"].default)
+    return datetime.combine(day or default_company_today(), time(0, 0), tzinfo=zone).isoformat()
