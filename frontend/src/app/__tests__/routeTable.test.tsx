@@ -15,6 +15,7 @@ const NOT_IN_TABLE: Record<string, string> = {
   "/register-company": "Public: runs before a user has grants.",
   "/activate/:token": "Public: runs before a user has grants.",
   "/forgot-password": "Public: runs before a user has grants.",
+  "/join": "Public: a candidate's pre-joining form; they have no account yet (package 21).",
   "/workspaces/new": "CreateWorkspacePage is out of scope for UI-01 (identity sign-in flow); RequireAuth only.",
   "/": "Redirect to the role's landing page.",
   "/payroll": "Redirect to the first payroll screen the person can open (structure first).",

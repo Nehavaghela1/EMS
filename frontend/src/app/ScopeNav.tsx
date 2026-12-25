@@ -18,6 +18,20 @@ import {
  * the person has at least one item in it; an item only when its screen opens and the
  * grant reaches that scope. Nothing is drawn for a screen outside every module.
  */
+/** The item whose address is the longest path prefix of `pathname`. */
+function parentItem(items: ResolvedItem[], pathname: string): ResolvedItem | undefined {
+  let best: ResolvedItem | undefined;
+  let bestLen = -1;
+  for (const item of items) {
+    const path = item.href.split("?")[0];
+    if (pathname.startsWith(`${path}/`) && path.length > bestLen) {
+      best = item;
+      bestLen = path.length;
+    }
+  }
+  return best;
+}
+
 export function ScopeNav() {
   const { user } = useAuth();
   const { pathname, search } = useLocation();
@@ -33,8 +47,10 @@ export function ScopeNav() {
   if (scopes.length === 0) return null;
 
   const all: ResolvedItem[] = scopes.flatMap((s) => items[s]);
-  // The page on screen; on a bare address ("/dashboard") the first item at that path.
-  const current = activeItem(all, pathname, search) ?? all.find((i) => i.href.split("?")[0] === pathname);
+  // The page on screen; on a bare address ("/dashboard") the first item at that path; on
+  // a page under an item ("/employees/onboarding/invites") the item it sits under.
+  const current =
+    activeItem(all, pathname, search) ?? all.find((i) => i.href.split("?")[0] === pathname) ?? parentItem(all, pathname);
   const activeScope: NavScope = current?.scope ?? scopes[0];
 
   return (

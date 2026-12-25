@@ -40,6 +40,15 @@ export const ROUTE_ACCESS = {
   "/employees/new": { key: "hr.employees", level: "operate", scope: "company" },
   "/employees/:id/edit": { key: "hr.employee_edit", level: "operate", scope: "company" },
   "/employees/:id": { key: "hr.employees", level: "view", scope: "team" },
+  // Package 21 (onboarding/router.py). GET /onboarding/candidates and /tasks are open to
+  // a manager for their own team (the service scopes the rows); invites and templates
+  // load GET /onboarding/invites and /invite-templates (hr.onboarding_invite, company).
+  "/employees/onboarding": { key: "hr.onboarding", level: "view" },
+  "/employees/onboarding/new": { key: "hr.onboarding", level: "operate", scope: "company" },
+  "/employees/onboarding/:id": { key: "hr.onboarding", level: "view" },
+  "/employees/onboarding/invites": { key: "hr.onboarding_invite", level: "view", scope: "company" },
+  "/employees/onboarding/templates": { key: "hr.onboarding_invite", level: "view", scope: "company" },
+  "/employees/onboarding/tasks": { key: "hr.onboarding", level: "view" },
   "/departments": { key: "hr.departments", level: "view" },
   "/org-chart": { key: "hr.employees", level: "view" },
   "/exits/clearance": { key: "hr.clearance", level: "view", scope: "team" },

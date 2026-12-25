@@ -75,6 +75,13 @@ import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
 import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
 import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
+import { CandidatesPage } from "../modules/onboarding/pages/CandidatesPage";
+import { NewCandidatePage } from "../modules/onboarding/pages/NewCandidatePage";
+import { CandidateRecordPage } from "../modules/onboarding/pages/CandidateRecordPage";
+import { InvitesPage } from "../modules/onboarding/pages/InvitesPage";
+import { InviteTemplatesPage } from "../modules/onboarding/pages/InviteTemplatesPage";
+import { OnboardingTasksPage } from "../modules/onboarding/pages/OnboardingTasksPage";
+import { JoinPage } from "../modules/onboarding/pages/JoinPage";
 import { ChatPage } from "../modules/chat/pages/ChatPage";
 import { AssetsPage } from "../modules/hr/pages/AssetsPage";
 import {
@@ -182,6 +189,7 @@ export function AppRouter() {
         path="/activate/:token"
         element={<ActivatePage />}
       />
+      <Route path="/join" element={<JoinPage />} />
       <Route
         path="/forgot-password"
         element={
@@ -320,6 +328,54 @@ export function AppRouter() {
         element={
           <Protected path="/employees/:id">
             <EmployeeProfilePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/employees/onboarding"
+        element={
+          <Protected path="/employees/onboarding">
+            <CandidatesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/employees/onboarding/new"
+        element={
+          <Protected path="/employees/onboarding/new">
+            <NewCandidatePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/employees/onboarding/invites"
+        element={
+          <Protected path="/employees/onboarding/invites">
+            <InvitesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/employees/onboarding/templates"
+        element={
+          <Protected path="/employees/onboarding/templates">
+            <InviteTemplatesPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/employees/onboarding/tasks"
+        element={
+          <Protected path="/employees/onboarding/tasks">
+            <OnboardingTasksPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/employees/onboarding/:id"
+        element={
+          <Protected path="/employees/onboarding/:id">
+            <CandidateRecordPage />
           </Protected>
         }
       />

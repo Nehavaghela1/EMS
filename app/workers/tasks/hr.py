@@ -298,12 +298,14 @@ def apply_due_exits_task() -> dict[str, int]:
 @celery_app.task(name="app.workers.tasks.hr.notify_probations_due_soon_task")
 def notify_probations_due_soon_task() -> dict[str, int]:
     """Q3: Celery job that lists active employees whose probation ends within
-    the next 14 days [today, today + 14 days] and notifies HR admins and owners
-    with an explicit action_url.
+    the next N days [today, today + N days] and notifies HR admins and owners
+    with an explicit action_url. N is the company's
+    ``onboarding.probation_reminder_days`` (package 21, box 3; 14 unless changed).
     Employees without a probation_end_date or already decided are excluded.
     """
     from app.modules.hr.models import Employee
     from app.modules.identity.models import User, UserRole
+    from app.modules.identity.service import SettingsService
     from app.modules.platform.service import NotificationService
 
     db = get_task_db_session()
@@ -312,15 +314,15 @@ def notify_probations_due_soon_task() -> dict[str, int]:
         bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
         now = utcnow()
 
-        # A window wide enough for every time zone; each company's own today and
-        # today + 14 days are applied below.
+        # A window wide enough for every time zone and the setting's 60-day maximum;
+        # each company's own today and today + N days are applied below.
         candidates = (
             db.execute(
                 select(Employee).where(
                     Employee.is_active.is_(True),
                     Employee.probation_end_date.isnot(None),
                     Employee.probation_end_date >= now.date() - timedelta(days=1),
-                    Employee.probation_end_date <= now.date() + timedelta(days=15),
+                    Employee.probation_end_date <= now.date() + timedelta(days=61),
                     Employee.probation_status.in_(["pending", "extended"]),
                     Employee.deleted_at.is_(None),
                 )
@@ -335,12 +337,18 @@ def notify_probations_due_soon_task() -> dict[str, int]:
         # Group by company, keeping only those inside the company's own window
         by_company: dict[uuid.UUID, list[Employee]] = {}
         today_by_company: dict[uuid.UUID, date] = {}
+        days_by_company: dict[uuid.UUID, int] = {}
+        settings_service = SettingsService(db)
         for emp in candidates:
             if emp.company_id not in today_by_company:
                 today_by_company[emp.company_id] = company_today(db, emp.company_id, now=now)
+                days_by_company[emp.company_id] = int(
+                    settings_service.value(emp.company_id, "onboarding.probation_reminder_days")
+                )
             today = today_by_company[emp.company_id]
+            window = days_by_company[emp.company_id]
             assert emp.probation_end_date is not None
-            if today <= emp.probation_end_date <= today + timedelta(days=14):
+            if today <= emp.probation_end_date <= today + timedelta(days=window):
                 by_company.setdefault(emp.company_id, []).append(emp)
 
         notifier = NotificationService(db)
@@ -380,3 +388,24 @@ def notify_probations_due_soon_task() -> dict[str, int]:
         db.close()
 
     return {"notified_count": notified_count}
+
+
+@celery_app.task(name="app.workers.tasks.hr.send_scheduled_candidate_invites_task")
+def send_scheduled_candidate_invites_task() -> dict[str, int]:
+    """Package 21 (O14): every 15 minutes, send each scheduled candidate invite whose day
+    has come in its company's own today. Each invite is its own transaction, so a retried
+    or overlapping run never sends one twice (a sent invite is no longer scheduled)."""
+    from app.modules.onboarding.service import scheduled_sweep
+
+    db = get_task_db_session()
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        sent = scheduled_sweep(db)
+        if sent:
+            logger.info("scheduled candidate invites sent", extra={"count": sent})
+        return {"sent": sent}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
