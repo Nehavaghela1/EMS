@@ -36,7 +36,6 @@ export interface NavSection {
 
 /** The same screen is "Cycles & Review" to someone who sets cycles up, and
  * "Improvement Plans" to a manager who only runs their team's PIPs there. */
-const CYCLES_SETUP: RouteRule = { key: "performance.cycles", level: "configure", scope: "company" };
 
 export const NAV_SECTIONS: NavSection[] = [
   {
@@ -170,9 +169,10 @@ export const NAV_SECTIONS: NavSection[] = [
     id: "performance",
     label: "Performance",
     children: [
-      { to: "/performance", label: "Cycles & Review", need: CYCLES_SETUP },
       { to: "/performance/summaries", label: "Summaries" },
-      { to: "/performance", label: "Improvement Plans", unless: CYCLES_SETUP },
+      // /performance is the PIP screen for everyone who may open it; cycles are run at
+      // /performance/appraisal-cycles ("Run Cycles" below).
+      { to: "/performance", label: "Improvement Plans" },
       { to: "/performance/goals", label: "My Goals" },
       { to: "/performance/team-goals", label: "Team Goals" },
       { to: "/performance/reviews", label: "Team Reviews" },

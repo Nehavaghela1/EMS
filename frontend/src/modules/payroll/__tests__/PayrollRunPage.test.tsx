@@ -122,6 +122,14 @@ function renderPage() {
   );
 }
 
+/** Open a run from the pay run history (the strip shows only regular runs of recent months). */
+async function openHistoryRun(month: number, year: number) {
+  const mm = String(month).padStart(2, "0");
+  const last = new Date(year, month, 0).getDate();
+  const cell = await screen.findByText(`01/${mm}/${year} - ${last}/${mm}/${year}`);
+  fireEvent.click(cell.closest("tr")!);
+}
+
 describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -214,20 +222,21 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
       expect(payrollApi.listPayrollRuns).toHaveBeenCalled();
     });
 
-    expect(screen.getByText("Run Payroll")).toBeInTheDocument();
-    expect(screen.getByText("Payroll History")).toBeInTheDocument();
+    // Dedupe: the old "Run Payroll" tab (process card, payout banner) is gone; the month
+    // strip and the full history are the way into a run.
+    expect(await screen.findByRole("heading", { name: "Pay run history" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Pay periods" })).toBeInTheDocument();
+    expect(screen.queryByText("Run Payroll")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /View & Process Pay Run/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Setup Payout/i })).not.toBeInTheDocument();
+    expect(await screen.findByText("01/11/2026 - 30/11/2026")).toBeInTheDocument();
+    expect(screen.getByText("01/10/2026 - 31/10/2026")).toBeInTheDocument();
   });
 
-  it("5.4 F2: switches to Payroll History tab and initiates a new payroll run modal", async () => {
+  it("5.4 F2: the history offers Create Pay Run and initiates a new payroll run", async () => {
     vi.mocked(payrollApi.createPayrollRun).mockResolvedValue(mockRuns[0]);
 
     renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByText("Payroll History")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByText("Payroll History"));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /\+ Create Pay Run/i })).toBeInTheDocument();
@@ -245,61 +254,36 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     });
   });
 
-  it("5.4 F3: opens run detail view, displays itemized employee breakdown, and approves run", async () => {
+  it("5.4 F3 / dedupe: a run opens on the six steps; the old approve button, summary card and employee table are gone", async () => {
     vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
-    vi.mocked(payrollApi.approvePayrollRun).mockResolvedValue({
-      ...mockRuns[0],
-      status: "approved",
-      approved_by: "usr-admin",
-      approved_at: "2026-11-17T00:00:00Z",
-    });
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue({ run_id: "run-1", statutory_components: [], steps: [] });
 
     renderPage();
+    await openHistoryRun(11, 2026);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
-
-    await waitFor(() => {
-      expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1");
-      expect(screen.getByText("Rahul Sharma")).toBeInTheDocument();
-    });
-
-    // Check approve button is present for draft run
-    const approveBtn = screen.getByRole("button", { name: /Approve & Record Payment/i });
-    expect(approveBtn).toBeInTheDocument();
-
-    fireEvent.click(approveBtn);
-
-    await waitFor(() => {
-      expect(payrollApi.approvePayrollRun).toHaveBeenCalledWith("run-1");
-    });
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+    expect(await screen.findByRole("region", { name: "Six-step pay run" })).toBeInTheDocument();
+    // Approving goes only through Finalize and its readiness gate (8b F1 below).
+    expect(screen.queryByRole("button", { name: /Approve & Record Payment/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Send Payslip/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("Employee Summary")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Payment Records \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Payroll Cost")).not.toBeInTheDocument();
+    expect(payrollApi.getPayrollRunPayments).not.toHaveBeenCalled();
+    expect(payrollApi.approvePayrollRun).not.toHaveBeenCalled();
   });
 
-  it("5.4 F4: opens payslip modal from run items and displays payslip breakdown", async () => {
-    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
+  it("dedupe: an off-cycle run, which the month strip never shows, still opens from the history", async () => {
+    const offCycle: payrollApi.PayrollRun = { ...mockRuns[0], id: "run-oc", run_type: "off_cycle", month: 9 };
+    vi.mocked(payrollApi.listPayrollRuns).mockResolvedValue({ items: [offCycle], total: 1, page: 1, limit: 20, pages: 1, has_next: false });
+    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({ run: offCycle, items: mockRunDetail.items });
+    vi.mocked(stepsApi.fetchRunSteps).mockResolvedValue({ run_id: "run-oc", statutory_components: [], steps: [] });
 
     renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Rahul Sharma")).toBeInTheDocument();
-    });
-
-    const viewPayslipBtn = screen.getAllByRole("button", { name: /^View$/i })[0];
-    fireEvent.click(viewPayslipBtn);
-
-    await waitFor(() => {
-      expect(screen.getByText(/Basic Salary/i)).toBeInTheDocument();
-      expect(screen.getByText(/House Rent Allowance/i)).toBeInTheDocument();
-    });
+    expect(await screen.findByText("Off-Cycle Payroll")).toBeInTheDocument();
+    await openHistoryRun(9, 2026);
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-oc"));
+    expect(await screen.findByRole("region", { name: "Six-step pay run" })).toBeInTheDocument();
   });
 
   it("5.4 F5: deletes/cancels a draft payroll run", async () => {
@@ -308,15 +292,9 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
 
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Rahul Sharma")).toBeInTheDocument();
-    });
+    await openHistoryRun(11, 2026);
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+    await screen.findByTitle("More Options / Actions");
 
     // Open 3-dot or more options menu
     const moreActionsBtn = screen.getByTitle("More Options / Actions");
@@ -338,64 +316,15 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     });
   });
 
-  it("F4: hero renders the exact sum of item net_salary values", async () => {
-    // 2 items: 66,000.00 and 44,000.00 -> total net must be 1,10,000.00
-    const fixtureDetail: payrollApi.PayrollRunDetail = {
-      run: {
-        ...mockRuns[0],
-        total_net: "999999.00", // deliberate run mismatch to prove hero renders sum of item net_salaries
-        total_gross: "150000.00",
-        total_deductions: "40000.00",
-      },
-      items: [
-        {
-          ...mockRunDetail.items[0],
-          id: "item-1",
-          net_salary: "66000.00",
-        },
-        {
-          ...mockRunDetail.items[0],
-          id: "item-2",
-          employee_id: "emp-2",
-          net_salary: "44000.00",
-        },
-      ],
-    };
-    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(fixtureDetail);
-
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Rahul Sharma")).toBeInTheDocument();
-    });
-
-    // 66,000 + 44,000 = 1,10,000.00
-    // In Indian locale formatting: ₹1,10,000.00
-    expect(screen.getByText("₹1,10,000.00")).toBeInTheDocument();
-    expect(screen.queryByText("₹9,99,999.00")).not.toBeInTheDocument();
-  });
-
   it("G5: does not render dummy toast controls and kept action buttons make expected network calls", async () => {
     vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue(mockRunDetail);
     vi.mocked(payrollApi.downloadPaymentFile).mockResolvedValue();
 
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Rahul Sharma")).toBeInTheDocument();
-    });
+    await openHistoryRun(11, 2026);
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+    await screen.findByTitle("More Options / Actions");
 
     // Dummy controls must not exist:
     // 1. Comments feature button
@@ -408,9 +337,9 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     expect(screen.queryByRole("button", { name: /Export Data ▾/i })).not.toBeInTheDocument();
     // 5. TDS View link
     expect(screen.queryByRole("button", { name: /The TDS worksheet download/i })).not.toBeInTheDocument();
-    expect(screen.getByText("—")).toBeInTheDocument();
 
-    // Kept action: Download Bank Advice button makes real network call
+    // Kept action: Download Bank Advice (in the run's overflow menu) makes the real call
+    fireEvent.click(screen.getByTitle("More Options / Actions"));
     const bankAdviceBtn = screen.getByRole("button", { name: /Download Bank Advice/i });
     fireEvent.click(bankAdviceBtn);
 
@@ -441,15 +370,9 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
 
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Rahul Sharma")).toBeInTheDocument();
-    });
+    await openHistoryRun(11, 2026);
+    await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
+    await screen.findByTitle("More Options / Actions");
 
     // Open options menu and trigger CSV export
     const moreActionsBtn = screen.getByTitle("More Options / Actions");
@@ -466,118 +389,6 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
     // Ensure no UUID in data line
     expect(firstDataLine).not.toContain("emp-1");
     expect(firstDataLine).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-  });
-
-  it("B7/B6: Send Payslip dialog sends only the ticked employees and renders skipped reasons", async () => {
-    // Provide a paid run
-    const paidRun: payrollApi.PayrollRun = {
-      ...mockRuns[1],
-      id: "run-paid-1",
-      status: "paid",
-    };
-    const empWithEmail: hrApi.Employee = {
-      id: "emp-1",
-      employee_code: "EMP-001",
-      first_name: "Rahul",
-      last_name: "Sharma",
-      email: "rahul@example.com",
-    } as unknown as hrApi.Employee;
-
-    const empNoEmail: hrApi.Employee = {
-      id: "emp-2",
-      employee_code: "EMP-002",
-      first_name: "Pooja",
-      last_name: "Patel",
-      email: "",
-    } as unknown as hrApi.Employee;
-
-    vi.mocked(payrollApi.listPayrollRuns).mockResolvedValue({
-      items: [paidRun],
-      total: 1,
-      page: 1,
-      limit: 20,
-      pages: 1,
-      has_next: false,
-    });
-    vi.mocked(hrApi.listEmployees).mockResolvedValue({
-      items: [empWithEmail, empNoEmail],
-      total: 2,
-      page: 1,
-      limit: 100,
-      pages: 1,
-      has_next: false,
-    });
-
-    vi.mocked(payrollApi.getPayrollRunDetail).mockResolvedValue({
-      run: paidRun,
-      items: [
-        {
-          id: "item-1",
-          payroll_run_id: "run-paid-1",
-          employee_id: "emp-1",
-          gross_salary: "75000.00",
-          total_deductions: "9000.00",
-          net_salary: "66000.00",
-        } as unknown as payrollApi.PayrollItem,
-        {
-          id: "item-2",
-          payroll_run_id: "run-paid-1",
-          employee_id: "emp-2",
-          gross_salary: "50000.00",
-          total_deductions: "5000.00",
-          net_salary: "45000.00",
-        } as unknown as payrollApi.PayrollItem,
-      ],
-    });
-
-    const sendMock = vi.mocked(payrollApi.sendPayrollRunPayslips).mockResolvedValue({
-      run_id: "run-paid-1",
-      delivery: "console",
-      total_selected: 1,
-      queued_count: 1,
-      skipped_count: 0,
-      recipients: [
-        { employee_id: "emp-1", status: "queued", reason: null },
-      ],
-    });
-
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Send Payslip/i })).toBeInTheDocument();
-    });
-
-    // Click Send Payslip button to open modal
-    fireEvent.click(screen.getByRole("button", { name: /Send Payslip/i }));
-
-    // Verify modal elements
-    await waitFor(() => {
-      expect(screen.getByText("Send Payslips via Email")).toBeInTheDocument();
-    });
-    expect(screen.getByText(/Send to 1 of 2 employees/i)).toBeInTheDocument();
-
-    // emp-2 has no email, so should indicate "No email address on file"
-    expect(screen.getByText("No email address on file")).toBeInTheDocument();
-
-    // Trigger send
-    const submitBtn = screen.getByRole("button", { name: /Send to 1 of 2/i });
-    fireEvent.click(submitBtn);
-
-    await waitFor(() => {
-      expect(sendMock).toHaveBeenCalledWith("run-paid-1", ["emp-1"]);
-    });
-
-    // Server returned delivery: "console", so verify warning renders
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toBeInTheDocument();
-      expect(screen.getByText(/The email backend is configured to/i)).toBeInTheDocument();
-    });
   });
 
   it("unlocks attendance with reason for a paid payroll run and handles re-lock", async () => {
@@ -629,11 +440,7 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
 
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /View & Process Pay Run/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /View & Process Pay Run/i }));
+    await openHistoryRun(10, 2026);
 
     // Verify Attendance Locked banner is displayed
     await waitFor(() => {
@@ -700,8 +507,7 @@ describe("Sub-feature 5.4: PayrollRunPage Frontend", () => {
 
   async function openRun() {
     renderPage();
-    const view = await screen.findByRole("button", { name: /View & Process Pay Run/i });
-    await userEvent.click(view);
+    await openHistoryRun(11, 2026);
     await waitFor(() => expect(payrollApi.getPayrollRunDetail).toHaveBeenCalledWith("run-1"));
   }
 

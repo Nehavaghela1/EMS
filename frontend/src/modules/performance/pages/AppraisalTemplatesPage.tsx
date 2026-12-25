@@ -105,7 +105,7 @@ export function AppraisalTemplatesPage() {
       render: (t) =>
         t.cycle_count > 0 ? (
           <Link
-            to={`/performance?template_id=${t.id}`}
+            to={`/performance/appraisal-cycles?template_id=${t.id}`}
             aria-label={`${t.cycle_count} cycle(s) use ${t.name}`}
           >
             {t.cycle_count}

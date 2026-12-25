@@ -1,10 +1,6 @@
 import { useState, useEffect } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import {
-  listPerformanceCycles,
-  createPerformanceCycle,
-  updatePerformanceCycle,
-  getPerformanceReport,
   listPIPs,
   initiatePIP,
   activatePIP,
@@ -12,29 +8,33 @@ import {
   decidePIPSeparation,
   listPIPCheckIns,
   addPIPCheckIn,
-  type PerformanceCycle,
-  type PerformanceReport,
   type PerformancePIP,
   type PIPCheckIn,
-  type CycleType,
-  type CycleStatus,
 } from "../api";
-import { listEmployees, listGroups, type Employee, type GroupListItem } from "../../hr/api";
+import { listEmployees, type Employee } from "../../hr/api";
 import { useToast } from "../../../app/toast-context";
 import { useAuth } from "../../../app/auth-context";
 import { formatDate } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
 import { canGrant } from "../../../app/useCan";
 
+/**
+ * /performance — Performance Improvement Plans, and for HR the separations pending a
+ * decision after a failed PIP. Appraisal cycles are run at /performance/appraisal-cycles
+ * (list, then the 10-step setup); the old cycle list that lived here was removed as a
+ * duplicate. An old link with ?template_id= is sent on to the cycle list's template filter.
+ */
 export function PerformanceCyclesPage() {
-  const { notify } = useToast();
-  // Package 4: the template list links here with ?template_id= (Rule A6).
   const [searchParams] = useSearchParams();
-  const templateFilter = searchParams.get("template_id") ?? undefined;
-  const [cycles, setCycles] = useState<PerformanceCycle[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [report, setReport] = useState<PerformanceReport | null>(null);
-  const [statusFilter, setStatusFilter] = useState<CycleStatus | "all">("all");
+  const templateId = searchParams.get("template_id");
+  if (templateId) {
+    return <Navigate to={`/performance/appraisal-cycles?template_id=${encodeURIComponent(templateId)}`} replace />;
+  }
+  return <PipsAndSeparations />;
+}
+
+function PipsAndSeparations() {
+  const { notify } = useToast();
 
   // PIP State
   const [pips, setPips] = useState<PerformancePIP[]>([]);
@@ -72,52 +72,11 @@ export function PerformanceCyclesPage() {
   const [decisionReason, setDecisionReason] = useState("");
   const [submittingDecision, setSubmittingDecision] = useState(false);
 
-  // Modal State
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [name, setName] = useState("");
-  const [cycleType, setCycleType] = useState<CycleType>("annual");
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [endDate, setEndDate] = useState(() => {
-    const d = new Date();
-    d.setFullYear(d.getFullYear() + 1);
-    return d.toISOString().split("T")[0];
-  });
-  const [selfDeadline, setSelfDeadline] = useState(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + 11);
-    return d.toISOString().split("T")[0];
-  });
-  const [cycleGroupId, setCycleGroupId] = useState("");
-  const [groups, setGroups] = useState<GroupListItem[]>([]);
   useEffect(() => {
-    listGroups()
-      .then(setGroups)
-      .catch(() => setGroups([]));
-  }, []);
-  const [mgrDeadline, setMgrDeadline] = useState(() => {
-    const d = new Date();
-    d.setFullYear(d.getFullYear() + 1);
-    d.setDate(d.getDate() - 7);
-    return d.toISOString().split("T")[0];
-  });
-  const [submitting, setSubmitting] = useState(false);
-
-  // Edit Deadlines Modal State
-  const [editingCycle, setEditingCycle] = useState<PerformanceCycle | null>(null);
-  const [editSelfDeadline, setEditSelfDeadline] = useState("");
-  const [editMgrDeadline, setEditMgrDeadline] = useState("");
-  const [submittingDeadlines, setSubmittingDeadlines] = useState(false);
-
-  useEffect(() => {
-    fetchReport();
     fetchPIPs();
     fetchEmployeesList();
   }, []);
 
-  useEffect(() => {
-    fetchCycles();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templateFilter]);
 
   async function fetchPIPs() {
     setPipsLoading(true);
@@ -140,26 +99,6 @@ export function PerformanceCyclesPage() {
     }
   }
 
-  async function fetchCycles() {
-    setLoading(true);
-    try {
-      const res = await listPerformanceCycles(undefined, 1, 20, templateFilter);
-      setCycles(res.items);
-    } catch {
-      notify("Failed to load performance cycles", "error");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function fetchReport() {
-    try {
-      const rep = await getPerformanceReport();
-      setReport(rep);
-    } catch {
-      // ignore
-    }
-  }
 
   async function openPipDetail(pip: PerformancePIP) {
     setDetailPip(pip);
@@ -193,181 +132,7 @@ export function PerformanceCyclesPage() {
     }
   }
 
-  function calculateCycleDates(startStr: string, type: CycleType) {
-    const start = new Date(startStr);
-    if (isNaN(start.getTime())) return null;
 
-    const monthsToAdd = type === "quarterly" ? 3 : type === "half_yearly" ? 6 : 12;
-    const computedEnd = new Date(start);
-    computedEnd.setMonth(computedEnd.getMonth() + monthsToAdd);
-
-    // Self review deadline is 1 month before end date (or 2 weeks before end date for quarterly)
-    const computedSelf = new Date(computedEnd);
-    if (type === "quarterly") {
-      computedSelf.setDate(computedSelf.getDate() - 14);
-    } else {
-      computedSelf.setMonth(computedSelf.getMonth() - 1);
-    }
-
-    // Manager review deadline is ~1 week before end date
-    const computedMgr = new Date(computedEnd);
-    computedMgr.setDate(computedMgr.getDate() - 7);
-
-    return {
-      endDate: computedEnd.toISOString().split("T")[0],
-      selfDeadline: computedSelf.toISOString().split("T")[0],
-      mgrDeadline: computedMgr.toISOString().split("T")[0],
-    };
-  }
-
-  function handleCycleTypeChange(newType: CycleType) {
-    setCycleType(newType);
-    if (startDate) {
-      const dates = calculateCycleDates(startDate, newType);
-      if (dates) {
-        setEndDate(dates.endDate);
-        setSelfDeadline(dates.selfDeadline);
-        setMgrDeadline(dates.mgrDeadline);
-      }
-    }
-  }
-
-  function handleStartDateChange(newStartDate: string) {
-    setStartDate(newStartDate);
-    if (newStartDate) {
-      const dates = calculateCycleDates(newStartDate, cycleType);
-      if (dates) {
-        setEndDate(dates.endDate);
-        setSelfDeadline(dates.selfDeadline);
-        setMgrDeadline(dates.mgrDeadline);
-      }
-    }
-  }
-
-  function openCreateCycleModal() {
-    const today = new Date().toISOString().split("T")[0];
-    setStartDate(today);
-    setCycleType("annual");
-    setName("");
-    const dates = calculateCycleDates(today, "annual");
-    if (dates) {
-      setEndDate(dates.endDate);
-      setSelfDeadline(dates.selfDeadline);
-      setMgrDeadline(dates.mgrDeadline);
-    }
-    setShowCreateModal(true);
-  }
-
-  const CYCLE_TYPE_LABELS: Record<CycleType, string> = {
-    annual: "Annual",
-    half_yearly: "Half Yearly",
-    quarterly: "Quarterly",
-  };
-
-  const CYCLE_STATUS_LABELS: Record<CycleStatus, string> = {
-    draft: "Draft",
-    active: "Active",
-    closed: "Closed",
-  };
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) {
-      notify("Please enter cycle name", "error");
-      return;
-    }
-    if (startDate && endDate && new Date(startDate) >= new Date(endDate)) {
-      notify("Cycle End Date must be after Start Date.", "error");
-      return;
-    }
-    if (selfDeadline && endDate && new Date(selfDeadline) > new Date(endDate)) {
-      notify("Self-Review Deadline cannot be after the overall Cycle End Date.", "error");
-      return;
-    }
-    if (mgrDeadline && endDate && new Date(mgrDeadline) > new Date(endDate)) {
-      notify("Manager Review Deadline cannot be after the overall Cycle End Date.", "error");
-      return;
-    }
-    if (selfDeadline && mgrDeadline && new Date(selfDeadline) > new Date(mgrDeadline)) {
-      notify("Self-Review Deadline cannot be set later than the Manager Review Deadline.", "error");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await createPerformanceCycle({
-        name: name.trim(),
-        cycle_type: cycleType,
-        start_date: startDate,
-        end_date: endDate,
-        self_review_deadline: selfDeadline || null,
-        manager_review_deadline: mgrDeadline || null,
-        group_id: cycleGroupId || null,
-      });
-      notify("Performance cycle created successfully", "success");
-      setShowCreateModal(false);
-      setName("");
-      fetchCycles();
-      fetchReport();
-    } catch (err: unknown) {
-      const parsed = parseApiError(err);
-      notify(parsed.message || "Failed to create cycle", parsed.status === 409 ? "warning" : "error");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleStatusChange(id: string, newStatus: CycleStatus) {
-    try {
-      await updatePerformanceCycle(id, newStatus);
-      notify(`Cycle status updated to ${newStatus}`, "success");
-      fetchCycles();
-      fetchReport();
-    } catch (err) {
-      // e.g. 409 "another cycle is already active" (BUG-055)
-      notify(parseApiError(err).message, "error");
-    }
-  }
-
-  function openEditDeadlines(cycle: PerformanceCycle) {
-    setEditingCycle(cycle);
-    setEditSelfDeadline(cycle.self_review_deadline || "");
-    setEditMgrDeadline(cycle.manager_review_deadline || "");
-  }
-
-  async function handleSaveDeadlines(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingCycle) return;
-
-    if (editSelfDeadline && editingCycle.end_date && new Date(editSelfDeadline) > new Date(editingCycle.end_date)) {
-      notify("Self-Review Deadline cannot be after the overall Cycle End Date.", "error");
-      return;
-    }
-    if (editMgrDeadline && editingCycle.end_date && new Date(editMgrDeadline) > new Date(editingCycle.end_date)) {
-      notify("Manager Review Deadline cannot be after the overall Cycle End Date.", "error");
-      return;
-    }
-    if (editSelfDeadline && editMgrDeadline && new Date(editSelfDeadline) > new Date(editMgrDeadline)) {
-      notify("Self-Review Deadline cannot be set later than the Manager Review Deadline.", "error");
-      return;
-    }
-
-    setSubmittingDeadlines(true);
-    try {
-      await updatePerformanceCycle(editingCycle.id, {
-        self_review_deadline: editSelfDeadline || null,
-        manager_review_deadline: editMgrDeadline || null,
-      });
-      notify("Review deadlines updated successfully", "success");
-      setEditingCycle(null);
-      fetchCycles();
-      fetchReport();
-    } catch (err: unknown) {
-      const parsed = parseApiError(err);
-      notify(parsed.message || "Failed to update deadlines", "error");
-    } finally {
-      setSubmittingDeadlines(false);
-    }
-  }
 
   async function handleCreatePip(e: React.FormEvent) {
     e.preventDefault();
@@ -501,46 +266,24 @@ export function PerformanceCyclesPage() {
 
   const { user } = useAuth();
   const [activatingPipId, setActivatingPipId] = useState<string | null>(null);
-  // Appraisal cycles belong to HR; PIPs are run by the employee's own manager,
-  // which is what the API already allows, so a manager lands on the PIP tab and
-  // never sees the cycles tab.
+  // PIPs are run by the employee's own manager, which is what the API already allows.
+  // The separation decision after a failed PIP is HR's: that tab needs configure on
+  // performance.cycles (company), the same grant it needed before.
   const canSeeCycles = canGrant(user, "performance.cycles", "configure", "company");
-  const [viewTab, setViewTab] = useState<"cycles" | "pips" | "pending_separations">(canSeeCycles ? "cycles" : "pips");
+  const [viewTab, setViewTab] = useState<"pips" | "pending_separations">("pips");
 
   return (
     <div className="container">
       <div className="page-header flex justify-between align-center page-header-responsive">
         <div className="flex gap-2" style={{ flexWrap: "wrap", width: "100%" }}>
-          {viewTab === "cycles" && canSeeCycles ? (
-            <button className="btn btn-primary" onClick={openCreateCycleModal}>
-              + Create Cycle
-            </button>
-          ) : (
-            <button className="btn btn-primary" style={{ backgroundColor: "#d97706", borderColor: "#b45309" }} onClick={() => setShowPipCreateModal(true)}>
-              + Initiate PIP
-            </button>
-          )}
+          <button className="btn btn-primary" style={{ backgroundColor: "#d97706", borderColor: "#b45309" }} onClick={() => setShowPipCreateModal(true)}>
+            + Initiate PIP
+          </button>
         </div>
       </div>
 
       {/* Tabs */}
       <div className="flex gap-4 border-b mb-4" style={{ borderColor: "var(--color-border)" }}>
-        {canSeeCycles && (
-        <button
-          type="button"
-          className="btn-ghost"
-          style={{
-            padding: "0.5rem 1rem",
-            fontWeight: viewTab === "cycles" ? 600 : 400,
-            borderBottom: viewTab === "cycles" ? "2px solid var(--color-primary, #2563eb)" : "2px solid transparent",
-            color: viewTab === "cycles" ? "var(--color-primary, #2563eb)" : "var(--color-text-muted)",
-            cursor: "pointer",
-          }}
-          onClick={() => setViewTab("cycles")}
-        >
-          🔄 Appraisal Cycles
-        </button>
-        )}
         <button
           type="button"
           className="btn-ghost"
@@ -587,166 +330,6 @@ export function PerformanceCyclesPage() {
           </button>
         )}
       </div>
-
-      {/* VIEW TAB 1: CYCLES */}
-      {viewTab === "cycles" && canSeeCycles && (
-        <>
-          {/* Report Dashboard Card */}
-          {report && report.active_cycle && (
-            <div className="card my-4 p-6 bg-muted border rounded stack gap-4">
-              <div className="flex justify-between align-center">
-                <div>
-                  <h3 className="text-lg fw-bold">Active Cycle: {report.active_cycle.name}</h3>
-                  <p className="text-xs text-muted">
-                    Period: {formatDate(report.active_cycle.start_date)} to {formatDate(report.active_cycle.end_date)}
-                  </p>
-                </div>
-                <span className="badge badge-success">ACTIVE</span>
-              </div>
-
-              <div className="grid grid-3 gap-4">
-                <div
-                  className="p-3 bg-white rounded border"
-                  style={{ cursor: "pointer", transition: "all 0.15s ease" }}
-                  onClick={() => setStatusFilter("all")}
-                  title="View all cycles"
-                >
-                  <span className="text-xs text-muted block">Total Headcount</span>
-                  <strong className="text-xl">{report.total_employees} employees</strong>
-                </div>
-                <div
-                  className="p-3 bg-white rounded border"
-                  style={{ cursor: "pointer", transition: "all 0.15s ease" }}
-                  onClick={() => setStatusFilter("active")}
-                  title="Filter by active cycles"
-                >
-                  <span className="text-xs text-muted block">Reviews Completed</span>
-                  <strong className="text-xl text-primary">{report.completed_reviews}</strong>
-                </div>
-                <div
-                  className="p-3 bg-white rounded border"
-                  style={{ cursor: "pointer", transition: "all 0.15s ease" }}
-                  onClick={() => setStatusFilter("closed")}
-                  title="Filter by closed cycles"
-                >
-                  <span className="text-xs text-muted block">Completion Rate</span>
-                  <strong className="text-xl text-success">{report.completion_rate_percent}%</strong>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Cycles Table */}
-          <div className="card mt-4">
-            {templateFilter ? (
-              <p role="status" style={{ marginBottom: "8px" }}>
-                Showing the cycles that use one appraisal template.{" "}
-                <Link to="/performance">Show all cycles</Link>
-              </p>
-            ) : null}
-            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "12px" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem" }}>
-                Show
-                <select
-                  aria-label="Filter cycles by status"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as CycleStatus | "all")}
-                >
-                  <option value="all">All cycles</option>
-                  <option value="active">Active</option>
-                  <option value="draft">Draft</option>
-                  <option value="closed">Closed</option>
-                </select>
-              </label>
-            </div>
-            {loading ? (
-              <p>Loading cycles...</p>
-            ) : cycles.length === 0 ? (
-              <p className="text-muted">No performance cycles created yet.</p>
-            ) : (
-              <div className="mobile-table-wrap">
-                <table className="table" style={{ minWidth: "640px" }}>
-                  <thead>
-                    <tr>
-                      <th>Cycle Name</th>
-                      <th>Type</th>
-                      <th>Period</th>
-                      <th>Self Deadline</th>
-                      <th>Manager Deadline</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cycles
-                      .filter((c) => statusFilter === "all" || c.status === statusFilter)
-                      .map((c) => (
-                      <tr key={c.id}>
-                        <td
-                          className="fw-bold"
-                          style={{ maxWidth: "260px", overflowWrap: "anywhere", wordBreak: "break-word" }}
-                          title={c.name}
-                        >
-                          {c.name}
-                        </td>
-                        <td>
-                          <span className="badge badge-outline">
-                            {CYCLE_TYPE_LABELS[c.cycle_type] || c.cycle_type}
-                          </span>
-                        </td>
-                        <td>{formatDate(c.start_date)} to {formatDate(c.end_date)}</td>
-                        <td>{formatDate(c.self_review_deadline)}</td>
-                        <td>{formatDate(c.manager_review_deadline)}</td>
-                        <td>
-                          <span
-                            className={`badge ${
-                              c.status === "active"
-                                ? "badge-success"
-                                : c.status === "closed"
-                                ? "badge-muted"
-                                : "badge-warning"
-                            }`}
-                          >
-                            {CYCLE_STATUS_LABELS[c.status] || c.status}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="flex gap-2 align-center">
-                            {(c.status === "draft" || c.status === "active") && (
-                              <button
-                                className="btn btn-sm btn-outline"
-                                onClick={() => openEditDeadlines(c)}
-                              >
-                                Edit deadlines
-                              </button>
-                            )}
-                            {c.status === "draft" && (
-                              <button
-                                className="btn btn-sm btn-success"
-                                onClick={() => handleStatusChange(c.id, "active")}
-                              >
-                                Activate
-                              </button>
-                            )}
-                            {c.status === "active" && (
-                              <button
-                                className="btn btn-sm btn-outline text-red"
-                                onClick={() => handleStatusChange(c.id, "closed")}
-                              >
-                                Close Cycle
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </>
-      )}
 
       {/* VIEW TAB 2: PERFORMANCE IMPROVEMENT PLANS (PIP) */}
       {viewTab === "pips" && (
@@ -1430,168 +1013,6 @@ export function PerformanceCyclesPage() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Create Cycle */}
-      {showCreateModal && (
-        <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
-          <div className="modal card max-w-lg performance-goal-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Create Performance Cycle</h2>
-              <button
-                type="button"
-                className="modal-close-btn"
-                onClick={() => setShowCreateModal(false)}
-                title="Close"
-              >
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleCreate} className="stack gap-4 my-2">
-              <div className="field">
-                <label>Cycle Name *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. FY 2026–27 Annual Review, Q3 2026 Engineering Appraisal"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-                <span className="field-hint">Use a descriptive title including fiscal year or quarter.</span>
-              </div>
-
-              <div className="grid-2">
-                <div className="field">
-                  <label>Type</label>
-                  <select
-                    value={cycleType}
-                    onChange={(e) => handleCycleTypeChange(e.target.value as CycleType)}
-                  >
-                    <option value="annual">Annual</option>
-                    <option value="half_yearly">Half Yearly</option>
-                    <option value="quarterly">Quarterly</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Start Date *</label>
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => handleStartDateChange(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid-2">
-                <div className="field">
-                  <label>Cycle End Date *</label>
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label>Self Review Deadline</label>
-                  <input
-                    type="date"
-                    value={selfDeadline}
-                    onChange={(e) => setSelfDeadline(e.target.value)}
-                  />
-                  <span className="field-hint">Must be on or before Manager Review Deadline.</span>
-                </div>
-              </div>
-
-              <div className="field">
-                <label>Manager Review Deadline</label>
-                <input
-                  type="date"
-                  value={mgrDeadline}
-                  onChange={(e) => setMgrDeadline(e.target.value)}
-                />
-                <span className="field-hint">Must be on or before overall Cycle End Date.</span>
-              </div>
-
-              <div className="field">
-                <label htmlFor="cycle_group">Who takes part</label>
-                <select id="cycle_group" value={cycleGroupId} onChange={(e) => setCycleGroupId(e.target.value)}>
-                  <option value="">Everyone</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} ({g.member_count})
-                    </option>
-                  ))}
-                </select>
-                <span className="field-hint">A group from Settings → Groups. Only its members get goals and reviews in this cycle.</span>
-              </div>
-
-              <div className="flex gap-2 justify-end mt-4">
-                <button type="button" className="btn btn-ghost" onClick={() => setShowCreateModal(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
-                  {submitting ? "Saving..." : "Save"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Edit Deadlines */}
-      {editingCycle && (
-        <div className="modal-backdrop" onClick={() => setEditingCycle(null)}>
-          <div className="modal card max-w-lg performance-goal-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h2>Edit Review Deadlines</h2>
-                <span className="text-xs text-muted">
-                  {editingCycle.name} ({formatDate(editingCycle.start_date)} to {formatDate(editingCycle.end_date)})
-                </span>
-              </div>
-              <button
-                type="button"
-                className="modal-close-btn"
-                onClick={() => setEditingCycle(null)}
-                title="Close"
-              >
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleSaveDeadlines} className="stack gap-4 my-2">
-              <div className="field">
-                <label>Self Review Deadline</label>
-                <input
-                  type="date"
-                  value={editSelfDeadline}
-                  onChange={(e) => setEditSelfDeadline(e.target.value)}
-                />
-                <span className="field-hint">Must be on or before Manager Review Deadline.</span>
-              </div>
-
-              <div className="field">
-                <label>Manager Review Deadline</label>
-                <input
-                  type="date"
-                  value={editMgrDeadline}
-                  onChange={(e) => setEditMgrDeadline(e.target.value)}
-                />
-                <span className="field-hint">Must be on or before overall Cycle End Date ({formatDate(editingCycle.end_date)}).</span>
-              </div>
-
-              <div className="flex gap-2 justify-end mt-4">
-                <button type="button" className="btn btn-ghost" onClick={() => setEditingCycle(null)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={submittingDeadlines}>
-                  {submittingDeadlines ? "Updating..." : "Update Deadlines"}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

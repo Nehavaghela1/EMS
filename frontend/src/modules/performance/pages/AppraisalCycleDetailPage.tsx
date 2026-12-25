@@ -5,6 +5,8 @@ import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { StepGate } from "../../../shared/components/StepGate";
 import { parseApiError } from "../../../shared/api/errors";
 import { globalSearch, type SearchResultItem } from "../../platform/api";
+import { useCan } from "../../../app/useCan";
+import { updatePerformanceCycle } from "../api";
 import {
   addToRoster,
   approveForm,
@@ -55,7 +57,10 @@ export function AppraisalCycleDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("setup");
   const [step, setStep] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<"submit" | "start" | "publish" | null>(null);
+  const [confirm, setConfirm] = useState<"submit" | "start" | "publish" | "close" | null>(null);
+  // Close moved here from the old /performance cycle list: PUT /performance/cycles/{id}
+  // with status closed, which needs configure on performance.cycles (company).
+  const canClose = useCan("performance.cycles", "configure", "company");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -81,8 +86,13 @@ export function AppraisalCycleDetailPage() {
     if (!confirm) return;
     setBusy(true);
     try {
-      const fn = { submit: submitCycle, start: startCycle, publish: publishCycle }[confirm];
-      setCycle(await fn(id));
+      if (confirm === "close") {
+        await updatePerformanceCycle(id, "closed");
+        setCycle(await getCycle(id));
+      } else {
+        const fn = { submit: submitCycle, start: startCycle, publish: publishCycle }[confirm];
+        setCycle(await fn(id));
+      }
       setError(null);
       if (confirm === "submit") setTab("roster");
     } catch (err) {
@@ -120,6 +130,7 @@ export function AppraisalCycleDetailPage() {
       "After Submit you can still change the dates, the publish settings, the rating lock, the roster, the guideline document, the name and the description. Everything else — the modules, weightages, rating scale and bands, reviewer levels, normalization and multi-rater rules — cannot be changed. Submit does not start the cycle.",
     start: `The cycle goes live for ${cycle.population} people. Reviewers are fixed per person now and do not move if a manager changes later.`,
     publish: "Results become visible to employees. Published ratings cannot be edited afterwards.",
+    close: "A closed cycle cannot be reopened or edited.",
   };
 
   return (
@@ -140,6 +151,11 @@ export function AppraisalCycleDetailPage() {
             {cycle.state === "running" && cycle.kind === "appraisal" && (
               <Button variant="primary" onClick={() => setConfirm("publish")}>
                 Publish results
+              </Button>
+            )}
+            {canClose && (cycle.state === "running" || cycle.state === "published") && (
+              <Button variant="danger" onClick={() => setConfirm("close")}>
+                Close cycle
               </Button>
             )}
           </div>
@@ -195,9 +211,19 @@ export function AppraisalCycleDetailPage() {
       </Drawer>
       <ConfirmDialog
         open={confirm !== null}
-        title={confirm === "submit" ? "Submit this cycle?" : confirm === "start" ? "Start this cycle?" : "Publish results?"}
+        title={
+          confirm === "submit"
+            ? "Submit this cycle?"
+            : confirm === "start"
+              ? "Start this cycle?"
+              : confirm === "close"
+                ? "Close this cycle?"
+                : "Publish results?"
+        }
         message={confirm ? confirmText[confirm] : ""}
-        confirmLabel={confirm === "submit" ? "Submit" : confirm === "start" ? "Start cycle" : "Publish"}
+        confirmLabel={
+          confirm === "submit" ? "Submit" : confirm === "start" ? "Start cycle" : confirm === "close" ? "Close cycle" : "Publish"
+        }
         busy={busy}
         onConfirm={() => void act()}
         onCancel={() => setConfirm(null)}

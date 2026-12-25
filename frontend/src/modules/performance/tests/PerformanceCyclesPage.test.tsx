@@ -12,39 +12,6 @@ import { defaultGrants } from "../../../test-utils/defaultGrants";
 vi.mock("../api");
 vi.mock("../../hr/api");
 
-const mockCycles: api.PerformanceCycle[] = [
-  {
-    id: "cycle-1",
-    name: "Q4 2026 Annual Cycle",
-    cycle_type: "annual",
-    start_date: "2026-10-01",
-    end_date: "2026-12-31",
-    status: "active",
-    self_review_deadline: "2026-11-15",
-    manager_review_deadline: "2026-12-01",
-    created_at: "2026-09-15T00:00:00Z",
-  },
-  {
-    id: "cycle-2",
-    name: "Q1 2027 Upcoming",
-    cycle_type: "quarterly",
-    start_date: "2027-01-01",
-    end_date: "2027-03-31",
-    status: "draft",
-    self_review_deadline: null,
-    manager_review_deadline: null,
-    created_at: "2026-11-01T00:00:00Z",
-  },
-];
-
-const mockReport: api.PerformanceReport = {
-  active_cycle: mockCycles[0],
-  total_employees: 50,
-  completed_reviews: 35,
-  completion_rate_percent: "70.00",
-  rating_distribution: { "3": 10, "4": 20, "5": 5 },
-};
-
 const mockPips: api.PerformancePIP[] = [
   {
     id: "pip-1",
@@ -63,7 +30,7 @@ const mockPips: api.PerformancePIP[] = [
   },
 ];
 
-// The page reads ?template_id (package 4), so it renders inside a router as in the app.
+// The page reads ?template_id (an old link it forwards), so it renders inside a router.
 function renderComponent(entry = "/performance") {
   return render(
     <MemoryRouter initialEntries={[entry]}>
@@ -97,21 +64,11 @@ function stubAuth(role: "hr_admin" | "manager") {
   });
 }
 
-describe("PerformanceCyclesPage (6.1 Appraisal Cycles & 6.4 PIPs)", () => {
+describe("PerformanceCyclesPage at /performance (6.4 PIPs and separations)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     stubAuth("hr_admin");
-    vi.mocked(api.listPerformanceCycles).mockResolvedValue({
-      items: mockCycles,
-      total: 2,
-      page: 1,
-      limit: 20,
-      pages: 1,
-      has_next: false,
-    });
-    vi.mocked(api.getPerformanceReport).mockResolvedValue(mockReport);
     vi.mocked(api.listPIPs).mockResolvedValue(mockPips);
-    vi.mocked(hrApi.listGroups).mockResolvedValue([]);
     vi.mocked(hrApi.listEmployees).mockResolvedValue({
       items: [
         { id: "emp-1", full_name: "Alice Smith", employee_code: "EMP-001", is_active: true } as any,
@@ -125,90 +82,15 @@ describe("PerformanceCyclesPage (6.1 Appraisal Cycles & 6.4 PIPs)", () => {
     });
   });
 
-  it("package 4: ?template_id asks the server for that template's cycles only", async () => {
-    renderComponent("/performance?template_id=tpl-9");
-    await waitFor(() =>
-      expect(api.listPerformanceCycles).toHaveBeenCalledWith(undefined, 1, 20, "tpl-9")
-    );
-    expect(
-      await screen.findByText(/Showing the cycles that use one appraisal template/)
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Show all cycles" })).toHaveAttribute("href", "/performance");
-  });
-
-  it("renders cycle list and performance report card", async () => {
+  it("dedupe: HR lands on PIPs; the old cycle list and its Create Cycle are gone", async () => {
     renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Q4 2026 Annual Cycle")).toBeInTheDocument();
-      expect(screen.getByText("Q1 2027 Upcoming")).toBeInTheDocument();
-      expect(screen.getByText(/70\.00%/)).toBeInTheDocument();
-    });
-  });
-
-  it("filters cycle list by clicking report summary stat", async () => {
-    renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Q4 2026 Annual Cycle")).toBeInTheDocument();
-    });
-
-    const activeFilterBox = screen.getByTitle("Filter by active cycles");
-    fireEvent.click(activeFilterBox);
-
-    expect(screen.getByText("Q4 2026 Annual Cycle")).toBeInTheDocument();
-    expect(screen.queryByText("Q1 2027 Upcoming")).not.toBeInTheDocument();
-  });
-
-  it("activates a draft cycle and handles transition", async () => {
-    vi.mocked(api.updatePerformanceCycle).mockResolvedValue({
-      ...mockCycles[1],
-      status: "active",
-    });
-
-    renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Q1 2027 Upcoming")).toBeInTheDocument();
-    });
-
-    const activateBtn = screen.getByRole("button", { name: "Activate" });
-    fireEvent.click(activateBtn);
-
-    await waitFor(() => {
-      expect(api.updatePerformanceCycle).toHaveBeenCalledWith("cycle-2", "active");
-    });
-  });
-
-  it("opens cycle creation modal and validates inputs", async () => {
-    renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /\+ Create Cycle/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /\+ Create Cycle/i }));
-
-    expect(screen.getByText("Create Performance Cycle")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/FY 2026–27 Annual Review/i)).toBeInTheDocument();
-  });
-
-  it("9.4: a cycle can be for one group, sent with its group_id", async () => {
-    vi.mocked(hrApi.listGroups).mockResolvedValue([
-      { id: "g-sales", name: "Sales", description: null, match: "all", is_system: false, member_count: 12 },
-    ] as Awaited<ReturnType<typeof hrApi.listGroups>>);
-    vi.mocked(api.createPerformanceCycle).mockResolvedValue({} as api.PerformanceCycle);
-    renderComponent();
-    fireEvent.click(await screen.findByRole("button", { name: /\+ Create Cycle/i }));
-    const picker = screen.getByLabelText("Who takes part");
-    expect(picker).toHaveValue("");
-    await waitFor(() => expect(screen.getByRole("option", { name: "Sales (12)" })).toBeInTheDocument());
-    fireEvent.change(picker, { target: { value: "g-sales" } });
-    fireEvent.change(screen.getByPlaceholderText(/FY 2026–27 Annual Review/i), { target: { value: "Sales H2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(api.createPerformanceCycle).toHaveBeenCalledWith(expect.objectContaining({ name: "Sales H2", group_id: "g-sales" })),
-    );
+    expect(await screen.findByText("Engineering PIP")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Appraisal Cycles/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /\+ Create Cycle/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /\+ Initiate PIP/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Separations pending decision/i })).toBeInTheDocument();
+    expect(api.listPerformanceCycles).not.toHaveBeenCalled();
+    expect(api.getPerformanceReport).not.toHaveBeenCalled();
   });
 
   it("switches to PIP tab, renders PIP list and displays active PIP records", async () => {
@@ -295,6 +177,7 @@ describe("PerformanceCyclesPage (6.1 Appraisal Cycles & 6.4 PIPs)", () => {
     });
     expect(screen.queryByRole("button", { name: /Appraisal Cycles/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /\+ Create Cycle/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Separations pending decision/i })).not.toBeInTheDocument();
   });
 
   it("F1: failed PIP displays 'Awaiting HR decision'", async () => {

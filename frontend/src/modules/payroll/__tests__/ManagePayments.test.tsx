@@ -6,6 +6,7 @@ import { ManagePayments } from "../components/ManagePayments";
 import * as batchApi from "../api/paymentBatches";
 import * as payrollApi from "../api";
 import * as AuthContextModule from "../../../app/auth-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 
 /** Package 9 Part B screen. Only the network layer is mocked; every figure comes from it. */
 
@@ -152,5 +153,61 @@ describe("manage payments", () => {
     expect(screen.queryByRole("button", { name: "Mark as Paid" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download Excel" })).toBeInTheDocument();
+  });
+});
+
+/* Dedupe branch: the payout account setup moved here from the old single-screen pay run,
+   where a "Setup Payout" banner was the only place to set it. */
+describe("company payout account (moved from the old pay run page)", () => {
+  function grantConfigure() {
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: {
+        id: "u1",
+        role: "hr_admin",
+        company_id: "c",
+        grants: defaultGrants("hr_admin"),
+        locale: { currency: "INR", number_locale: "en-IN", branch_code_label: "IFSC" },
+      } as unknown as AuthContextModule.CurrentUser,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
+  }
+
+  it("shows the saved account masked, and saves the same fields through the same call as before", async () => {
+    grantConfigure();
+    const save = vi.spyOn(payrollApi, "updateStatutoryConfig").mockResolvedValue({} as payrollApi.StatutoryConfig);
+    renderIt();
+    expect(await screen.findByText("HDFC Bank · ********7777")).toHaveAttribute("data-testid", "payout-account");
+    await userEvent.click(screen.getByRole("button", { name: "Change payout account" }));
+    expect(screen.getByLabelText("Bank")).toHaveValue("HDFC Bank");
+    expect(screen.getByLabelText("Account number")).toHaveValue("********7777");
+    await userEvent.clear(screen.getByLabelText("IFSC"));
+    await userEvent.type(screen.getByLabelText("IFSC"), "hdfc0009999");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({
+        payout_bank_name: "HDFC Bank",
+        payout_account_number: "********7777",
+        payout_ifsc_code: "HDFC0009999",
+        payout_enabled: true,
+      }),
+    );
+  });
+
+  it("with no account yet it says so and offers to set one up", async () => {
+    grantConfigure();
+    vi.spyOn(payrollApi, "getStatutoryConfig").mockResolvedValue({} as payrollApi.StatutoryConfig);
+    renderIt();
+    expect(await screen.findByText("No payout account set up yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set up payout account" })).toBeInTheDocument();
+  });
+
+  it("without configure on payroll.statutory_config the account is shown with no change control", async () => {
+    renderIt();
+    expect(await screen.findByText("HDFC Bank · ********7777")).toHaveAttribute("data-testid", "payout-account");
+    expect(screen.queryByRole("button", { name: /payout account/ })).not.toBeInTheDocument();
   });
 });

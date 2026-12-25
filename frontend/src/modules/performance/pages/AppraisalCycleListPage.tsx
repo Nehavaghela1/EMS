@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Card, DataTable, Drawer, PageHeader, PageShell, RadioGroup, Select } from "../../../shared/ui";
 import { parseApiError } from "../../../shared/api/errors";
 import { listAppraisalTemplates } from "../templateApi";
 import { createCycle, listCycles, type CycleKind, type CycleListItem } from "../api/cycleRun";
+import { getPerformanceReport, listPerformanceCycles, type PerformanceReport } from "../api";
+import { formatDate } from "../../../shared/utils/date";
 import { FIELD_CLASS, Field } from "../components/cycleRun/FormBits";
 
 const STATE_TEXT: Record<string, string> = {
@@ -16,11 +18,30 @@ const STATE_TEXT: Record<string, string> = {
 
 type Start = "template" | "scratch" | "hike";
 
+/** Every cycle id that uses one appraisal template (GET /performance/cycles?template_id=),
+ * read page by page at the largest page size the API allows. */
+async function cycleIdsForTemplate(templateId: string): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (let page = 1; ; page += 1) {
+    const res = await listPerformanceCycles(undefined, page, 100, templateId);
+    res.items.forEach((c) => ids.add(c.id));
+    if (!res.has_next) return ids;
+  }
+}
+
 /** Screen 17 — the cycle list: state, population and progress, all counted by the server.
  * Adding a cycle starts with the A0 choice: from a saved template, from scratch, or a
  * salary hike cycle (section 45). */
 export function AppraisalCycleListPage() {
   const navigate = useNavigate();
+  // The template list links here with ?template_id= (package 4, Rule A6); moved from the
+  // old /performance cycle list.
+  const [searchParams] = useSearchParams();
+  const templateFilter = searchParams.get("template_id");
+  const [templateCycleIds, setTemplateCycleIds] = useState<Set<string> | null>(null);
+  // The company report card, moved from the old /performance cycle list. It needs view on
+  // performance.summaries; without it the card is simply not drawn, as before.
+  const [report, setReport] = useState<PerformanceReport | null>(null);
   const [rows, setRows] = useState<CycleListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -37,7 +58,16 @@ export function AppraisalCycleListPage() {
 
   useEffect(() => {
     listCycles().then(setRows, (err) => setError(parseApiError(err).message));
+    getPerformanceReport().then(setReport, () => setReport(null));
   }, []);
+
+  useEffect(() => {
+    if (!templateFilter) {
+      setTemplateCycleIds(null);
+      return;
+    }
+    cycleIdsForTemplate(templateFilter).then(setTemplateCycleIds, (err) => setError(parseApiError(err).message));
+  }, [templateFilter]);
 
   useEffect(() => {
     if (!adding) return;
@@ -54,9 +84,12 @@ export function AppraisalCycleListPage() {
   const shown = useMemo(
     () =>
       (rows ?? []).filter(
-        (r) => (state === "all" || r.state === state) && (q.trim() === "" || r.name.toLowerCase().includes(q.trim().toLowerCase())),
+        (r) =>
+          (state === "all" || r.state === state) &&
+          (q.trim() === "" || r.name.toLowerCase().includes(q.trim().toLowerCase())) &&
+          (!templateFilter || (templateCycleIds !== null && templateCycleIds.has(r.id))),
       ),
-    [rows, state, q],
+    [rows, state, q, templateFilter, templateCycleIds],
   );
 
   const create = async () => {
@@ -95,7 +128,36 @@ export function AppraisalCycleListPage() {
           {error}
         </p>
       )}
+      {report?.active_cycle && (
+        <Card title={`Active cycle: ${report.active_cycle.name}`}>
+          <p className="m-0 mb-3 text-body text-text-secondary">
+            Period: {formatDate(report.active_cycle.start_date)} to {formatDate(report.active_cycle.end_date)}
+          </p>
+          <div className="grid grid-cols-3 gap-3">
+            <button type="button" className="rounded-card border border-border p-3 text-left" onClick={() => setState("all")}>
+              <span className="block text-body text-text-secondary">Total headcount</span>
+              <strong>{report.total_employees} employees</strong>
+            </button>
+            <button type="button" className="rounded-card border border-border p-3 text-left" onClick={() => setState("running")}>
+              <span className="block text-body text-text-secondary">Reviews completed</span>
+              <strong>{report.completed_reviews}</strong>
+            </button>
+            <button type="button" className="rounded-card border border-border p-3 text-left" onClick={() => setState("closed")}>
+              <span className="block text-body text-text-secondary">Completion rate</span>
+              <strong>{report.completion_rate_percent}%</strong>
+            </button>
+          </div>
+        </Card>
+      )}
       <Card>
+        {templateFilter && (
+          <p role="status" className="m-0 mb-3 text-body">
+            Showing the cycles that use one appraisal template.{" "}
+            <Link to="/performance/appraisal-cycles" className="text-accent">
+              Show all cycles
+            </Link>
+          </p>
+        )}
         <div className="flex flex-wrap gap-3">
           <Select aria-label="State" value={state} onChange={(e) => setState(e.target.value)}>
             <option value="all">All states</option>

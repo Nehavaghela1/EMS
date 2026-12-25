@@ -207,7 +207,7 @@ export const MODULE_NAV: ModuleNav[] = [
         { label: "Improvement plans", to: "/performance", need: need("performance.pips", "view", TEAM) },
       ],
       org: [
-        { label: "Appraisal Cycles", to: "/performance", need: need("performance.cycles", "configure", ORG) },
+        { label: "Improvement plans & separations", to: "/performance", need: need("performance.cycles", "configure", ORG) },
         { label: "Run cycles", to: "/performance/appraisal-cycles", need: need("performance.cycles", "view", ORG) },
         { label: "Performance Summaries", to: "/performance/summaries", need: need("performance.summaries", "view", ORG) },
         { label: "All goals", to: "/performance/team-goals", need: need("performance.goals", "view", ORG) },
