@@ -22,6 +22,14 @@ ALLOW_LIST: dict[str, str] = {
     "privacy.work_anniversary": "Settings engine: /settings/box/people/privacy.",
     "privacy.mobile_number": "Settings engine: /settings/box/people/privacy.",
     "privacy.search_by_mobile": "Settings engine: /settings/box/people/privacy.",
+    # Package 19: every payslip template option and the template assignment (with its
+    # location / department / employment type overrides) are drawn by the settings
+    # engine from the catalogue, and the template screen links there.
+    **{
+        key: "Settings engine: /settings/box/payroll_documents/payslip_templates."
+        for key in SETTINGS
+        if key.startswith("payslip_template.") or key == "payroll.payslip_template"
+    },
 }
 
 

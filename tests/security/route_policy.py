@@ -63,6 +63,23 @@ PLATFORM_ROUTES: set[tuple[str, str]] = {
     ("GET", "/api/v1/platform/stats/overview"),
     ("GET", "/api/v1/platform/stats/payroll"),
     ("GET", "/api/v1/platform/stats/platform-health"),
+    # Package 19 (S48–S50, S52): the super admin's support configuration and desk.
+    ("GET", "/api/v1/platform/support/config"),
+    ("PUT", "/api/v1/platform/support/config"),
+    ("PUT", "/api/v1/platform/support/config/companies/{company_id}"),
+    ("DELETE", "/api/v1/platform/support/config/companies/{company_id}"),
+    ("POST", "/api/v1/platform/support/config/preview"),
+    ("GET", "/api/v1/platform/support/tickets"),
+    ("GET", "/api/v1/platform/support/tickets/{ticket_id}"),
+    ("POST", "/api/v1/platform/support/tickets/{ticket_id}/messages"),
+    ("PUT", "/api/v1/platform/support/tickets/{ticket_id}/status"),
+    ("POST", "/api/v1/platform/support/tickets/{ticket_id}/retry"),
+}
+
+#: Platform routes guarded by ``require_platform_role(hide=True)``: a company user gets
+#: 404, so the route's existence is not revealed (package 19, SETTINGS_SPEC S52).
+HIDDEN_PLATFORM_ROUTES: set[tuple[str, str]] = {
+    r for r in PLATFORM_ROUTES if r[1].startswith("/api/v1/platform/support/")
 }
 
 REFERENCE_READ_ROUTES: set[tuple[str, str]] = {
@@ -642,6 +659,9 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview"): ROLES(
         UserRole.hr_admin
     ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview-data"): ROLES(
+        UserRole.hr_admin
+    ),
     ("POST", "/api/v1/payroll/document-templates/{kind}/enabled"): ROLES(UserRole.hr_admin),
     # WP44: an employee's statutory numbers: their own, or HR for anyone.
     ("GET", "/api/v1/payroll/employees/{employee_id}/pf-settings"): ROLES(UserRole.hr_admin),
@@ -1139,4 +1159,25 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/performance/review-extensions/{extension_id}/decide"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    # Package 19: company support tickets (platform.support: owner and HR admin).
+    ("GET", "/api/v1/support/categories"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/support/tickets"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("GET", "/api/v1/support/tickets/{ticket_id}"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/support/tickets"): ROLES(UserRole.hr_admin, UserRole.owner),
+    ("POST", "/api/v1/support/tickets/{ticket_id}/messages"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
+    # Package 19: the super admin's support configuration and desk (S52).
+    ("GET", "/api/v1/platform/support/config"): ROLES(UserRole.super_admin),
+    ("PUT", "/api/v1/platform/support/config"): ROLES(UserRole.super_admin),
+    ("PUT", "/api/v1/platform/support/config/companies/{company_id}"): ROLES(UserRole.super_admin),
+    ("DELETE", "/api/v1/platform/support/config/companies/{company_id}"): ROLES(
+        UserRole.super_admin
+    ),
+    ("POST", "/api/v1/platform/support/config/preview"): ROLES(UserRole.super_admin),
+    ("GET", "/api/v1/platform/support/tickets"): ROLES(UserRole.super_admin),
+    ("GET", "/api/v1/platform/support/tickets/{ticket_id}"): ROLES(UserRole.super_admin),
+    ("POST", "/api/v1/platform/support/tickets/{ticket_id}/messages"): ROLES(UserRole.super_admin),
+    ("PUT", "/api/v1/platform/support/tickets/{ticket_id}/status"): ROLES(UserRole.super_admin),
+    ("POST", "/api/v1/platform/support/tickets/{ticket_id}/retry"): ROLES(UserRole.super_admin),
 }

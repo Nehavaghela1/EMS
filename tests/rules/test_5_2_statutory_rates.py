@@ -786,8 +786,11 @@ def test_R3_an_issued_payslip_never_changes_when_a_rate_is_added(
     w = rworld
     year, month = _month_back(3)
     run = _make_run(client, w["hr"], year, month)
-    before = _item_for(client, w["hr"], run["id"], w["emp"]["id"])
     client.post(f"{RUNS}/{run['id']}/approve", headers=w["owner"])
+    # Taken after approval: approving records the template the payslip was
+    # issued with (package 19, S58), so the issued payslip is what must not move.
+    before = _item_for(client, w["hr"], run["id"], w["emp"]["id"])
+    assert before["issued_template"] is not None
     assert (
         _post_rate(client, super_admin_headers, effective_from=_first_of(2).isoformat()).status_code
         == 201

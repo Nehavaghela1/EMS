@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -695,6 +695,15 @@ class PayrollRunAttendanceRelockRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
+class IssuedTemplateOut(BaseModel):
+    """The template a payslip was issued with (package 19, S58)."""
+
+    name: str | None = None
+    version: int | None = None
+    layout: str
+    issued_at: datetime | None = None
+
+
 class PayrollItemResponse(BaseModel):
     id: uuid.UUID
     payroll_run_id: uuid.UUID
@@ -724,8 +733,18 @@ class PayrollItemResponse(BaseModel):
     #: WP34: the currency the amounts are in, and the net pay in words (the country's way).
     currency: str | None = None
     net_pay_in_words: str | None = None
+    #: Package 19 (S58): which template this payslip was issued with (name, version,
+    #: layout, when). Never the options. None on a payslip issued before the freeze.
+    issued_template: IssuedTemplateOut | None = None
 
     model_config = {"from_attributes": True}
+
+    @field_validator("issued_template", mode="before")
+    @classmethod
+    def _issued_view(cls, v: Any) -> Any:
+        from app.modules.payroll.template_freeze import public_view
+
+        return v if isinstance(v, IssuedTemplateOut) else public_view(v)
 
 
 class PayrollItemDetailResponse(PayrollItemResponse):
@@ -1357,6 +1376,13 @@ class DocumentTemplateOptionsIn(BaseModel):
     show_net_in_words: bool | None = None
     show_reimbursements: bool | None = None
     show_annual_column: bool | None = None
+    # Package 19 (S56): checked against their catalogue settings by the service.
+    blocks: list[str] | None = None
+    block_order: str | None = Field(default=None, max_length=200)
+    font_size: Decimal | None = None
+    hidden_components: str | None = Field(default=None, max_length=500)
+    #: The company's name for the template; not an option. Empty means the layout's label.
+    name: str | None = Field(default=None, max_length=80)
     title: str | None = Field(default=None, max_length=120)
     intro_text: str | None = Field(default=None, max_length=3000)
     closing_text: str | None = Field(default=None, max_length=3000)
@@ -1421,6 +1447,60 @@ class DocumentLayoutOut(BaseModel):
     is_custom: bool
     options: dict
     updated_at: datetime | None = None
+    #: Package 19 (S57): the company's name for it (the label when never named), and the
+    #: version a payslip issued now would record.
+    name: str = ""
+    version: int = 1
+
+
+class PreviewLineOut(BaseModel):
+    name: str
+    amount: str
+    ytd: str | None = None
+
+
+class PreviewPairOut(BaseModel):
+    label: str
+    value: str
+
+
+class PreviewComponentOut(BaseModel):
+    code: str
+    name: str
+    type: Literal["earning", "deduction"]
+    shown: bool
+
+
+class PayslipPreviewOut(BaseModel):
+    """The template screen's live preview (package 19, S54). Every figure is formatted by
+    the backend from the same sample payslip the PDF preview draws (Rule 13)."""
+
+    kind: str
+    layout: str
+    options: dict
+    blocks: list[str]
+    has_logo: bool
+    company_name: str
+    address_lines: list[str]
+    title: str
+    details: list[PreviewPairOut]
+    days_line: str | None = None
+    show_ytd: bool
+    earnings: list[PreviewLineOut]
+    deductions: list[PreviewLineOut]
+    gross_total: str
+    deductions_total: str
+    gross_ytd: str | None = None
+    deductions_ytd: str | None = None
+    net_label: str
+    net_pay: str
+    net_words: str | None = None
+    net_formula: str
+    reimbursements: str | None = None
+    employer_contributions: list[PreviewLineOut]
+    summary_rows: list[PreviewPairOut]
+    #: Every sample component, shown or left off, so the screen can offer each one.
+    components: list[PreviewComponentOut]
 
 
 class DocumentKindOut(BaseModel):

@@ -65,5 +65,24 @@ describe('StepGate', () => {
     fireEvent.click(btn);
     expect(onPrimary).toHaveBeenCalledTimes(1);
   });
+
+  it('never says "Not started yet" on a completed step that has no lastChangedBy (B1)', () => {
+    render(
+      <StepGate
+        steps={[
+          { key: 'done', title: 'Done step', completed: true },
+          { key: 'todo', title: 'Open step', completed: false },
+        ]}
+        onOpenStep={vi.fn()}
+        primaryActionLabel="Finalize"
+        onPrimaryAction={vi.fn()}
+      />
+    );
+    const done = screen.getByRole('button', { name: /Done step/ });
+    const todo = screen.getByRole('button', { name: /Open step/ });
+    expect(done).not.toHaveTextContent('Not started yet');
+    expect(done).toHaveTextContent('Completed');
+    expect(todo).toHaveTextContent('Not started yet');
+  });
 });
 

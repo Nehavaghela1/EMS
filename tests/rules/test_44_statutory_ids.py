@@ -44,6 +44,7 @@ from tests.rules.test_5_4_payroll_runs import (  # noqa: F401
 )
 from tests.rules.test_43_payroll_documents import (  # noqa: F401
     TPL,
+    _as_issued_before_the_freeze,
     _detail,
     _my_payslip_id,
     _released,
@@ -279,6 +280,7 @@ def test_S7_the_payslip_prints_the_numbers_when_shown(client, db, world, capture
     assert details["ESI IP number"] == "3100123456"
     assert "PF member ID" not in details, "S7: a number the employee lacks is left out"
 
+    _as_issued_before_the_freeze(db, world["ctx"], item_id)
     client.put(f"{TPL}/payslip/standard", headers=world["hr1"], json={"show_statutory_ids": False})
     client.get(f"{PAYSLIPS}/me/{item_id}/pdf", headers=world["emp"]["h"])
     details = _detail(capture.last["doc"])

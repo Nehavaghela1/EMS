@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AxiosError, AxiosHeaders } from "axios";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -333,6 +333,43 @@ describe("Cycle wizard (screens 18, 19)", () => {
     expect(submit).toHaveBeenCalledWith("cy1");
     expect(await screen.findByText("Asha Rao (E1)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start cycle" })).toBeInTheDocument();
+  });
+
+  it("says the next action only once every step is done (B3)", async () => {
+    signIn("hr_admin");
+    const NEXT = "All steps done — click Submit cycle, then Start cycle.";
+    const get = vi.spyOn(api, "getCycle").mockResolvedValue(CYCLE);
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    expect(await screen.findByText("8. Period configuration")).toBeInTheDocument();
+    expect(screen.queryByText(NEXT)).not.toBeInTheDocument();
+    cleanup();
+
+    get.mockResolvedValue({ ...CYCLE, can_submit: true, submit_blocked_reason: null, steps: CYCLE.steps.map((s) => ({ ...s, completed: true, reason: null })) });
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    expect(await screen.findByText(NEXT)).toBeInTheDocument();
+  });
+
+  it("step 8's help text says only the process period is required when hike is off (B2)", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "getCycle").mockResolvedValue(CYCLE);
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    await userEvent.click(await screen.findByText("8. Period configuration"));
+    expect(screen.getByText(/Only the process period is required\./)).toBeInTheDocument();
+    expect(screen.queryByText(/hike push date and time are required/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Hike push date and time/)).not.toBeInTheDocument();
+  });
+
+  it("step 8's help text says the hike push date is also required when hike is on, and labels it (B2)", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "getCycle").mockResolvedValue({
+      ...CYCLE,
+      config: { ...CYCLE.config, modules: { ...CYCLE.config.modules, hike: true } },
+    });
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    await userEvent.click(await screen.findByText("8. Period configuration"));
+    expect(screen.getByText(/The process period and the hike push date and time are required\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Only the process period is required/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Hike push date and time \(UTC\) \(required\)/)).toBeInTheDocument();
   });
 
   it("the hike step shows the budget the server computed as the percentage is typed", async () => {

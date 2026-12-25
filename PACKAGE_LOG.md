@@ -156,3 +156,33 @@ Branch: `feat/performance-12-methods` (cut from `origin/main`).
 - **Part D (Skill Set, end to end):** `performance_employee_skills`, `skill_upgrade_requests`, `skill_level_history` (migration `d2a4f6b8c0e4`). Levels 1–4, upgrade with document + reason + approval, server-side `compute_potential_pct`, skill matrix report, and "delete means downgrade" preserving history.
 - **Parts B, C, F, G:** `performance_feedbacks`, `appraisal_review_extensions` (migration `d2a4f6b8c0e5`). Per-employee overview (404 outside manager chain), conditional Appraisal tab visibility, feedback reach bounding 360, anonymous feedback omitting `giver_id`/`giver_name` from JSON, and appraisal review extensions.
 - **Settings Box 12 (Performance):** Added 14 settings across all 6 pages (`cycles`, `rating_scales`, `goals`, `competencies`, `reviewers`, `normalization`) in `app/core/settings_catalogue.py` and `CompanyLocalePage.tsx`. Separate permissions for creating a template (`performance.templates`) and running a cycle (`performance.cycles`) are already separate keys in `permission_catalogue.py`. Rejected candidates: `performance.allow_anonymous_override` (redundant with `performance.anonymity_allowed`), `performance.skill_matrix_csv` (export format is UI-only, not a company policy).
+
+
+
+## Package 18 catch-up + Package 19 — Settings surfaces, support tickets, payslip templates
+Branch: `fix/settings-18-catchup-and-19`     Cut from: main (56a3d40, PR #200 merged)
+Status: pushed, PR open (Neha merges)
+Suite: full run 1 on 2c69fb9: 4086 passed, 2 failed (both stale tests, fixed in 4005dd6 and re-run: 257 passed), 1 skipped; preflight --fast on 4005dd6 green (736 backend, 839 vitest). CI runs the full suite.
+
+Replaced (one way to do a thing):
+- replaced the `/settings` box grid with a chooser of the four surfaces (My, Team, HR, Admin settings); the grid now lives once, in `SurfaceBoxGrid.tsx`, used by each surface. `SettingsHomePage.tsx` 314 → 273 lines.
+- replaced the payroll template screen (options row, grid of layout cards with PDF thumbnails, full-screen modal editor) with a template list beside a live preview edited by clicking its blocks; `TemplateEditor` and `LayoutPreview` are deleted (grep finds nothing). `PayrollTemplatesPage.tsx` 850 → 348 lines; the screen with its new parts (`settings/templates/`) is 1,190 lines in all.
+- nothing replaced for support tickets: there was no support screen. Chat was not reused for the ticket thread: chat is between members of one company, and the platform side of a ticket is the super admin, who is no company member; a ticket also needs its delivery state.
+- similar but different: the settings engine's Payroll documents → Payslip templates page holds the company-wide starting values of every payslip option and which template a location, department or employment type gets; the template screen holds each template's own values. A template's value wins over the starting value.
+
+New shared code others must use, not rebuild:
+- `frontend/src/modules/settings/components/SurfaceBoxGrid.tsx` — `BoxTile`, `LinkTile`, `SurfaceBoxGrid` (a surface's boxes).
+- `app/modules/platform/support_rules.py` — `resolve_destination`, `render_support_template` (unresolved placeholders render empty), `redact_outbound` (secret and PII filter for anything leaving the platform).
+- `require_platform_role(hide=True)` in `app/core/dependencies.py` — a platform route that answers 404, not 403, to anyone else (`HIDDEN_PLATFORM_ROUTES` in the route policy).
+- `app/modules/payroll/template_freeze.py` — the template frozen at issue; `DocumentTemplateService.resolve_template(company_id, kind, employee)`.
+
+Decisions the next package inherits:
+- Every payslip template option is a catalogue setting `payslip_template.<option>`; a new option goes in `PAYSLIP_OPTIONS` and gets its setting (T3 checks the two match).
+- `payroll.payslip_template` is overridable by location, department and employment type only.
+- A payslip draws from `payroll_items.issued_template` when present; never render an issued payslip from the live template.
+- Support destination (email, phone) is never in a company-side response; super admin only.
+
+Known problems left open:
+- B27 (who last changed an appraisal-cycle step), B28 (one named template per layout, PROVISIONAL).
+- Final settlement statements are not frozen at issue (only the regular payslip is); they are drawn when HR produces them.
+- The screens were not opened in a browser in this session (no browser available); see the PR.

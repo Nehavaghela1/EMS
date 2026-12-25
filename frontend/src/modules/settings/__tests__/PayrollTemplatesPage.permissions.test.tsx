@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { PayrollTemplatesPage } from "../pages/PayrollTemplatesPage";
@@ -8,7 +8,7 @@ import * as AuthContextModule from "../../../app/auth-context";
 /**
  * UI-01 paired permission test. Both cases render the same page with the same network
  * data and the same role; only the grant level on the keys the page uses differs.
- * Edit, Set as default and Enable/Switch off are payroll.documents configure company.
+ * Editing a block, Set as default and Enable/Switch off are payroll.documents configure company.
  */
 
 type Level = "view" | "configure";
@@ -33,8 +33,37 @@ const KINDS: payroll.DocumentKind[] = [
   },
 ];
 
-/** Controls that change templates; every one is absent for view and present for configure. */
-const GATED: RegExp[] = [/add|create|edit|delete|save/i, /as default/i];
+/** Controls that change templates; every one is absent for view and present for configure.
+ * The not-default Simple template is opened, so Set as default applies. */
+const GATED: RegExp[] = [/^Edit /, /as default/i];
+
+const PREVIEW: payroll.PayslipPreview = {
+  kind: "payslip",
+  layout: "simple",
+  options: OPTIONS,
+  blocks: ["header", "earnings"],
+  has_logo: false,
+  company_name: "Acme",
+  address_lines: [],
+  title: "Payslip",
+  details: [],
+  days_line: null,
+  show_ytd: false,
+  earnings: [{ name: "Basic", amount: "₹1.00", ytd: null }],
+  deductions: [],
+  gross_total: "₹1.00",
+  deductions_total: "₹0.00",
+  gross_ytd: null,
+  deductions_ytd: null,
+  net_label: "Total Net Pay",
+  net_pay: "₹1.00",
+  net_words: null,
+  net_formula: "Gross Earnings - Total Deductions",
+  reimbursements: null,
+  employer_contributions: [],
+  summary_rows: [],
+  components: [],
+};
 
 function signIn(level: Level) {
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
@@ -64,8 +93,10 @@ async function renderAs(level: Level) {
       <PayrollTemplatesPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByRole("heading", { name: "Regular payslip" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Preview Regular payslip – Standard" })).toBeInTheDocument();
+  const list = await screen.findByRole("list", { name: "Regular payslip templates" });
+  fireEvent.click(within(list).getByRole("button", { name: /Simple/ }));
+  expect(await screen.findByRole("article", { name: "Payslip preview" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Download PDF preview" })).toBeInTheDocument();
 }
 
 describe("UI-01: PayrollTemplatesPage draws only what payroll.documents allows", () => {
@@ -73,6 +104,7 @@ describe("UI-01: PayrollTemplatesPage draws only what payroll.documents allows",
     vi.restoreAllMocks();
     vi.spyOn(payroll, "listDocumentTemplates").mockResolvedValue(KINDS);
     vi.spyOn(payroll, "previewDocumentTemplate").mockResolvedValue(new Blob(["%PDF"], { type: "application/pdf" }));
+    vi.spyOn(payroll, "getPayslipPreviewData").mockResolvedValue(PREVIEW);
   });
 
   it("A: view grant shows the layouts with no change controls", async () => {

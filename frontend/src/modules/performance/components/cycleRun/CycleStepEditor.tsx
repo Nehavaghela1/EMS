@@ -655,7 +655,11 @@ function PeriodsStep({ cycle, busy, save }: StepProps) {
   return (
     <>
       <p className="m-0 text-body text-text-secondary">
-        Only the process period is required. A blank period means that activity is open for the whole process period.
+        {/* cycle_service.py: the periods step also needs hike_push_at when the hike module is on. */}
+        {cycle.config.modules.hike
+          ? "The process period and the hike push date and time are required."
+          : "Only the process period is required."}{" "}
+        A blank period means that activity is open for the whole process period.
         Missing a deadline locks the activity; the person may then request an extension.
       </p>
       {PERIODS.map((p) => (
@@ -666,7 +670,7 @@ function PeriodsStep({ cycle, busy, save }: StepProps) {
         </div>
       ))}
       {cycle.config.modules.hike && (
-        <Field id="pd-push" label="Hike push date and time (UTC): the approved hike becomes a salary revision then">
+        <Field id="pd-push" label="Hike push date and time (UTC) (required): the approved hike becomes a salary revision then">
           <input id="pd-push" type="datetime-local" className={FIELD_CLASS} value={push} onChange={(e) => setPush(e.target.value)} />
         </Field>
       )}

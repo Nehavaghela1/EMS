@@ -257,8 +257,17 @@ export interface PayrollItem {
   /** WP34: the currency the amounts are in, and the net pay in words, both from the server. */
   currency?: string | null;
   net_pay_in_words?: string | null;
+  /** Package 19 (S58): the template this payslip was issued with; it never changes. */
+  issued_template?: IssuedTemplate | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface IssuedTemplate {
+  name: string | null;
+  version: number | null;
+  layout: string;
+  issued_at: string | null;
 }
 
 export interface PayrollRunDetail {
@@ -1209,7 +1218,7 @@ export async function cancelRaise(id: string): Promise<RaiseProposal> {
 
 /** Every option a template can carry. A kind only accepts the keys its
  * `default_options` lists; the server refuses any other with 422. */
-export type DocumentOptions = Record<string, string | number | boolean | null>;
+export type DocumentOptions = Record<string, string | number | boolean | string[] | null>;
 
 export interface DocumentField {
   name: string;
@@ -1225,6 +1234,9 @@ export interface DocumentLayout {
   is_custom: boolean;
   options: DocumentOptions;
   updated_at: string | null;
+  /** Package 19: the company's name for it (the label when never named), and its version. */
+  name?: string;
+  version?: number;
 }
 
 export interface DocumentKind {
@@ -1309,6 +1321,59 @@ export async function previewDocumentTemplate(
   options: DocumentOptions,
 ): Promise<Blob> {
   return getPdf(`/payroll/document-templates/${kind}/${layout}/preview`, options);
+}
+
+export interface PreviewLine {
+  name: string;
+  amount: string;
+  ytd: string | null;
+}
+
+export interface PreviewPair {
+  label: string;
+  value: string;
+}
+
+/** The live preview's content: every figure formatted by the server (Rule 13). */
+export interface PayslipPreview {
+  kind: string;
+  layout: string;
+  options: DocumentOptions;
+  blocks: string[];
+  has_logo: boolean;
+  company_name: string;
+  address_lines: string[];
+  title: string;
+  details: PreviewPair[];
+  days_line: string | null;
+  show_ytd: boolean;
+  earnings: PreviewLine[];
+  deductions: PreviewLine[];
+  gross_total: string;
+  deductions_total: string;
+  gross_ytd: string | null;
+  deductions_ytd: string | null;
+  net_label: string;
+  net_pay: string;
+  net_words: string | null;
+  net_formula: string;
+  reimbursements: string | null;
+  employer_contributions: PreviewLine[];
+  summary_rows: PreviewPair[];
+  components: { code: string; name: string; type: "earning" | "deduction"; shown: boolean }[];
+}
+
+/** The payslip this template draws with the saved options plus `options` (unsaved). */
+export async function getPayslipPreviewData(
+  kind: string,
+  layout: string,
+  options: DocumentOptions,
+): Promise<PayslipPreview> {
+  const res = await apiClient.post<PayslipPreview>(
+    `/payroll/document-templates/${kind}/${layout}/preview-data`,
+    options,
+  );
+  return res.data;
 }
 
 // ── Payroll letters and the employee portal ──────────────────────────────────────

@@ -31,6 +31,7 @@ from app.modules.payroll.models import (
     ReimbursementStatus,
     ReimbursementType,
     SalaryComponent,
+    SalaryComponentType,
     SalaryRevisionProposal,
     SalaryStructure,
     StatutoryConfig,
@@ -1971,6 +1972,26 @@ class DocumentTemplateRepository:
                 DocumentTemplate.deleted_at.is_(None),
             )
         )
+
+    def component_names(self, company_id: uuid.UUID, limit: int = 8) -> list[tuple[str, str, str]]:
+        """The company's own salary components (code, name, type), each code once, for
+        the template preview's sample payslip (package 19, S54)."""
+        rows = self.db.execute(
+            select(SalaryComponent.code, SalaryComponent.name, SalaryComponent.type)
+            .where(
+                SalaryComponent.company_id == company_id,
+                SalaryComponent.deleted_at.is_(None),
+                SalaryComponent.type != SalaryComponentType.employer_contribution,
+            )
+            .order_by(SalaryComponent.type, SalaryComponent.code, SalaryComponent.name)
+        ).all()
+        seen: set[str] = set()
+        out: list[tuple[str, str, str]] = []
+        for code, name, kind in rows:
+            if code not in seen:
+                seen.add(code)
+                out.append((code, name, kind.value))
+        return out[: limit * 2]
 
     def add(self, row: DocumentTemplate) -> None:
         self.db.add(row)

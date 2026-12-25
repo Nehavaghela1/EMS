@@ -690,6 +690,11 @@ class PayrollItem(TenantBase):
     payslip_emailed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Package 19 (S58): the payslip template as it was when the run was approved (name,
+    # version, layout, every option, issued_at). A payslip drawn later is drawn from this,
+    # so a template changed after issue never alters a payslip already issued. Null on a
+    # payslip issued before package 19: it keeps using the company's current template.
+    issued_template: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
 class EmployeeBankAccount(TenantBase):
@@ -1122,6 +1127,12 @@ class DocumentTemplate(TenantBase):
     )
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Package 19 (S57): the company's name for this template (null: the layout's label)
+    # and a version that goes up on every save or reset, recorded on each issued payslip.
+    name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
     )
 
 

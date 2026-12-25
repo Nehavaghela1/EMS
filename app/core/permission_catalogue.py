@@ -529,6 +529,15 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
             UserRole.hr_admin: (PermissionLevel.configure, PermissionScope.company),
         },
     ),
+    # Package 19 (S46, S51): raise support tickets and follow their thread. Where a ticket
+    # goes is platform configuration, never a company permission (S48).
+    "platform.support": (
+        "Support tickets to the product's support team",
+        {
+            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
+        },
+    ),
     "platform.announcements": (
         "Announcements",
         {

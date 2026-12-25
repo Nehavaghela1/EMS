@@ -6,7 +6,7 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ForbiddenError, UnauthorizedError
+from app.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from app.core.permissions import (
     CATALOGUE,
     COMPANY_ROLES,
@@ -160,12 +160,16 @@ def require_permission(
     return _require_permission
 
 
-def require_platform_role():
-    """Admits ONLY super_admin and refuses every other role."""
+def require_platform_role(*, hide: bool = False):
+    """Admits ONLY super_admin and refuses every other role. With ``hide`` the refusal
+    is a 404, so a company user cannot even learn the route exists (package 19, S52:
+    the platform support screens)."""
     allowed_roles: tuple[UserRole, ...] = (UserRole.super_admin,)
 
     def _require_platform_role(user: User = Depends(get_current_user)) -> User:
         if user.role != UserRole.super_admin:
+            if hide:
+                raise NotFoundError("Not found.")
             raise ForbiddenError(PLATFORM_FORBIDDEN_MESSAGE)
         _ = allowed_roles
         return user

@@ -82,6 +82,7 @@ from app.modules.payroll.schemas import (
     PayslipDeliverIn,
     PayslipDeliveryResult,
     PayslipIdsIn,
+    PayslipPreviewOut,
     PayslipRow,
     PtSlabPutRequest,
     PtSlabResponse,
@@ -1986,6 +1987,20 @@ def preview_document_template(
 ):
     content = DocumentTemplateService(db).preview(user, kind, layout, data)
     return _pdf(content, f"Preview_{kind}_{layout}.pdf", inline=True)
+
+
+@document_templates_router.post("/{kind}/{layout}/preview-data", response_model=PayslipPreviewOut)
+@limiter.limit("120/minute", key_func=get_user_or_ip_key)
+def preview_document_template_data(
+    request: Request,
+    kind: str,
+    layout: str,
+    data: DocumentTemplateOptionsIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(_documents_guard(PermissionLevel.view)),
+):
+    """The live preview's content (package 19): every figure from the backend."""
+    return DocumentTemplateService(db).preview_data(user, kind, layout, data)
 
 
 # --- Payroll letters and the employee portal ---------------------------------------------

@@ -3,7 +3,7 @@ import functools
 import logging
 import uuid
 from calendar import monthrange
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -3890,6 +3890,28 @@ class PayrollRunService:
         for item in items:
             self._payment_line(run, company_id, item, codes, banks)
 
+    def _freeze_templates(self, run: PayrollRun, company_id: uuid.UUID) -> None:
+        """Record on every payslip of an approved run the payslip template it is issued
+        with (name, version, layout, every option), so a payslip drawn later looks exactly
+        as issued whatever the template becomes. The employee's own template is used: a
+        location, department or employment type may have one (package 11 overrides)."""
+        from app.modules.payroll.template_freeze import snapshot
+
+        templates = DocumentTemplateService(self.db)
+        issued_at = utcnow()
+        for item in self.item_repo.list_by_run_id(run.id, company_id):
+            if item.issued_template is not None:
+                continue
+            employee = self.employee_repo.get_by_id_any_status(item.employee_id, company_id)
+            found = templates.resolve_template(company_id, "payslip", employee)
+            item.issued_template = snapshot(
+                name=found["name"],
+                version=found["version"],
+                layout=found["layout"],
+                options=found["options"],
+                issued_at=issued_at,
+            )
+
     def _payment_line(
         self,
         run: PayrollRun,
@@ -3977,6 +3999,8 @@ class PayrollRunService:
 
         # The payment lines are saved in this same commit (5.8).
         self._snapshot_payments(run, company_id)
+        # Package 19 (S58): each payslip records the template it is issued with.
+        self._freeze_templates(run, company_id)
         # 8.3: leave encashment paid by this run counts as paid on its balance.
         for row in self.adjustment_repo.for_run(run.id):
             if row.leave_balance_id is not None and row.days:
@@ -4646,6 +4670,24 @@ class PayslipService:
         self._attach_accounts(company_id, items, mask=True)
         return items, total, pages
 
+    def _payslip_template(
+        self, company_id: uuid.UUID, item: PayrollItem, employee: Employee
+    ) -> tuple[str, dict[str, Any]]:
+        """What a payslip is drawn with: the template frozen on it at issue (S58), or,
+        for one issued before the freeze, the employee's template today."""
+        from app.core.document_layouts import DOCUMENT_KINDS, default_options, layout_keys
+        from app.modules.payroll.template_freeze import is_usable, layout_and_options
+
+        spec = DOCUMENT_KINDS["payslip"]
+        layouts = layout_keys(spec)
+        current: tuple[str, dict[str, Any]] = ("", {})
+        if not is_usable(item.issued_template, layouts):
+            found = DocumentTemplateService(self.db).resolve_template(
+                company_id, "payslip", employee
+            )
+            current = (found["layout"], found["options"])
+        return layout_and_options(item.issued_template, layouts, default_options(spec), current)
+
     def export_payslip_pdf(
         self, actor: User, payroll_item_id: uuid.UUID, employee_id: uuid.UUID | None = None
     ) -> tuple[bytes, str]:
@@ -4686,7 +4728,7 @@ class PayslipService:
             employee = target_emp
 
         self._attach_accounts(company_id, [item], mask=True)
-        layout, options = DocumentTemplateService(self.db).resolve(company_id, "payslip")
+        layout, options = self._payslip_template(company_id, item, employee)
 
         company = self.company_repo.get_by_id(company_id)
         co_name, address_lines = _company_letterhead(company)
@@ -4738,8 +4780,11 @@ class PayslipService:
         def money(value: Decimal) -> str:
             return f"{sym}{value:,.2f}"
 
-        earning_rows = list(item.earnings_json or [])
-        deduction_rows = list(item.deductions_json or [])
+        from app.core.document_layouts import shown_rows
+
+        # S56: a component the template leaves off is not printed; totals stay the run's.
+        earning_rows = shown_rows(list(item.earnings_json or []), options)
+        deduction_rows = shown_rows(list(item.deductions_json or []), options)
         earnings_list = [
             (
                 e.get("name") or e.get("code") or "Earning",
@@ -7228,6 +7273,47 @@ def _line_key(row: dict) -> str:
     return str(row.get("code") or row.get("name") or "")
 
 
+def _option_json(value: Any) -> Any:
+    """A setting's canonical value as a template option (JSON): a Decimal becomes its
+    text, so the stored options and the frozen record keep the exact figure."""
+    return str(value) if isinstance(value, Decimal) else value
+
+
+def _checked_payslip_options(changes: Mapping[str, Any]) -> dict[str, Any]:
+    """Package 19 (S56): a payslip option is a catalogue setting, so a template's value
+    for it is checked by that setting (type, range, pattern) and stored in its canonical
+    form. ``block_order`` may name only real blocks."""
+    from app.core.document_layouts import PAYSLIP_BLOCKS
+    from app.core.settings_catalogue import (
+        PAYSLIP_TEMPLATE_PREFIX,
+        SETTINGS,
+        InvalidSettingValue,
+        parse_value,
+    )
+
+    out: dict[str, Any] = {}
+    for key, value in changes.items():
+        setting = SETTINGS.get(PAYSLIP_TEMPLATE_PREFIX + key)
+        if setting is None:
+            out[key] = value
+            continue
+        try:
+            parsed = parse_value(setting, str(value) if isinstance(value, Decimal) else value)
+        except InvalidSettingValue as exc:
+            raise ValidationError(str(exc), details={"fields": [key]}) from exc
+        if key == "block_order":
+            unknown = sorted(
+                {n.strip() for n in parsed.split(",") if n.strip()} - set(PAYSLIP_BLOCKS)
+            )
+            if unknown:
+                raise ValidationError(
+                    "These are not payslip blocks: " + ", ".join(unknown) + ".",
+                    details={"fields": [key]},
+                )
+        out[key] = _option_json(parsed)
+    return out
+
+
 class DocumentTemplateService:
     """The Payslip and letter templates screen: each document kind's layouts, the
     company's options for each, which layout is the default, and a preview that draws the
@@ -7260,10 +7346,38 @@ class DocumentTemplateService:
             raise NotFoundError("Document template not found.")
         return spec
 
+    # -- the company's starting point ----------------------------------------------------
+
+    def base_options(self, company_id: uuid.UUID, spec: Any) -> dict[str, Any]:
+        """Every option of ``spec`` before a template changes it: the catalogue's default,
+        then, for payslips, the company's value of each ``payslip_template.*`` setting
+        (package 19, S56). Letters have no such settings and start at the catalogue."""
+        from app.core.document_layouts import default_options
+        from app.core.settings_catalogue import PAYSLIP_TEMPLATE_PREFIX, SETTINGS
+
+        out = default_options(spec)
+        if spec.group != "payslip":
+            return out
+        values = SettingsService(self.db).values(company_id)
+        for key in out:
+            setting = PAYSLIP_TEMPLATE_PREFIX + key
+            if setting in SETTINGS:
+                out[key] = _option_json(values[setting])
+        return out
+
+    def _merged(
+        self, company_id: uuid.UUID, spec: Any, saved: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        """The base with a template's own saved values on top; unknown keys are dropped."""
+        out = self.base_options(company_id, spec)
+        for key, value in (saved or {}).items():
+            if key in out:
+                out[key] = value
+        return out
+
     # -- reading ----------------------------------------------------------------------
 
     def _kind_out(self, company_id: uuid.UUID, spec: Any, rows: list[Any]) -> Any:
-        from app.core.document_layouts import default_options, merged_options
         from app.modules.payroll.schemas import (
             DocumentFieldOut,
             DocumentKindOut,
@@ -7283,6 +7397,16 @@ class DocumentTemplateService:
             switched_on = settings.value(company_id, "payroll.enabled_letters")
             enabled = spec.portal_setting_choice in (switched_on or [])
         samples = self._letter_samples(company_id, spec)
+        base = self.base_options(company_id, spec)
+
+        def merged(layout: str) -> dict[str, Any]:
+            row = by_layout.get(layout)
+            out = dict(base)
+            out.update(
+                {k: v for k, v in ((row.options if row else None) or {}).items() if k in out}
+            )
+            return out
+
         return DocumentKindOut(
             kind=spec.key,
             label=spec.label,
@@ -7295,7 +7419,7 @@ class DocumentTemplateService:
                 DocumentFieldOut(name=f.name, description=f.description, sample=samples[f.name])
                 for f in spec.fields
             ],
-            default_options=default_options(spec),
+            default_options=base,
             layouts=[
                 DocumentLayoutOut(
                     layout=layout.key,
@@ -7303,12 +7427,13 @@ class DocumentTemplateService:
                     description=layout.description,
                     is_default=layout.key == default_layout,
                     is_custom=bool(by_layout.get(layout.key) and by_layout[layout.key].options),
-                    options=merged_options(
-                        spec, by_layout[layout.key].options if layout.key in by_layout else None
-                    ),
+                    options=merged(layout.key),
                     updated_at=by_layout[layout.key].updated_at
                     if layout.key in by_layout
                     else None,
+                    name=(by_layout[layout.key].name if layout.key in by_layout else None)
+                    or layout.label,
+                    version=by_layout[layout.key].version if layout.key in by_layout else 1,
                 )
                 for layout in spec.layouts
             ],
@@ -7326,17 +7451,45 @@ class DocumentTemplateService:
 
     def resolve(self, company_id: uuid.UUID, kind: str) -> tuple[str, dict[str, Any]]:
         """The layout and full options a real document of ``kind`` is drawn with."""
-        from app.core.document_layouts import layout_keys, merged_options
+        found = self.resolve_template(company_id, kind)
+        return found["layout"], found["options"]
+
+    def resolve_template(
+        self, company_id: uuid.UUID, kind: str, employee: Any = None
+    ) -> dict[str, Any]:
+        """The template a document of ``kind`` for ``employee`` is drawn with: its name,
+        version, layout and full options. For a payslip, the ``payroll.payslip_template``
+        setting (with its location, department and employment type overrides, package
+        11's engine) may name a layout; otherwise the company's default is used."""
+        from app.core.document_layouts import layout_keys
 
         spec = self._kind(kind)
-        row = self.repo.get_default(company_id, kind)
-        layout = row.layout if row is not None else spec.default_layout
-        if layout not in layout_keys(spec):  # a layout retired from the catalogue
+        keys = layout_keys(spec)
+        row = None
+        layout = None
+        if kind == "payslip":
+            chosen = (
+                SettingsService(self.db)
+                .resolve_for(company_id, "payroll.payslip_template", employee)
+                .value
+            )
+            if chosen in keys:
+                layout = chosen
+        if layout is None:
+            row = self.repo.get_default(company_id, kind)
+            layout = row.layout if row is not None else spec.default_layout
+        if layout not in keys:  # a layout retired from the catalogue
             layout = spec.default_layout
             row = None
         if row is None:
             row = self.repo.get(company_id, kind, layout)
-        return layout, merged_options(spec, row.options if row is not None else None)
+        label = next(entry.label for entry in spec.layouts if entry.key == layout)
+        return {
+            "name": (row.name if row is not None else None) or label,
+            "version": row.version if row is not None else 1,
+            "layout": layout,
+            "options": self._merged(company_id, spec, row.options if row is not None else None),
+        }
 
     # -- changing ---------------------------------------------------------------------
 
@@ -7344,6 +7497,7 @@ class DocumentTemplateService:
         from app.core.document_layouts import default_options, unknown_letter_fields
 
         changes = data.model_dump(exclude_unset=True)
+        changes.pop("name", None)  # the template's name is not an option (see ``save``)
         allowed = set(default_options(spec))
         refused = sorted(set(changes) - allowed)
         if refused:
@@ -7361,6 +7515,8 @@ class DocumentTemplateService:
                 "These merge fields do not exist for this letter: " + ", ".join(unknown) + ".",
                 details={"fields": unknown},
             )
+        if spec.group == "payslip":
+            changes = _checked_payslip_options(changes)
         return changes
 
     def save(self, actor: User, kind: str, layout: str, data: Any) -> Any:
@@ -7368,6 +7524,7 @@ class DocumentTemplateService:
 
         spec = self._spec(kind, layout)
         changes = self._changes(spec, data)
+        renamed = "name" in data.model_fields_set
         row = self.repo.get(actor.company_id, kind, layout)
         if row is None:
             row = DocumentTemplate(
@@ -7377,18 +7534,25 @@ class DocumentTemplateService:
                 options={},
                 is_default=False,
                 updated_by=actor.id,
+                version=1,
             )
             self.repo.add(row)
+        else:
+            # Every save is a new version: an issued payslip records the one it used.
+            row.version = (row.version or 1) + 1
         row.options = {**(row.options or {}), **changes}
+        if renamed:
+            row.name = (data.name or "").strip() or None
         row.updated_by = actor.id
         self.repo.flush()
+        fields = sorted(changes) + (["name"] if renamed else [])
         self.audit.record(
             company_id=actor.company_id,
             actor=actor,
             action="DOCUMENT_TEMPLATE_SAVED",
             entity_type="document_template",
             entity_id=row.id,
-            details={"kind": kind, "layout": layout, "fields": sorted(changes)},
+            details={"kind": kind, "layout": layout, "fields": fields, "version": row.version},
         )
         self.db.commit()
         return self.get_kind(actor.company_id, kind)
@@ -7460,8 +7624,9 @@ class DocumentTemplateService:
         self._spec(kind, layout)
         row = self.repo.get(actor.company_id, kind, layout)
         if row is not None and row.options:
-            if row.is_default:
+            if row.is_default or row.name:
                 row.options = {}
+                row.version = (row.version or 1) + 1
                 row.updated_by = actor.id
                 self.repo.flush()
             else:
@@ -7509,12 +7674,12 @@ class DocumentTemplateService:
     def preview(self, actor: User, kind: str, layout: str, data: Any) -> bytes:
         """The PDF ``kind`` would print with the saved options plus ``data`` (unsaved), for
         a made-up employee. Saves nothing."""
-        from app.core.document_layouts import merged_options
-
         spec = self._spec(kind, layout)
         changes = self._changes(spec, data)
         row = self.repo.get(actor.company_id, kind, layout)
-        options = merged_options(spec, {**((row.options if row else None) or {}), **changes})
+        options = self._merged(
+            actor.company_id, spec, {**((row.options if row else None) or {}), **changes}
+        )
         company = self.company_repo.get_by_id(actor.company_id)
         if spec.group == "payslip":
             return self._preview_payslip(actor.company_id, company, spec, layout, options)
@@ -7523,7 +7688,111 @@ class DocumentTemplateService:
     def _preview_payslip(
         self, company_id: uuid.UUID, company: Any, spec: Any, layout: str, options: dict
     ) -> bytes:
-        from app.modules.payroll.document_render import Line, PayslipDoc, render_payslip
+        from app.modules.payroll.document_render import render_payslip
+
+        doc = self._sample_payslip(company_id, company, spec, options)
+        return render_payslip(doc, layout, options, _company_logo(company))
+
+    def preview_data(self, actor: User, kind: str, layout: str, data: Any) -> dict[str, Any]:
+        """The live preview's content (package 19, S54, Rule 13): the same sample payslip
+        the PDF preview draws, from the saved options plus ``data`` (unsaved), every
+        figure formatted here. The screen lays it out; it computes nothing. Saves nothing.
+        Payslips only: a letter's preview is its PDF."""
+        from app.core.document_layouts import hidden_component_codes, ordered_blocks
+
+        spec = self._spec(kind, layout)
+        if spec.group != "payslip":
+            raise NotFoundError("Document template not found.")
+        changes = self._changes(spec, data)
+        row = self.repo.get(actor.company_id, kind, layout)
+        options = self._merged(
+            actor.company_id, spec, {**((row.options if row else None) or {}), **changes}
+        )
+        company = self.company_repo.get_by_id(actor.company_id)
+        doc = self._sample_payslip(actor.company_id, company, spec, options)
+        show_ytd = bool(options.get("show_ytd")) and any(
+            line.ytd for line in doc.earnings + doc.deductions
+        )
+
+        def lines(items: list[Any]) -> list[dict[str, Any]]:
+            return [{"name": i.name, "amount": i.amount, "ytd": i.ytd} for i in items]
+
+        # Every sample component, shown or left off, so the screen can offer each one.
+        hidden = hidden_component_codes(options)
+        e_rows, d_rows = self.sample_rows(actor.company_id)
+        components = [
+            {
+                "code": r["code"],
+                "name": r["name"],
+                "type": kind_of,
+                "shown": str(r["code"]).upper() not in hidden,
+            }
+            for kind_of, rows in (("earning", e_rows), ("deduction", d_rows))
+            for r in rows
+        ]
+
+        return {
+            "kind": kind,
+            "layout": layout,
+            "options": options,
+            "blocks": ordered_blocks(options),
+            "has_logo": _company_logo(company) is not None,
+            "company_name": doc.company_name,
+            "address_lines": doc.address_lines if options.get("show_address") else [],
+            "title": doc.title,
+            "details": [{"label": k, "value": v} for k, v in doc.details],
+            "days_line": doc.days_line,
+            "show_ytd": show_ytd,
+            "earnings": lines(doc.earnings),
+            "deductions": lines(doc.deductions),
+            "gross_total": doc.gross_total,
+            "deductions_total": doc.deductions_total,
+            "gross_ytd": doc.gross_ytd if show_ytd else None,
+            "deductions_ytd": doc.deductions_ytd if show_ytd else None,
+            "net_label": doc.net_label,
+            "net_pay": doc.net_pay,
+            "net_words": doc.net_words if options.get("show_net_in_words") else None,
+            "net_formula": doc.net_formula,
+            "reimbursements": doc.reimbursements if options.get("show_reimbursements") else None,
+            "employer_contributions": lines(doc.employer_contributions)
+            if options.get("show_employer_contributions")
+            else [],
+            "summary_rows": [{"label": k, "value": v} for k, v in doc.summary_rows],
+            "components": components,
+        }
+
+    def sample_rows(self, company_id: uuid.UUID) -> tuple[list[dict], list[dict]]:
+        """The sample payslip's earning and deduction rows: the company's own components
+        when it has them (at most six of each), else the usual three of each. The amounts
+        are samples."""
+        own = self.repo.component_names(company_id)
+        e_names = [(c, n) for c, n, t in own if t == "earning"][:6] or [
+            ("BASIC", "Basic"),
+            ("HRA", "House Rent Allowance"),
+            ("SPL", "Special Allowance"),
+        ]
+        d_names = [(c, n) for c, n, t in own if t == "deduction"][:6] or [
+            ("PF", "Provident Fund"),
+            ("PT", "Professional Tax"),
+            ("TDS", "Income Tax"),
+        ]
+        e_amounts = [Decimal("60000")] + [Decimal("30000")] * (len(e_names) - 1)
+        d_amounts = [Decimal("1800"), Decimal("200"), Decimal("20130")]
+        d_amounts += [Decimal("500")] * max(0, len(d_names) - 3)
+
+        def sample(names: list[tuple[str, str]], amounts: list[Decimal]) -> list[dict]:
+            return [
+                {"code": c, "name": n, "amount": a}
+                for (c, n), a in zip(names, amounts, strict=False)
+            ]
+
+        return sample(e_names, e_amounts), sample(d_names, d_amounts)
+
+    def _sample_payslip(self, company_id: uuid.UUID, company: Any, spec: Any, options: dict) -> Any:
+        """A made-up employee's payslip in the company's letterhead, currency, date format
+        and, when it has them, its own salary component names (amounts are samples)."""
+        from app.core.document_layouts import shown_rows
+        from app.modules.payroll.document_render import Line, PayslipDoc
 
         country = company.country if company else None
         currency = company.currency if company else None
@@ -7556,16 +7825,20 @@ class DocumentTemplateService:
             ],
         )
         ytd = bool(options.get("show_ytd")) and not fnf
-        earnings = [
-            Line("Basic", money("60000"), money("540000") if ytd else None),
-            Line("House Rent Allowance", money("30000"), money("270000") if ytd else None),
-            Line("Special Allowance", money("30000"), money("270000") if ytd else None),
-        ]
-        deductions = [
-            Line("Provident Fund", money("1800"), money("16200") if ytd else None),
-            Line("Professional Tax", money("200"), money("1800") if ytd else None),
-            Line("Income Tax", money("20130"), money("181170") if ytd else None),
-        ]
+        months_so_far = Decimal("9")
+        e_rows, d_rows = self.sample_rows(company_id)
+        gross = sum((r["amount"] for r in e_rows), Decimal("0"))
+        total_ded = sum((r["amount"] for r in d_rows), Decimal("0"))
+
+        def line(r: dict) -> Any:
+            amount = r["amount"]
+            return Line(
+                r["name"], money(str(amount)), money(str(amount * months_so_far)) if ytd else None
+            )
+
+        earnings = [line(r) for r in shown_rows(e_rows, options)]
+        deductions = [line(r) for r in shown_rows(d_rows, options)]
+        net_regular = gross - total_ded
         summary: list[tuple[str, str]] = []
         if fnf:
             earnings = [
@@ -7583,27 +7856,27 @@ class DocumentTemplateService:
                 else f"Payslip for the month of {_MONTH_NAMES[today.month - 1]} {today.year}"
             ),
             details=details,
-            net_pay=money("231141.43") if fnf else money("97870"),
+            net_pay=money("231141.43") if fnf else money(str(net_regular)),
             net_label="Net Settlement" if fnf else "Total Net Pay",
             days_line=None if fnf else "Paid days: 28 | LOP days: 3",
             earnings=earnings,
             deductions=deductions,
-            gross_total=money("250496.27") if fnf else money("120000"),
-            deductions_total=money("19354.84") if fnf else money("22130"),
-            gross_ytd=money("1080000") if ytd else None,
-            deductions_ytd=money("199170") if ytd else None,
+            gross_total=money("250496.27") if fnf else money(str(gross)),
+            deductions_total=money("19354.84") if fnf else money(str(total_ded)),
+            gross_ytd=money(str(gross * months_so_far)) if ytd else None,
+            deductions_ytd=money(str(total_ded * months_so_far)) if ytd else None,
             employer_contributions=[
                 Line("Employer Provident Fund", money("1800")),
                 Line("EDLI and admin charges", money("165")),
             ],
             reimbursements=None if fnf else money("2000"),
-            net_words=amount_in_words(Decimal("231141.43") if fnf else Decimal("97870"), country),
+            net_words=amount_in_words(Decimal("231141.43") if fnf else net_regular, country),
             net_formula=(
                 "Total Earnings - Total Recoveries" if fnf else "Gross Earnings - Total Deductions"
             ),
             summary_rows=summary,
         )
-        return render_payslip(doc, layout, options, _company_logo(company))
+        return doc
 
     def _preview_letter(
         self, company_id: uuid.UUID, company: Any, spec: Any, layout: str, options: dict

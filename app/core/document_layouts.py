@@ -14,7 +14,7 @@ evaluating code, and a text naming a field its kind does not list is refused on 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +34,18 @@ COMMON_OPTIONS: dict[str, Any] = {
     "signer_title": "",
 }
 
+#: The blocks of a payslip, in their standard order (S55, S56). A block left out of
+#: ``blocks`` is not drawn; ``block_order`` (comma separated) can move any of them.
+PAYSLIP_BLOCKS: tuple[str, ...] = (
+    "header",
+    "details",
+    "earnings",
+    "deductions",
+    "net_pay",
+    "signature",
+    "footer",
+)
+
 #: Payslip options (regular and final settlement).
 PAYSLIP_OPTIONS: dict[str, Any] = {
     "show_designation": True,
@@ -50,7 +62,45 @@ PAYSLIP_OPTIONS: dict[str, Any] = {
     "show_employer_contributions": False,
     "show_net_in_words": True,
     "show_reimbursements": True,
+    # Package 19 (S56): which blocks appear and in what order, the type size, and which
+    # salary components are left off (component codes, comma separated; empty = none).
+    "blocks": list(PAYSLIP_BLOCKS),
+    "block_order": ",".join(PAYSLIP_BLOCKS),
+    "font_size": "8.5",
+    "hidden_components": "",
 }
+
+#: Template options that are not catalogue settings, with the reason: a picture is an
+#: upload, not a value a company sets in the settings engine.
+NON_SETTING_OPTIONS: tuple[str, ...] = ("signature_image",)
+
+
+def ordered_blocks(options: Mapping[str, Any]) -> list[str]:
+    """The blocks to draw, in order: ``block_order`` first (unknown names dropped, each
+    once), then any shown block it does not mention, in the standard order; only the
+    blocks in ``blocks`` are kept."""
+    shown = set(options.get("blocks") or PAYSLIP_BLOCKS)
+    order: list[str] = []
+    for name in str(options.get("block_order") or "").split(","):
+        name = name.strip()
+        if name in PAYSLIP_BLOCKS and name not in order:
+            order.append(name)
+    order += [b for b in PAYSLIP_BLOCKS if b not in order]
+    return [b for b in order if b in shown]
+
+
+def hidden_component_codes(options: Mapping[str, Any]) -> set[str]:
+    """The salary component codes a template leaves off (case-insensitive)."""
+    raw = str(options.get("hidden_components") or "")
+    return {c.strip().upper() for c in raw.split(",") if c.strip()}
+
+
+def shown_rows(rows: Sequence[Mapping[str, Any]], options: Mapping[str, Any]) -> list[Any]:
+    """The earning or deduction rows a payslip prints: those whose component code the
+    template does not leave off. Totals are never recomputed from what is shown."""
+    hidden = hidden_component_codes(options)
+    return [r for r in rows if str(r.get("code") or "").upper() not in hidden]
+
 
 #: Letters are signed by default; payslips are not.
 LETTER_SIGNATURE: dict[str, Any] = {"show_signature": True, "closing_salutation": "Sincerely,"}

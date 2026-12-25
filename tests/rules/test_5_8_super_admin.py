@@ -55,6 +55,7 @@ COMPANY_ROUTES = {
     ("DELETE", f"{P}/document-templates/{{kind}}/{{layout}}"),
     ("POST", f"{P}/document-templates/{{kind}}/{{layout}}/default"),
     ("POST", f"{P}/document-templates/{{kind}}/{{layout}}/preview"),
+    ("POST", f"{P}/document-templates/{{kind}}/{{layout}}/preview-data"),
     ("POST", f"{P}/document-templates/{{kind}}/enabled"),
     ("GET", f"{P}/employees/{{employee_id}}/pf-settings"),
     ("PUT", f"{P}/employees/{{employee_id}}/pf-settings"),

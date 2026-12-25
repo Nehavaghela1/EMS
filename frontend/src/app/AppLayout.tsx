@@ -49,6 +49,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: "/admin/health", label: "Health" },
       { to: "/admin/payroll", label: "Payroll" },
       { to: "/admin/activity", label: "Activity" },
+      { to: "/admin/support", label: "Support" },
       { to: "/admin", label: "Companies" },
     ],
     icon: (active) => (
