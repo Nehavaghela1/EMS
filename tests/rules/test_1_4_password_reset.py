@@ -1250,8 +1250,13 @@ def test_commit1_five_wrong_kills_the_code(client, db, company_a, email_outbox):
     assert r_six.status_code == 400
 
 
-def test_commit1_two_simultaneous_valid_submissions_exactly_one_wins(client, db, company_a):
-    """Two simultaneous valid submissions, exactly one wins."""
+def test_commit1_two_simultaneous_valid_submissions_exactly_one_wins(
+    production_hash_cost, client, db, company_a
+):
+    """Two simultaneous valid submissions, exactly one wins.
+
+    The two threads share the test's one Session; see production_hash_cost.
+    """
     import concurrent.futures
 
     from app.core.otp import generate_and_store_otp

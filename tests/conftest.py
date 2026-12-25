@@ -482,6 +482,27 @@ def _make_tenant(db: Session, *, name: str, code: str) -> TenantContext:
     )
 
 
+@pytest.fixture
+def production_hash_cost(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hash at production's Argon2id cost for this one test.
+
+    Only for a test whose threads share the test's single Session and so
+    pass only while each request spends ~40 ms hashing (the requests then
+    never touch the Session at the same moment). Keeps such a test running
+    exactly as before perf/ci-speed; the real fix is separate sessions per
+    thread, as test_5_4_payroll_runs R6 does.
+    """
+    from app.core.config import (
+        PRODUCTION_PASSWORD_HASH_MEMORY_COST,
+        PRODUCTION_PASSWORD_HASH_PARALLELISM,
+        PRODUCTION_PASSWORD_HASH_TIME_COST,
+    )
+
+    monkeypatch.setattr(settings, "PASSWORD_HASH_MEMORY_COST", PRODUCTION_PASSWORD_HASH_MEMORY_COST)
+    monkeypatch.setattr(settings, "PASSWORD_HASH_TIME_COST", PRODUCTION_PASSWORD_HASH_TIME_COST)
+    monkeypatch.setattr(settings, "PASSWORD_HASH_PARALLELISM", PRODUCTION_PASSWORD_HASH_PARALLELISM)
+
+
 @pytest.fixture(autouse=True)
 def isolate_upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Isolate settings.UPLOAD_DIR into a per-test temporary directory."""
