@@ -180,7 +180,7 @@ describe("company payout account (moved from the old pay run page)", () => {
     grantConfigure();
     const save = vi.spyOn(payrollApi, "updateStatutoryConfig").mockResolvedValue({} as payrollApi.StatutoryConfig);
     renderIt();
-    expect(await screen.findByTestId("payout-account")).toHaveTextContent("HDFC Bank · ********7777");
+    expect(await screen.findByText("HDFC Bank · ********7777")).toHaveAttribute("data-testid", "payout-account");
     await userEvent.click(screen.getByRole("button", { name: "Change payout account" }));
     expect(screen.getByLabelText("Bank")).toHaveValue("HDFC Bank");
     expect(screen.getByLabelText("Account number")).toHaveValue("********7777");
@@ -207,7 +207,7 @@ describe("company payout account (moved from the old pay run page)", () => {
 
   it("without configure on payroll.statutory_config the account is shown with no change control", async () => {
     renderIt();
-    expect(await screen.findByTestId("payout-account")).toHaveTextContent("HDFC Bank · ********7777");
+    expect(await screen.findByText("HDFC Bank · ********7777")).toHaveAttribute("data-testid", "payout-account");
     expect(screen.queryByRole("button", { name: /payout account/ })).not.toBeInTheDocument();
   });
 });
