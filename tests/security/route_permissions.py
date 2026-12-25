@@ -2016,4 +2016,8 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("DELETE", "/api/v1/onboarding/task-templates/{template_id}"): RouteRequirement(
         "hr.onboarding_setup", PermissionLevel.configure, PermissionScope.company
     ),
+    # Package 23 (box 16): the caller's own quiet hours, read only.
+    ("GET", "/api/v1/notifications/quiet-hours"): RouteRequirement(
+        "platform.notifications", PermissionLevel.view, PermissionScope.own
+    ),
 }

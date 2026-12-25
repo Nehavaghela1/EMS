@@ -718,12 +718,24 @@ class LetterRequest(TenantBase):
             unique=True,
             postgresql_where=text("status = 'pending' AND deleted_at IS NULL"),
         ),
+        Index(
+            "uq_letter_requests_reference",
+            "company_id",
+            "reference_number",
+            unique=True,
+            postgresql_where=text("reference_number IS NOT NULL"),
+        ),
     )
 
     employee_id: Mapped[uuid.UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False
     )
     letter_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    # Package 23 (box 17): the reference printed on an issued letter, when the company
+    # numbers its letters (documents.letter_numbering). Empty on letters issued before.
+    reference_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    reference_period: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    reference_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
     purpose: Mapped[str | None] = mapped_column(String(300), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     requested_by: Mapped[uuid.UUID | None] = mapped_column(

@@ -70,7 +70,13 @@ export interface DueReminder {
  * Deliver one due reminder through exactly one channel. Returns "system" when a system
  * notification was raised, "in-app" when the page should show its own popup.
  */
-export async function deliver(reminder: DueReminder): Promise<"system" | "in-app"> {
+export async function deliver(
+  reminder: DueReminder,
+  quiet: boolean = false,
+): Promise<"system" | "in-app" | "held"> {
+  // Package 23: during the person's quiet hours nothing pops up; the server's sweep
+  // still puts the reminder in their notifications for later.
+  if (quiet) return "held";
   const inFront = typeof document === "undefined" || document.visibilityState === "visible";
   if (inFront || currentPermission() !== "granted") return "in-app";
   const reg = (await registerReminderWorker()) ?? null;

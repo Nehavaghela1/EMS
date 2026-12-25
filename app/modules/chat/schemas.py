@@ -99,6 +99,8 @@ class ChatSettingsResponse(BaseModel):
     """9A G5: the signed-in person's chat display choices."""
 
     theme: ChatTheme = "plain"
+    #: Package 23 (box 18): the backgrounds this company offers (plain is always one).
+    available_themes: list[ChatTheme] = ["plain"]
 
 
 class ChatSettingsUpdate(BaseModel):

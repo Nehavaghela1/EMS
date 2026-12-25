@@ -47,8 +47,9 @@ export function chatThemeStyle(theme: ChatTheme): CSSProperties {
   return style as CSSProperties;
 }
 
-/** The signed-in person's theme (stored on the server per person) and a setter. */
-export function useChatTheme(): [ChatTheme, (id: ChatThemeId) => void, string | null] {
+/** The signed-in person's theme (stored on the server per person), a setter, and the
+ * themes the company offers (package 23: only those are shown to pick from). */
+export function useChatTheme(): [ChatTheme, (id: ChatThemeId) => void, string | null, ChatTheme[]] {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["chat", "settings"], queryFn: getChatSettings, staleTime: 60_000 });
   const save = useMutation({
@@ -56,5 +57,7 @@ export function useChatTheme(): [ChatTheme, (id: ChatThemeId) => void, string | 
     onSuccess: (data) => qc.setQueryData(["chat", "settings"], data),
   });
   const error = save.isError ? "Could not save the chat theme." : null;
-  return [themeById(settings.data?.theme), (id) => save.mutate(id), error];
+  const offered = settings.data?.available_themes;
+  const choices = offered ? CHAT_THEMES.filter((t) => offered.includes(t.id)) : CHAT_THEMES;
+  return [themeById(settings.data?.theme), (id) => save.mutate(id), error, choices];
 }
