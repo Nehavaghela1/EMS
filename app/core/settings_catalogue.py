@@ -418,11 +418,46 @@ _GATE_CONSEQUENCE: Mapping[str, str] = {
     "warn": "Warn: the run goes ahead and lists these on the run screen for someone to check.",
     "off": "Do not check: the run goes ahead without looking for these.",
 }
-_VISIBILITY_LABELS: Mapping[str, str] = {
-    "hidden": "Hidden",
-    "employee_chooses": "Each employee chooses",
-    "shown": "Shown",
+# Who may see a person's birthday, work anniversary or mobile number: the audiences,
+# narrowest first. Each audience includes everyone in the ones before it (the person
+# themself always sees their own). contacts_service.PersonalFieldPrivacy enforces them.
+PRIVACY_AUDIENCES: tuple[str, ...] = (
+    "hidden",
+    "hr",
+    "manager",
+    "department",
+    "location",
+    "company",
+)
+# Mobile numbers start at "hr": HR holds the number to employ the person, so "hidden from
+# everyone" would be a false promise.
+MOBILE_AUDIENCES: tuple[str, ...] = PRIVACY_AUDIENCES[1:]
+EMPLOYEE_CHOOSES = "employee_chooses"
+PRIVACY_AUDIENCE_LABELS: Mapping[str, str] = {
+    "hidden": "Hidden from everyone",
+    "hr": "HR and admins only",
+    "manager": "Their manager and HR",
+    "department": "Their department",
+    "location": "Their work location",
+    "company": "The whole company",
+    EMPLOYEE_CHOOSES: "Each employee chooses",
 }
+
+
+def _privacy_consequences(thing: str, audiences: tuple[str, ...]) -> dict[str, str]:
+    said = {
+        "hidden": f"Nobody but the employee sees their {thing}, HR included.",
+        "hr": f"Only HR and admins see an employee's {thing}.",
+        "manager": f"The employee's own manager sees their {thing}, and HR.",
+        "department": f"Everyone in the employee's department sees their {thing}, with "
+        "their manager and HR.",
+        "location": f"Everyone at the employee's work location sees their {thing}, with "
+        "their department, manager and HR.",
+        "company": f"Everyone in the company sees each employee's {thing}.",
+        EMPLOYEE_CHOOSES: f"Each employee picks who sees their {thing} on their profile. "
+        "Anyone who has not picked: the whole company.",
+    }
+    return {a: said[a] for a in (*audiences, EMPLOYEE_CHOOSES)}
 
 
 _SETTINGS: tuple[SettingSpec, ...] = (
@@ -1313,16 +1348,13 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         box="people",
         page="privacy",
         label="Birthday visibility",
-        description="Who can see employee birthdays in celebrations and directory.",
+        description="Who sees an employee's birthday in the celebrations list. An employee "
+        "may always pick a narrower audience on their own profile.",
         type=SettingType.choice,
-        default="employee_chooses",
-        choices=("hidden", "employee_chooses", "shown"),
-        choice_labels=_VISIBILITY_LABELS,
-        consequence={
-            "hidden": "Nobody else sees it.",
-            "employee_chooses": "Each employee decides whether colleagues see it.",
-            "shown": "Colleagues see it for everyone.",
-        },
+        default=EMPLOYEE_CHOOSES,
+        choices=(*PRIVACY_AUDIENCES, EMPLOYEE_CHOOSES),
+        choice_labels=PRIVACY_AUDIENCE_LABELS,
+        consequence=_privacy_consequences("birthday", PRIVACY_AUDIENCES),
         permission="hr.employees",
     ),
     SettingSpec(
@@ -1331,16 +1363,13 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         box="people",
         page="privacy",
         label="Work anniversary visibility",
-        description="Who can see work anniversaries in celebrations and directory.",
+        description="Who sees an employee's work anniversary in the celebrations list. An "
+        "employee may always pick a narrower audience on their own profile.",
         type=SettingType.choice,
-        default="employee_chooses",
-        choices=("hidden", "employee_chooses", "shown"),
-        choice_labels=_VISIBILITY_LABELS,
-        consequence={
-            "hidden": "Nobody else sees it.",
-            "employee_chooses": "Each employee decides whether colleagues see it.",
-            "shown": "Colleagues see it for everyone.",
-        },
+        default=EMPLOYEE_CHOOSES,
+        choices=(*PRIVACY_AUDIENCES, EMPLOYEE_CHOOSES),
+        choice_labels=PRIVACY_AUDIENCE_LABELS,
+        consequence=_privacy_consequences("work anniversary", PRIVACY_AUDIENCES),
         permission="hr.employees",
     ),
     SettingSpec(
@@ -1349,29 +1378,16 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         box="people",
         page="privacy",
         label="Mobile number visibility",
-        description="Who can see employee mobile numbers in the directory.",
+        description="Who sees an employee's mobile number in the directory and on their "
+        "profile. HR always sees it. An employee may always pick a narrower audience on "
+        "their own profile.",
         type=SettingType.choice,
-        default="shown",
-        choices=("hidden", "employee_chooses", "shown"),
-        choice_labels=_VISIBILITY_LABELS,
-        consequence={
-            "hidden": "Nobody else sees it.",
-            "employee_chooses": "Each employee decides whether colleagues see it.",
-            "shown": "Colleagues see it for everyone.",
+        default="company",
+        choices=(*MOBILE_AUDIENCES, EMPLOYEE_CHOOSES),
+        choice_labels={
+            a: PRIVACY_AUDIENCE_LABELS[a] for a in (*MOBILE_AUDIENCES, EMPLOYEE_CHOOSES)
         },
-        permission="hr.employees",
-    ),
-    SettingSpec(
-        key="privacy.search_by_mobile",
-        section="privacy",
-        box="people",
-        page="privacy",
-        label="Search by mobile number",
-        depends_on="privacy.mobile_number",
-        depends_on_values=("employee_chooses", "shown"),
-        description="Allow searching employees in the directory by mobile number.",
-        type=SettingType.boolean,
-        default=False,
+        consequence=_privacy_consequences("mobile number", MOBILE_AUDIENCES),
         permission="hr.employees",
     ),
     # -- Package 12: Settings Box 12 (Performance) ----------------------------
@@ -3678,7 +3694,7 @@ _BOX_5_7_13_SETTINGS: tuple[SettingSpec, ...] = (
             "hidden": "No birthdays appear in the list, whatever the privacy setting says.",
         },
         depends_on="privacy.birthday",
-        depends_on_values=("employee_chooses", "shown"),
+        depends_on_values=(*PRIVACY_AUDIENCES[1:], EMPLOYEE_CHOOSES),
         permission="hr.employees",
     ),
     SettingSpec(
@@ -3698,7 +3714,7 @@ _BOX_5_7_13_SETTINGS: tuple[SettingSpec, ...] = (
             "hidden": "No anniversaries appear in the list, whatever the privacy setting says.",
         },
         depends_on="privacy.work_anniversary",
-        depends_on_values=("employee_chooses", "shown"),
+        depends_on_values=(*PRIVACY_AUDIENCES[1:], EMPLOYEE_CHOOSES),
         permission="hr.employees",
     ),
 )

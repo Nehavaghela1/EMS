@@ -4,6 +4,7 @@ import hashlib
 import secrets
 import uuid
 from datetime import timedelta
+from typing import cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,6 +16,13 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.core.permissions import has_permission
+from app.core.settings_catalogue import (
+    EMPLOYEE_CHOOSES,
+    MOBILE_AUDIENCES,
+    PRIVACY_AUDIENCE_LABELS,
+    PRIVACY_AUDIENCES,
+)
 from app.core.time import utcnow
 from app.modules.hr.models import Employee, EmployeeContact
 from app.modules.hr.schemas import (
@@ -24,8 +32,10 @@ from app.modules.hr.schemas import (
     MeContactsResponse,
     MePrivacyUpdateRequest,
     PrivacyChoicesResponse,
+    PrivacyField,
+    PrivacyFieldChoice,
 )
-from app.modules.identity.models import User
+from app.modules.identity.models import PermissionLevel, PermissionScope, User
 from app.modules.identity.service import SettingsService
 from app.modules.platform.service import AuditService
 
@@ -33,6 +43,105 @@ from app.modules.platform.service import AuditService
 class _TooManyAttemptsError(AppError):
     status_code = 429
     code = "rate_limit_exceeded"
+
+
+# ── Who sees a person's birthday, work anniversary and mobile number ──────────────
+# THE rule, used by the directory (employee responses) and by celebrations alike.
+
+PRIVACY_SETTING: dict[str, str] = {
+    "birthday": "privacy.birthday",
+    "work_anniversary": "privacy.work_anniversary",
+    "mobile_number": "privacy.mobile_number",
+}
+_CHOICE_COLUMN = {
+    "birthday": "birthday_visibility",
+    "work_anniversary": "anniversary_visibility",
+    "mobile_number": "mobile_visibility",
+}
+_FIELD_AUDIENCES = {
+    "birthday": PRIVACY_AUDIENCES,
+    "work_anniversary": PRIVACY_AUDIENCES,
+    "mobile_number": MOBILE_AUDIENCES,
+}
+# An employee who never chose, while the company lets each employee choose: what the old
+# share_* default (true, "shown") meant, so nobody's visibility moved when the choice came.
+NOT_CHOSEN = "company"
+# BLOCKERS B32, provisional until Neha decides: a company FLOOR. When the company names an
+# audience, an employee may pick a narrower one, never a wider one. Undo (company RULE,
+# the company's audience overrides the employee's): set this to False.
+EMPLOYEE_MAY_BE_STRICTER = True
+
+
+def _rank(audience: str) -> int:
+    return PRIVACY_AUDIENCES.index(audience)
+
+
+def effective_audience(company_value: str, choice: str | None) -> str:
+    """Who sees the field, from the company setting and the employee's own choice."""
+    if company_value == EMPLOYEE_CHOOSES:
+        return choice or NOT_CHOSEN
+    if EMPLOYEE_MAY_BE_STRICTER and choice is not None and _rank(choice) < _rank(company_value):
+        return choice
+    return company_value
+
+
+def employee_options(field: str, company_value: str) -> tuple[str, ...]:
+    """The audiences an employee may pick for ``field``; empty when they cannot choose."""
+    audiences = _FIELD_AUDIENCES[field]
+    if company_value == EMPLOYEE_CHOOSES:
+        return audiences
+    if not EMPLOYEE_MAY_BE_STRICTER:
+        return ()
+    allowed = tuple(a for a in audiences if _rank(a) <= _rank(company_value))
+    return allowed if len(allowed) > 1 else ()
+
+
+class PersonalFieldPrivacy:
+    """Whether one viewer may see a colleague's birthday, work anniversary or mobile
+    number. Built once per request; reads the three company settings and the viewer's
+    own employee record once."""
+
+    def __init__(self, db: Session, viewer: User, settings: SettingsService | None = None):
+        svc = settings or SettingsService(db)
+        self.viewer = viewer
+        self.company = {f: str(svc.value(viewer.company_id, k)) for f, k in PRIVACY_SETTING.items()}
+        self.viewer_employee = db.scalar(
+            select(Employee).where(
+                Employee.company_id == viewer.company_id,
+                Employee.user_id == viewer.id,
+                Employee.deleted_at.is_(None),
+            )
+        )
+        # HR level: whoever may view every employee record of the company.
+        self.is_hr = has_permission(
+            db,
+            company_id=viewer.company_id,
+            role=viewer.role,
+            key="hr.employees",
+            required=PermissionLevel.view,
+            scope=PermissionScope.company,
+        )
+
+    def _nearest(self, subject: Employee) -> int:
+        """The narrowest audience the viewer belongs to, as a rank."""
+        if self.is_hr:
+            return _rank("hr")
+        me = self.viewer_employee
+        if me is None:
+            return _rank("company")
+        if me.id in (subject.reporting_manager_id, subject.second_reporting_manager_id):
+            return _rank("manager")
+        if me.department_id is not None and me.department_id == subject.department_id:
+            return _rank("department")
+        if me.location_id is not None and me.location_id == subject.location_id:
+            return _rank("location")
+        return _rank("company")
+
+    def can_see(self, subject: Employee, field: str) -> bool:
+        if subject.user_id is not None and subject.user_id == self.viewer.id:
+            return True
+        audience = effective_audience(self.company[field], getattr(subject, _CHOICE_COLUMN[field]))
+        return self._nearest(subject) <= _rank(audience)
 
 
 class ContactPrivacyService:
@@ -96,21 +205,33 @@ class ContactPrivacyService:
         return MeContactsResponse(
             emails=[self._to_response(r) for r in rows if r.kind == "email"],
             phones=[self._to_response(r) for r in rows if r.kind == "phone"],
-            privacy=PrivacyChoicesResponse(
-                share_birthday=emp.share_birthday,
-                share_anniversary=emp.share_anniversary,
-                share_mobile=emp.share_mobile,
-            ),
+            privacy=self._privacy_choices(emp, svc),
             self_edit_contacts=str(svc.value(cid, "profile.self_edit_contacts")),
             max_personal_emails=int(svc.value(cid, "profile.max_personal_emails")),
             max_phones=int(svc.value(cid, "profile.max_phones")),
             self_editable_fields=list(svc.value(cid, "profile.self_editable_fields")),
-            privacy_rules={
-                "birthday": str(svc.value(cid, "privacy.birthday")),
-                "work_anniversary": str(svc.value(cid, "privacy.work_anniversary")),
-                "mobile_number": str(svc.value(cid, "privacy.mobile_number")),
-            },
         )
+
+    def _privacy_choices(self, emp: Employee, svc: SettingsService) -> PrivacyChoicesResponse:
+        fields = []
+        for field, key in PRIVACY_SETTING.items():
+            company_value = str(svc.value(emp.company_id, key))
+            choice = getattr(emp, _CHOICE_COLUMN[field])
+            options = employee_options(field, company_value)
+            fields.append(
+                PrivacyFieldChoice(
+                    field=cast(PrivacyField, field),
+                    choice=choice,
+                    company_rule=company_value,
+                    effective=effective_audience(company_value, choice),
+                    options=list(options),
+                    labels={
+                        a: PRIVACY_AUDIENCE_LABELS[a]
+                        for a in (*PRIVACY_AUDIENCES, EMPLOYEE_CHOOSES)
+                    },
+                )
+            )
+        return PrivacyChoicesResponse(fields=fields)
 
     def _check_self_edit(self, actor: User, emp: Employee) -> str:
         mode = str(SettingsService(self.db).value(actor.company_id, "profile.self_edit_contacts"))
@@ -270,43 +391,43 @@ class ContactPrivacyService:
 
     def update_privacy(self, actor: User, data: MePrivacyUpdateRequest) -> PrivacyChoicesResponse:
         emp = self._employee_for(actor)
-        if data.share_birthday is not None:
-            emp.share_birthday = data.share_birthday
-        if data.share_anniversary is not None:
-            emp.share_anniversary = data.share_anniversary
-        if data.share_mobile is not None:
-            emp.share_mobile = data.share_mobile
+        svc = SettingsService(self.db)
+        picked = data.model_dump(exclude_none=True)
+        for field, audience in picked.items():
+            options = employee_options(
+                field, str(svc.value(actor.company_id, PRIVACY_SETTING[field]))
+            )
+            if audience not in options:
+                raise ValidationError(
+                    "Your company does not let you choose this audience.",
+                    details={"field": field, "allowed": list(options)},
+                )
+            setattr(emp, _CHOICE_COLUMN[field], audience)
         AuditService(self.db).record(
             company_id=actor.company_id,
             actor=actor,
             action="PRIVACY_UPDATED",
             entity_type="employee",
             entity_id=emp.id,
-            details={},
+            details={"choices": picked},
         )
         self.db.commit()
-        return PrivacyChoicesResponse(
-            share_birthday=emp.share_birthday,
-            share_anniversary=emp.share_anniversary,
-            share_mobile=emp.share_mobile,
-        )
+        return self._privacy_choices(emp, svc)
 
     def celebrations(self, actor: User, days: int | None = None) -> list[CelebrationItem]:
         """Birthdays and work anniversaries in the next ``days`` (box 13
         ``calendar.celebration_days_ahead`` when not given). Box 13's
         ``calendar.birthdays`` / ``calendar.anniversaries`` can leave either out, and they
-        act only while the matching privacy setting lets colleagues see it (S68)."""
+        act only while the matching privacy setting lets colleagues see it (S68). Who sees
+        each person's date is :class:`PersonalFieldPrivacy`, the directory's rule too."""
         svc = SettingsService(self.db)
         if days is None:
             days = int(str(svc.value(actor.company_id, "calendar.celebration_days_ahead")))
-        bday_rule = str(svc.value(actor.company_id, "privacy.birthday"))
-        anniv_rule = str(svc.value(actor.company_id, "privacy.work_anniversary"))
-        if str(svc.value(actor.company_id, "calendar.birthdays")) == "hidden":
-            bday_rule = "hidden"
-        if str(svc.value(actor.company_id, "calendar.anniversaries")) == "hidden":
-            anniv_rule = "hidden"
-        if bday_rule == "hidden" and anniv_rule == "hidden":
+        show_birthdays = str(svc.value(actor.company_id, "calendar.birthdays")) != "hidden"
+        show_anniversaries = str(svc.value(actor.company_id, "calendar.anniversaries")) != "hidden"
+        if not show_birthdays and not show_anniversaries:
             return []
+        privacy = PersonalFieldPrivacy(self.db, actor, svc)
 
         today = utcnow().date()
         window_dates = {
@@ -325,9 +446,10 @@ class ContactPrivacyService:
         for emp in employees:
             full_name = f"{emp.first_name} {emp.last_name}".strip()
             if (
-                anniv_rule == "shown"
-                or (anniv_rule == "employee_chooses" and emp.share_anniversary)
-            ) and emp.hire_date is not None:
+                show_anniversaries
+                and emp.hire_date is not None
+                and privacy.can_see(emp, "work_anniversary")
+            ):
                 key = (emp.hire_date.month, emp.hire_date.day)
                 if key in window_dates and window_dates[key].year > emp.hire_date.year:
                     items.append(
@@ -340,9 +462,7 @@ class ContactPrivacyService:
                         )
                     )
             dob = getattr(emp, "date_of_birth", None)
-            if (
-                bday_rule == "shown" or (bday_rule == "employee_chooses" and emp.share_birthday)
-            ) and dob is not None:
+            if show_birthdays and dob is not None and privacy.can_see(emp, "birthday"):
                 key = (dob.month, dob.day)
                 if key in window_dates:
                     items.append(

@@ -782,12 +782,33 @@ export async function fetchCelebrations(days = 7): Promise<CelebrationItem[]> {
   return res.data;
 }
 
-export async function updateMyPrivacy(input: {
-  share_birthday?: boolean;
-  share_anniversary?: boolean;
-  share_mobile?: boolean;
-}): Promise<void> {
-  await apiClient.patch<unknown>("/people/me/privacy", input);
+export type PrivacyField = "birthday" | "work_anniversary" | "mobile_number";
+
+/** One field of my privacy control. `choice` is null until I pick; `effective` is who
+ * sees it now; `options` is empty when the company does not let me choose. */
+export interface PrivacyFieldChoice {
+  field: PrivacyField;
+  choice: string | null;
+  company_rule: string;
+  effective: string;
+  options: string[];
+  labels: Record<string, string>;
+}
+
+export interface MyPrivacy {
+  fields: PrivacyFieldChoice[];
+}
+
+export async function getMyPrivacy(): Promise<MyPrivacy> {
+  const res = await apiClient.get<{ privacy: MyPrivacy }>("/me/contacts");
+  return res.data.privacy;
+}
+
+export async function updateMyPrivacy(
+  input: Partial<Record<PrivacyField, string>>,
+): Promise<MyPrivacy> {
+  const res = await apiClient.put<MyPrivacy>("/me/privacy", input);
+  return res.data;
 }
 
 export interface EmployeeChecklistItem {

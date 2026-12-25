@@ -1634,10 +1634,23 @@ class ContactResponse(BaseModel):
     verified_at: datetime | None = None
 
 
+PrivacyField = Literal["birthday", "work_anniversary", "mobile_number"]
+
+
+class PrivacyFieldChoice(BaseModel):
+    """One field of the employee's own privacy control. ``choice`` is null until they
+    pick; ``effective`` is who sees it now; ``options`` is empty when they cannot choose."""
+
+    field: PrivacyField
+    choice: str | None
+    company_rule: str
+    effective: str
+    options: list[str]
+    labels: dict[str, str]
+
+
 class PrivacyChoicesResponse(BaseModel):
-    share_birthday: bool
-    share_anniversary: bool
-    share_mobile: bool
+    fields: list[PrivacyFieldChoice]
 
 
 class MeContactsResponse(BaseModel):
@@ -1648,15 +1661,17 @@ class MeContactsResponse(BaseModel):
     max_personal_emails: int
     max_phones: int
     self_editable_fields: list[str]
-    privacy_rules: dict[str, str]
 
 
 class MePrivacyUpdateRequest(BaseModel):
+    """The audience the employee picks per field; the service checks it is one they may
+    pick (``PrivacyFieldChoice.options``)."""
+
     model_config = ConfigDict(extra="forbid")
 
-    share_birthday: bool | None = None
-    share_anniversary: bool | None = None
-    share_mobile: bool | None = None
+    birthday: str | None = Field(default=None, max_length=20)
+    work_anniversary: str | None = Field(default=None, max_length=20)
+    mobile_number: str | None = Field(default=None, max_length=20)
 
 
 class CelebrationItem(BaseModel):

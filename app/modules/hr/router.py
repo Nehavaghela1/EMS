@@ -19,7 +19,7 @@ from app.core.locale import company_name_formatter
 from app.core.pagination import Page, PageParams, page_params
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.regions import nationality_options
-from app.modules.hr.contacts_service import ContactPrivacyService
+from app.modules.hr.contacts_service import ContactPrivacyService, PersonalFieldPrivacy
 from app.modules.hr.models import Department, Employee, EmploymentType
 from app.modules.hr.schemas import (
     AttritionReport,
@@ -268,8 +268,11 @@ def _to_employee_response(
     system_role: str | None = None,
     viewer_user: User | None = None,
     name_of: Callable[[Employee], str] | None = None,
+    privacy: PersonalFieldPrivacy | None = None,
 ) -> EmployeeResponse:
-    """``name_of`` is the company's name formatter; needed only with ``manager``."""
+    """``name_of`` is the company's name formatter; needed only with ``manager``.
+    ``privacy`` is the viewer's rule for colleagues' personal fields: without it the
+    mobile number is left out, so a caller cannot forget the rule and leak it."""
     resp = EmployeeResponse.model_validate(employee)
     if system_role is not None:
         resp.system_role = system_role
@@ -294,6 +297,8 @@ def _to_employee_response(
         is_self = employee.user_id is not None and employee.user_id == viewer_user.id
         if not is_hr_or_owner and not is_self:
             resp.personal_email = None
+    if privacy is None or not privacy.can_see(employee, "mobile_number"):
+        resp.phone = None
 
     return resp
 
@@ -396,6 +401,7 @@ def list_employees(
                 r[0]: (r[1].value if hasattr(r[1], "value") else str(r[1])) for r in user_rows
             }
 
+    privacy = PersonalFieldPrivacy(db, user)
     return Page(
         items=[
             _to_employee_response(
@@ -403,6 +409,7 @@ def list_employees(
                 company_map,
                 system_role=user_role_map.get(e.user_id) if e.user_id else None,
                 viewer_user=user,
+                privacy=privacy,
             )
             for e in items
         ],
@@ -456,7 +463,12 @@ def get_my_employee(
 ):
     employee = EmployeeService(db).get_my_employee_record(user.company_id, user)
     system_role = user.role.value if hasattr(user.role, "value") else str(user.role)
-    return _to_employee_response(employee, system_role=system_role, viewer_user=user)
+    return _to_employee_response(
+        employee,
+        system_role=system_role,
+        viewer_user=user,
+        privacy=PersonalFieldPrivacy(db, user),
+    )
 
 
 @employees_router.post(
@@ -499,8 +511,9 @@ def list_resignations(
         sort=None,
         page_params=PageParams(page=1, limit=100),
     )
+    privacy = PersonalFieldPrivacy(db, user)
     return [
-        _to_employee_response(e)
+        _to_employee_response(e, viewer_user=user, privacy=privacy)
         for e in items
         if str(e.resignation_status) not in ("none", "ResignationStatus.none")
     ]
@@ -526,7 +539,13 @@ def _build_full_employee_response(
         system_role = db.scalar(select(User.role).where(User.id == employee.user_id))
     name_of = company_name_formatter(db, employee.company_id)
     resp = _to_employee_response(
-        employee, company_map, manager, system_role, viewer_user=viewer_user, name_of=name_of
+        employee,
+        company_map,
+        manager,
+        system_role,
+        viewer_user=viewer_user,
+        name_of=name_of,
+        privacy=PersonalFieldPrivacy(db, viewer_user) if viewer_user is not None else None,
     )
     if employee.second_reporting_manager_id:
         second = db.scalar(
@@ -958,7 +977,7 @@ def submit_resignation(
     user: User = Depends(require_permission("hr.resignation_submit", PermissionLevel.operate)),
 ):
     employee = EmployeeService(db).submit_resignation(user.company_id, employee_id, data, user)
-    return _to_employee_response(employee)
+    return _to_employee_response(employee, viewer_user=user, privacy=PersonalFieldPrivacy(db, user))
 
 
 @employees_router.post("/{employee_id}/resignation/withdraw", response_model=EmployeeResponse)
@@ -970,7 +989,7 @@ def withdraw_resignation(
     user: User = Depends(require_permission("hr.resignation_submit", PermissionLevel.operate)),
 ):
     employee = EmployeeService(db).withdraw_resignation(user.company_id, employee_id, user)
-    return _to_employee_response(employee)
+    return _to_employee_response(employee, viewer_user=user, privacy=PersonalFieldPrivacy(db, user))
 
 
 @employees_router.put("/{employee_id}/resignation/approve", response_model=EmployeeResponse)
@@ -985,7 +1004,7 @@ def approve_resignation(
     ),
 ):
     employee = EmployeeService(db).approve_resignation(user.company_id, employee_id, data, user)
-    return _to_employee_response(employee)
+    return _to_employee_response(employee, viewer_user=user, privacy=PersonalFieldPrivacy(db, user))
 
 
 @employees_router.post("/{employee_id}/terminate", response_model=EmployeeResponse)
@@ -1000,7 +1019,7 @@ def terminate_employee(
     ),
 ):
     employee = EmployeeService(db).terminate_employee(user.company_id, employee_id, data, user)
-    return _to_employee_response(employee)
+    return _to_employee_response(employee, viewer_user=user, privacy=PersonalFieldPrivacy(db, user))
 
 
 @employees_router.post(

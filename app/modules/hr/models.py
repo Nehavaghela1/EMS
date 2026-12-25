@@ -278,9 +278,11 @@ class Employee(TenantBase):
     last_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     personal_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    share_birthday: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    share_anniversary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    share_mobile: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Who this employee lets see each field (contacts_service.PersonalFieldPrivacy).
+    # NULL: never chosen, so the company setting decides as it did before the choice existed.
+    birthday_visibility: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    anniversary_visibility: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    mobile_visibility: Mapped[str | None] = mapped_column(String(20), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
     gender: Mapped[str | None] = mapped_column(String(50), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
