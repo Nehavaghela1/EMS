@@ -38,10 +38,12 @@ echo "==> pytest (fast)"
 venv/bin/pytest -q tests/unit tests/security tests/isolation
 
 if [[ "$FAST" -eq 0 ]]; then
-  echo "==> pytest (full)"
-  venv/bin/pytest -q -rs
+  # Everything except the fast directories, which just ran above: each test
+  # runs once (same split as CI's backend-fast job + shards).
+  echo "==> pytest (rest of the suite)"
+  venv/bin/pytest -q -rs --ignore=tests/unit --ignore=tests/security --ignore=tests/isolation
 else
-  echo "==> pytest (full) SKIPPED (--fast)"
+  echo "==> pytest (rest of the suite) SKIPPED (--fast)"
 fi
 
 echo "==> frontend lint"

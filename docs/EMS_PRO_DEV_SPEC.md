@@ -1339,6 +1339,7 @@ DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$..."
 ```
 
 - `argon2-cffi`'s `PasswordHasher` uses Argon2id by default.
+- The three cost parameters are settings (`PASSWORD_HASH_MEMORY_COST`, `PASSWORD_HASH_TIME_COST`, `PASSWORD_HASH_PARALLELISM`) whose defaults are the values above, and `_hasher` reads them. Production may raise them, never lower them: `Settings` refuses to load in production if any is below 65536 / 3 / 4, and the hasher refuses to hash below them in production as a second check. Only the test suite lowers them (`tests/conftest.py`: 8 / 1 / 1, still real Argon2id), because a full run hashes thousands of passwords. `DUMMY_HASH` stays a literal at the production values.
 - `check_needs_rehash` reports when a stored hash predates a parameter increase, so it can be transparently upgraded on the next successful login. Do that inside the login path.
 - **Never** log, return, or store a plaintext password. It exists only inside the request that carries it.
 

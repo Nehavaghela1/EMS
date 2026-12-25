@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import secrets
 import uuid
@@ -7,15 +8,46 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-from app.core.config import settings
+from app.core.config import (
+    PRODUCTION_PASSWORD_HASH_MEMORY_COST,
+    PRODUCTION_PASSWORD_HASH_PARALLELISM,
+    PRODUCTION_PASSWORD_HASH_TIME_COST,
+    settings,
+)
 from app.core.time import utcnow
 
-# 64 MiB memory cost, per Spec 9.1 — memory-hard, GPU-resistant.
-_hasher = PasswordHasher(memory_cost=65536, time_cost=3, parallelism=4)
+
+def _cost() -> tuple[int, int, int]:
+    return (
+        settings.PASSWORD_HASH_MEMORY_COST,
+        settings.PASSWORD_HASH_TIME_COST,
+        settings.PASSWORD_HASH_PARALLELISM,
+    )
+
+
+@functools.cache
+def _hasher_for(memory_cost: int, time_cost: int, parallelism: int) -> PasswordHasher:
+    # Second line of defence behind Settings.validate_password_hash_cost: even a
+    # value changed after start-up never hashes weakly in production.
+    if settings.ENVIRONMENT == "production" and (
+        memory_cost < PRODUCTION_PASSWORD_HASH_MEMORY_COST
+        or time_cost < PRODUCTION_PASSWORD_HASH_TIME_COST
+        or parallelism < PRODUCTION_PASSWORD_HASH_PARALLELISM
+    ):
+        raise RuntimeError("Password hash cost is below the production minimum.")
+    return PasswordHasher(memory_cost=memory_cost, time_cost=time_cost, parallelism=parallelism)
+
+
+def _hasher() -> PasswordHasher:
+    """Argon2id with the configured cost: 64 MiB, 3 passes, 4 lanes in
+    production (Spec 9.1), memory-hard and GPU-resistant. Only the test suite
+    configures it cheaper (tests/conftest.py)."""
+    return _hasher_for(*_cost())
+
 
 # A fixed hash of a throwaway value, used to keep login timing constant when no
-# user matches the email (9.3). Generated once with the same PasswordHasher
-# parameters above; not the hash of any real password.
+# user matches the email (9.3). Generated once with the production parameters
+# (Spec 9.1); not the hash of any real password.
 DUMMY_HASH = (
     "$argon2id$v=19$m=65536,t=3,p=4$"
     "DgfRdr9QpZS/t3rQvv5Kyg$oRNLIsCSTykE+YhgLLqm8QRQVas+B2yQE+dqG6FXAsM"
@@ -23,19 +55,19 @@ DUMMY_HASH = (
 
 
 def hash_password(plain: str) -> str:
-    return _hasher.hash(plain)
+    return _hasher().hash(plain)
 
 
 def verify_password(plain: str, hashed: str) -> bool:
     try:
-        _hasher.verify(hashed, plain)
+        _hasher().verify(hashed, plain)
         return True
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 
 
 def needs_rehash(hashed: str) -> bool:
-    return _hasher.check_needs_rehash(hashed)
+    return _hasher().check_needs_rehash(hashed)
 
 
 def create_access_token(*, sub: str, company_id: str, role: str) -> str:

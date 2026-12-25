@@ -3,6 +3,13 @@ from typing import Literal
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Argon2id password hashing cost in production (Spec 9.1): 64 MiB, 3 passes,
+# 4 lanes. Production may raise these, never lower them: Settings refuses to
+# load in production with anything below (validate_password_hash_cost).
+PRODUCTION_PASSWORD_HASH_MEMORY_COST = 65536
+PRODUCTION_PASSWORD_HASH_TIME_COST = 3
+PRODUCTION_PASSWORD_HASH_PARALLELISM = 4
+
 
 class Settings(BaseSettings):
     """Every configuration value comes from here — no `os.getenv` anywhere else
@@ -47,6 +54,11 @@ class Settings(BaseSettings):
     # After a key rotation: {old version: base64 key}, so blobs written under an old
     # version byte can still be read (Spec 9.6).
     ENCRYPTION_PREVIOUS_KEYS: dict[int, str] = {}
+    # Argon2id cost. The defaults ARE production's. Only the test suite lowers
+    # them (tests/conftest.py), and production refuses to start below them.
+    PASSWORD_HASH_MEMORY_COST: int = PRODUCTION_PASSWORD_HASH_MEMORY_COST
+    PASSWORD_HASH_TIME_COST: int = PRODUCTION_PASSWORD_HASH_TIME_COST
+    PASSWORD_HASH_PARALLELISM: int = PRODUCTION_PASSWORD_HASH_PARALLELISM
     MAX_LOGIN_ATTEMPTS: int = 5
     LOCKOUT_MINUTES: int = 15
     # Employee invite/activation tokens (Spec 7.3 `activation_expires_at`) —
@@ -127,6 +139,27 @@ class Settings(BaseSettings):
         if self.ENVIRONMENT != "development" and len(self.SECRET_KEY) < 32:
             raise ValueError(
                 "SECRET_KEY must be at least 32 characters in non-development environments."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_password_hash_cost(self) -> "Settings":
+        if self.ENVIRONMENT != "production":
+            return self
+        floors = {
+            "PASSWORD_HASH_MEMORY_COST": PRODUCTION_PASSWORD_HASH_MEMORY_COST,
+            "PASSWORD_HASH_TIME_COST": PRODUCTION_PASSWORD_HASH_TIME_COST,
+            "PASSWORD_HASH_PARALLELISM": PRODUCTION_PASSWORD_HASH_PARALLELISM,
+        }
+        weak = [
+            f"{name}={getattr(self, name)} (minimum {floor})"
+            for name, floor in floors.items()
+            if getattr(self, name) < floor
+        ]
+        if weak:
+            raise ValueError(
+                "Refusing to start: password hashing is weaker than the production "
+                "minimum: " + ", ".join(weak) + "."
             )
         return self
 
