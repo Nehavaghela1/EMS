@@ -158,6 +158,20 @@ def _detail(doc: Any) -> dict[str, str]:
     return dict(doc.details)
 
 
+def _as_issued_before_the_freeze(db: Session, ctx: TenantContext, item_id: str) -> None:
+    """Package 19 froze a payslip's template at issue, so a template change no longer
+    reaches an issued payslip (tests/rules/test_19_payslip_templates.py). A payslip
+    issued before package 19 has no frozen record and follows the company's template
+    today; the D8 tests use one of those to see each option's effect."""
+    from app.modules.payroll.models import PayrollItem
+
+    bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
+    item = db.get(PayrollItem, uuid.UUID(item_id))
+    assert item is not None and item.issued_template is not None
+    item.issued_template = None
+    db.commit()
+
+
 # --- D1 --------------------------------------------------------------------------------
 
 
@@ -445,6 +459,7 @@ def test_D8_tax_number_and_bank_are_masked_and_only_shown_when_enabled(
     assert "PAN" not in details, "D8: the tax number is off by default"
     assert details["Bank Account"].endswith("9012") and "123456789012" not in str(details)
 
+    _as_issued_before_the_freeze(db, world["ctx"], item_id)
     client.put(
         f"{TPL}/payslip/standard",
         headers=world["hr1"],
@@ -486,6 +501,7 @@ def test_D8_ytd_sums_this_fiscal_years_approved_runs(client, db, world, capture)
     line = next(line for line in doc.earnings if line.name == basic_now["name"])
     assert line.ytd == f"₹{want:,.2f}", f"D8: per-line YTD {line.ytd} must be {want}"
 
+    _as_issued_before_the_freeze(db, world["ctx"], item["id"])
     client.put(f"{TPL}/payslip/standard", headers=world["hr1"], json={"show_ytd": False})
     client.get(f"{PAYSLIPS}/me/{item['id']}/pdf", headers=world["emp"]["h"])
     assert capture.last["doc"].gross_ytd is None, "D8: YTD off means no YTD figures"

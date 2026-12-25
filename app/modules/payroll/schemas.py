@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -695,6 +695,15 @@ class PayrollRunAttendanceRelockRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
+class IssuedTemplateOut(BaseModel):
+    """The template a payslip was issued with (package 19, S58)."""
+
+    name: str | None = None
+    version: int | None = None
+    layout: str
+    issued_at: datetime | None = None
+
+
 class PayrollItemResponse(BaseModel):
     id: uuid.UUID
     payroll_run_id: uuid.UUID
@@ -724,8 +733,18 @@ class PayrollItemResponse(BaseModel):
     #: WP34: the currency the amounts are in, and the net pay in words (the country's way).
     currency: str | None = None
     net_pay_in_words: str | None = None
+    #: Package 19 (S58): which template this payslip was issued with (name, version,
+    #: layout, when). Never the options. None on a payslip issued before the freeze.
+    issued_template: IssuedTemplateOut | None = None
 
     model_config = {"from_attributes": True}
+
+    @field_validator("issued_template", mode="before")
+    @classmethod
+    def _issued_view(cls, v: Any) -> Any:
+        from app.modules.payroll.template_freeze import public_view
+
+        return v if isinstance(v, IssuedTemplateOut) else public_view(v)
 
 
 class PayrollItemDetailResponse(PayrollItemResponse):

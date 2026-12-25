@@ -3890,6 +3890,28 @@ class PayrollRunService:
         for item in items:
             self._payment_line(run, company_id, item, codes, banks)
 
+    def _freeze_templates(self, run: PayrollRun, company_id: uuid.UUID) -> None:
+        """Record on every payslip of an approved run the payslip template it is issued
+        with (name, version, layout, every option), so a payslip drawn later looks exactly
+        as issued whatever the template becomes. The employee's own template is used: a
+        location, department or employment type may have one (package 11 overrides)."""
+        from app.modules.payroll.template_freeze import snapshot
+
+        templates = DocumentTemplateService(self.db)
+        issued_at = utcnow()
+        for item in self.item_repo.list_by_run_id(run.id, company_id):
+            if item.issued_template is not None:
+                continue
+            employee = self.employee_repo.get_by_id_any_status(item.employee_id, company_id)
+            found = templates.resolve_template(company_id, "payslip", employee)
+            item.issued_template = snapshot(
+                name=found["name"],
+                version=found["version"],
+                layout=found["layout"],
+                options=found["options"],
+                issued_at=issued_at,
+            )
+
     def _payment_line(
         self,
         run: PayrollRun,
@@ -3977,6 +3999,8 @@ class PayrollRunService:
 
         # The payment lines are saved in this same commit (5.8).
         self._snapshot_payments(run, company_id)
+        # Package 19 (S58): each payslip records the template it is issued with.
+        self._freeze_templates(run, company_id)
         # 8.3: leave encashment paid by this run counts as paid on its balance.
         for row in self.adjustment_repo.for_run(run.id):
             if row.leave_balance_id is not None and row.days:
@@ -4646,6 +4670,24 @@ class PayslipService:
         self._attach_accounts(company_id, items, mask=True)
         return items, total, pages
 
+    def _payslip_template(
+        self, company_id: uuid.UUID, item: PayrollItem, employee: Employee
+    ) -> tuple[str, dict[str, Any]]:
+        """What a payslip is drawn with: the template frozen on it at issue (S58), or,
+        for one issued before the freeze, the employee's template today."""
+        from app.core.document_layouts import DOCUMENT_KINDS, default_options, layout_keys
+        from app.modules.payroll.template_freeze import is_usable, layout_and_options
+
+        spec = DOCUMENT_KINDS["payslip"]
+        layouts = layout_keys(spec)
+        current: tuple[str, dict[str, Any]] = ("", {})
+        if not is_usable(item.issued_template, layouts):
+            found = DocumentTemplateService(self.db).resolve_template(
+                company_id, "payslip", employee
+            )
+            current = (found["layout"], found["options"])
+        return layout_and_options(item.issued_template, layouts, default_options(spec), current)
+
     def export_payslip_pdf(
         self, actor: User, payroll_item_id: uuid.UUID, employee_id: uuid.UUID | None = None
     ) -> tuple[bytes, str]:
@@ -4686,8 +4728,7 @@ class PayslipService:
             employee = target_emp
 
         self._attach_accounts(company_id, [item], mask=True)
-        found = DocumentTemplateService(self.db).resolve_template(company_id, "payslip", employee)
-        layout, options = found["layout"], found["options"]
+        layout, options = self._payslip_template(company_id, item, employee)
 
         company = self.company_repo.get_by_id(company_id)
         co_name, address_lines = _company_letterhead(company)

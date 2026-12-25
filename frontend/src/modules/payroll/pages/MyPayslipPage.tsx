@@ -1245,8 +1245,14 @@ export function MyPayslipPage() {
                             {selectedPayslip.net_pay_in_words ?? ""}
                           </div>
                         </div>
-                        <div style={{ fontSize: "0.75rem", color: "#94a3b8" }}>
-                          Net Pay = Total Earnings - Total Deductions
+                        <div style={{ fontSize: "0.75rem", color: "#94a3b8", textAlign: "right" }}>
+                          <div>Net Pay = Total Earnings - Total Deductions</div>
+                          {selectedPayslip.issued_template && (
+                            <div data-testid="issued-template">
+                              Issued with the {selectedPayslip.issued_template.name ?? selectedPayslip.issued_template.layout}{" "}
+                              template, version {selectedPayslip.issued_template.version ?? 1}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
