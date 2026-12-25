@@ -420,14 +420,8 @@ export function AppRouter() {
           </Protected>
         }
       />
-      <Route
-        path="/performance/review"
-        element={
-          <Protected path="/performance/review">
-            <PerformanceReviewPage />
-          </Protected>
-        }
-      />
+      {/* The same screen as /performance/reviews (same access rule); nothing links here. */}
+      <Route path="/performance/review" element={<Navigate to="/performance/reviews" replace />} />
       <Route
         path="/performance/appraisal-cycles"
         element={
