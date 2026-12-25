@@ -846,6 +846,11 @@ def test_L01_no_secrets_in_logs(client, db, company_a, email_outbox, caplog):
             hr_user, _ = _make_user_in_company(db, company_a.company_id, role=UserRole.hr_admin)
             emp_email = f"l01-emp-{uuid.uuid4().hex[:6]}@example.com"
             email_outbox.clear()
+            # A direct service call runs as the request would: inside the company's RLS
+            # context (notice defaults now read the per-scope setting overrides).
+            from app.db.rls import bind_tenant_to_session
+
+            bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
             emp_created, _ = EmployeeService(db).create_employee(
                 company_a.company_id,
                 EmployeeCreateRequest(

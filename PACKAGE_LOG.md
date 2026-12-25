@@ -217,3 +217,58 @@ Decisions the next package inherits:
 Known problems left open:
 - Not converted, with reasons in the PR: super-admin platform screens (no saved-view permission), dashboards, roster grid (package 22), PayrunSubStepRecords workbench, FnF picker, PIPs/roster/hikes/competencies (no entity yet), ClientPortal, approval-flow cards, clearance checklist editor, settings forms/matrices.
 - Converted screens lost small touches: goal row dimming (rejected), timesheet row tint, project card logo badge, project double-click edit.
+
+## Package 21 — Onboarding and invites (ONBOARDING_VIEWS_SPEC Part B, O1–O22)
+Branch: `feat/onboarding-21`      Cut from: main (67c48ec, PR #204; #203 merged)
+Status: pushed, PR open (Neha merges). Full suite 4235 passed + 2 failed (both caused here, fixed: settings allow-list, L01 test binds the tenant), then preflight --fast green: 810 fast, vitest 919, lint, types, alembic check. Self-check 7: no browser in this session.
+Migration: `e5a7c9b1d3f6` (six tenant tables with RLS: candidates, candidate_invites, onboarding_invite_templates, onboarding_task_templates, candidate_tasks, candidate_documents). Needs `alembic upgrade head`.
+
+Replaced (one way to do a thing):
+- Replaced the "Onboarding" placeholder in `NOT_BUILT_YET.employees.org` with the real Onboarding screens; the placeholder is deleted (`grep -n '"Onboarding"' frontend/src/app/moduleNav.ts` shows only the live nav item).
+- Replaced three copies of "make an invite token" in `app/modules/hr/service.py` (create, resend, bulk resend: `generate_refresh_token()` + `hash_token()` + expiry) with one `issue_invite_token()` in `app/core/security.py`; the candidate invite uses the same function (`grep -rn issue_invite_token app`).
+- `EmployeeService.create_employee` split into `build_employee` (everything up to the commit) + commit/email; conversion calls `build_employee` inside its own transaction. No second "create employee" path exists.
+- Account activation is not rebuilt: a converted candidate gets the one existing `/activate` email. The `/join` link is a different job: it lets a person who is **not yet an employee and has no account** fill in details and upload documents before day one; it never creates a login.
+- Similar but different, kept: "Add employee" (2.2) is for people who join without a pre-joining step; the candidate flow is for people who need invites, documents and tasks before joining. Both end in the same `build_employee`.
+
+New shared code others must use, not rebuild:
+- `issue_invite_token(days=None) -> (raw, hash, expires_at)` in `app/core/security.py`.
+- `EmployeeService.build_employee(company_id, actor, data) -> (employee, raw_token)`: adds without committing; caller commits, then `_send_activation_email`.
+- `FileService.upload_file(user_id=None, ...)` for uploads by someone with no account (the public join form).
+
+Settings (boxes 3 and 4, S65–S69): 17 new settings plus overrides on 3 existing ones (20 changed in all).
+- Box 3 Onboarding, 4 pages, all under `hr.onboarding_setup`:
+  - Pre-joining (5): portal access days (any time/30/14/7/3/1/0 + custom 0–365), invite link valid days (1–90), default invite timing (now/week before/day before), required candidate details, invite template (overridable by department/location/employment type).
+  - Documents (4): mandatory documents, optional documents, who verifies (HR / HR or the candidate's manager), mandatory documents gate (block/warn/off, S69).
+  - Tasks and buddy (4): blocking tasks gate (block/warn/off), task due from (joining date / task created), manager task fallback (HR / admin / keep), buddy rule (none / HR picks / most senior in department).
+  - Probation (4): probation months (0/3/6/12 + custom 0–24, overridable), extensions (never/once/twice/unlimited), max extension months (1/3/6/no limit + custom; inactive while extensions = never, S68), reminder days before end (1–60, used by the existing probation reminder task).
+  - Induction page: no settings, so it is hidden (no induction feature exists).
+- Box 4 Offboarding: `hr.notice_period_days_l1/l2/l3` are now overridable by department, location and employment type; a new employee's notice defaults come from `SettingsService.value_for`.
+- Rejected candidates and why:
+  - Induction settings: no induction feature.
+  - Confirmation approval chain; auto action on the confirmation date: no workflow or job consumes them.
+  - Notice by grade or designation: the override engine has no such scope (groups, or a later engine change).
+  - Notice buyout, garden leave, F&F timing/approval chain, leaver portal access, rehire eligibility, exit interview mandatory: nothing reads them, so each would be a dead control (Rule 14).
+  - Clearance owner per item: already exists (`ClearanceChecklistItem` function).
+  - "Who may invite": the permission key `hr.onboarding_invite`, not a setting.
+
+Decisions the next package inherits:
+- The invite secret travels only in the URL fragment (`/join#<token>`) and request bodies; no API path or query carries it; responses, audit details and logs never contain it or its hash (O13 test). Re-invite issues a fresh hash, so the old link is dead (O11).
+- Scheduled invites hold no secret until they fire; Celery beat `send-scheduled-candidate-invites-every-15-minutes` sends them per company, using that company's today.
+- Conversion is one transaction: employee, candidate link, documents carried (same file objects), conversion tasks, buddy, audit. Any failure rolls back all of it (O8 forced-failure test). The activation email goes after the commit.
+- "Portal access days" is the window before joining in which conversion opens.
+- Verify/reject and task-status routes are guarded at view; the service decides per setting, and each row carries `can_update` / `can_verify_documents` so the screen never re-implements the rule.
+- Mass invite: up to 500 per request; each row reports sent / scheduled / failed / skipped with a reason; re-invite uses the same dialog.
+
+Known problems left open:
+- Invites, tasks and the template lists use a plain DataTable (only `candidates` has a saved-view entity).
+- Candidate list is capped server-side (no paging) — fine at onboarding volumes, revisit with paging if a company has thousands of open candidates.
+- No bulk candidate import (no backend route yet).
+- Buddy picker reuses the manager search; unconfirmed whether it returns non-managers.
+- Tests were written alongside the code, not strictly before it; mutation testing below is the proof they bite.
+
+Mutation testing (mutmut 3, one worker, against `tests/rules/test_21_onboarding.py`): run stopped early on Neha's request; 556 of 666 target mutants run, 423 killed, 133 survived; the rest of conversion_check (110) not run.
+- issue_invite_token 8/8 killed; render_text 13/13; unknown_fields 4/4.
+- _deliver (send + re-invite token swap): 174 killed, 10 survived. A first run had 58 survivors; two tests were added (O15 template/sender/expiry/audit, O12 failure reason and token cleared).
+- convert: 67 killed, 45 survived. No survivor allows a partial conversion. Two real gaps (conversion tasks skipped, converted_at unset) were then killed by new O8 assertions, proven by a manual mutation. The rest are audit/error message wording, the row lock (`for_update`, not testable single-threaded) and `invite_token_hash = ""` vs None (no hash matches "").
+- invite (the batch count): 111 killed, 40 survived; _merge_values 24 killed, 31 survived (merge-field wording such as the department or role defaults). Listed as open, not fixed.
+- conversion_check (mandatory-docs gate): 22 killed, 7 survived, 110 not run. The gate itself is covered by the block/warn/off parametrised test.
