@@ -387,7 +387,6 @@ export function PayrunSubStepRecords({
                               period_year: period.year,
                               period_month: period.month,
                               employee_id: row.employee_id,
-                              actual_lop_days: String(row.actual_lop_days),
                               lop_adjustment_days: adjustment,
                               comment,
                             }),

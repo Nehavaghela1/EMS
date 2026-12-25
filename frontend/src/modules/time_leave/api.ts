@@ -666,19 +666,88 @@ export interface RotationAssignment {
   effective_to: string | null;
 }
 
+/** Package 22 (O38): a draft or pending change laid over a roster cell. */
+export interface RosterChange {
+  id: string;
+  kind: "assign" | "swap";
+  status: "draft" | "pending";
+  shift_id: string | null;
+  shift_name: string | null;
+  swap_id: string | null;
+  /** The server says whether this person may approve it (Rule 14). */
+  can_decide: boolean;
+}
+
 export interface RosterDay {
   date: string;
   shift_id: string | null;
   shift_name: string | null;
+  /** "HH:MM:SS"; null on a day off. */
+  start_time: string | null;
+  end_time: string | null;
+  /** O37: the shift ends the next day. */
+  crosses_midnight: boolean;
   source: "override" | "direct" | "rotation" | null;
   day_off: boolean;
+  change: RosterChange | null;
 }
 
 export interface RosterRow {
   employee_id: string;
   employee_name: string;
   employee_code: string | null;
+  department_id: string | null;
   days: RosterDay[];
+}
+
+/** O39: every warning is worked out by the server. */
+export interface RosterWarning {
+  kind: "no_cover" | "min_rest" | "max_consecutive" | "unpublished";
+  date: string;
+  employee_id: string | null;
+  employee_name: string | null;
+  from_hour: number | null;
+  to_hour: number | null;
+  detail: string;
+}
+
+export interface RosterShift {
+  id: string;
+  name: string;
+  start_time: string;
+  end_time: string;
+  crosses_midnight: boolean;
+}
+
+export interface Roster {
+  start: string;
+  end: string;
+  rows: RosterRow[];
+  warnings: RosterWarning[];
+  shifts: RosterShift[];
+  change_mode: "batch" | "immediate";
+  draft_count: number;
+  can_publish: boolean;
+  night_window_start: string | null;
+  night_window_end: string | null;
+}
+
+export interface RosterFilter {
+  from: string;
+  to: string;
+  department_id?: string;
+  location_id?: string;
+  shift_id?: string;
+}
+
+export interface RosterChangeResult {
+  id: string;
+  employee_id: string;
+  date: string;
+  shift_id: string | null;
+  kind: string;
+  swap_id: string | null;
+  status: string;
 }
 
 export async function listRotations(): Promise<ShiftRotation[]> {
@@ -721,18 +790,175 @@ export async function unassignRotation(id: string): Promise<void> {
   await apiClient.delete(`/shifts/rotation-assignments/${id}`);
 }
 
-export async function setShiftOverride(input: {
-  employee_id: string;
-  date: string;
-  shift_id: string | null;
-  note?: string | null;
-}): Promise<void> {
-  await apiClient.put("/shifts/overrides", input);
+
+export async function getRoster(filter: RosterFilter): Promise<Roster> {
+  const { data } = await apiClient.get<Roster>("/shifts/roster", { params: filter });
+  return data;
 }
 
-export async function getRoster(from: string, to: string): Promise<{ rows: RosterRow[] }> {
-  const { data } = await apiClient.get<{ rows: RosterRow[] }>("/shifts/roster", {
-    params: { from, to },
+/** O38: drag to assign (a shift, or null for a day off) or drag to swap. */
+export async function createRosterChange(
+  input:
+    | { kind: "assign"; employee_id: string; date: string; shift_id: string | null }
+    | { kind: "swap"; employee_id: string; date: string; other_employee_id: string },
+): Promise<RosterChangeResult[]> {
+  const { data } = await apiClient.post<RosterChangeResult[]>("/shifts/roster/changes", input);
+  return data;
+}
+
+export async function publishRoster(from: string, to: string): Promise<{ applied: number; pending: number }> {
+  const { data } = await apiClient.post<{ applied: number; pending: number }>("/shifts/roster/publish", {
+    from,
+    to,
   });
   return data;
+}
+
+export async function discardRosterChange(id: string): Promise<void> {
+  await apiClient.delete(`/shifts/roster/changes/${id}`);
+}
+
+export async function decideRosterChange(id: string, approve: boolean): Promise<RosterChangeResult[]> {
+  const { data } = await apiClient.post<RosterChangeResult[]>(`/shifts/roster/changes/${id}/decide`, {
+    approve,
+  });
+  return data;
+}
+
+/** Saves a CSV the server built (O41, O48). */
+export async function downloadCsv(url: string, params: object, fallback: string): Promise<void> {
+  const response = await apiClient.get<Blob>(url, { params, responseType: "blob" });
+  const disposition = String(response.headers?.["content-disposition"] ?? "");
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const href = window.URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = href;
+  link.setAttribute("download", match?.[1] ?? fallback);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(href);
+}
+
+export type ShiftViewMode = "list" | "timeline" | "calendar" | "roster";
+
+export async function exportRoster(mode: ShiftViewMode, filter: RosterFilter): Promise<void> {
+  await downloadCsv("/shifts/roster/export", { ...filter, mode }, `roster-${mode}.csv`);
+}
+
+// ── Package 22 Part B: the HR attendance report (O42-O48) ─────────────────────────────
+
+export type ReportState =
+  | "present"
+  | "half_day"
+  | "absent"
+  | "leave"
+  | "holiday"
+  | "week_off"
+  | "missed_punch"
+  | "awaiting_correction"
+  | "not_employed";
+
+/** Decimals arrive as strings; the browser never adds them up. */
+export interface ReportCell {
+  date: string;
+  state: ReportState;
+  code: string;
+  hours: string | null;
+  lop: string;
+  deferred: boolean;
+}
+
+export interface ReportRowTotals {
+  present: string;
+  absent: string;
+  leave: string;
+  lop: string;
+  hours: string;
+  overtime_hours: string;
+}
+
+export interface ReportRow {
+  employee_id: string;
+  employee_name: string;
+  employee_code: string | null;
+  department_id: string | null;
+  cells: ReportCell[];
+  totals: ReportRowTotals;
+  /** O47: the LOP on this person's approved or paid run item, when the month has one. */
+  run_lop_days: string | null;
+  lop_differs: boolean;
+}
+
+export interface AttendanceReport {
+  year: number;
+  month: number;
+  start: string;
+  end: string;
+  legend: { state: ReportState; code: string; label: string }[];
+  rows: ReportRow[];
+  column_totals: { date: string; present: string }[];
+  finalized_run: boolean;
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
+
+export interface ReportFilter {
+  year: number;
+  month: number;
+  department_id?: string;
+  location_id?: string;
+  shift_id?: string;
+  employment_type?: string;
+  manager_id?: string;
+}
+
+export interface ReportDay {
+  employee_id: string;
+  employee_name: string;
+  date: string;
+  state: ReportState;
+  code: string;
+  hours: string | null;
+  lop: string;
+  paid_leave: string;
+  deferred: boolean;
+  check_in: string | null;
+  check_out: string | null;
+  punches: { at: string; direction: string; source: string }[];
+  corrections: {
+    requested_at: string;
+    check_in: string | null;
+    check_out: string | null;
+    reason: string;
+    status: string;
+    decided_by: string | null;
+    decided_at: string | null;
+  }[];
+  leaves: {
+    leave_type: string;
+    status: string;
+    start_date: string;
+    end_date: string;
+    is_half_day: boolean;
+    decided_by: string | null;
+    decided_at: string | null;
+  }[];
+  trail: { at: string; event: string; by: string | null; note: string | null }[];
+}
+
+export async function getAttendanceReport(filter: ReportFilter, page: number, limit: number): Promise<AttendanceReport> {
+  const res = await apiClient.get<AttendanceReport>("/attendance/report", { params: { ...filter, page, limit } });
+  return res.data;
+}
+
+export async function getAttendanceReportDay(employeeId: string, date: string): Promise<ReportDay> {
+  const res = await apiClient.get<ReportDay>("/attendance/report/day", { params: { employee_id: employeeId, date } });
+  return res.data;
+}
+
+export async function exportAttendanceReport(filter: ReportFilter, layout: "grid" | "breakdown"): Promise<void> {
+  await downloadCsv("/attendance/report/export", { ...filter, layout }, `attendance-${layout}.csv`);
 }

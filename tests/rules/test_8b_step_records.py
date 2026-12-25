@@ -116,6 +116,18 @@ def test_step1_lists_this_months_leave_absent_days_and_lop_rows(
             source=AttendanceSource.web,
         )
     )
+    # Two absent working days this month: the resolver's Actual LOP is 2 (O47).
+    absent_here = [
+        row
+        for row in db.query(Attendance)
+        .filter_by(company_id=ctx.company_id, employee_id=uuid.UUID(w["a"]["id"]))
+        .filter(Attendance.date >= first, Attendance.date < first + timedelta(days=28))
+        .order_by(Attendance.date)
+        .all()
+        if row.status == AttendanceStatus.present and row.date.isoweekday() < 6
+    ][:2]
+    for row in absent_here:
+        row.status = AttendanceStatus.absent
     db.commit()
     lop = client.put(
         "/api/v1/payroll/lop-summaries",
@@ -124,12 +136,14 @@ def test_step1_lists_this_months_leave_absent_days_and_lop_rows(
             "period_year": w["year"],
             "period_month": w["month"],
             "employee_id": w["a"]["id"],
-            "actual_lop_days": "2.0",
+            # A client-sent Actual LOP is ignored: the server computes it.
+            "actual_lop_days": "9.0",
             "lop_adjustment_days": "-1.0",
             "comment": "Came back",
         },
     )
     assert lop.status_code in (200, 201), lop.text
+    assert Decimal(str(lop.json()["actual_lop_days"])) == Decimal("2")
 
     subs = _records(client, w, "leaves_attendance")
 
@@ -139,10 +153,12 @@ def test_step1_lists_this_months_leave_absent_days_and_lop_rows(
     row = subs["leave_applied"][0]
     assert row["leave_type"].startswith("Casual-")
     assert row["employee_name"] and row["employee_code"]
-    assert subs["no_attendance"] == []
-    assert [(r["final_lop_days"], r["comment"]) for r in subs["lop_summary"]] == [
-        ("1.00", "Came back")
+    assert [r["date"] for r in subs["no_attendance"]] == [
+        row.date.isoformat() for row in absent_here
     ]
+    assert [
+        (r["actual_lop_days"], r["final_lop_days"], r["comment"]) for r in subs["lop_summary"]
+    ] == [("2.00", "1.00", "Came back")]
     assert subs["lop_reversal"] == []
 
 

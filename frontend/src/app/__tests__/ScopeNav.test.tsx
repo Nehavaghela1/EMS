@@ -140,7 +140,7 @@ describe("ScopeNav", () => {
     expect(tabNames()).toEqual(["My Attendance", "Team Attendance"]);
     expect(screen.getByRole("tab", { name: "Team Attendance" })).toHaveAttribute("aria-selected", "true");
     // "Team shifts" and "Team roster" pass the grant check but not the screen's rule.
-    expect(itemNames()).toEqual(["Team attendance"]);
+    expect(itemNames()).toEqual(["Team attendance", "Team attendance report"]);
     expect(screen.queryByRole("link", { name: "Team roster" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Team shifts" })).toBeNull();
   });

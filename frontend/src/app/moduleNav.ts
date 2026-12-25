@@ -162,11 +162,13 @@ export const MODULE_NAV: ModuleNav[] = [
       ],
       team: [
         { label: "Team attendance", to: "/attendance", need: need("time_leave.attendance", "view", TEAM) },
+        { label: "Team attendance report", to: "/attendance/report", need: need("time_leave.attendance", "view", TEAM) },
         { label: "Team shifts", to: "/shifts", need: need("time_leave.shift_assignments", "view", TEAM) },
         { label: "Team roster", to: "/settings/shift-roster", need: need("time_leave.shift_assignments", "view", TEAM) },
       ],
       org: [
         { label: "Company attendance", to: "/attendance", need: need("time_leave.attendance", "view", ORG) },
+        { label: "Attendance report", to: "/attendance/report", need: need("time_leave.attendance", "view", ORG) },
         { label: "Shifts", to: "/shifts", need: need("time_leave.shifts", "configure", ORG) },
       ],
     },

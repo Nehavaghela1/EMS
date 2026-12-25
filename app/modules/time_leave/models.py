@@ -261,6 +261,55 @@ class ShiftDayOverride(TenantBase):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class ShiftRosterChange(TenantBase):
+    """RLS: Yes. Package 22 (O38): a roster change made on the roster grid. ``kind`` is
+    ``assign`` (one person, one date, a shift or a day off) or ``swap`` (two rows sharing a
+    ``swap_id``: each person takes the other's shift). ``status``: ``draft`` until the
+    roster is published (``shift.roster_change_mode`` = batch), ``pending`` while a swap
+    waits for its approver (``shift.swap_approval``), then ``applied`` (written as a day
+    override), ``rejected`` or ``discarded``. One draft or pending change per person and
+    date."""
+
+    __tablename__ = "shift_roster_changes"
+    __table_args__ = (
+        Index(
+            "uq_shift_roster_changes_open",
+            "employee_id",
+            "date",
+            unique=True,
+            postgresql_where=text("status IN ('draft', 'pending') AND deleted_at IS NULL"),
+        ),
+        Index("ix_shift_roster_changes_swap_id", "swap_id"),
+        CheckConstraint("kind IN ('assign', 'swap')", name="ck_shift_roster_changes_kind"),
+        CheckConstraint(
+            "status IN ('draft', 'pending', 'applied', 'rejected', 'discarded')",
+            name="ck_shift_roster_changes_status",
+        ),
+        CheckConstraint(
+            "(kind = 'swap') = (swap_id IS NOT NULL)", name="ck_shift_roster_changes_swap"
+        ),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("employees.id"), nullable=False
+    )
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    shift_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("shifts.id"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    swap_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class EmployeeShift(TenantBase):
     """RLS: Yes. No two rows for the same employee may have overlapping
     [effective_from, effective_to] ranges — enforced in the service layer,

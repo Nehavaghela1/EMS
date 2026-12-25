@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { ShiftRosterPage } from "../pages/ShiftRosterPage";
 import * as timeLeaveApi from "../api";
 import * as hrApi from "../../hr/api";
@@ -54,15 +55,16 @@ async function renderAs(level: Level) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(
     <QueryClientProvider client={client}>
-      <ShiftRosterPage />
+      <MemoryRouter>
+        <ShiftRosterPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   expect(await screen.findByText("Night · Night · Off")).toBeInTheDocument();
   expect(await screen.findByText(/Department: Operations/)).toBeInTheDocument();
-  expect(await screen.findByText("Asha Rao", { selector: "td" })).toBeInTheDocument();
 }
 
-/** Controls that change rotations or the roster; absent for view, present for configure. */
+/** Controls that change rotations (the roster grid is on /shifts since package 22); absent for view, present for configure. */
 const GATED_BUTTONS: (RegExp | string)[] = [
   /^edit$/i,
   /^delete$/i,
@@ -71,8 +73,6 @@ const GATED_BUTTONS: (RegExp | string)[] = [
   "5 on, 2 off",
   /assign rotation/i,
   /^remove$/i,
-  "Night", // a roster cell: clicking it changes that one day
-  "Off",
 ];
 const GATED_INPUTS: string[] = ["Rotation name", "Day 1 of the pattern"];
 
@@ -86,25 +86,12 @@ describe("UI-01: ShiftRosterPage draws only what time_leave.shifts allows", () =
     vi.mocked(timeLeaveApi.listRotationAssignments).mockResolvedValue([
       { id: "as-1", rotation_id: "rot-1", employee_id: null, department_id: "d-1", group_id: null, anchor_date: "2026-12-07", effective_to: null },
     ]);
-    vi.mocked(timeLeaveApi.getRoster).mockResolvedValue({
-      rows: [
-        {
-          employee_id: "e-1",
-          employee_name: "Asha Rao",
-          employee_code: "E001",
-          days: [
-            { date: "2026-12-14", shift_id: "s-night", shift_name: "Night", source: "rotation", day_off: false },
-            { date: "2026-12-15", shift_id: null, shift_name: null, source: "rotation", day_off: true },
-          ],
-        },
-      ],
-    });
     vi.mocked(hrApi.listEmployees).mockResolvedValue(page([{ id: "e-1", first_name: "Asha", last_name: "Rao" }]) as never);
     vi.mocked(hrApi.listDepartments).mockResolvedValue(page([{ id: "d-1", name: "Operations" }]) as never);
     vi.mocked(hrApi.listGroups).mockResolvedValue([]);
   });
 
-  it("A: a view grant shows rotations, assignments and the roster read-only", async () => {
+  it("A: a view grant shows rotations and assignments read-only", async () => {
     await renderAs("view");
     expect(screen.queryByRole("button", { name: /add|create|edit|delete|save/i })).toBeNull();
     for (const name of GATED_BUTTONS) {

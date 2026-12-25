@@ -68,6 +68,8 @@ export const SAVED_VIEW_ENTITIES = [
   "audit_log",
   "people",
   "candidates",
+  "shift_schedule",
+  "attendance_report",
 ] as const;
 export type SavedViewEntity = (typeof SAVED_VIEW_ENTITIES)[number];
 export type ViewDensity = "comfortable" | "compact";

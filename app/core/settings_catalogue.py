@@ -217,7 +217,6 @@ SETTING_BOXES: tuple[SettingBox, ...] = (
         (
             ("definitions", "Shift definitions"),
             ("roster", "Rotation and roster"),
-            ("swaps", "Swaps"),
             ("night_shift", "Night shift"),
         ),
     ),
@@ -3273,12 +3272,445 @@ _REMAINDER_SETTINGS: tuple[SettingSpec, ...] = (
     _mask_setting("data.mask_aadhaar_visible", "Aadhaar number", "123412341234"),
 )
 
+_SHIFTS = "time_leave.shifts"
+
+# -- Package 22, box 6 Shift: the roster, swaps and night shifts --------------------
+_SHIFT_SETTINGS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        key="shift.roster_change_mode",
+        section="shift",
+        box="shift",
+        page="roster",
+        label="Changes on the roster grid",
+        description="Whether a drag on the roster grid is live at once or waits until the "
+        "roster is published.",
+        type=SettingType.choice,
+        default="batch",
+        choices=("batch", "immediate"),
+        choice_labels={"batch": "Wait for Publish", "immediate": "Live at once"},
+        consequence={
+            "batch": "Drags are drafts until someone clicks Publish, so a half-finished "
+            "roster is never live.",
+            "immediate": "Every drag changes the live roster straight away; swaps still wait "
+            "for their approver.",
+        },
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.published_change_by",
+        section="shift",
+        box="shift",
+        page="roster",
+        label="Who may publish the roster",
+        description="Publishing makes drafts live. Managers can always draft changes for "
+        "their team when they hold the shift-assignment permission.",
+        type=SettingType.choice,
+        default="hr",
+        choices=("hr", "hr_and_managers"),
+        choice_labels={"hr": "HR only", "hr_and_managers": "HR and managers"},
+        consequence={
+            "hr": "Only people who configure shifts (HR, owner) can publish; a manager's "
+            "drafts wait for HR.",
+            "hr_and_managers": "A manager can publish the drafts of their own team.",
+        },
+        depends_on="shift.roster_change_mode",
+        depends_on_values=("batch",),
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.publish_ahead_days",
+        section="shift",
+        box="shift",
+        page="roster",
+        label="Publish the roster this many days ahead",
+        description="An unpublished draft for a day closer than this shows a warning on the "
+        "roster, so people learn their shifts in time. 0 switches the warning off.",
+        type=SettingType.choice,
+        default="7",
+        choices=("0", "3", "7", "14", "28"),
+        choice_labels={
+            "0": "No warning",
+            "3": "3 days",
+            "7": "A week",
+            "14": "Two weeks",
+            "28": "Four weeks",
+        },
+        consequence={
+            "0": "Drafts never raise a warning, however close the day.",
+            "3": "A draft for the next 3 days shows as late.",
+            "7": "A draft for the coming week shows as late.",
+            "14": "A draft for the next two weeks shows as late.",
+            "28": "A draft for the next four weeks shows as late.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 90),
+        depends_on="shift.roster_change_mode",
+        depends_on_values=("batch",),
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.min_rest_hours",
+        section="shift",
+        box="shift",
+        page="roster",
+        label="Minimum rest between two shifts",
+        description="A shift starting sooner than this after the person's last shift ended "
+        "shows a warning in the timeline and roster. A company choice, not a statement of "
+        "law: check the rules that apply to you.",
+        type=SettingType.choice,
+        default="11",
+        choices=("0", "8", "10", "11", "12"),
+        choice_labels={
+            "0": "No check",
+            "8": "8 hours",
+            "10": "10 hours",
+            "11": "11 hours",
+            "12": "12 hours",
+        },
+        consequence={
+            "0": "Back-to-back shifts are never flagged.",
+            "8": "Less than 8 hours between shifts is flagged.",
+            "10": "Less than 10 hours between shifts is flagged.",
+            "11": "Less than 11 hours between shifts is flagged.",
+            "12": "Less than 12 hours between shifts is flagged.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 24),
+        overridable=True,
+        override_scopes=("department", "location", "employment_type"),
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.max_consecutive_days",
+        section="shift",
+        box="shift",
+        page="roster",
+        label="Most working days in a row",
+        description="A person rostered for more days in a row shows a warning. A company "
+        "choice, not a statement of law.",
+        type=SettingType.choice,
+        default="6",
+        choices=("0", "5", "6", "7", "10", "14"),
+        choice_labels={
+            "0": "No check",
+            "5": "5 days",
+            "6": "6 days",
+            "7": "7 days",
+            "10": "10 days",
+            "14": "14 days",
+        },
+        consequence={
+            "0": "Long runs of shifts are never flagged.",
+            "5": "A sixth day in a row is flagged.",
+            "6": "A seventh day in a row is flagged.",
+            "7": "An eighth day in a row is flagged.",
+            "10": "An eleventh day in a row is flagged.",
+            "14": "A fifteenth day in a row is flagged.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 31),
+        overridable=True,
+        override_scopes=("department", "location", "employment_type"),
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.swap_approval",
+        section="shift",
+        box="shift",
+        page="roster",
+        label="Who approves a shift swap",
+        description="A swap made on the roster grid waits as pending until this person "
+        "approves it. It never shows as done before then.",
+        type=SettingType.choice,
+        default="hr",
+        choices=("none", "manager", "hr", "manager_or_hr"),
+        choice_labels={
+            "none": "No approval",
+            "manager": "Reporting manager",
+            "hr": "HR",
+            "manager_or_hr": "Manager or HR",
+        },
+        consequence={
+            "none": "A published swap is live at once.",
+            "manager": "The reporting manager of either person approves; HR cannot.",
+            "hr": "Someone who configures shifts (HR, owner) approves.",
+            "manager_or_hr": "Either person's reporting manager, or HR, approves.",
+        },
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.swap_same_department",
+        section="shift",
+        box="shift",
+        page="roster",
+        label="Swaps only inside one department",
+        description="On: two people can swap shifts only when they are in the same "
+        "department. Off: anyone the roster shows can swap with anyone.",
+        type=SettingType.boolean,
+        default=False,
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.night_window_start",
+        section="shift",
+        box="shift",
+        page="night_shift",
+        label="Night starts at",
+        description="The start of the night window, used for the night allowance and shaded "
+        "on the timeline. A custom value is a time, such as 21:30.",
+        type=SettingType.choice,
+        default="22:00",
+        choices=("19:00", "20:00", "21:00", "22:00", "23:00"),
+        consequence={
+            t: f"Hours from {t} count as night."
+            for t in ("19:00", "20:00", "21:00", "22:00", "23:00")
+        },
+        allow_custom=True,
+        custom_validator=_hh_mm,
+        affects_pay=True,
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.night_window_end",
+        section="shift",
+        box="shift",
+        page="night_shift",
+        label="Night ends at",
+        description="The end of the night window, on the next morning when it is earlier "
+        "than the start.",
+        type=SettingType.choice,
+        default="06:00",
+        choices=("04:00", "05:00", "06:00", "07:00"),
+        consequence={t: f"Night hours stop at {t}." for t in ("04:00", "05:00", "06:00", "07:00")},
+        allow_custom=True,
+        custom_validator=_hh_mm,
+        affects_pay=True,
+        permission=_SHIFTS,
+    ),
+    SettingSpec(
+        key="shift.night_allowance_min_hours",
+        section="shift",
+        box="shift",
+        page="night_shift",
+        label="Night allowance needs this many night hours",
+        description="A shift's night allowance is paid for a day only when the shift spends "
+        "at least this long inside the night window. 0 pays it for every day on a shift "
+        "that carries it.",
+        type=SettingType.choice,
+        default="0",
+        choices=("0", "1", "2", "4", "6"),
+        choice_labels={
+            "0": "Every day on the shift",
+            "1": "1 hour",
+            "2": "2 hours",
+            "4": "4 hours",
+            "6": "6 hours",
+        },
+        consequence={
+            "0": "Every day worked on a shift with a night allowance earns it.",
+            "1": "Only a day with at least 1 night hour earns the allowance.",
+            "2": "Only a day with at least 2 night hours earns the allowance.",
+            "4": "Only a day with at least 4 night hours earns the allowance.",
+            "6": "Only a day with at least 6 night hours earns the allowance.",
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 12),
+        affects_pay=True,
+        permission=_SHIFTS,
+    ),
+)
+
+_ATTENDANCE = "company.attendance_settings"
+_LEAVE = "time_leave.leave_types"
+
+# -- Package 22, boxes 5 Attendance, 7 Leave and 13 Calendar -------------------------
+# Each setting below has a reader in the code (PACKAGE_LOG "Package 22" lists them, and
+# the candidates turned down because a table already holds that rule).
+_BOX_5_7_13_SETTINGS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        key="attendance.regularization_max_age_days",
+        section="attendance",
+        box="attendance",
+        page="regularization",
+        label="How far back a day can be corrected",
+        description="An employee can ask to correct a day's attendance up to this many days "
+        "after it.",
+        type=SettingType.choice,
+        default="30",
+        choices=("7", "15", "30", "45", "60", "90"),
+        choice_labels={c: f"{c} days" for c in ("7", "15", "30", "45", "60", "90")},
+        consequence={
+            c: f"A correction for a day more than {c} days ago is refused; HR edits the "
+            "day directly instead."
+            for c in ("7", "15", "30", "45", "60", "90")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 366),
+        overridable=True,
+        permission=_ATTENDANCE,
+    ),
+    SettingSpec(
+        key="attendance.regularizations_per_month",
+        section="attendance",
+        box="attendance",
+        page="regularization",
+        label="Corrections each person may ask for in a month",
+        description="Counted by the month of the day being corrected; a rejected or "
+        "withdrawn request does not count. 0 means no limit.",
+        type=SettingType.choice,
+        default="0",
+        choices=("0", "1", "2", "3", "5", "10"),
+        choice_labels={"0": "No limit", **{c: str(c) for c in ("1", "2", "3", "5", "10")}},
+        consequence={
+            "0": "Anyone may ask for as many corrections as they need.",
+            **{
+                c: f"After {c} correction requests for days in one month, a further request "
+                "for that month is refused."
+                for c in ("1", "2", "3", "5", "10")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 31),
+        overridable=True,
+        permission=_ATTENDANCE,
+    ),
+    SettingSpec(
+        key="attendance.missed_punch_pay",
+        section="attendance",
+        box="attendance",
+        page="penalties",
+        label="A missed punch at payroll time",
+        description="A day still marked as a missed punch (or awaiting a correction) when the "
+        "pay run reads the month.",
+        type=SettingType.choice,
+        default="not_deducted",
+        choices=("not_deducted", "half_day", "full_day"),
+        choice_labels={
+            "not_deducted": "Pay the day",
+            "half_day": "Deduct half a day",
+            "full_day": "Deduct the day",
+        },
+        consequence={
+            "not_deducted": "The day is paid in full; the employee can still correct it.",
+            "half_day": "Half a day of loss of pay; a correction approved later is "
+            "returned by next month's LOP correction.",
+            "full_day": "A full day of loss of pay; a correction approved later is returned "
+            "by next month's LOP correction.",
+        },
+        overridable=True,
+        affects_pay=True,
+        permission=_ATTENDANCE,
+    ),
+    SettingSpec(
+        key="leave.backdate_days",
+        section="leave",
+        box="leave",
+        page="leave_types",
+        label="How far back an employee may apply for leave",
+        description="For leave already taken (a sick day). HR may always record leave for a "
+        "past day.",
+        type=SettingType.choice,
+        default="0",
+        choices=("0", "1", "3", "7", "15", "30"),
+        choice_labels={"0": "Not at all", **{c: f"{c} days" for c in ("1", "3", "7", "15", "30")}},
+        consequence={
+            "0": "An employee can apply only from today onwards; HR records past leave.",
+            **{
+                c: f"An employee can apply for leave that started up to {c} days ago."
+                for c in ("1", "3", "7", "15", "30")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 90),
+        overridable=True,
+        permission=_LEAVE,
+    ),
+    SettingSpec(
+        key="leave.half_day",
+        section="leave",
+        box="leave",
+        page="leave_types",
+        label="Half-day leave",
+        description="Whether a leave request may be for half a day.",
+        type=SettingType.choice,
+        default="allowed",
+        choices=("allowed", "not_allowed"),
+        choice_labels={"allowed": "Allowed", "not_allowed": "Whole days only"},
+        consequence={
+            "allowed": "A request may be for the first or second half of one day.",
+            "not_allowed": "Every request is for whole days; a half-day request is refused.",
+        },
+        overridable=True,
+        permission=_LEAVE,
+    ),
+    SettingSpec(
+        key="calendar.celebration_days_ahead",
+        section="calendar",
+        box="calendar",
+        page="visibility",
+        label="Celebrations shown ahead",
+        description="How many days ahead the birthdays and work anniversaries list looks.",
+        type=SettingType.choice,
+        default="7",
+        choices=("3", "7", "14", "30"),
+        choice_labels={c: f"{c} days" for c in ("3", "7", "14", "30")},
+        consequence={
+            c: f"The celebrations list shows the next {c} days." for c in ("3", "7", "14", "30")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 31),
+        permission="hr.employees",
+    ),
+    SettingSpec(
+        key="calendar.birthdays",
+        section="calendar",
+        box="calendar",
+        page="visibility",
+        label="Birthdays on the calendar",
+        description="Whether birthdays appear in the celebrations list. Works only while "
+        "People → Privacy → Birthday visibility lets colleagues see birthdays.",
+        type=SettingType.choice,
+        default="shown",
+        choices=("shown", "hidden"),
+        choice_labels={"shown": "Show", "hidden": "Leave out"},
+        consequence={
+            "shown": "Birthdays the privacy setting allows appear in the list.",
+            "hidden": "No birthdays appear in the list, whatever the privacy setting says.",
+        },
+        depends_on="privacy.birthday",
+        depends_on_values=("employee_chooses", "shown"),
+        permission="hr.employees",
+    ),
+    SettingSpec(
+        key="calendar.anniversaries",
+        section="calendar",
+        box="calendar",
+        page="visibility",
+        label="Work anniversaries on the calendar",
+        description="Whether work anniversaries appear in the celebrations list. Works only "
+        "while People → Privacy → Work anniversary visibility lets colleagues see them.",
+        type=SettingType.choice,
+        default="shown",
+        choices=("shown", "hidden"),
+        choice_labels={"shown": "Show", "hidden": "Leave out"},
+        consequence={
+            "shown": "Anniversaries the privacy setting allows appear in the list.",
+            "hidden": "No anniversaries appear in the list, whatever the privacy setting says.",
+        },
+        depends_on="privacy.work_anniversary",
+        depends_on_values=("employee_chooses", "shown"),
+        permission="hr.employees",
+    ),
+)
+
 _SETTINGS = (
     *_SETTINGS,
     *_PAYSLIP_TEMPLATE_SETTINGS,
     _payslip_template_assignment(),
     *_ONBOARDING_SETTINGS,
     *_REMAINDER_SETTINGS,
+    *_SHIFT_SETTINGS,
+    *_BOX_5_7_13_SETTINGS,
 )
 
 SETTINGS: Mapping[str, SettingSpec] = {spec.key: spec for spec in _SETTINGS}

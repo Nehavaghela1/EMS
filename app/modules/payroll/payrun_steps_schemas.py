@@ -11,7 +11,7 @@ class LopSummaryIn(BaseModel):
     period_year: int
     period_month: int
     employee_id: UUID
-    actual_lop_days: Decimal
+    # P23 / O47: "Actual LOP" is computed by the pay run's resolver, never sent.
     lop_adjustment_days: Decimal | None = None
     comment: str | None = None
 

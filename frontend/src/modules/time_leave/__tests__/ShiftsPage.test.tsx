@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { ShiftsPage } from "../pages/ShiftsPage";
 import * as timeLeaveApi from "../api";
 import * as hrApi from "../../hr/api";
@@ -33,12 +34,6 @@ const mockShifts: timeLeaveApi.Shift[] = [
     created_at: "2026-01-02T00:00:00Z",
   },
 ];
-
-const mockAssignedShift: timeLeaveApi.AssignedShiftDetail = {
-  shift: mockShifts[0],
-  effective_from: "2026-01-01",
-  effective_to: null,
-};
 
 const mockEmployees = {
   items: [
@@ -102,7 +97,9 @@ function renderWithProviders(userRole: any = "hr_admin", hasEmployee = true) {
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <ShiftsPage />
+        <MemoryRouter>
+          <ShiftsPage />
+        </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>
   );
@@ -119,18 +116,18 @@ describe("Sub-feature 4.1: Shifts Frontend (ShiftsPage)", () => {
       pages: 1,
       has_next: false,
     });
-    vi.mocked(timeLeaveApi.getAssignedShift).mockResolvedValue(mockAssignedShift);
     vi.mocked(hrApi.listEmployees).mockResolvedValue(mockEmployees as any);
     vi.mocked(hrApi.listDepartments).mockResolvedValue(mockDepartments as any);
   });
 
-  it("renders shifts list and management tabs for HR admin", async () => {
+  it("renders the shift definitions for HR admin and links to the shift schedule", async () => {
     renderWithProviders("hr_admin", true);
 
     expect(screen.queryByRole("heading", { name: "Shift Schedule", level: 1 })).toBeNull();
     expect(screen.getByText("+ New shift")).toBeInTheDocument();
-    expect(screen.getByText("🏢 Company Shift Management")).toBeInTheDocument();
-    expect(screen.getByText("📅 My Weekly Shift Schedule")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Shift schedule" })).toHaveAttribute("href", "/shifts");
+    // Package 22: the browser-built "My weekly shift schedule" tab is gone (one way to see a schedule).
+    expect(screen.queryByText(/My Weekly Shift Schedule/)).toBeNull();
 
     await waitFor(() => {
       expect(screen.getByText("General Day Shift")).toBeInTheDocument();
@@ -138,29 +135,14 @@ describe("Sub-feature 4.1: Shifts Frontend (ShiftsPage)", () => {
     });
   });
 
-  it("hides HR management tools and '+ New shift' button for regular employee", async () => {
+  it("hides the '+ New shift' button for a regular employee", async () => {
     renderWithProviders("employee", true);
 
-    expect(screen.queryByRole("heading", { name: "Shift Schedule", level: 1 })).toBeNull();
     expect(screen.queryByText("+ New shift")).not.toBeInTheDocument();
-    expect(screen.queryByText("🏢 Company Shift Management")).not.toBeInTheDocument();
-
-    // Regular employee sees their own weekly shift schedule
     await waitFor(() => {
-      expect(screen.getByText(/Assigned Shift:/)).toBeInTheDocument();
       expect(screen.getByText("General Day Shift")).toBeInTheDocument();
     });
-
-    // Can toggle between Weekly Shift Schedule and Monthly Calendar
-    expect(screen.getByRole("button", { name: /Weekly Shift Schedule/i })).toBeInTheDocument();
-    const monthlyBtn = screen.getByRole("button", { name: /Monthly Calendar/i });
-    expect(monthlyBtn).toBeInTheDocument();
-
-    fireEvent.click(monthlyBtn);
-    await waitFor(() => {
-      expect(monthlyBtn).toHaveClass("btn-primary");
-      expect(screen.getByRole("button", { name: /Weekly Shift Schedule/i })).not.toHaveClass("btn-primary");
-    });
+    expect(screen.queryByRole("button", { name: /Monthly Calendar/i })).toBeNull();
   });
 
   it("creates a new shift when HR fills the shift form", async () => {

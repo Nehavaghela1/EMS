@@ -329,6 +329,19 @@ POLICY: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/shifts/overrides"): ROLES(UserRole.hr_admin),
     ("DELETE", "/api/v1/shifts/overrides/{override_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/shifts/roster"): AUTHENTICATED,
+    # Package 22: shift views. Grid changes: HR by default (managers when granted operate);
+    # a swap decision is guarded at view (team) and the service applies the approver rule.
+    ("GET", "/api/v1/shifts/roster/export"): AUTHENTICATED,
+    ("POST", "/api/v1/shifts/roster/changes"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/shifts/roster/publish"): ROLES(UserRole.hr_admin),
+    ("DELETE", "/api/v1/shifts/roster/changes/{change_id}"): ROLES(UserRole.hr_admin),
+    ("POST", "/api/v1/shifts/roster/changes/{change_id}/decide"): ROLES(
+        UserRole.hr_admin, UserRole.manager
+    ),
+    # Package 22: the attendance report (team view) and its export (HR).
+    ("GET", "/api/v1/attendance/report"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/attendance/report/day"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/attendance/report/export"): ROLES(UserRole.hr_admin),
     # Phase 7: attendance policies. HR level.
     ("POST", "/api/v1/shifts/{shift_id}/assign-department"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/leave-year/change-preview"): ROLES(UserRole.hr_admin),

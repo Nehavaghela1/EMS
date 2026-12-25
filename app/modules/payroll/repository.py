@@ -787,6 +787,26 @@ class PayrollRunRepository:
             ).all()
         )
 
+    def finalized_lop_days(
+        self, company_id: uuid.UUID, year: int, month: int
+    ) -> dict[uuid.UUID, Decimal]:
+        """Package 22 (O47): the loss of pay each employee's item carries in the month's
+        approved or paid regular run; empty when the month has none."""
+        rows = self.db.execute(
+            select(PayrollItem.employee_id, PayrollItem.lop_days)
+            .join(PayrollRun, PayrollRun.id == PayrollItem.payroll_run_id)
+            .where(
+                PayrollRun.company_id == company_id,
+                PayrollRun.year == year,
+                PayrollRun.month == month,
+                PayrollRun.run_type == PayrollRunType.regular,
+                PayrollRun.status.in_((PayrollRunStatus.approved, PayrollRunStatus.paid)),
+                PayrollRun.deleted_at.is_(None),
+                PayrollItem.deleted_at.is_(None),
+            )
+        ).all()
+        return {employee_id: lop for employee_id, lop in rows}
+
     def get_regular_run(self, company_id: uuid.UUID, month: int, year: int) -> PayrollRun | None:
         return self.db.scalar(
             select(PayrollRun).where(

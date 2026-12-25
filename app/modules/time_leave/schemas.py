@@ -900,22 +900,237 @@ class ShiftOverrideResponse(BaseModel):
     note: str | None
 
 
+class RosterChangeView(BaseModel):
+    """A draft or pending change laid over a roster cell (package 22, O38)."""
+
+    id: uuid.UUID
+    kind: Literal["assign", "swap"]
+    status: Literal["draft", "pending"]
+    shift_id: uuid.UUID | None
+    shift_name: str | None
+    swap_id: uuid.UUID | None
+    #: The caller may approve or reject it (Rule 14: the screen shows the buttons only then).
+    can_decide: bool
+
+
 class RosterDay(BaseModel):
     date: dt.date
     shift_id: uuid.UUID | None
     shift_name: str | None
+    start_time: dt.time | None = None
+    end_time: dt.time | None = None
+    #: O37: the shift ends the next day; drawn as one bar.
+    crosses_midnight: bool = False
     source: Literal["override", "direct", "rotation"] | None
     day_off: bool
+    change: RosterChangeView | None = None
 
 
 class RosterRow(BaseModel):
     employee_id: uuid.UUID
     employee_name: str
     employee_code: str | None
+    department_id: uuid.UUID | None = None
     days: list[RosterDay]
+
+
+class RosterWarning(BaseModel):
+    """O39, computed by the server: ``no_cover`` (hours nobody is rostered), ``min_rest``,
+    ``max_consecutive`` or ``unpublished`` (a draft too close to its day)."""
+
+    kind: Literal["no_cover", "min_rest", "max_consecutive", "unpublished"]
+    date: dt.date
+    employee_id: uuid.UUID | None
+    employee_name: str | None
+    from_hour: int | None = None
+    to_hour: int | None = None
+    detail: str
+
+
+class RosterShift(BaseModel):
+    id: uuid.UUID
+    name: str
+    start_time: dt.time
+    end_time: dt.time
+    crosses_midnight: bool
 
 
 class RosterResponse(BaseModel):
     start: dt.date
     end: dt.date
     rows: list[RosterRow]
+    warnings: list[RosterWarning] = []
+    shifts: list[RosterShift] = []
+    change_mode: Literal["batch", "immediate"] = "batch"
+    draft_count: int = 0
+    can_publish: bool = False
+    night_window_start: str | None = None
+    night_window_end: str | None = None
+
+
+class RosterChangeCreate(BaseModel):
+    """O38: drag to assign (``shift_id``; null is a day off) or drag to swap
+    (``other_employee_id``: the two people trade that day's shifts)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["assign", "swap"]
+    employee_id: uuid.UUID
+    date: dt.date
+    shift_id: uuid.UUID | None = None
+    other_employee_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class RosterChangeResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    date: dt.date
+    shift_id: uuid.UUID | None
+    kind: str
+    swap_id: uuid.UUID | None
+    status: str
+
+
+class RosterPublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: dt.date = Field(alias="from")
+    end: dt.date = Field(alias="to")
+
+
+class RosterPublishResult(BaseModel):
+    applied: int
+    pending: int
+
+
+class RosterDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approve: bool
+    note: str | None = Field(default=None, max_length=500)
+
+
+# ── Package 22 Part B: the HR attendance report ───────────────────────────────────────
+
+ReportState = Literal[
+    "present",
+    "half_day",
+    "absent",
+    "leave",
+    "holiday",
+    "week_off",
+    "missed_punch",
+    "awaiting_correction",
+    "not_employed",
+]
+
+
+class ReportCell(BaseModel):
+    date: dt.date
+    state: ReportState
+    code: str
+    hours: Decimal | None
+    lop: Decimal
+    #: After the attendance cut-off: its loss of pay is settled by next month's correction.
+    deferred: bool
+
+
+class ReportRowTotals(BaseModel):
+    present: Decimal
+    absent: Decimal
+    leave: Decimal
+    lop: Decimal
+    hours: Decimal
+    overtime_hours: Decimal
+
+
+class ReportRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    employee_code: str | None
+    department_id: uuid.UUID | None
+    cells: list[ReportCell]
+    totals: ReportRowTotals
+    #: O47: the loss of pay in the month's approved or paid run, when there is one.
+    run_lop_days: Decimal | None
+    lop_differs: bool
+
+
+class ReportLegendEntry(BaseModel):
+    state: ReportState
+    code: str
+    label: str
+
+
+class ReportColumnTotal(BaseModel):
+    date: dt.date
+    present: Decimal
+
+
+class AttendanceReportResponse(BaseModel):
+    year: int
+    month: int
+    start: dt.date
+    end: dt.date
+    legend: list[ReportLegendEntry]
+    rows: list[ReportRow]
+    column_totals: list[ReportColumnTotal]
+    finalized_run: bool
+    total: int
+    page: int
+    limit: int
+    pages: int
+
+
+class ReportPunch(BaseModel):
+    at: datetime
+    direction: str
+    source: str
+
+
+class ReportCorrection(BaseModel):
+    requested_at: datetime
+    check_in: datetime | None
+    check_out: datetime | None
+    reason: str
+    status: str
+    decided_by: str | None
+    decided_at: datetime | None
+
+
+class ReportLeave(BaseModel):
+    leave_type: str
+    status: str
+    start_date: dt.date
+    end_date: dt.date
+    is_half_day: bool
+    decided_by: str | None
+    decided_at: datetime | None
+
+
+class ReportTrailEntry(BaseModel):
+    at: datetime
+    event: str
+    by: str | None
+    note: str | None
+
+
+class AttendanceReportDay(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    date: dt.date
+    state: ReportState
+    code: str
+    hours: Decimal | None
+    lop: Decimal
+    paid_leave: Decimal
+    deferred: bool
+    check_in: datetime | None
+    check_out: datetime | None
+    punches: list[ReportPunch]
+    corrections: list[ReportCorrection]
+    leaves: list[ReportLeave]
+    trail: list[ReportTrailEntry]

@@ -55,16 +55,27 @@ def test_lop_summary_and_reversal(db):
     cid, uid, eid = _seed_company_and_emp(db, "LopCo")
     svc = PayrunStepsService(db)
 
+    # O47 / P23: "Actual LOP" is the pay run's resolver figure, never a caller's number.
+    from app.modules.payroll.attendance_resolver import MonthAttendanceResolver
+
+    actual = (
+        MonthAttendanceResolver(db, cid)
+        .resolve(db.get(Employee, eid), date(2026, 12, 1), date(2026, 12, 31))
+        .lop_days
+    )
+    assert actual > 0  # no attendance at all: every working day is loss of pay
+
     # Comment mandatory when adjustment is set
     with pytest.raises(ValidationError):
-        svc.upsert_lop_summary(cid, uid, 2026, 12, eid, Decimal("2"), Decimal("1"), None)
+        svc.upsert_lop_summary(cid, uid, 2026, 12, eid, Decimal("1"), None)
 
     # Negative final LOP rejected
     with pytest.raises(ValidationError):
-        svc.upsert_lop_summary(cid, uid, 2026, 12, eid, Decimal("2"), Decimal("-3"), "Fix")
+        svc.upsert_lop_summary(cid, uid, 2026, 12, eid, -(actual + 1), "Fix")
 
-    row = svc.upsert_lop_summary(cid, uid, 2026, 12, eid, Decimal("2"), Decimal("-0.5"), "Half day")
-    assert row.final_lop_days == Decimal("1.50")
+    row = svc.upsert_lop_summary(cid, uid, 2026, 12, eid, Decimal("-0.5"), "Half day")
+    assert row.actual_lop_days == actual
+    assert row.final_lop_days == actual - Decimal("0.5")
 
     # Reversal against non-finalized period refused
     with pytest.raises(ConflictError):

@@ -88,7 +88,6 @@ from app.workers.tasks.email import send_email_task
 logger = logging.getLogger("app")
 
 # 4.3 rules: how old a record may be for a correction request, and the attachment kinds.
-REGULARIZATION_MAX_AGE_DAYS = 30
 REGULARIZATION_ATTACHMENT_EXTENSIONS = frozenset({"pdf", "png", "jpg", "jpeg"})
 REGULARIZATION_ATTACHMENT_URL_PREFIX = "/api/v1/attendance/regularizations/attachments/"
 
@@ -293,6 +292,12 @@ def _status_for(hours: Decimal, half_threshold: Decimal) -> AttendanceStatus:
     return AttendanceStatus.present
 
 
+#: Package 22 (O47): the three kinds of calendar day.
+DAY_WORKING = "working"
+DAY_HOLIDAY = "holiday"
+DAY_WEEK_OFF = "week_off"
+
+
 @dataclass(frozen=True)
 class ResolvedShift:
     """WP37: the shift one employee works on one date. `shift` is None on a day off or
@@ -422,8 +427,14 @@ class WorkCalendarResolver:
     result is exactly the company setting, as before."""
 
     def __init__(
-        self, db: Session, company_id: uuid.UUID, settings_row: CompanySettingsView | None
+        self,
+        db: Session,
+        company_id: uuid.UUID,
+        settings_row: CompanySettingsView | None,
+        settings: Any | None = None,
     ):
+        """``settings``: a batch caller (the month resolver) passes its own cached
+        ``SettingsService`` so a month of days reads each setting once, not once a day."""
         self.db = db
         self.company_id = company_id
         self.default = set(settings_row.weekend_days) if settings_row else {6, 7}
@@ -432,7 +443,7 @@ class WorkCalendarResolver:
         from app.modules.identity.service import SettingsService
 
         self._shift_resolver: ShiftResolver | None = None
-        self._settings_svc = SettingsService(db)
+        self._settings_svc = settings if settings is not None else SettingsService(db)
 
     def _resolver(self) -> "ShiftResolver":
         if self._shift_resolver is None:
@@ -1058,9 +1069,11 @@ class AttendanceService:
         attachment: tuple[str, bytes] | None = None,
         upload_dir: str | None = None,
     ) -> AttendanceRegularizationRequest:
-        """Route 'regularize' (4.3): an employee asks to correct their OWN record, up to 30 days
-        old. An owner's own request is approved at once; every other request waits for a
-        decision by the reporting chain, HR admin or owner."""
+        """Route "regularize" (4.3): an employee asks to correct their OWN record, within
+        `attendance.regularization_max_age_days` and at most
+        `attendance.regularizations_per_month` requests for days in one month. An owner's
+        own request is approved at once; every other request waits for a decision by the
+        reporting chain, HR admin or owner."""
         record = self.repo.get_by_id(attendance_id, company_id)
         if record is None:
             raise NotFoundError("Attendance record not found.")
@@ -1104,13 +1117,29 @@ class AttendanceService:
                 )
 
         from app.core.timezone import company_today
+        from app.modules.identity.service import SettingsService
 
-        if record.date < company_today(self.db, company_id, now=utcnow()) - timedelta(
-            days=REGULARIZATION_MAX_AGE_DAYS
+        settings = SettingsService(self.db)
+        max_age = int(
+            str(settings.value_for(company_id, "attendance.regularization_max_age_days", caller))
+        )
+        if record.date < company_today(self.db, company_id, now=utcnow()) - timedelta(days=max_age):
+            raise ValidationError(
+                f"Attendance older than {max_age} days cannot be corrected with a request.",
+                details={"field": "attendance_id"},
+            )
+        per_month = int(
+            str(settings.value_for(company_id, "attendance.regularizations_per_month", caller))
+        )
+        if per_month and (
+            self.repo.count_open_regularizations_in_month(
+                company_id, caller.id, record.date.year, record.date.month
+            )
+            >= per_month
         ):
             raise ValidationError(
-                f"Attendance older than {REGULARIZATION_MAX_AGE_DAYS} days cannot be corrected "
-                "with a request.",
+                f"Your company allows {per_month} correction requests for days in one month; "
+                "this month has reached it.",
                 details={"field": "attendance_id"},
             )
         if self._day_is_on_leave(company_id, record):
@@ -1979,22 +2008,44 @@ class ShiftRotationService:
         self.db.commit()
 
     # one-day overrides -------------------------------------------------------------
-    def set_override(self, company_id: uuid.UUID, data: Any, actor: User) -> Any:
+    def write_override(
+        self,
+        company_id: uuid.UUID,
+        employee_id: uuid.UUID,
+        on: date,
+        shift_id: uuid.UUID | None,
+        note: str | None,
+    ) -> Any:
+        """The one way a single day's shift is changed (no commit): the day override the
+        resolver reads first. Used by the override route and by roster-grid changes."""
         from app.modules.time_leave.models import ShiftDayOverride
+
+        row = self.repo.override_for(company_id, employee_id, on)
+        if row is None:
+            row = ShiftDayOverride(company_id=company_id, employee_id=employee_id, date=on)
+            self.repo.add(row)
+        row.shift_id = shift_id
+        row.note = note
+        self.db.flush()
+        return row
+
+    def set_override(self, company_id: uuid.UUID, data: Any, actor: User) -> Any:
+        """HR corrects a day that has already started (what the person really worked,
+        for attendance and shift pay). Package 22: today and later days change only on the
+        roster (POST /shifts/roster/changes), so its drafts, publish and swap approval
+        cannot be bypassed: one way to plan a day."""
+        from app.core.timezone import company_today
 
         if self.employee_repo.get_by_id(data.employee_id, company_id) is None:
             raise NotFoundError("Employee not found.")
+        if data.date > company_today(self.db, company_id, now=utcnow()):
+            raise ValidationError(
+                "A coming day is changed on the roster (Shift schedule, Roster view).",
+                details={"field": "date"},
+            )
         if data.shift_id is not None and not self.repo.live_shift_ids(company_id, {data.shift_id}):
             raise NotFoundError("Shift not found.")
-        row = self.repo.override_for(company_id, data.employee_id, data.date)
-        if row is None:
-            row = ShiftDayOverride(
-                company_id=company_id, employee_id=data.employee_id, date=data.date
-            )
-            self.repo.add(row)
-        row.shift_id = data.shift_id
-        row.note = data.note
-        self.db.flush()
+        row = self.write_override(company_id, data.employee_id, data.date, data.shift_id, data.note)
         self._audit(
             company_id,
             actor,
@@ -2021,48 +2072,6 @@ class ShiftRotationService:
         )
         self.db.commit()
 
-    # roster ------------------------------------------------------------------------
-    def roster(
-        self,
-        company_id: uuid.UUID,
-        user: User,
-        start: date,
-        end: date,
-        department_id: uuid.UUID | None,
-    ) -> dict[str, Any]:
-        if end < start:
-            raise ValidationError("The end date cannot be before the start date.")
-        if (end - start).days + 1 > ROSTER_MAX_DAYS:
-            raise ValidationError(f"A roster covers at most {ROSTER_MAX_DAYS} days.")
-        allowed = AttendanceService(self.db)._resolve_scope(company_id, user)
-        employees = self.repo.roster_employees(company_id, department_id, allowed)
-        resolver = ShiftResolver(self.db, company_id)
-        name_of = company_name_formatter(self.db, company_id)
-        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-        rows = []
-        for emp in employees:
-            cells = []
-            for day in days:
-                r = resolver.resolve(emp, day)
-                cells.append(
-                    {
-                        "date": day,
-                        "shift_id": r.shift.id if r.shift is not None else None,
-                        "shift_name": r.shift.name if r.shift is not None else None,
-                        "source": r.source,
-                        "day_off": r.day_off,
-                    }
-                )
-            rows.append(
-                {
-                    "employee_id": emp.id,
-                    "employee_name": name_of(emp),
-                    "employee_code": emp.employee_code,
-                    "days": cells,
-                }
-            )
-        return {"start": start, "end": end, "rows": rows}
-
     def _audit(
         self,
         company_id: uuid.UUID,
@@ -2080,6 +2089,592 @@ class ShiftRotationService:
             entity_id=row.id,
             details=details,
         )
+
+
+class ShiftRosterService:
+    """Package 22 (O35-O41): the one roster all four shift views read, and the changes
+    made on its grid. The resolver decides every live cell; drafts and pending swaps are
+    laid over it; the coverage, rest and run-length warnings are computed here (Rule 13),
+    never in the browser."""
+
+    def __init__(self, db: Session):
+        from app.modules.identity.service import SettingsService
+        from app.modules.time_leave.repository import ShiftRotationRepository
+
+        self.db = db
+        self.repo = ShiftRotationRepository(db)
+        self.employee_repo = EmployeeRepository(db)
+        self.settings = SettingsService(db)
+        self.audit = AuditService(db)
+
+    # who may do what -------------------------------------------------------------------
+    def _is_shift_admin(self, actor: User) -> bool:
+        from app.core.permissions import has_permission
+        from app.modules.identity.models import PermissionLevel, PermissionScope
+
+        return has_permission(
+            self.db,
+            company_id=actor.company_id,
+            role=actor.role,
+            key="time_leave.shifts",
+            required=PermissionLevel.configure,
+            scope=PermissionScope.company,
+        )
+
+    def _caller_employee_id(self, company_id: uuid.UUID, actor: User) -> uuid.UUID | None:
+        caller = self.employee_repo.get_by_user_id(company_id, actor.id)
+        return caller.id if caller is not None else None
+
+    def _can_publish(self, company_id: uuid.UUID, actor: User) -> bool:
+        if self._is_shift_admin(actor):
+            return True
+        return str(self.settings.value(company_id, "shift.published_change_by")) == (
+            "hr_and_managers"
+        )
+
+    def _can_decide(
+        self, company_id: uuid.UUID, actor: User, rows: list[Any], people: dict[uuid.UUID, Any]
+    ) -> bool:
+        rule = str(self.settings.value(company_id, "shift.swap_approval"))
+        if rule in ("hr", "none", "manager_or_hr") and self._is_shift_admin(actor):
+            return True
+        if rule in ("manager", "manager_or_hr"):
+            me = self._caller_employee_id(company_id, actor)
+            if me is None:
+                return False
+            for row in rows:
+                emp = people.get(row.employee_id) or self.employee_repo.get_by_id_any_status(
+                    row.employee_id, company_id
+                )
+                if emp is not None and emp.reporting_manager_id == me and emp.id != me:
+                    return True
+        return False
+
+    def _visible(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        department_id: uuid.UUID | None = None,
+        location_id: uuid.UUID | None = None,
+    ) -> list[Any]:
+        allowed = AttendanceService(self.db)._resolve_scope(company_id, actor)
+        return self.repo.roster_employees(company_id, department_id, allowed, location_id)
+
+    def _person(self, company_id: uuid.UUID, actor: User, employee_id: uuid.UUID) -> Any:
+        """A person the caller's roster shows, else 404 (another company, or outside scope)."""
+        allowed = AttendanceService(self.db)._resolve_scope(company_id, actor)
+        if allowed is not None and employee_id not in allowed:
+            raise NotFoundError("Employee not found.")
+        emp = self.employee_repo.get_by_id(employee_id, company_id)
+        if emp is None:
+            raise NotFoundError("Employee not found.")
+        return emp
+
+    # the roster ----------------------------------------------------------------------
+    def roster(
+        self,
+        company_id: uuid.UUID,
+        user: User,
+        start: date,
+        end: date,
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None = None,
+        shift_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        from app.modules.time_leave import shift_rules
+
+        if end < start:
+            raise ValidationError("The end date cannot be before the start date.")
+        if (end - start).days + 1 > ROSTER_MAX_DAYS:
+            raise ValidationError(f"A roster covers at most {ROSTER_MAX_DAYS} days.")
+        employees = self._visible(company_id, user, department_id, location_id)
+        people = {e.id: e for e in employees}
+        resolver = ShiftResolver(self.db, company_id)
+        shifts = resolver._shift_map()
+        name_of = company_name_formatter(self.db, company_id)
+        max_run = {
+            e.id: int(str(self.settings.value_for(company_id, "shift.max_consecutive_days", e)))
+            for e in employees
+        }
+        lookback = max([1, *max_run.values()])
+        first = start - timedelta(days=lookback)
+        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+        all_days = [first + timedelta(days=i) for i in range((end - first).days + 1)]
+        changes = {
+            (c.employee_id, c.date): c
+            for c in self.repo.open_changes(company_id, list(people), first, end)
+        }
+        swap_rows: dict[uuid.UUID, list[Any]] = {}
+        for c in changes.values():
+            if c.swap_id is not None:
+                swap_rows.setdefault(c.swap_id, []).append(c)
+
+        def cell_shift(emp: Any, day: date) -> tuple[Any, Any, Any]:
+            live = resolver.resolve(emp, day)
+            change = changes.get((emp.id, day))
+            if change is None:
+                return live, None, live.shift
+            proposed = shifts.get(change.shift_id) if change.shift_id is not None else None
+            return live, change, proposed
+
+        rows: list[dict[str, Any]] = []
+        intervals: list[Any] = []
+        worked: dict[object, set[date]] = {}
+        for emp in employees:
+            cells = []
+            for day in all_days:
+                live, change, proposed = cell_shift(emp, day)
+                if proposed is not None:
+                    iv = shift_rules.shift_interval(
+                        emp.id, day, proposed.start_time, proposed.end_time
+                    )
+                    intervals.append(iv)
+                    worked.setdefault(emp.id, set()).add(day)
+                if day < start:
+                    continue
+                shown = live.shift
+                cells.append(
+                    {
+                        "date": day,
+                        "shift_id": shown.id if shown is not None else None,
+                        "shift_name": shown.name if shown is not None else None,
+                        "start_time": shown.start_time if shown is not None else None,
+                        "end_time": shown.end_time if shown is not None else None,
+                        "crosses_midnight": shown is not None
+                        and shown.end_time <= shown.start_time,
+                        "source": live.source,
+                        "day_off": live.day_off,
+                        "change": None
+                        if change is None
+                        else {
+                            "id": change.id,
+                            "kind": change.kind,
+                            "status": change.status,
+                            "shift_id": change.shift_id,
+                            "shift_name": proposed.name if proposed is not None else None,
+                            "swap_id": change.swap_id,
+                            "can_decide": change.status == "pending"
+                            and self._can_decide(
+                                company_id, user, swap_rows.get(change.swap_id, [change]), people
+                            ),
+                        },
+                    }
+                )
+            if shift_id is not None and not any(c["shift_id"] == shift_id for c in cells):
+                continue
+            rows.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": name_of(emp),
+                    "employee_code": emp.employee_code,
+                    "department_id": emp.department_id,
+                    "days": cells,
+                }
+            )
+        shown_ids = {r["employee_id"] for r in rows}
+        intervals = [iv for iv in intervals if iv.employee_id in shown_ids]
+        warnings = self._warnings(
+            company_id, user, people, shown_ids, intervals, worked, days, changes, name_of
+        )
+        drafts = sum(1 for c in changes.values() if c.status == "draft" and c.date >= start)
+        mode = str(self.settings.value(company_id, "shift.roster_change_mode"))
+        return {
+            "start": start,
+            "end": end,
+            "rows": rows,
+            "warnings": warnings,
+            "shifts": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "start_time": s.start_time,
+                    "end_time": s.end_time,
+                    "crosses_midnight": s.end_time <= s.start_time,
+                }
+                for s in sorted(shifts.values(), key=lambda s: (s.start_time, s.name))
+                if s.is_active
+            ],
+            "change_mode": mode,
+            "draft_count": drafts,
+            "can_publish": mode == "batch" and drafts > 0 and self._can_publish(company_id, user),
+            "night_window_start": str(self.settings.value(company_id, "shift.night_window_start")),
+            "night_window_end": str(self.settings.value(company_id, "shift.night_window_end")),
+        }
+
+    def _warnings(
+        self,
+        company_id: uuid.UUID,
+        user: User,
+        people: dict[uuid.UUID, Any],
+        shown_ids: set[uuid.UUID],
+        intervals: list[Any],
+        worked: dict[object, set[date]],
+        days: list[date],
+        changes: dict[tuple[uuid.UUID, date], Any],
+        name_of: Any,
+    ) -> list[dict[str, Any]]:
+        """O39, on the roster as proposed (live cells with drafts and pending swaps laid
+        over), so a planner sees a problem before it is published."""
+        from app.core.timezone import company_today
+        from app.modules.time_leave import shift_rules
+
+        in_range = set(days)
+        out: list[dict[str, Any]] = []
+        for gap in shift_rules.coverage_gaps(intervals, days):
+            out.append(
+                {
+                    "kind": "no_cover",
+                    "date": gap.day,
+                    "employee_id": None,
+                    "employee_name": None,
+                    "from_hour": gap.from_hour,
+                    "to_hour": gap.to_hour,
+                    "detail": f"Nobody is rostered from {gap.from_hour:02d}:00 "
+                    f"to {gap.to_hour:02d}:00.",
+                }
+            )
+        for emp_id in sorted(shown_ids, key=str):
+            emp = people[emp_id]
+            min_rest = Decimal(
+                str(self.settings.value_for(company_id, "shift.min_rest_hours", emp))
+            )
+            own = [iv for iv in intervals if iv.employee_id == emp_id]
+            for breach in shift_rules.rest_breaches(own, min_rest):
+                if breach.day in in_range:
+                    out.append(
+                        {
+                            "kind": "min_rest",
+                            "date": breach.day,
+                            "employee_id": emp_id,
+                            "employee_name": name_of(emp),
+                            "detail": f"Only {breach.rest_hours.normalize()} hours of rest "
+                            f"before this shift (at least {min_rest.normalize()}).",
+                        }
+                    )
+            limit = int(str(self.settings.value_for(company_id, "shift.max_consecutive_days", emp)))
+            runs = shift_rules.consecutive_breaches({emp_id: worked.get(emp_id, set())}, limit)
+            for run in runs:
+                if run.day in in_range:
+                    out.append(
+                        {
+                            "kind": "max_consecutive",
+                            "date": run.day,
+                            "employee_id": emp_id,
+                            "employee_name": name_of(emp),
+                            "detail": f"Day {run.run_days} in a row (at most {limit}).",
+                        }
+                    )
+        ahead = int(str(self.settings.value(company_id, "shift.publish_ahead_days")))
+        if ahead > 0:
+            today = company_today(self.db, company_id, now=utcnow())
+            late = sorted(
+                {
+                    c.date
+                    for c in changes.values()
+                    if c.status == "draft"
+                    and c.employee_id in shown_ids
+                    and c.date in in_range
+                    and today <= c.date < today + timedelta(days=ahead)
+                }
+            )
+            for day in late:
+                out.append(
+                    {
+                        "kind": "unpublished",
+                        "date": day,
+                        "employee_id": None,
+                        "employee_name": None,
+                        "detail": f"Changes for this day are not published yet (publish "
+                        f"{ahead} days ahead).",
+                    }
+                )
+        out.sort(key=lambda w: (w["date"], w["kind"], str(w["employee_id"] or "")))
+        return out
+
+    # changes -------------------------------------------------------------------------
+    def create_change(self, company_id: uuid.UUID, actor: User, data: Any) -> list[Any]:
+        """O38: drag to assign (one cell) or drag to swap (two people's cells on one date).
+        Batch mode makes drafts; immediate mode applies an assignment at once and sends a
+        swap to its approver (or applies it when no approval is needed)."""
+        from app.core.timezone import company_today
+        from app.modules.time_leave.models import ShiftRosterChange
+
+        emp = self._person(company_id, actor, data.employee_id)
+        if data.date < company_today(self.db, company_id, now=utcnow()):
+            raise ValidationError(
+                "A past day cannot be changed on the roster.", details={"field": "date"}
+            )
+        mode = str(self.settings.value(company_id, "shift.roster_change_mode"))
+        approval = str(self.settings.value(company_id, "shift.swap_approval"))
+        resolver = ShiftResolver(self.db, company_id)
+        if data.kind == "assign":
+            if data.shift_id is not None and not self.repo.live_shift_ids(
+                company_id, {data.shift_id}
+            ):
+                raise NotFoundError("Shift not found.")
+            targets = [(emp, data.shift_id)]
+        else:
+            if data.other_employee_id is None:
+                raise ValidationError(
+                    "Choose who to swap with.", details={"field": "other_employee_id"}
+                )
+            other = self._person(company_id, actor, data.other_employee_id)
+            if other.id == emp.id:
+                raise ValidationError(
+                    "A person cannot swap with themselves.",
+                    details={"field": "other_employee_id"},
+                )
+            if (
+                bool(self.settings.value(company_id, "shift.swap_same_department"))
+                and emp.department_id != other.department_id
+            ):
+                raise ValidationError(
+                    "Your company allows swaps only inside one department.",
+                    details={"field": "other_employee_id"},
+                )
+            mine = resolver.shift_on(emp, data.date)
+            theirs = resolver.shift_on(other, data.date)
+            if (mine.id if mine else None) == (theirs.id if theirs else None):
+                raise ValidationError(
+                    "Both people are on the same shift that day; there is nothing to swap.",
+                    details={"field": "other_employee_id"},
+                )
+            targets = [
+                (emp, theirs.id if theirs else None),
+                (other, mine.id if mine else None),
+            ]
+        for person, _ in targets:
+            existing = self.repo.open_change_for(company_id, person.id, data.date)
+            if existing is not None and existing.status == "pending":
+                raise ConflictError("A swap for this person and day is waiting for approval.")
+            if existing is not None:
+                self._close(company_id, existing, "discarded", actor)
+        self.db.flush()
+        if data.kind == "assign":
+            status = "draft" if mode == "batch" else "applied"
+        elif mode == "batch":
+            status = "draft"
+        else:
+            status = "applied" if approval == "none" else "pending"
+        swap_id = uuid.uuid4() if data.kind == "swap" else None
+        rows = []
+        for person, new_shift in targets:
+            row = ShiftRosterChange(
+                company_id=company_id,
+                employee_id=person.id,
+                date=data.date,
+                shift_id=new_shift,
+                kind=data.kind,
+                swap_id=swap_id,
+                status=status,
+                requested_by=actor.id,
+                note=data.note,
+            )
+            self.repo.add(row)
+            rows.append(row)
+        self.db.flush()
+        if status == "applied":
+            for row in rows:
+                self._apply(company_id, row, actor)
+        self._audit(
+            company_id,
+            actor,
+            "SHIFT_ROSTER_CHANGED",
+            rows[0],
+            {"kind": data.kind, "status": status, "date": data.date.isoformat()},
+        )
+        self.db.commit()
+        return rows
+
+    def publish(self, company_id: uuid.UUID, actor: User, start: date, end: date) -> dict[str, int]:
+        """Batch mode: every draft of the caller's people in the range becomes live; a swap
+        goes to its approver instead when the company requires one."""
+        if not self._can_publish(company_id, actor):
+            raise ForbiddenError("Your company lets only HR publish the roster.")
+        if end < start:
+            raise ValidationError("The end date cannot be before the start date.")
+        people = [e.id for e in self._visible(company_id, actor)]
+        approval = str(self.settings.value(company_id, "shift.swap_approval"))
+        applied = pending = 0
+        for row in self.repo.open_changes(company_id, people, start, end):
+            if row.status != "draft":
+                continue
+            if row.kind == "swap" and approval != "none":
+                row.status = "pending"
+                pending += 1
+            else:
+                row.status = "applied"
+                self._apply(company_id, row, actor)
+                applied += 1
+        self.db.flush()
+        self._audit(
+            company_id,
+            actor,
+            "SHIFT_ROSTER_PUBLISHED",
+            None,
+            {
+                "from": start.isoformat(),
+                "to": end.isoformat(),
+                "applied": applied,
+                "pending": pending,
+            },
+        )
+        self.db.commit()
+        return {"applied": applied, "pending": pending}
+
+    def _change_in_scope(self, company_id: uuid.UUID, actor: User, change_id: uuid.UUID) -> Any:
+        row = self.repo.get_change(company_id, change_id)
+        if row is None:
+            raise NotFoundError("Roster change not found.")
+        self._person(company_id, actor, row.employee_id)
+        return row
+
+    def _rows_of(self, company_id: uuid.UUID, row: Any) -> list[Any]:
+        return self.repo.swap_rows(company_id, row.swap_id) if row.swap_id else [row]
+
+    def discard(self, company_id: uuid.UUID, actor: User, change_id: uuid.UUID) -> None:
+        row = self._change_in_scope(company_id, actor, change_id)
+        if row.status not in ("draft", "pending"):
+            raise ConflictError("Only a draft or a pending change can be withdrawn.")
+        for each in self._rows_of(company_id, row):
+            self._close(company_id, each, "discarded", actor)
+        self._audit(company_id, actor, "SHIFT_ROSTER_CHANGE_DISCARDED", row, {"kind": row.kind})
+        self.db.commit()
+
+    def decide(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        change_id: uuid.UUID,
+        approve: bool,
+        note: str | None,
+    ) -> list[Any]:
+        """A pending swap: its approver (``shift.swap_approval``) applies or rejects both
+        halves together."""
+        row = self._change_in_scope(company_id, actor, change_id)
+        if row.status != "pending":
+            raise ConflictError("This change is not waiting for approval.")
+        rows = self._rows_of(company_id, row)
+        if not self._can_decide(company_id, actor, rows, {}):
+            raise ForbiddenError("You are not the approver of this swap.")
+        for each in rows:
+            if approve:
+                each.status = "applied"
+                self._apply(company_id, each, actor)
+            else:
+                each.status = "rejected"
+            each.decided_by = actor.id
+            each.decided_at = utcnow()
+            if note:
+                each.note = note
+        self._audit(
+            company_id,
+            actor,
+            "SHIFT_SWAP_APPROVED" if approve else "SHIFT_SWAP_REJECTED",
+            row,
+            {"swap_id": str(row.swap_id)},
+        )
+        self.db.commit()
+        return rows
+
+    def _close(self, company_id: uuid.UUID, row: Any, status: str, actor: User) -> None:
+        row.status = status
+        row.decided_by = actor.id
+        row.decided_at = utcnow()
+
+    def _apply(self, company_id: uuid.UUID, row: Any, actor: User) -> None:
+        """A change becomes live as the person's day override for that date: the one way
+        a single day's shift is changed (the roster resolver reads it first)."""
+        ShiftRotationService(self.db).write_override(
+            company_id, row.employee_id, row.date, row.shift_id, row.note
+        )
+
+    def _audit(
+        self, company_id: uuid.UUID, actor: User, action: str, row: Any, details: dict[str, Any]
+    ) -> None:
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action=action,
+            entity_type="shift_roster_change",
+            entity_id=row.id if row is not None else None,
+            details=details,
+        )
+
+    # export (O41) ----------------------------------------------------------------------
+    def export_csv(
+        self,
+        company_id: uuid.UUID,
+        user: User,
+        mode: str,
+        start: date,
+        end: date,
+        department_id: uuid.UUID | None,
+        location_id: uuid.UUID | None,
+        shift_id: uuid.UUID | None,
+    ) -> str:
+        """The list (and timeline) as data, one row per person and day; the calendar and
+        the roster as sheets to pin up. The same roster the screen shows."""
+        import csv
+        import io
+
+        from app.core.csv_safety import csv_safe_cell
+
+        data = self.roster(company_id, user, start, end, department_id, location_id, shift_id)
+        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+        buf = io.StringIO()
+        raw = csv.writer(buf)
+
+        def write(cells: list[Any]) -> None:
+            raw.writerow([csv_safe_cell(c) for c in cells])
+
+        def label(cell: dict[str, Any]) -> str:
+            if cell["shift_name"]:
+                return str(cell["shift_name"])
+            return "Off" if cell["day_off"] else ""
+
+        if mode in ("list", "timeline"):
+            write(["Employee", "Code", "Date", "Shift", "Start", "End", "Next day", "Change"])
+            for row in data["rows"]:
+                for cell in row["days"]:
+                    write(
+                        [
+                            row["employee_name"],
+                            row["employee_code"] or "",
+                            cell["date"].isoformat(),
+                            label(cell),
+                            cell["start_time"].strftime("%H:%M") if cell["start_time"] else "",
+                            cell["end_time"].strftime("%H:%M") if cell["end_time"] else "",
+                            "yes" if cell["crosses_midnight"] else "",
+                            (cell["change"] or {}).get("status", ""),
+                        ]
+                    )
+        elif mode == "roster":
+            write(["Employee", "Code", *[d.isoformat() for d in days]])
+            for row in data["rows"]:
+                write([row["employee_name"], row["employee_code"] or "", *map(label, row["days"])])
+        elif mode == "calendar":
+            write(["Date", "Shift", "People"])
+            for i, day in enumerate(days):
+                by_shift: dict[str, list[str]] = {}
+                for row in data["rows"]:
+                    name = label(row["days"][i])
+                    if name and name != "Off":
+                        by_shift.setdefault(name, []).append(row["employee_name"])
+                for name in sorted(by_shift):
+                    write([day.isoformat(), name, "; ".join(by_shift[name])])
+        else:
+            raise ValidationError("Choose list, timeline, calendar or roster.")
+        self.audit.record(
+            company_id=company_id,
+            actor=user,
+            action="SHIFT_ROSTER_EXPORTED",
+            entity_type="shift_roster",
+            entity_id=None,
+            details={"mode": mode, "rows": len(data["rows"])},
+        )
+        self.db.commit()
+        return buf.getvalue()
 
 
 class ShiftService:
@@ -2999,7 +3594,24 @@ class LeaveService:
         end_date: date,
         employee: Any | None = None,
     ) -> list[date]:
-        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+        kinds = self._day_kinds(
+            company_id, settings_row, department_id, start_date, end_date, employee
+        )
+        return [day for day, kind in kinds.items() if kind == DAY_WORKING]
+
+    def _day_kinds(
+        self,
+        company_id: uuid.UUID,
+        settings_row: CompanySettingsView | None,
+        department_id: uuid.UUID | None,
+        start_date: date,
+        end_date: date,
+        employee: Any | None = None,
+        calendar: "WorkCalendarResolver | None" = None,
+    ) -> dict[date, str]:
+        """Package 22 (O47): every date in the range as working, holiday or week off, from
+        the one rule working dates use. A holiday wins over a week off for the label."""
+        resolver = calendar or WorkCalendarResolver(self.db, company_id, settings_row)
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
@@ -3011,13 +3623,33 @@ class LeaveService:
                 employee_id=getattr(employee, "id", None),
             )
         }
-        days: list[date] = []
+        kinds: dict[date, str] = {}
         current = start_date
         while current <= end_date:
-            if not resolver.is_off(employee, current) and current not in holidays:
-                days.append(current)
+            if current in holidays:
+                kinds[current] = DAY_HOLIDAY
+            elif resolver.is_off(employee, current):
+                kinds[current] = DAY_WEEK_OFF
+            else:
+                kinds[current] = DAY_WORKING
             current += timedelta(days=1)
-        return days
+        return kinds
+
+    def day_kinds(
+        self,
+        company_id: uuid.UUID,
+        department_id: uuid.UUID | None,
+        start_date: date,
+        end_date: date,
+        employee: Any | None = None,
+        calendar: "WorkCalendarResolver | None" = None,
+    ) -> dict[date, str]:
+        """Public for payroll's attendance resolver: :meth:`_day_kinds` with the company's
+        settings. ``calendar`` lets a caller resolving many people share one resolver."""
+        settings_row = self.settings_repo.get_by_company(company_id)
+        return self._day_kinds(
+            company_id, settings_row, department_id, start_date, end_date, employee, calendar
+        )
 
     def working_dates(
         self,
@@ -3222,12 +3854,19 @@ class LeaveService:
 
         # 5. start_date >= today, unless the caller is HR (may back-date; audited).
         from app.core.timezone import company_today
+        from app.modules.identity.service import SettingsService
 
+        leave_settings = SettingsService(self.db)
         today = company_today(self.db, company_id, now=utcnow())
         back_dated = data.start_date < today
-        if back_dated and not is_hr:
+        # Box 7 `leave.backdate_days`: how far back an employee may apply (0 = not at all).
+        backdate = int(str(leave_settings.value_for(company_id, "leave.backdate_days", employee)))
+        if back_dated and not is_hr and data.start_date < today - timedelta(days=backdate):
             raise LeaveValidationError(
-                "Cannot apply for leave in the past.", details={"field": "start_date"}
+                "Cannot apply for leave in the past."
+                if backdate == 0
+                else f"Leave can be applied for at most {backdate} days back.",
+                details={"field": "start_date"},
             )
 
         # 5b. Employees on active notice period (resignation submitted or pending separation)
@@ -3267,6 +3906,15 @@ class LeaveService:
                 )
 
         # 5c. A half day is one date; a leave stays inside one leave year.
+        if (
+            data.is_half_day
+            and str(leave_settings.value_for(company_id, "leave.half_day", employee))
+            == "not_allowed"
+        ):
+            raise ValidationError(
+                "Your company takes leave in whole days only.",
+                details={"field": "is_half_day"},
+            )
         if data.is_half_day and data.start_date != data.end_date:
             raise ValidationError(
                 "A half day leave can only be for a single date.",
@@ -4448,3 +5096,411 @@ class LeaveYearService:
         )
         self.db.commit()
         return outcome
+
+
+# ── Package 22 Part B: the HR attendance report (O42-O48) ─────────────────────────────
+
+#: The code each day state shows in a report cell (O43). The browser only colours them.
+REPORT_STATE_CODES: dict[str, tuple[str, str]] = {
+    "present": ("P", "Present"),
+    "half_day": ("HD", "Half day"),
+    "absent": ("A", "Absent"),
+    "leave": ("L", "Leave"),
+    "holiday": ("H", "Holiday"),
+    "week_off": ("WO", "Week off"),
+    "missed_punch": ("MP", "Missed punch"),
+    "awaiting_correction": ("AC", "Awaiting correction"),
+    "not_employed": ("-", "Not employed"),
+}
+REPORT_MAX_PAGE_SIZE = 200
+_TENTH = Decimal("0.1")
+_CENT = Decimal("0.01")
+
+
+class AttendanceReportService:
+    """O42-O48: every employee down, the month across, one cell per day. Every state and
+    total comes from the pay run's own resolver (``MonthAttendanceResolver``), so a cell
+    and the run can never disagree (O47). The month is resolved once per request for the
+    whole filtered population (bulk reads), then paged; the column totals cover every
+    row, not only the page."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.employee_repo = EmployeeRepository(db)
+        self.attendance_repo = AttendanceRepository(db)
+        self.leave_repo = LeaveRepository(db)
+        self.audit = AuditService(db)
+
+    # the population ------------------------------------------------------------------
+    def _population(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        start: date,
+        end: date,
+        filters: dict[str, Any],
+    ) -> list[Any]:
+        from app.modules.payroll.attendance_resolver import employed_in_month, payroll_population
+
+        allowed = AttendanceService(self.db)._resolve_scope(company_id, actor)
+        allowed_set = None if allowed is None else set(allowed)
+        people = [
+            e
+            for e in payroll_population(self.db, company_id, start, end)
+            if employed_in_month(e, start, end)
+            and (allowed_set is None or e.id in allowed_set)
+            and (
+                filters.get("department_id") is None or e.department_id == filters["department_id"]
+            )
+            and (filters.get("location_id") is None or e.location_id == filters["location_id"])
+            and (
+                filters.get("employment_type") is None
+                or str(getattr(e.employment_type, "value", e.employment_type))
+                == filters["employment_type"]
+            )
+            and (
+                filters.get("manager_id") is None or e.reporting_manager_id == filters["manager_id"]
+            )
+        ]
+        shift_id = filters.get("shift_id")
+        if shift_id is not None:
+            resolver = ShiftResolver(self.db, company_id)
+            days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+
+            def works(emp: Any) -> bool:
+                for day in days:
+                    shift = resolver.shift_on(emp, day)
+                    if shift is not None and shift.id == shift_id:
+                        return True
+                return False
+
+            people = [e for e in people if works(e)]
+        name_of = company_name_formatter(self.db, company_id)
+        people.sort(key=lambda e: (name_of(e).lower(), e.employee_code or "", str(e.id)))
+        return people
+
+    @staticmethod
+    def _period(year: int, month: int) -> tuple[date, date]:
+        import calendar
+
+        if not 1 <= month <= 12 or not 2000 <= year <= 2100:
+            raise ValidationError("Choose a month between 2000 and 2100.")
+        return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+
+    # the grid ------------------------------------------------------------------------
+    def _rows(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        year: int,
+        month: int,
+        filters: dict[str, Any],
+    ) -> tuple[date, date, list[dict[str, Any]], bool]:
+        from app.modules.payroll.attendance_resolver import (
+            DayState,
+            MonthAttendanceResolver,
+            attendance_cutoff,
+        )
+        from app.modules.payroll.repository import OvertimePolicyRepository, PayrollRunRepository
+
+        start, end = self._period(year, month)
+        people = self._population(company_id, actor, start, end, filters)
+        months = MonthAttendanceResolver(self.db, company_id).resolve_many(
+            people, start, end, lop_cutoff=attendance_cutoff(self.db, company_id, year, month)
+        )
+        overtime = OvertimePolicyRepository(self.db).overtime_hours(company_id, start, end)
+        run_lop = PayrollRunRepository(self.db).finalized_lop_days(company_id, year, month)
+        name_of = company_name_formatter(self.db, company_id)
+        rows: list[dict[str, Any]] = []
+        for emp in people:
+            m = months[emp.id]
+            cells = [
+                {
+                    "date": d.date,
+                    "state": d.state.value,
+                    "code": REPORT_STATE_CODES[d.state.value][0],
+                    "hours": None if d.hours is None else d.hours.quantize(_CENT, ROUND_HALF_UP),
+                    "lop": d.lop,
+                    "deferred": d.deferred,
+                }
+                for d in m.summary.days
+            ]
+            lop = m.lop_days.quantize(_TENTH, ROUND_HALF_UP)
+            finalized = run_lop.get(emp.id)
+            rows.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": name_of(emp),
+                    "employee_code": emp.employee_code,
+                    "department_id": emp.department_id,
+                    "cells": cells,
+                    "totals": {
+                        "present": m.days_present,
+                        "absent": Decimal(
+                            sum(1 for d in m.summary.days if d.state == DayState.absent)
+                        ),
+                        "leave": Decimal(
+                            sum(1 for d in m.summary.days if d.state == DayState.leave)
+                        ),
+                        "lop": lop,
+                        "hours": m.total_hours.quantize(_CENT, ROUND_HALF_UP),
+                        "overtime_hours": overtime.get(emp.id, Decimal("0")).quantize(
+                            _CENT, ROUND_HALF_UP
+                        ),
+                    },
+                    "run_lop_days": finalized,
+                    "lop_differs": finalized is not None and finalized != lop,
+                }
+            )
+        return start, end, rows, bool(run_lop)
+
+    @staticmethod
+    def _column_totals(start: date, end: date, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """O44: how many were present each day (a half day counts half), over every row."""
+        days = (end - start).days + 1
+        present = [Decimal("0")] * days
+        for row in rows:
+            for i, cell in enumerate(row["cells"]):
+                if cell["state"] == "present":
+                    present[i] += 1
+                elif cell["state"] == "half_day":
+                    present[i] += Decimal("0.5")
+        return [{"date": start + timedelta(days=i), "present": present[i]} for i in range(days)]
+
+    def report(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        year: int,
+        month: int,
+        filters: dict[str, Any],
+        page: int,
+        limit: int,
+    ) -> dict[str, Any]:
+        if limit < 1 or limit > REPORT_MAX_PAGE_SIZE:
+            raise ValidationError(f"Show between 1 and {REPORT_MAX_PAGE_SIZE} people a page.")
+        if page < 1:
+            raise ValidationError("The page starts at 1.")
+        start, end, rows, finalized = self._rows(company_id, actor, year, month, filters)
+        total = len(rows)
+        pages = max(1, -(-total // limit))
+        first = (page - 1) * limit
+        return {
+            "year": year,
+            "month": month,
+            "start": start,
+            "end": end,
+            "legend": [
+                {"state": state, "code": code, "label": label}
+                for state, (code, label) in REPORT_STATE_CODES.items()
+            ],
+            "rows": rows[first : first + limit],
+            "column_totals": self._column_totals(start, end, rows),
+            "finalized_run": finalized,
+            "total": total,
+            "page": page,
+            "limit": limit,
+            "pages": pages,
+        }
+
+    # one person's day ----------------------------------------------------------------
+    def day(
+        self, company_id: uuid.UUID, actor: User, employee_id: uuid.UUID, on: date
+    ) -> dict[str, Any]:
+        """O45: the drawer behind a cell: the day's state, punches, corrections and leave,
+        and who asked and who decided, in order. Someone outside the caller's report (or
+        another company) is a 404."""
+        from app.modules.payroll.attendance_resolver import (
+            MonthAttendanceResolver,
+            attendance_cutoff,
+        )
+
+        start, end = self._period(on.year, on.month)
+        allowed = AttendanceService(self.db)._resolve_scope(company_id, actor)
+        if allowed is not None and employee_id not in allowed:
+            raise NotFoundError("Employee not found.")
+        emp = self.employee_repo.get_by_id(employee_id, company_id)
+        if emp is None:
+            raise NotFoundError("Employee not found.")
+        month = MonthAttendanceResolver(self.db, company_id).resolve(
+            emp, start, end, lop_cutoff=attendance_cutoff(self.db, company_id, on.year, on.month)
+        )
+        resolved = next(d for d in month.summary.days if d.date == on)
+        name_of = company_name_formatter(self.db, company_id)
+        names: dict[uuid.UUID, str] = {}
+
+        def user_name(user_id: uuid.UUID | None) -> str | None:
+            if user_id is None:
+                return None
+            if user_id not in names:
+                person = self.employee_repo.get_by_user_id(company_id, user_id)
+                names[user_id] = name_of(person) if person is not None else "HR"
+            return names[user_id]
+
+        record = self.attendance_repo.get_by_employee_and_date(company_id, employee_id, on)
+        punches = (
+            self.attendance_repo.list_punches_for_attendance(company_id, record.id)
+            if record is not None
+            else []
+        )
+        corrections = (
+            self.attendance_repo.regularizations_for_attendance(company_id, record.id)
+            if record is not None
+            else []
+        )
+        leaves = self.leave_repo.leaves_on(company_id, employee_id, on)
+        trail: list[dict[str, Any]] = []
+        for r in corrections:
+            trail.append(
+                {
+                    "at": r.created_at,
+                    "event": "Correction asked",
+                    "by": name_of(emp),
+                    "note": r.reason,
+                }
+            )
+            if r.approved_at is not None:
+                trail.append(
+                    {
+                        "at": r.approved_at,
+                        "event": f"Correction {r.status.value}",
+                        "by": user_name(r.approved_by),
+                        "note": r.rejection_reason,
+                    }
+                )
+        for leave, type_name in leaves:
+            trail.append(
+                {
+                    "at": leave.created_at,
+                    "event": f"{type_name} asked",
+                    "by": name_of(emp),
+                    "note": None,
+                }
+            )
+            if leave.approved_at is not None:
+                trail.append(
+                    {
+                        "at": leave.approved_at,
+                        "event": f"{type_name} {leave.status.value}",
+                        "by": user_name(leave.approved_by),
+                        "note": leave.rejection_reason,
+                    }
+                )
+        trail.sort(key=lambda t: t["at"])
+        return {
+            "employee_id": emp.id,
+            "employee_name": name_of(emp),
+            "date": on,
+            "state": resolved.state.value,
+            "code": REPORT_STATE_CODES[resolved.state.value][0],
+            "hours": None
+            if resolved.hours is None
+            else resolved.hours.quantize(_CENT, ROUND_HALF_UP),
+            "lop": resolved.lop,
+            "paid_leave": resolved.paid_leave,
+            "deferred": resolved.deferred,
+            "check_in": record.check_in if record else None,
+            "check_out": record.check_out if record else None,
+            "punches": [
+                {"at": p.punched_at, "direction": p.direction.value, "source": p.source.value}
+                for p in punches
+            ],
+            "corrections": [
+                {
+                    "requested_at": r.created_at,
+                    "check_in": r.requested_check_in,
+                    "check_out": r.requested_check_out,
+                    "reason": r.reason,
+                    "status": r.status.value,
+                    "decided_by": user_name(r.approved_by),
+                    "decided_at": r.approved_at,
+                }
+                for r in corrections
+            ],
+            "leaves": [
+                {
+                    "leave_type": type_name,
+                    "status": leave.status.value,
+                    "start_date": leave.start_date,
+                    "end_date": leave.end_date,
+                    "is_half_day": leave.is_half_day,
+                    "decided_by": user_name(leave.approved_by),
+                    "decided_at": leave.approved_at,
+                }
+                for leave, type_name in leaves
+            ],
+            "trail": trail,
+        }
+
+    # export --------------------------------------------------------------------------
+    def export_csv(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        year: int,
+        month: int,
+        filters: dict[str, Any],
+        layout: str,
+    ) -> str:
+        """O46: ``grid`` is the screen (codes, row totals, the present count under each
+        day); ``breakdown`` is one line per person and day."""
+        import csv
+        import io
+
+        from app.core.csv_safety import csv_safe_cell
+
+        if layout not in ("grid", "breakdown"):
+            raise ValidationError("Choose grid or breakdown.", details={"field": "layout"})
+        start, end, rows, _ = self._rows(company_id, actor, year, month, filters)
+        buf = io.StringIO()
+        out = csv.writer(buf)
+
+        def write(cells: list[Any]) -> None:
+            out.writerow([csv_safe_cell("" if c is None else c) for c in cells])
+
+        totals = ["Present", "Absent", "Leave", "LOP days", "Hours", "Overtime hours"]
+        keys = ["present", "absent", "leave", "lop", "hours", "overtime_hours"]
+        if layout == "grid":
+            days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+            write(["Employee", "Code", *[d.isoformat() for d in days], *totals])
+            for row in rows:
+                write(
+                    [
+                        row["employee_name"],
+                        row["employee_code"],
+                        *[c["code"] for c in row["cells"]],
+                        *[row["totals"][k] for k in keys],
+                    ]
+                )
+            write(
+                [
+                    "Present each day",
+                    "",
+                    *[c["present"] for c in self._column_totals(start, end, rows)],
+                ]
+            )
+        else:
+            write(["Employee", "Code", "Date", "State", "Hours", "LOP days", "After cut-off"])
+            for row in rows:
+                for c in row["cells"]:
+                    write(
+                        [
+                            row["employee_name"],
+                            row["employee_code"],
+                            c["date"].isoformat(),
+                            REPORT_STATE_CODES[c["state"]][1],
+                            c["hours"],
+                            c["lop"],
+                            "yes" if c["deferred"] else "",
+                        ]
+                    )
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="ATTENDANCE_REPORT_EXPORTED",
+            entity_type="attendance_report",
+            entity_id=None,
+            details={"year": year, "month": month, "layout": layout, "rows": len(rows)},
+        )
+        self.db.commit()
+        return buf.getvalue()

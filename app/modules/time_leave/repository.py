@@ -32,6 +32,7 @@ from app.modules.time_leave.models import (
     RegularizationStatus,
     Shift,
     ShiftDayOverride,
+    ShiftRosterChange,
     ShiftRotation,
     ShiftRotationAssignment,
     WorkCalendar,
@@ -108,6 +109,81 @@ class AttendanceRepository:
             )
         ).all()
         return {row_date: (worked, span) for row_date, worked, span in rows}
+
+    def month_rows(
+        self,
+        company_id: uuid.UUID,
+        employee_ids: list[uuid.UUID],
+        start_date: date,
+        end_date: date,
+    ) -> dict[uuid.UUID, dict[date, tuple[AttendanceStatus, Decimal | None, Decimal | None]]]:
+        """Package 22 (O47): status, worked and span hours of many people's live attendance
+        rows in one query, by employee and date. The attendance resolver's only read."""
+        out: dict[
+            uuid.UUID, dict[date, tuple[AttendanceStatus, Decimal | None, Decimal | None]]
+        ] = {employee_id: {} for employee_id in employee_ids}
+        if not employee_ids:
+            return out
+        rows = self.db.execute(
+            select(
+                Attendance.employee_id,
+                Attendance.date,
+                Attendance.status,
+                Attendance.worked_hours,
+                Attendance.span_hours,
+            ).where(
+                Attendance.company_id == company_id,
+                Attendance.employee_id.in_(employee_ids),
+                Attendance.date >= start_date,
+                Attendance.date <= end_date,
+                Attendance.deleted_at.is_(None),
+            )
+        ).all()
+        for employee_id, row_date, status, worked, span in rows:
+            out[employee_id][row_date] = (status, worked, span)
+        return out
+
+    def count_open_regularizations_in_month(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int
+    ) -> int:
+        """Package 22 (box 5): a person's pending or approved correction requests for days
+        in one month (a rejected or withdrawn one does not count)."""
+        import calendar
+
+        first = date(year, month, 1)
+        last = date(year, month, calendar.monthrange(year, month)[1])
+        return int(
+            self.db.scalar(
+                select(func.count(AttendanceRegularizationRequest.id))
+                .join(Attendance, Attendance.id == AttendanceRegularizationRequest.attendance_id)
+                .where(
+                    AttendanceRegularizationRequest.company_id == company_id,
+                    AttendanceRegularizationRequest.employee_id == employee_id,
+                    AttendanceRegularizationRequest.deleted_at.is_(None),
+                    AttendanceRegularizationRequest.status.in_(
+                        (RegularizationStatus.pending, RegularizationStatus.approved)
+                    ),
+                    Attendance.date >= first,
+                    Attendance.date <= last,
+                )
+            )
+            or 0
+        )
+
+    def regularizations_for_attendance(
+        self, company_id: uuid.UUID, attendance_id: uuid.UUID
+    ) -> list[AttendanceRegularizationRequest]:
+        """Package 22 (O45): every correction asked for one attendance day, oldest first."""
+        return list(
+            self.db.scalars(
+                select(AttendanceRegularizationRequest)
+                .where(
+                    AttendanceRegularizationRequest.company_id == company_id,
+                    AttendanceRegularizationRequest.attendance_id == attendance_id,
+                )
+                .order_by(AttendanceRegularizationRequest.created_at.asc())
+            ).all()
+        )
 
     def list_punches_for_attendance(
         self, company_id: uuid.UUID, attendance_id: uuid.UUID
@@ -680,11 +756,67 @@ class ShiftRotationRepository:
             )
         )
 
+    # Package 22 (O38): roster-grid changes ---------------------------------------------
+    def open_changes(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], start: date, end: date
+    ) -> list[ShiftRosterChange]:
+        """Draft and pending changes of these people in the range."""
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(ShiftRosterChange).where(
+                    ShiftRosterChange.company_id == company_id,
+                    ShiftRosterChange.employee_id.in_(employee_ids),
+                    ShiftRosterChange.date >= start,
+                    ShiftRosterChange.date <= end,
+                    ShiftRosterChange.status.in_(("draft", "pending")),
+                    ShiftRosterChange.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def get_change(self, company_id: uuid.UUID, change_id: uuid.UUID) -> ShiftRosterChange | None:
+        return self.db.scalar(
+            select(ShiftRosterChange).where(
+                ShiftRosterChange.id == change_id,
+                ShiftRosterChange.company_id == company_id,
+                ShiftRosterChange.deleted_at.is_(None),
+            )
+        )
+
+    def swap_rows(self, company_id: uuid.UUID, swap_id: uuid.UUID) -> list[ShiftRosterChange]:
+        return list(
+            self.db.scalars(
+                select(ShiftRosterChange)
+                .where(
+                    ShiftRosterChange.company_id == company_id,
+                    ShiftRosterChange.swap_id == swap_id,
+                    ShiftRosterChange.deleted_at.is_(None),
+                )
+                .order_by(ShiftRosterChange.created_at)
+            )
+        )
+
+    def open_change_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, on: date
+    ) -> ShiftRosterChange | None:
+        return self.db.scalar(
+            select(ShiftRosterChange).where(
+                ShiftRosterChange.company_id == company_id,
+                ShiftRosterChange.employee_id == employee_id,
+                ShiftRosterChange.date == on,
+                ShiftRosterChange.status.in_(("draft", "pending")),
+                ShiftRosterChange.deleted_at.is_(None),
+            )
+        )
+
     def roster_employees(
         self,
         company_id: uuid.UUID,
         department_id: uuid.UUID | None,
         allowed_ids: list[uuid.UUID] | None,
+        location_id: uuid.UUID | None = None,
     ) -> list[Employee]:
         stmt = select(Employee).where(
             Employee.company_id == company_id,
@@ -693,6 +825,8 @@ class ShiftRotationRepository:
         )
         if department_id is not None:
             stmt = stmt.where(Employee.department_id == department_id)
+        if location_id is not None:
+            stmt = stmt.where(Employee.location_id == location_id)
         if allowed_ids is not None:
             stmt = stmt.where(Employee.id.in_(allowed_ids))
         return list(
@@ -1188,88 +1322,53 @@ class LeaveRepository:
         ).all()
         return [(leave, bool(is_paid)) for leave, is_paid in rows]
 
-    def sum_approved_lop_days(
-        self,
-        company_id: uuid.UUID,
-        employee_id: uuid.UUID,
-        month_start: date,
-        month_end: date,
-    ) -> Decimal:
-        """Sum of approved *unpaid* leave days that fall within [month_start, month_end].
-
-        Uses GREATEST/LEAST to intersect each leave record's date range with the
-        payroll month boundary — correctly handles cross-month leaves such as
-        March 28 → April 3 (counts only the March portion in March's pay run).
-        """
-        stmt = (
-            select(Leave)
-            .join(LeaveType, Leave.leave_type_id == LeaveType.id)
+    def leaves_on(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, day: date
+    ) -> list[tuple[Leave, str]]:
+        """Package 22 (O45): every leave request covering one day, any status, with its
+        leave type's name."""
+        rows = self.db.execute(
+            select(Leave, LeaveType.name)
+            .join(LeaveType, LeaveType.id == Leave.leave_type_id)
             .where(
                 Leave.company_id == company_id,
                 Leave.employee_id == employee_id,
+                Leave.start_date <= day,
+                Leave.end_date >= day,
                 Leave.deleted_at.is_(None),
-                Leave.status == LeaveStatus.approved,
-                LeaveType.is_paid.is_(False),
-                # Overlap: leave touches the payroll month
-                Leave.start_date <= month_end,
-                Leave.end_date >= month_start,
             )
-        )
-        leaves = list(self.db.scalars(stmt).all())
+            .order_by(Leave.created_at.asc())
+        ).all()
+        return [(leave, name) for leave, name in rows]
 
-        total = Decimal("0.0")
-        for leave in leaves:
-            # Clamp each leave to the payroll month boundary
-            clamped_start = max(leave.start_date, month_start)
-            clamped_end = min(leave.end_date, month_end)
-            if clamped_start > clamped_end:
-                continue
-            # Proportional share: use ratio of clamped days to full leave days
-            full_span = (leave.end_date - leave.start_date).days + 1
-            clamped_span = (clamped_end - clamped_start).days + 1
-            if full_span > 0:
-                ratio = Decimal(clamped_span) / Decimal(full_span)
-                total += (leave.total_days * ratio).quantize(Decimal("0.5"))
-        return total
-
-    def sum_approved_paid_leave_days(
+    def approved_overlapping_many(
         self,
         company_id: uuid.UUID,
-        employee_id: uuid.UUID,
-        month_start: date,
-        month_end: date,
-    ) -> Decimal:
-        """Sum of approved *paid* leave days within [month_start, month_end].
-
-        Uses the same cross-month intersection logic as sum_approved_lop_days.
-        """
-        stmt = (
-            select(Leave)
+        employee_ids: list[uuid.UUID],
+        start_date: date,
+        end_date: date,
+    ) -> dict[uuid.UUID, list[tuple[Leave, bool]]]:
+        """Package 22 (O47): :meth:`list_approved_overlapping` for many people in one
+        query, in the same order per person (start date)."""
+        out: dict[uuid.UUID, list[tuple[Leave, bool]]] = {i: [] for i in employee_ids}
+        if not employee_ids:
+            return out
+        rows = self.db.execute(
+            select(Leave, LeaveType.is_paid)
             .join(LeaveType, Leave.leave_type_id == LeaveType.id)
             .where(
                 Leave.company_id == company_id,
-                Leave.employee_id == employee_id,
+                Leave.employee_id.in_(employee_ids),
                 Leave.deleted_at.is_(None),
                 Leave.status == LeaveStatus.approved,
-                LeaveType.is_paid.is_(True),
-                Leave.start_date <= month_end,
-                Leave.end_date >= month_start,
+                Leave.start_date <= end_date,
+                Leave.end_date >= start_date,
             )
-        )
-        leaves = list(self.db.scalars(stmt).all())
-
-        total = Decimal("0.0")
-        for leave in leaves:
-            clamped_start = max(leave.start_date, month_start)
-            clamped_end = min(leave.end_date, month_end)
-            if clamped_start > clamped_end:
-                continue
-            full_span = (leave.end_date - leave.start_date).days + 1
-            clamped_span = (clamped_end - clamped_start).days + 1
-            if full_span > 0:
-                ratio = Decimal(clamped_span) / Decimal(full_span)
-                total += (leave.total_days * ratio).quantize(Decimal("0.5"))
-        return total
+            .order_by(Leave.start_date)
+        ).all()
+        for leave, is_paid in rows:
+            out[leave.employee_id].append((leave, bool(is_paid)))
+        return out
 
     def create(self, **kwargs) -> Leave:
         leave = Leave(**kwargs)
@@ -1526,6 +1625,27 @@ class AttendancePolicyRepository:
             )
         )
         return Decimal(total or 0)
+
+    def lop_days_for_many(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], month: date
+    ) -> dict[uuid.UUID, Decimal]:
+        """Package 22 (O47): :meth:`lop_days_for` for many people in one query."""
+        out = {employee_id: Decimal("0") for employee_id in employee_ids}
+        if not employee_ids:
+            return out
+        rows = self.db.execute(
+            select(AttendancePenalty.employee_id, func.sum(AttendancePenalty.lop_days))
+            .where(
+                AttendancePenalty.company_id == company_id,
+                AttendancePenalty.employee_id.in_(employee_ids),
+                AttendancePenalty.month == month,
+                AttendancePenalty.deleted_at.is_(None),
+            )
+            .group_by(AttendancePenalty.employee_id)
+        ).all()
+        for employee_id, total in rows:
+            out[employee_id] = Decimal(total or 0)
+        return out
 
 
 class WorkCalendarRepository:

@@ -291,10 +291,20 @@ class ContactPrivacyService:
             share_mobile=emp.share_mobile,
         )
 
-    def celebrations(self, actor: User, days: int = 7) -> list[CelebrationItem]:
+    def celebrations(self, actor: User, days: int | None = None) -> list[CelebrationItem]:
+        """Birthdays and work anniversaries in the next ``days`` (box 13
+        ``calendar.celebration_days_ahead`` when not given). Box 13's
+        ``calendar.birthdays`` / ``calendar.anniversaries`` can leave either out, and they
+        act only while the matching privacy setting lets colleagues see it (S68)."""
         svc = SettingsService(self.db)
+        if days is None:
+            days = int(str(svc.value(actor.company_id, "calendar.celebration_days_ahead")))
         bday_rule = str(svc.value(actor.company_id, "privacy.birthday"))
         anniv_rule = str(svc.value(actor.company_id, "privacy.work_anniversary"))
+        if str(svc.value(actor.company_id, "calendar.birthdays")) == "hidden":
+            bday_rule = "hidden"
+        if str(svc.value(actor.company_id, "calendar.anniversaries")) == "hidden":
+            anniv_rule = "hidden"
         if bday_rule == "hidden" and anniv_rule == "hidden":
             return []
 

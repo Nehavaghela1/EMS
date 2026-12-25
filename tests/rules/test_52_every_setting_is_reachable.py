@@ -83,6 +83,31 @@ ALLOW_LIST: dict[str, str] = {
             "data.mask_aadhaar_visible",
         )
     },
+    # Package 22: the shift roster rules and boxes 5, 7 and 13 are drawn by the settings
+    # engine from the catalogue; no hand-written page names these keys.
+    **{
+        key: f"Settings engine: /settings/box/{SETTINGS[key].box}/{SETTINGS[key].page}."
+        for key in (
+            "shift.roster_change_mode",
+            "shift.published_change_by",
+            "shift.publish_ahead_days",
+            "shift.min_rest_hours",
+            "shift.max_consecutive_days",
+            "shift.swap_approval",
+            "shift.swap_same_department",
+            "shift.night_window_start",
+            "shift.night_window_end",
+            "shift.night_allowance_min_hours",
+            "attendance.regularization_max_age_days",
+            "attendance.regularizations_per_month",
+            "attendance.missed_punch_pay",
+            "leave.backdate_days",
+            "leave.half_day",
+            "calendar.celebration_days_ahead",
+            "calendar.birthdays",
+            "calendar.anniversaries",
+        )
+    },
 }
 
 

@@ -5,7 +5,7 @@ import uuid
 from calendar import monthrange
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -77,11 +77,8 @@ from app.modules.hr.repository import (
     EmployeeSectionRepository,
 )
 from app.modules.identity.models import (
-    AttendancePayMode,
-    PayrollWorkingDaysBasis,
     User,
     UserRole,
-    WorkedHoursBasis,
 )
 from app.modules.identity.repository import (
     CompanyRepository,
@@ -89,6 +86,13 @@ from app.modules.identity.repository import (
     UserRepository,
 )
 from app.modules.identity.service import CompanySettingsReader, SettingsService
+from app.modules.payroll.attendance_resolver import (
+    MonthAttendance,
+    MonthAttendanceResolver,
+    approved_last_working_date,
+    employed_in_month,
+    payroll_population,
+)
 from app.modules.payroll.models import (
     CalculationType,
     EmployeeBankAccount,
@@ -192,7 +196,7 @@ from app.modules.payroll.schemas import (
 )
 from app.modules.payroll.xlsx_export import generate_annual_earnings_xlsx
 from app.modules.platform.service import AuditService, NotificationService
-from app.modules.time_leave.models import AttendanceStatus, Leave
+from app.modules.time_leave.models import AttendanceStatus
 from app.modules.time_leave.repository import AttendanceRepository, LeaveRepository
 from app.modules.time_leave.service import (
     LeaveService,
@@ -1800,108 +1804,6 @@ CANNOT_APPROVE_OWN_RUN = "You cannot approve a payroll run that you created."
 
 
 @dataclass(frozen=True)
-class AttendanceSummary:
-    lop_days: Decimal
-    absent_days: Decimal
-    half_days: Decimal
-    paid_leave_days: Decimal
-    # The loss of pay of each date, so that a month split across salary rows charges every
-    # such day at the daily rate of the segment that contains it (5.3 / 5.4, B3).
-    lop_by_date: tuple[tuple[date, Decimal], ...] = ()
-
-
-@dataclass(frozen=True)
-class MonthAttendance:
-    """What `_month_attendance` works out for one employee and month."""
-
-    working_days: Decimal
-    working_dates: list[date]
-    summary: AttendanceSummary
-    lop_days: Decimal
-    lop_by_date: tuple[tuple[date, Decimal], ...]
-
-
-def summarise_attendance(
-    *,
-    month_start: date,
-    month_end: date,
-    working_dates: list[date],
-    joined_on: date,
-    last_working_date: date | None,
-    attendance: dict[date, AttendanceStatus],
-    leaves: list[tuple[Leave, bool]],
-    attendance_exempt: bool,
-    pay_mode: AttendancePayMode = AttendancePayMode.fixed,
-    worked_hours_basis: WorkedHoursBasis = WorkedHoursBasis.intervals,
-    full_day_hours: Decimal = Decimal("8"),
-    attendance_hours: dict[date, tuple[Decimal | None, Decimal | None]] | None = None,
-    lop_cutoff: date | None = None,
-) -> AttendanceSummary:
-    """Loss of pay for one employee and month, one date at a time so that no date is counted
-    twice. A calendar day before joining or after the approved last working date is loss of
-    pay. On a working date, an approved leave decides (unpaid = loss of pay, paid = none) and
-    attendance is not looked at; otherwise a missing or `absent` row is a full day and a
-    `half_day` row half a day. Weekends and holidays are never loss of pay. Mispunch and
-    pending_regularization rows are not deducted.
-
-    WP40: with `lop_cutoff`, a date after it while employed is not loss of pay this month
-    (absence and unpaid leave there are recovered by the next run's correction); days
-    before joining or after leaving still are."""
-    working = set(working_dates)
-    leave_on: dict[date, tuple[bool, Decimal]] = {}
-    for leave, is_paid in leaves:
-        fraction = _HALF if leave.is_half_day else _ONE
-        day = max(leave.start_date, month_start)
-        stop = min(leave.end_date, month_end)
-        while day <= stop:
-            leave_on.setdefault(day, (is_paid, fraction))
-            day += timedelta(days=1)
-
-    lop = absent = half = paid_leave = _ZERO
-    lop_dates: list[tuple[date, Decimal]] = []
-    day = month_start
-    while day <= month_end:
-        lop_before = lop
-        if day < joined_on or (last_working_date is not None and day > last_working_date):
-            lop += _ONE
-        elif lop_cutoff is not None and day > lop_cutoff:
-            pass  # after the attendance cut-off: settled by next month's correction
-        elif day in working:
-            covered = leave_on.get(day)
-            if covered is not None:
-                is_paid, fraction = covered
-                if is_paid:
-                    paid_leave += fraction
-                else:
-                    lop += fraction
-            elif not attendance_exempt:
-                status = attendance.get(day)
-                if status is None or status == AttendanceStatus.absent:
-                    lop += _ONE
-                    absent += _ONE
-                elif status == AttendanceStatus.half_day:
-                    lop += _HALF
-                    half += _ONE
-                elif (
-                    status == AttendanceStatus.present
-                    and pay_mode == AttendancePayMode.hourly_prorata
-                    and attendance_hours is not None
-                    and full_day_hours > _ZERO
-                ):
-                    worked, span = attendance_hours.get(day, (None, None))
-                    hours = worked if worked_hours_basis == WorkedHoursBasis.intervals else span
-                    if hours is not None and hours < full_day_hours:
-                        shortfall = ((full_day_hours - hours) / full_day_hours).quantize(
-                            Decimal("0.0001"), rounding=ROUND_HALF_UP
-                        )
-                        lop += max(_ZERO, min(_ONE, shortfall))
-        if lop != lop_before:
-            lop_dates.append((day, lop - lop_before))
-        day += timedelta(days=1)
-    return AttendanceSummary(lop, absent, half, paid_leave, tuple(lop_dates))
-
-
-@dataclass(frozen=True)
 class MonthRates:
     """What a payroll month needs, resolved on the first day of that month."""
 
@@ -2397,10 +2299,9 @@ class PayrollRunService:
     def _lop_cutoff(self, company_id: uuid.UUID, year: int, month: int) -> date | None:
         """WP40: the attendance cut-off date of the month (setting
         `payroll.attendance_cutoff_day`), None when it is 0 (the month end)."""
-        from app.modules.identity.service import SettingsService
+        from app.modules.payroll.attendance_resolver import attendance_cutoff
 
-        day = int(SettingsService(self.db).value(company_id, "payroll.attendance_cutoff_day"))
-        return date(year, month, day) if day else None
+        return attendance_cutoff(self.db, company_id, year, month)
 
     def _pay_date(self, company_id: uuid.UUID, year: int, month: int) -> date:
         """WP40: the run's pay date from the settings `payroll.pay_day_rule` and
@@ -2727,10 +2628,7 @@ class PayrollRunService:
 
         for emp in employees:
             # Not employed at all in this month: nothing to pay.
-            last_working_date = self._approved_last_working_date(emp)
-            if emp.hire_date > month_end or (
-                last_working_date is not None and last_working_date < month_start
-            ):
+            if not employed_in_month(emp, month_start, month_end):
                 skipped.append({"employee_id": str(emp.id), "reason": "not_employed_in_month"})
                 continue
             # 8.2: a leaver whose settled full and final already paid this month's salary.
@@ -2771,17 +2669,14 @@ class PayrollRunService:
             component_specs = self._component_specs(structure)
 
             # ── Attendance and loss of pay (one helper: the run and the 8.7 corrections) ──
-            settings = self.settings_repo.get_by_company(company_id)
-            month_att = self._month_attendance(
-                company_id, emp, settings, month_start, month_end, last_working_date, lop_cutoff
-            )
+            month_att = self._month_attendance(company_id, emp, month_start, month_end, lop_cutoff)
             working_days = month_att.working_days
             summary = month_att.summary
             lop_days = month_att.lop_days
             paid_leave_days = summary.paid_leave_days
             absent_days = summary.absent_days
             lop_by_date = month_att.lop_by_date
-            present_days = max(Decimal("0.0"), working_days - lop_days - paid_leave_days)
+            present_days = month_att.paid_days
 
             # ── Reimbursements: approved, not yet locked to any run ───────────
             # IMPORTANT: reimbursements are tax-free expense paybacks. They are
@@ -3282,82 +3177,15 @@ class PayrollRunService:
         self,
         company_id: uuid.UUID,
         emp: Employee,
-        settings: Any,
         month_start: date,
         month_end: date,
-        last_working_date: date | None,
         lop_cutoff: date | None = None,
     ) -> "MonthAttendance":
-        """One employee's working days and loss of pay for a month, as a run computes them:
-        attendance, approved leave, joining and leaving, and settled penalties (8.2).
-        WP40: `lop_cutoff` (the run only) leaves out unpaid days after the cut-off day."""
-        last_day = month_end.day
-        emp_working_dates = self.leave_service.working_dates(
-            company_id, emp.department_id, month_start, month_end, emp
+        """One employee's working days and loss of pay for a month, as a run computes them.
+        O47: the one resolver the HR attendance report also calls."""
+        return MonthAttendanceResolver(self.db, company_id).resolve(
+            emp, month_start, month_end, lop_cutoff=lop_cutoff
         )
-        basis = (
-            getattr(settings, "payroll_working_days_basis", None)
-            or PayrollWorkingDaysBasis.calendar_days
-        )
-        if basis == PayrollWorkingDaysBasis.calendar_days:
-            working_days = Decimal(str(last_day))
-        elif basis == PayrollWorkingDaysBasis.working_days:
-            working_days = Decimal(str(len(emp_working_dates)))
-        elif basis == PayrollWorkingDaysBasis.fixed_30:
-            working_days = Decimal("30.0")
-        else:
-            raise ValueError(f"Unsupported payroll working days basis: {basis}")
-
-        summary = summarise_attendance(
-            month_start=month_start,
-            month_end=month_end,
-            working_dates=emp_working_dates,
-            joined_on=emp.hire_date,
-            last_working_date=self._approved_last_working_date(emp),
-            attendance=self.attendance_repo.status_by_date(
-                company_id, emp.id, month_start, month_end
-            ),
-            leaves=self.leave_repo.list_approved_overlapping(
-                company_id, emp.id, month_start, month_end
-            ),
-            attendance_exempt=emp.is_attendance_exempt,
-            pay_mode=(
-                AttendancePayMode(emp.attendance_pay_mode)
-                if getattr(emp, "attendance_pay_mode", None) is not None
-                else AttendancePayMode(
-                    str(SettingsService(self.db).value_for(company_id, "attendance.pay_mode", emp))
-                )
-            ),
-            worked_hours_basis=WorkedHoursBasis(
-                str(
-                    SettingsService(self.db).value_for(
-                        company_id, "attendance.worked_hours_basis", emp
-                    )
-                )
-            ),
-            full_day_hours=Decimal(
-                str(
-                    SettingsService(self.db).value_for(company_id, "attendance.full_day_hours", emp)
-                )
-            ),
-            attendance_hours=self.attendance_repo.hours_by_date(
-                company_id, emp.id, month_start, month_end
-            ),
-            lop_cutoff=lop_cutoff,
-        )
-        lop_days = summary.lop_days
-        lop_by_date = summary.lop_by_date
-        # 8.2: loss of pay from the month's settled attendance penalties (7.1), never
-        # more than the days still paid. It is charged on the last day employed.
-        penalty_lop = min(
-            self.penalty_repo.lop_days_for(company_id, emp.id, month_start),
-            max(_ZERO, working_days - lop_days - summary.paid_leave_days),
-        )
-        if penalty_lop > 0:
-            lop_days += penalty_lop
-            charged_on = min(last_working_date or month_end, month_end)
-            lop_by_date = (*lop_by_date, (charged_on, penalty_lop))
-        return MonthAttendance(working_days, emp_working_dates, summary, lop_days, lop_by_date)
 
     def _held(self, company_id: uuid.UUID, employee_id: uuid.UUID, month_start: date) -> bool:
         """8.4: an unreleased hold on this employee's salary for the month."""
@@ -3385,7 +3213,6 @@ class PayrollRunService:
         half day 0.5), as one automatic one-off earning per employee. HR may overwrite or
         dismiss it like overtime. Nobody on an allowance-bearing shift gets no line."""
         from app.modules.payroll.models import PayrollAdjustment
-        from app.modules.time_leave.models import AttendanceStatus
         from app.modules.time_leave.service import ShiftResolver
 
         resolver = ShiftResolver(self.db, company_id)
@@ -3401,6 +3228,16 @@ class PayrollRunService:
             AttendanceStatus.present: Decimal("1"),
             AttendanceStatus.half_day: Decimal("0.5"),
         }
+        from app.modules.time_leave.shift_rules import earns_night_allowance, shift_interval
+
+        settings_svc = SettingsService(self.db)
+        night_start = time.fromisoformat(
+            str(settings_svc.value(company_id, "shift.night_window_start"))
+        )
+        night_end = time.fromisoformat(
+            str(settings_svc.value(company_id, "shift.night_window_end"))
+        )
+        night_min = Decimal(str(settings_svc.value(company_id, "shift.night_allowance_min_hours")))
         out: list[dict[str, Any]] = []
         for employee_id in self.attendance_repo.employee_ids_worked_between(company_id, start, end):
             emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
@@ -3424,9 +3261,19 @@ class PayrollRunService:
             parts: list[str] = []
             for shift_id, days in days_by_shift.items():
                 shift = shift_by_id[shift_id]
-                per_day = (shift.shift_allowance or Decimal("0")) + (
+                # Package 22, box 6: the night allowance only when the shift spends the
+                # company's minimum hours inside its night window (0: always, as before).
+                night = (
                     shift.night_allowance or Decimal("0")
+                    if earns_night_allowance(
+                        shift_interval(emp.id, start, shift.start_time, shift.end_time),
+                        night_start,
+                        night_end,
+                        night_min,
+                    )
+                    else Decimal("0")
                 )
+                per_day = (shift.shift_allowance or Decimal("0")) + night
                 if per_day <= 0:
                     continue
                 amount += per_day * days
@@ -3550,9 +3397,7 @@ class PayrollRunService:
             bases = self._wage_bases(company_id, emp.id, year, month, end)
             if bases is None:
                 continue
-            att = self._month_attendance(
-                company_id, emp, settings, start, end, self._approved_last_working_date(emp)
-            )
+            att = self._month_attendance(company_id, emp, start, end)
             if att.working_days <= 0:
                 continue
             rate = bases[policy.wage_base] / att.working_days / full_day
@@ -3614,7 +3459,6 @@ class PayrollRunService:
         if int(SettingsService(self.db).value(company_id, "payroll.attendance_cutoff_day")):
             months_back = max(months_back, 1)
         target = date(year, month, 1)
-        settings = self.settings_repo.get_by_company(company_id)
         out: list[dict[str, Any]] = []
         for back in range(1, months_back + 1):
             index = year * 12 + (month - 1) - back
@@ -3632,9 +3476,7 @@ class PayrollRunService:
                     EmploymentType.freelancer,
                 ):
                     continue  # paid by the hour, not by days
-                att = self._month_attendance(
-                    company_id, emp, settings, m_start, m_end, self._approved_last_working_date(emp)
-                )
+                att = self._month_attendance(company_id, emp, m_start, m_end)
                 baseline = item.lop_days + self.adjustment_repo.settled_lop_delta(item.id)
                 delta = att.lop_days - baseline
                 pending = self.adjustment_repo.pending_auto(
@@ -3804,34 +3646,9 @@ class PayrollRunService:
                     employees.append(found)
             return employees
 
-        employees = []
-        page = 1
-        while True:
-            batch, _, pages = self.employee_repo.list_employees(
-                company_id=company_id,
-                q=None,
-                department_id=None,
-                is_active=True,
-                level=None,
-                employment_type=None,
-                reporting_manager_id=None,
-                sort=None,
-                page_params=PageParams(page=page, limit=1000),
-            )
-            employees.extend(batch)
-            if page >= pages:
-                # 8.2: people who left during the month are inactive by now, but their final
-                # month is still paid by this run.
-                start = date(data.year, data.month, 1)
-                end = date(data.year, data.month, monthrange(data.year, data.month)[1])
-                seen = {e.id for e in employees}
-                employees.extend(
-                    e
-                    for e in self.repo.leavers_in_month(company_id, start, end)
-                    if e.id not in seen
-                )
-                return employees
-            page += 1
+        start = date(data.year, data.month, 1)
+        end = date(data.year, data.month, monthrange(data.year, data.month)[1])
+        return payroll_population(self.db, company_id, start, end)
 
     def _leaver_in_month(
         self, company_id: uuid.UUID, employee_id: uuid.UUID, data: PayrollRunCreateRequest
@@ -3848,9 +3665,7 @@ class PayrollRunService:
 
     @staticmethod
     def _approved_last_working_date(emp: Employee) -> date | None:
-        if emp.resignation_status == ResignationStatus.approved:
-            return emp.last_working_date
-        return None
+        return approved_last_working_date(emp)
 
     def list_runs(
         self, company_id: uuid.UUID, page_params: PageParams, status: PayrollRunStatus | None = None
