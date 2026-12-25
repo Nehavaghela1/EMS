@@ -21,10 +21,10 @@ from app.db.seed.tax_slabs import seed_tax_slabs
 from app.modules.payroll.models import (
     PayrollAdjustment,
     PayrollDeductionRecovery,
-    StatutoryConfig,
 )
 from tests.conftest import TenantContext
 from tests.rules.test_5_4_payroll_runs import _fill, _month_back, _post_run, _staff, _structure
+from tests.settings_helpers import set_company_setting
 
 RUNS = "/api/v1/payroll/runs"
 PLANS = "/api/v1/payroll/recoveries"
@@ -126,10 +126,9 @@ def test_the_floor_caps_the_instalment(client: TestClient, db: Session, company_
         200,
         204,
     )
-    bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
-    cfg = db.query(StatutoryConfig).filter_by(company_id=company_a.company_id).one()
-    cfg.min_net_pay_floor = plain_net - Decimal("500.00")
-    db.commit()
+    set_company_setting(
+        db, company_a.company_id, payroll__min_net_pay_floor=str(plain_net - Decimal("500.00"))
+    )
     plan_id = _plan(client, company_a, a["id"], "6000", 3)
 
     run = _post_run(client, company_a.hr_headers, year, month).json()

@@ -20,10 +20,10 @@ from app.modules.payroll.models import (
     PayrollRun,
     PayrollRunStatus,
     PayrollRunType,
-    StatutoryConfig,
 )
 from app.modules.platform.models import AuditLog
 from tests.conftest import TenantContext, _make_user_headers
+from tests.settings_helpers import set_company_setting
 
 API = "/api/v1/payroll"
 
@@ -50,11 +50,7 @@ def _run(
 
 
 def _window(db: Session, tenant: TenantContext, window: str) -> None:
-    bind_tenant_to_session(db, company_id=tenant.company_id, is_platform_admin=False)
-    cfg = db.query(StatutoryConfig).filter_by(company_id=tenant.company_id).one()
-    cfg.unlock_window = window
-    cfg.unlock_requires_approval = False
-    db.commit()
+    set_company_setting(db, tenant.company_id, payroll__unlock_window=window)
 
 
 def _payslips_released(db: Session, tenant: TenantContext, run_id: uuid.UUID) -> None:

@@ -329,6 +329,9 @@ class PayrunStepsService:
             raise ConflictError("This bonus is already in a payroll run and cannot be changed.")
 
         bonus.pay_action = pay_action
+        if remainder_action is None:
+            # Package 23 (box 10): the company's default for the unpaid part.
+            remainder_action = self._setting(company_id, "payroll.bonus_remainder_default")
         if comment is not None:
             bonus.comment = comment
 
@@ -415,9 +418,39 @@ class PayrunStepsService:
         actor_id: UUID | None = None,
     ) -> PayrollDeductionRecovery:
         self._require_employee(company_id, employee_id)
+        row = self.build_recovery(
+            company_id,
+            employee_id,
+            origin_type,
+            origin_id,
+            total_amount,
+            instalment_count,
+            remainder_action=remainder_action,
+            comment=comment,
+            actor_id=actor_id,
+        )
+        self.db.commit()
+        self.repo.refresh(row)
+        return row
+
+    def build_recovery(
+        self,
+        company_id: UUID,
+        employee_id: UUID,
+        origin_type: str,
+        origin_id: str,
+        total_amount: Decimal,
+        instalment_count: int,
+        remainder_action: str = "carry_forward",
+        comment: str | None = None,
+        actor_id: UUID | None = None,
+    ) -> PayrollDeductionRecovery:
+        """A recovery plan, flushed and audited but NOT committed: the caller owns the
+        commit (the asset damage decision adds its plan in its own transaction)."""
         total = _q2(Decimal(total_amount))
         if total <= Decimal("0") or instalment_count <= 0:
             raise ValidationError("Total amount and instalment count must be positive.")
+        self._check_instalment_limit(company_id, instalment_count)
         inst = _q2(total / Decimal(instalment_count))
         row = PayrollDeductionRecovery(
             company_id=company_id,
@@ -443,8 +476,6 @@ class PayrunStepsService:
             row.id,
             {"employee_id": str(employee_id), "instalment_count": instalment_count},
         )
-        self.db.commit()
-        self.repo.refresh(row)
         return row
 
     def apply_recovery_instalment(
@@ -510,9 +541,23 @@ class PayrunStepsService:
             rec.outstanding = _q2(rec.outstanding + row.amount)
         self.repo.delete(row)
 
+    def _setting(self, company_id: UUID, key: str) -> Any:
+        """A payroll setting through the one settings engine (package 23, box 10)."""
+        from app.modules.identity.service import SettingsService
+
+        return SettingsService(self.db).value(company_id, key)
+
+    def _check_instalment_limit(self, company_id: UUID, instalment_count: int) -> None:
+        """Package 23 (box 10, ``payroll.recovery_max_instalments``)."""
+        limit = self._setting(company_id, "payroll.recovery_max_instalments")
+        if limit != "no_limit" and instalment_count > int(limit):
+            raise ValidationError(
+                f"A recovery may be spread over at most {limit} months in this company.",
+                details={"field": "instalment_count"},
+            )
+
     def _net_pay_floor(self, company_id: UUID) -> Decimal:
-        cfg = self._get_statutory_config(company_id)
-        return Decimal(cfg.min_net_pay_floor) if cfg else Decimal("0.00")
+        return Decimal(self._setting(company_id, "payroll.min_net_pay_floor"))
 
     def _take_instalment(
         self,
@@ -572,9 +617,10 @@ class PayrunStepsService:
             raise ForbiddenError("payroll.runs configure permission is required to unlock a run.")
 
         run = self._get_run_or_404(company_id, run_id)
-        cfg = self._get_statutory_config(company_id)
-        unlock_window = cfg.unlock_window if cfg else "until_paid"
-        requires_approval = cfg.unlock_requires_approval if cfg else False
+        unlock_window = self._setting(company_id, "payroll.unlock_window")
+        requires_approval = unlock_window != "never" and bool(
+            self._setting(company_id, "payroll.unlock_requires_approval")
+        )
 
         if unlock_window == "never":
             self._refuse_unlock(
