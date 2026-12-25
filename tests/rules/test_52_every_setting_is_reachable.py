@@ -10,6 +10,18 @@ from app.core.settings_catalogue import SETTINGS
 # Keys that genuinely have no settings screen, each with a one-line reason.
 ALLOW_LIST: dict[str, str] = {
     "payroll.enabled_letters": "Configured via PayrollTemplatesPage / employee portal settings.",
+    # No hand-written page names these keys: the settings engine draws them from the
+    # catalogue (box "people"). The unrouted pages that named them were removed as dead
+    # duplicates on the dedupe branch.
+    "profile.self_edit_contacts": "Settings engine: /settings/box/people/profile_self_service.",
+    "profile.max_personal_emails": "Settings engine: /settings/box/people/profile_self_service.",
+    "profile.max_phones": "Settings engine: /settings/box/people/profile_self_service.",
+    "profile.self_editable_fields": "Settings engine: /settings/box/people/profile_self_service.",
+    "profile.photo_updated_by": "Settings engine: /settings/box/people/profile_self_service.",
+    "privacy.birthday": "Settings engine: /settings/box/people/privacy.",
+    "privacy.work_anniversary": "Settings engine: /settings/box/people/privacy.",
+    "privacy.mobile_number": "Settings engine: /settings/box/people/privacy.",
+    "privacy.search_by_mobile": "Settings engine: /settings/box/people/privacy.",
 }
 
 
