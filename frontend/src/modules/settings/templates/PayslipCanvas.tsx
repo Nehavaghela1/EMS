@@ -1,5 +1,6 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { parseApiError } from "../../../shared/api/errors";
+import { CompanyLogo } from "../../../shared/components/CompanyLogo";
 import {
   getPayslipPreviewData,
   type DocumentKind,
@@ -67,7 +68,29 @@ export function PayslipCanvas({ kind, layout, edit, canEdit }: Props) {
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<Block | null>(null);
+  const popover = useRef<HTMLDivElement | null>(null);
   const { optionChanges } = edit;
+
+  // An opened block's settings take the focus on their first control; Escape closes
+  // them and gives the focus back to the block.
+  useEffect(() => {
+    if (!open) return;
+    const box = popover.current;
+    (
+      box?.querySelector<HTMLElement>("[role=switch], input, textarea, select") ??
+      box?.querySelector<HTMLElement>("button")
+    )?.focus();
+  }, [open]);
+
+  function close() {
+    const block = open;
+    setOpen(null);
+    if (block) {
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>(`[data-block="${block}"]`)?.focus(),
+      );
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -135,13 +158,22 @@ export function PayslipCanvas({ kind, layout, edit, canEdit }: Props) {
     const kindOf = block === "earnings" ? "earning" : block === "deductions" ? "deduction" : null;
     return (
       <div
+        ref={popover}
         role="dialog"
-        aria-label={`${BLOCK_LABELS[block]} settings`}
+        aria-labelledby={`block-${block}-title`}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            close();
+          }
+        }}
         className="my-2 rounded-lg border border-indigo-200 bg-white p-3 shadow-lg text-left"
       >
         <div className="flex items-center justify-between">
-          <h4 className="text-sm font-semibold text-slate-900">{BLOCK_LABELS[block]}</h4>
-          <button type="button" onClick={() => setOpen(null)} className="text-xs text-slate-500 underline">
+          <h4 id={`block-${block}-title`} className="text-sm font-semibold text-slate-900">
+            {BLOCK_LABELS[block]} settings
+          </h4>
+          <button type="button" onClick={close} className="text-xs text-slate-500 underline">
             Done
           </button>
         </div>
@@ -216,6 +248,7 @@ export function PayslipCanvas({ kind, layout, edit, canEdit }: Props) {
       <div key={block} className="relative">
         <div
           role="button"
+          data-block={block}
           tabIndex={0}
           aria-label={canEdit ? `Edit ${label.toLowerCase()}` : `View ${label.toLowerCase()} settings`}
           aria-expanded={open === block}
@@ -276,12 +309,8 @@ export function PayslipCanvas({ kind, layout, edit, canEdit }: Props) {
             ))}
           </div>
           {o.show_logo && preview.has_logo && (
-            <span
-              aria-label="Company logo"
-              className="flex items-center justify-center rounded border border-dashed border-slate-300 px-2 text-slate-400"
-              style={{ height: `${Math.round(Number(o.logo_size ?? 56) / 2)}px` }}
-            >
-              Logo
+            <span aria-label="Company logo">
+              <CompanyLogo name={preview.company_name} size={Math.round(Number(o.logo_size ?? 56) / 2)} />
             </span>
           )}
         </div>

@@ -251,6 +251,17 @@ describe("Settings → Payroll → Payslip and letter templates", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Regular payslip – Standard saved.");
   });
 
+  it("a block's settings take the focus, and Escape closes them back onto the block", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await openBlock(user, "Edit header");
+    const editor = screen.getByRole("dialog", { name: "Header settings" });
+    expect(within(editor).getByRole("switch", { name: "Company logo" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Header settings" })).toBeNull();
+    await waitFor(() => expect(within(screen.getByRole("article", { name: "Payslip preview" })).getByRole("button", { name: "Edit header" })).toHaveFocus());
+  });
+
   it("clicking the earnings table chooses which components print", async () => {
     const user = userEvent.setup();
     renderPage();

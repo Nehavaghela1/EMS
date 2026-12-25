@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
+import { EmptyState } from "../../../shared/components/EmptyState";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCanEdit } from "../../../app/useCanEdit";
 import {
@@ -98,7 +99,7 @@ export function PayrollTemplatesPage() {
         {!kinds ? (
           !error && <p className="text-slate-400">Loading templates…</p>
         ) : !kind || !layout ? (
-          <p className="text-slate-500">There are no templates to show.</p>
+          <EmptyState message="There are no templates to show." />
         ) : (
           <div className="flex flex-col gap-6 lg:flex-row">
             <aside aria-label="Templates" className="shrink-0 self-start lg:w-72">
