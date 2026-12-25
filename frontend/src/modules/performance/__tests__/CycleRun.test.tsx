@@ -335,6 +335,29 @@ describe("Cycle wizard (screens 18, 19)", () => {
     expect(screen.getByRole("button", { name: "Start cycle" })).toBeInTheDocument();
   });
 
+  it("step 8's help text says only the process period is required when hike is off (B2)", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "getCycle").mockResolvedValue(CYCLE);
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    await userEvent.click(await screen.findByText("8. Period configuration"));
+    expect(screen.getByText(/Only the process period is required\./)).toBeInTheDocument();
+    expect(screen.queryByText(/hike push date and time are required/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Hike push date and time/)).not.toBeInTheDocument();
+  });
+
+  it("step 8's help text says the hike push date is also required when hike is on, and labels it (B2)", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "getCycle").mockResolvedValue({
+      ...CYCLE,
+      config: { ...CYCLE.config, modules: { ...CYCLE.config.modules, hike: true } },
+    });
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    await userEvent.click(await screen.findByText("8. Period configuration"));
+    expect(screen.getByText(/The process period and the hike push date and time are required\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Only the process period is required/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Hike push date and time \(UTC\) \(required\)/)).toBeInTheDocument();
+  });
+
   it("the hike step shows the budget the server computed as the percentage is typed", async () => {
     signIn("hr_admin");
     const hikeCycle: api.Cycle = {
