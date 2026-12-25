@@ -6,10 +6,11 @@ import subprocess
 import sys
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import time_machine
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -28,6 +29,26 @@ from app.workers.tasks.email import send_email_task
 from tests import db_tools
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def _pinned_clock(request: pytest.FixtureRequest):
+    """``@pytest.mark.today("YYYY-MM-DD")`` runs the whole test on that date (B26).
+
+    The app and the test read the same clock: ``utcnow()``, ``datetime.now``,
+    ``date.today`` and ``time.time`` all move to noon UTC on the given day
+    (noon, so a company time zone up to 11 hours either side is on the same
+    date). The clock keeps ticking from there. An autouse function fixture,
+    defined first, so it starts before ``db``, ``company_a`` and the tokens
+    they issue. Without the mark the real clock is used.
+    """
+    marker = request.node.get_closest_marker("today")
+    if marker is None:
+        yield None
+        return
+    day = date.fromisoformat(marker.args[0])
+    with time_machine.travel(datetime(day.year, day.month, day.day, 12, tzinfo=UTC), tick=True):
+        yield day
 
 
 def _database_name(url: str) -> str:

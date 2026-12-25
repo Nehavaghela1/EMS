@@ -26,7 +26,7 @@ from tests.conftest import REPO_ROOT, TenantContext, _make_user_headers
 from tests.integration.test_leaves import (
     _create_employee,
     _link_user_to_employee,
-    _next_monday_through_friday,
+    _next_mon_fri,
 )
 
 LEAVE_TYPES = "/api/v1/leave-types"
@@ -58,6 +58,15 @@ def _owner_headers(db: Session, ctx: TenantContext) -> dict[str, str]:
     headers = _make_user_headers(db, ctx.company_id, UserRole.owner)
     db.commit()
     return headers
+
+
+# Calendar-year tests run on a pinned mid-year date (B26). With a calendar
+# leave year there is no future Monday to Friday window left in the current
+# leave year in the last days of December, so on a real clock these tests
+# broke about ten days a year. Pinning keeps the calendar-year coverage and
+# makes it valid every day. A Wednesday in mid-June: the next Mon-Fri is
+# well inside the same calendar year.
+CALENDAR_YEAR_DAY = "2027-06-16"
 
 
 def _calendar_year_company(db: Session, ctx: TenantContext) -> None:
@@ -319,13 +328,14 @@ def test_R3_code_and_paid_flag_are_locked_once_a_balance_exists(
     assert same.status_code == 200, "R3: unchanged code and paid flag must not be blocked"
 
 
+@pytest.mark.today(CALENDAR_YEAR_DAY)
 def test_R3_code_and_paid_flag_are_locked_once_a_leave_exists(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     _calendar_year_company(db, company_a)
     lt = _make(client, company_a.hr_headers)
     emp, headers = _employee(client, db, company_a)
-    start, end = _next_monday_through_friday()
+    start, end = _next_mon_fri()
     assert _apply(client, headers, lt["id"], start, start).status_code == 201
     bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
     db.query(LeaveBalance).filter(LeaveBalance.leave_type_id == uuid.UUID(lt["id"])).delete()
@@ -360,13 +370,14 @@ def test_R3_allowance_change_affects_only_balances_created_later(
 # ------------------------------------------------------------ R4 deactivate
 
 
+@pytest.mark.today(CALENDAR_YEAR_DAY)
 def test_R4_deactivated_type_cannot_be_applied_for_but_history_stays(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     _calendar_year_company(db, company_a)
     lt = _make(client, company_a.hr_headers, annual_allowance="10")
     emp, headers = _employee(client, db, company_a)
-    start, end = _next_monday_through_friday()
+    start, end = _next_mon_fri()
     first = _apply(client, headers, lt["id"], start, start)
     assert first.status_code == 201, first.text
     off = client.put(
@@ -405,13 +416,14 @@ def test_R5_available_is_opening_plus_allocated_minus_used_minus_encashed(
     assert Decimal(row["available"]) == Decimal("8"), f"R5: 2 + 10 - 3 - 1 expected 8, got {row}"
 
 
+@pytest.mark.today(CALENDAR_YEAR_DAY)
 def test_R5_paid_leave_beyond_the_balance_is_refused_and_exact_balance_works(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     _calendar_year_company(db, company_a)
     lt = _make(client, company_a.hr_headers, annual_allowance="4")
     emp, headers = _employee(client, db, company_a)
-    start, end = _next_monday_through_friday()  # five working days
+    start, end = _next_mon_fri()  # five working days
     too_much = _apply(client, headers, lt["id"], start, end)
     assert too_much.status_code == 409, too_much.text  # 4.6 rule 4 made this a 409
     assert too_much.json()["error"]["code"] == "insufficient_leave_balance"
@@ -427,13 +439,14 @@ def test_R5_paid_leave_beyond_the_balance_is_refused_and_exact_balance_works(
     assert Decimal(row["available"]) >= 0, "R5: balance must never be negative for a paid type"
 
 
+@pytest.mark.today(CALENDAR_YEAR_DAY)
 def test_R5_unpaid_type_has_no_balance_check(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     _calendar_year_company(db, company_a)
     lt = _make(client, company_a.hr_headers, annual_allowance="0", is_paid=False)
     _, headers = _employee(client, db, company_a)
-    start, end = _next_monday_through_friday()
+    start, end = _next_mon_fri()
     resp = _apply(client, headers, lt["id"], start, end)
     assert resp.status_code == 201, f"R5: unpaid leave must not be balance-checked: {resp.text}"
 
@@ -537,13 +550,14 @@ def test_R6_new_year_opening_is_unused_balance_up_to_carry_forward_limit(
     assert Decimal(row["allocated"]) == Decimal("10")
 
 
+@pytest.mark.today(CALENDAR_YEAR_DAY)
 def test_R6_carry_forward_also_applies_when_the_balance_is_created_by_applying(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     _calendar_year_company(db, company_a)
     lt = _make(client, company_a.hr_headers, annual_allowance="10", carry_forward_limit="4")
     emp, headers = _employee(client, db, company_a)
-    start, _ = _next_monday_through_friday()
+    start, _ = _next_mon_fri()
     previous = start.year - 1
     _seed(client, company_a.hr_headers, emp["id"], previous)
     _set_balance(db, company_a, emp["id"], lt["id"], previous, used="2")  # 8 unused, limit 4

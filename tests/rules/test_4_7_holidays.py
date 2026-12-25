@@ -321,7 +321,7 @@ def test_R3_two_simultaneous_requests_give_one_201_and_one_409() -> None:
 
 def _leave_days(client, db, ctx: TenantContext, holidays: list[dict[str, Any]]) -> float:
     """Create an employee and a Monday to Friday leave; return total_days."""
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, ctx)
     owner = _owner_headers(db, ctx)
     for h in holidays:
         body = {
@@ -392,7 +392,7 @@ def test_R5_calendar_shows_mandatory_holiday_but_not_optional(
         client, company_a.hr_headers, email=f"c-{uuid.uuid4().hex[:8]}@holidayco.com"
     )
     headers = _link_user_to_employee(db, company_a.company_id, employee["id"], UserRole.employee)
-    monday, _ = _next_monday_through_friday()
+    monday, _ = _next_monday_through_friday(db, company_a)
     mandatory_day, optional_day = monday + timedelta(days=1), monday + timedelta(days=2)
     for day, optional in ((mandatory_day, False), (optional_day, True)):
         assert (
@@ -416,7 +416,7 @@ def test_R5_calendar_shows_mandatory_holiday_but_not_optional(
 def test_R6_adding_or_deleting_a_holiday_never_changes_an_approved_leave(
     client: TestClient, db: Session, company_a: TenantContext
 ):
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
     owner = _owner_headers(db, company_a)
     employee = _create_employee(
         client, company_a.hr_headers, email=f"s-{uuid.uuid4().hex[:8]}@holidayco.com"

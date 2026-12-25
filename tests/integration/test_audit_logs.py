@@ -11,6 +11,7 @@ from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
 from app.modules.platform.service import AuditService, UnsafeAuditDetailsError
+from tests.integration.test_leaves import _leave_year_starts_this_month
 
 
 def _create_employee(client, headers, **overrides) -> dict:
@@ -92,6 +93,7 @@ def test_employee_create_update_deactivate_each_write_an_audit_row(client, compa
 
 
 def test_leave_approve_and_reject_each_write_an_audit_row(client, company_a, db):
+    _leave_year_starts_this_month(db, company_a)  # B26
     leave_type = _create_leave_type(client, company_a.hr_headers)
     employee = _create_employee(client, company_a.hr_headers)
 
