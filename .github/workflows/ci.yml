@@ -145,28 +145,6 @@ jobs:
       - name: Install dependencies
         run: pip install -e ".[dev]"
 
-      # TEMPORARY (perf/ci-speed measurement, removed before merge).
-      - name: Argon2 cost on this runner
-        run: |
-          nproc
-          python - <<'PY'
-          import time
-          from argon2 import PasswordHasher
-          for m, t, p in [(65536, 3, 4), (65536, 3, 2), (65536, 3, 1), (32, 1, 4), (16, 1, 2), (8, 1, 1)]:
-              h = PasswordHasher(memory_cost=m, time_cost=t, parallelism=p)
-              x = h.hash("warm")
-              n = 20 if m > 1000 else 2000
-              s = time.perf_counter()
-              for _ in range(n):
-                  x = h.hash("Password123!")
-              a = (time.perf_counter() - s) / n
-              s = time.perf_counter()
-              for _ in range(n):
-                  h.verify(x, "Password123!")
-              b = (time.perf_counter() - s) / n
-              print(f"m={m} t={t} p={p}: hash {a*1000:.3f} ms, verify {b*1000:.3f} ms")
-          PY
-
       - name: ruff check
         run: ruff check .
 
