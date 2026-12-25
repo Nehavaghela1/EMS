@@ -18,12 +18,8 @@ import { ImportExportPage } from "../../modules/settings/pages/ImportExportPage"
 import { OvertimePage } from "../../modules/settings/pages/OvertimePage";
 import { ClearanceChecklistPage } from "../../modules/settings/pages/ClearanceChecklistPage";
 import { LocationListPage } from "../../modules/settings/pages/LocationListPage";
-import { CompanyLifecyclePage } from "../../modules/settings/pages/CompanyLifecyclePage";
 import { PoliciesPage } from "../../modules/settings/pages/PoliciesPage";
 import { NotificationsPage } from "../../modules/settings/pages/NotificationsPage";
-import { ProfileSelfEditPage } from "../../modules/settings/pages/ProfileSelfEditPage";
-import { CompanyPrivacyPage } from "../../modules/settings/pages/CompanyPrivacyPage";
-import { CompanyBrandingPage } from "../../modules/settings/pages/CompanyBrandingPage";
 import { MyPayslipPage } from "../../modules/payroll/pages/MyPayslipPage";
 import { PayrollSetupPage } from "../../modules/payroll/pages/PayrollSetupPage";
 import { PayrollDocumentsPage } from "../../modules/payroll/pages/PayrollDocumentsPage";
@@ -116,12 +112,8 @@ const PAGES: [string, ComponentType][] = [
   ["OvertimePage", OvertimePage],
   ["ClearanceChecklistPage", ClearanceChecklistPage],
   ["LocationListPage", LocationListPage],
-  ["CompanyLifecyclePage", CompanyLifecyclePage],
   ["PoliciesPage", PoliciesPage],
   ["NotificationsPage", NotificationsPage],
-  ["ProfileSelfEditPage", ProfileSelfEditPage],
-  ["CompanyPrivacyPage", CompanyPrivacyPage],
-  ["CompanyBrandingPage", CompanyBrandingPage],
   ["MyPayslipPage", MyPayslipPage],
   ["PayrollSetupPage", PayrollSetupPage],
   ["PayrollDocumentsPage", PayrollDocumentsPage],
