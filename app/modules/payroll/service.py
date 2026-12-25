@@ -2299,10 +2299,9 @@ class PayrollRunService:
     def _lop_cutoff(self, company_id: uuid.UUID, year: int, month: int) -> date | None:
         """WP40: the attendance cut-off date of the month (setting
         `payroll.attendance_cutoff_day`), None when it is 0 (the month end)."""
-        from app.modules.identity.service import SettingsService
+        from app.modules.payroll.attendance_resolver import attendance_cutoff
 
-        day = int(SettingsService(self.db).value(company_id, "payroll.attendance_cutoff_day"))
-        return date(year, month, day) if day else None
+        return attendance_cutoff(self.db, company_id, year, month)
 
     def _pay_date(self, company_id: uuid.UUID, year: int, month: int) -> date:
         """WP40: the run's pay date from the settings `payroll.pay_day_rule` and

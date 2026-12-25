@@ -313,6 +313,16 @@ def apply_month_charges(
     return lop_days, lop_by_date, penalty, applied
 
 
+def attendance_cutoff(db: Session, company_id: uuid.UUID, year: int, month: int) -> date | None:
+    """WP40: the attendance cut-off date of the month (setting
+    ``payroll.attendance_cutoff_day``), None when it is 0 (the month end). The pay run and
+    the attendance report both read it here."""
+    from app.modules.identity.service import SettingsService
+
+    day = int(SettingsService(db).value(company_id, "payroll.attendance_cutoff_day"))
+    return date(year, month, day) if day else None
+
+
 def approved_last_working_date(emp: Any) -> date | None:
     """The last working day an approved resignation fixed, else None."""
     from app.modules.hr.models import ResignationStatus
@@ -390,9 +400,11 @@ class MonthAttendanceResolver:
         self.penalty_repo = AttendancePolicyRepository(db)
         self.steps_repo = PayrunStepsRepository(db)
         self.leave_service = LeaveService(db)
-        self.settings = SettingsService(db)
+        # One resolver is one batch (a run, a report request): nothing writes settings
+        # while it works, so each setting and its overrides are read once.
+        self.settings = SettingsService(db, cache=True)
         self.settings_row = CompanySettingsReader(db).get_by_company(company_id)
-        self.calendar = WorkCalendarResolver(db, company_id, self.settings_row)
+        self.calendar = WorkCalendarResolver(db, company_id, self.settings_row, self.settings)
 
     def resolve(
         self,

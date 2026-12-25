@@ -338,6 +338,10 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/shifts/roster/changes/{change_id}/decide"): ROLES(
         UserRole.hr_admin, UserRole.manager
     ),
+    # Package 22: the attendance report (team view) and its export (HR).
+    ("GET", "/api/v1/attendance/report"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/attendance/report/day"): ROLES(UserRole.hr_admin, UserRole.manager),
+    ("GET", "/api/v1/attendance/report/export"): ROLES(UserRole.hr_admin),
     # Phase 7: attendance policies. HR level.
     ("POST", "/api/v1/shifts/{shift_id}/assign-department"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/leave-year/change-preview"): ROLES(UserRole.hr_admin),

@@ -41,6 +41,8 @@ from app.modules.time_leave.schemas import (
     AttendanceRegularizationCreate,
     AttendanceRegularizationResponse,
     AttendanceRegularizeRequest,
+    AttendanceReportDay,
+    AttendanceReportResponse,
     AttendanceResponse,
     CalendarResponse,
     CheckInRequest,
@@ -92,6 +94,7 @@ from app.modules.time_leave.schemas import (
 )
 from app.modules.time_leave.service import (
     AttendancePolicyService,
+    AttendanceReportService,
     AttendanceService,
     HolidayService,
     LeaveService,
@@ -258,6 +261,90 @@ def download_attendance_export(
         filename=file_name,
         media_type="text/csv",
         headers={"Cache-Control": "no-store"},
+    )
+
+
+_REPORT_VIEW = require_permission(
+    "time_leave.attendance", PermissionLevel.view, PermissionScope.team
+)
+
+
+def _report_filters(
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    shift_id: uuid.UUID | None = None,
+    employment_type: str | None = Query(None, max_length=40),
+    manager_id: uuid.UUID | None = None,
+) -> dict:
+    return {
+        "department_id": department_id,
+        "location_id": location_id,
+        "shift_id": shift_id,
+        "employment_type": employment_type,
+        "manager_id": manager_id,
+    }
+
+
+@attendance_router.get("/report", response_model=AttendanceReportResponse)
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def attendance_report(
+    request: Request,
+    year: int = Query(...),
+    month: int = Query(...),
+    page: int = Query(1),
+    limit: int = Query(50),
+    filters: dict = Depends(_report_filters),
+    db=Depends(get_tenant_db),
+    user: User = Depends(_REPORT_VIEW),
+):
+    """O42-O44: every employee down, the month across; totals from the pay run's resolver.
+    HR sees the company, a manager their team."""
+    return AttendanceReportService(db).report(
+        user.company_id, user, year, month, filters, page, limit
+    )
+
+
+@attendance_router.get("/report/day", response_model=AttendanceReportDay)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def attendance_report_day(
+    request: Request,
+    employee_id: uuid.UUID,
+    on: date = Query(..., alias="date"),
+    db=Depends(get_tenant_db),
+    user: User = Depends(_REPORT_VIEW),
+):
+    """O45: one person's day behind a report cell."""
+    return AttendanceReportService(db).day(user.company_id, user, employee_id, on)
+
+
+@attendance_router.get("/report/export")
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def export_attendance_report(
+    request: Request,
+    year: int = Query(...),
+    month: int = Query(...),
+    layout: str = Query("grid", pattern="^(grid|breakdown)$"),
+    filters: dict = Depends(_report_filters),
+    db=Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "time_leave.attendance_export", PermissionLevel.operate, PermissionScope.company
+        )
+    ),
+):
+    """O46: the report as on screen (grid) or one line per person and day (breakdown)."""
+    body = AttendanceReportService(db).export_csv(
+        user.company_id, user, year, month, filters, layout
+    )
+    return Response(
+        content=body,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="attendance-{year}-{month:02d}-{layout}.csv"'
+            ),
+            "Cache-Control": "no-store",
+        },
     )
 
 

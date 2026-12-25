@@ -32,6 +32,8 @@ export const ROUTE_ACCESS = {
   "/settings/support": { key: "platform.support", level: "view", scope: "company" },
 
   "/attendance": { key: "time_leave.attendance", level: "view" },
+  // Package 22 (O42): GET /attendance/report: a manager the team, HR the company.
+  "/attendance/report": { key: "time_leave.attendance", level: "view", scope: "team" },
   "/leaves": { key: "time_leave.leaves", level: "view" },
   "/shifts": { key: "time_leave.shifts", level: "view" },
   "/holidays": { key: "time_leave.holidays", level: "view" },

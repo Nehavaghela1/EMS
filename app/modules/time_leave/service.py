@@ -428,8 +428,14 @@ class WorkCalendarResolver:
     result is exactly the company setting, as before."""
 
     def __init__(
-        self, db: Session, company_id: uuid.UUID, settings_row: CompanySettingsView | None
+        self,
+        db: Session,
+        company_id: uuid.UUID,
+        settings_row: CompanySettingsView | None,
+        settings: Any | None = None,
     ):
+        """``settings``: a batch caller (the month resolver) passes its own cached
+        ``SettingsService`` so a month of days reads each setting once, not once a day."""
         self.db = db
         self.company_id = company_id
         self.default = set(settings_row.weekend_days) if settings_row else {6, 7}
@@ -438,7 +444,7 @@ class WorkCalendarResolver:
         from app.modules.identity.service import SettingsService
 
         self._shift_resolver: ShiftResolver | None = None
-        self._settings_svc = SettingsService(db)
+        self._settings_svc = settings if settings is not None else SettingsService(db)
 
     def _resolver(self) -> "ShiftResolver":
         if self._shift_resolver is None:
@@ -2595,10 +2601,15 @@ class ShiftRosterService:
         import csv
         import io
 
+        from app.core.csv_safety import csv_safe_cell
+
         data = self.roster(company_id, user, start, end, department_id, location_id, shift_id)
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
         buf = io.StringIO()
-        out = csv.writer(buf)
+        raw = csv.writer(buf)
+
+        def write(cells: list[Any]) -> None:
+            raw.writerow([csv_safe_cell(c) for c in cells])
 
         def label(cell: dict[str, Any]) -> str:
             if cell["shift_name"]:
@@ -2606,12 +2617,10 @@ class ShiftRosterService:
             return "Off" if cell["day_off"] else ""
 
         if mode in ("list", "timeline"):
-            out.writerow(
-                ["Employee", "Code", "Date", "Shift", "Start", "End", "Next day", "Change"]
-            )
+            write(["Employee", "Code", "Date", "Shift", "Start", "End", "Next day", "Change"])
             for row in data["rows"]:
                 for cell in row["days"]:
-                    out.writerow(
+                    write(
                         [
                             row["employee_name"],
                             row["employee_code"] or "",
@@ -2624,13 +2633,11 @@ class ShiftRosterService:
                         ]
                     )
         elif mode == "roster":
-            out.writerow(["Employee", "Code", *[d.isoformat() for d in days]])
+            write(["Employee", "Code", *[d.isoformat() for d in days]])
             for row in data["rows"]:
-                out.writerow(
-                    [row["employee_name"], row["employee_code"] or "", *map(label, row["days"])]
-                )
+                write([row["employee_name"], row["employee_code"] or "", *map(label, row["days"])])
         elif mode == "calendar":
-            out.writerow(["Date", "Shift", "People"])
+            write(["Date", "Shift", "People"])
             for i, day in enumerate(days):
                 by_shift: dict[str, list[str]] = {}
                 for row in data["rows"]:
@@ -2638,7 +2645,7 @@ class ShiftRosterService:
                     if name and name != "Off":
                         by_shift.setdefault(name, []).append(row["employee_name"])
                 for name in sorted(by_shift):
-                    out.writerow([day.isoformat(), name, "; ".join(by_shift[name])])
+                    write([day.isoformat(), name, "; ".join(by_shift[name])])
         else:
             raise ValidationError("Choose list, timeline, calendar or roster.")
         self.audit.record(
@@ -5056,3 +5063,411 @@ class LeaveYearService:
         )
         self.db.commit()
         return outcome
+
+
+# ── Package 22 Part B: the HR attendance report (O42-O48) ─────────────────────────────
+
+#: The code each day state shows in a report cell (O43). The browser only colours them.
+REPORT_STATE_CODES: dict[str, tuple[str, str]] = {
+    "present": ("P", "Present"),
+    "half_day": ("HD", "Half day"),
+    "absent": ("A", "Absent"),
+    "leave": ("L", "Leave"),
+    "holiday": ("H", "Holiday"),
+    "week_off": ("WO", "Week off"),
+    "missed_punch": ("MP", "Missed punch"),
+    "awaiting_correction": ("AC", "Awaiting correction"),
+    "not_employed": ("-", "Not employed"),
+}
+REPORT_MAX_PAGE_SIZE = 200
+_TENTH = Decimal("0.1")
+_CENT = Decimal("0.01")
+
+
+class AttendanceReportService:
+    """O42-O48: every employee down, the month across, one cell per day. Every state and
+    total comes from the pay run's own resolver (``MonthAttendanceResolver``), so a cell
+    and the run can never disagree (O47). The month is resolved once per request for the
+    whole filtered population (bulk reads), then paged; the column totals cover every
+    row, not only the page."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.employee_repo = EmployeeRepository(db)
+        self.attendance_repo = AttendanceRepository(db)
+        self.leave_repo = LeaveRepository(db)
+        self.audit = AuditService(db)
+
+    # the population ------------------------------------------------------------------
+    def _population(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        start: date,
+        end: date,
+        filters: dict[str, Any],
+    ) -> list[Any]:
+        from app.modules.payroll.attendance_resolver import employed_in_month, payroll_population
+
+        allowed = AttendanceService(self.db)._resolve_scope(company_id, actor)
+        allowed_set = None if allowed is None else set(allowed)
+        people = [
+            e
+            for e in payroll_population(self.db, company_id, start, end)
+            if employed_in_month(e, start, end)
+            and (allowed_set is None or e.id in allowed_set)
+            and (
+                filters.get("department_id") is None or e.department_id == filters["department_id"]
+            )
+            and (filters.get("location_id") is None or e.location_id == filters["location_id"])
+            and (
+                filters.get("employment_type") is None
+                or str(getattr(e.employment_type, "value", e.employment_type))
+                == filters["employment_type"]
+            )
+            and (
+                filters.get("manager_id") is None or e.reporting_manager_id == filters["manager_id"]
+            )
+        ]
+        shift_id = filters.get("shift_id")
+        if shift_id is not None:
+            resolver = ShiftResolver(self.db, company_id)
+            days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+
+            def works(emp: Any) -> bool:
+                for day in days:
+                    shift = resolver.shift_on(emp, day)
+                    if shift is not None and shift.id == shift_id:
+                        return True
+                return False
+
+            people = [e for e in people if works(e)]
+        name_of = company_name_formatter(self.db, company_id)
+        people.sort(key=lambda e: (name_of(e).lower(), e.employee_code or "", str(e.id)))
+        return people
+
+    @staticmethod
+    def _period(year: int, month: int) -> tuple[date, date]:
+        import calendar
+
+        if not 1 <= month <= 12 or not 2000 <= year <= 2100:
+            raise ValidationError("Choose a month between 2000 and 2100.")
+        return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+
+    # the grid ------------------------------------------------------------------------
+    def _rows(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        year: int,
+        month: int,
+        filters: dict[str, Any],
+    ) -> tuple[date, date, list[dict[str, Any]], bool]:
+        from app.modules.payroll.attendance_resolver import (
+            DayState,
+            MonthAttendanceResolver,
+            attendance_cutoff,
+        )
+        from app.modules.payroll.repository import OvertimePolicyRepository, PayrollRunRepository
+
+        start, end = self._period(year, month)
+        people = self._population(company_id, actor, start, end, filters)
+        months = MonthAttendanceResolver(self.db, company_id).resolve_many(
+            people, start, end, lop_cutoff=attendance_cutoff(self.db, company_id, year, month)
+        )
+        overtime = OvertimePolicyRepository(self.db).overtime_hours(company_id, start, end)
+        run_lop = PayrollRunRepository(self.db).finalized_lop_days(company_id, year, month)
+        name_of = company_name_formatter(self.db, company_id)
+        rows: list[dict[str, Any]] = []
+        for emp in people:
+            m = months[emp.id]
+            cells = [
+                {
+                    "date": d.date,
+                    "state": d.state.value,
+                    "code": REPORT_STATE_CODES[d.state.value][0],
+                    "hours": None if d.hours is None else d.hours.quantize(_CENT, ROUND_HALF_UP),
+                    "lop": d.lop,
+                    "deferred": d.deferred,
+                }
+                for d in m.summary.days
+            ]
+            lop = m.lop_days.quantize(_TENTH, ROUND_HALF_UP)
+            finalized = run_lop.get(emp.id)
+            rows.append(
+                {
+                    "employee_id": emp.id,
+                    "employee_name": name_of(emp),
+                    "employee_code": emp.employee_code,
+                    "department_id": emp.department_id,
+                    "cells": cells,
+                    "totals": {
+                        "present": m.days_present,
+                        "absent": Decimal(
+                            sum(1 for d in m.summary.days if d.state == DayState.absent)
+                        ),
+                        "leave": Decimal(
+                            sum(1 for d in m.summary.days if d.state == DayState.leave)
+                        ),
+                        "lop": lop,
+                        "hours": m.total_hours.quantize(_CENT, ROUND_HALF_UP),
+                        "overtime_hours": overtime.get(emp.id, Decimal("0")).quantize(
+                            _CENT, ROUND_HALF_UP
+                        ),
+                    },
+                    "run_lop_days": finalized,
+                    "lop_differs": finalized is not None and finalized != lop,
+                }
+            )
+        return start, end, rows, bool(run_lop)
+
+    @staticmethod
+    def _column_totals(start: date, end: date, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """O44: how many were present each day (a half day counts half), over every row."""
+        days = (end - start).days + 1
+        present = [Decimal("0")] * days
+        for row in rows:
+            for i, cell in enumerate(row["cells"]):
+                if cell["state"] == "present":
+                    present[i] += 1
+                elif cell["state"] == "half_day":
+                    present[i] += Decimal("0.5")
+        return [{"date": start + timedelta(days=i), "present": present[i]} for i in range(days)]
+
+    def report(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        year: int,
+        month: int,
+        filters: dict[str, Any],
+        page: int,
+        limit: int,
+    ) -> dict[str, Any]:
+        if limit < 1 or limit > REPORT_MAX_PAGE_SIZE:
+            raise ValidationError(f"Show between 1 and {REPORT_MAX_PAGE_SIZE} people a page.")
+        if page < 1:
+            raise ValidationError("The page starts at 1.")
+        start, end, rows, finalized = self._rows(company_id, actor, year, month, filters)
+        total = len(rows)
+        pages = max(1, -(-total // limit))
+        first = (page - 1) * limit
+        return {
+            "year": year,
+            "month": month,
+            "start": start,
+            "end": end,
+            "legend": [
+                {"state": state, "code": code, "label": label}
+                for state, (code, label) in REPORT_STATE_CODES.items()
+            ],
+            "rows": rows[first : first + limit],
+            "column_totals": self._column_totals(start, end, rows),
+            "finalized_run": finalized,
+            "total": total,
+            "page": page,
+            "limit": limit,
+            "pages": pages,
+        }
+
+    # one person's day ----------------------------------------------------------------
+    def day(
+        self, company_id: uuid.UUID, actor: User, employee_id: uuid.UUID, on: date
+    ) -> dict[str, Any]:
+        """O45: the drawer behind a cell: the day's state, punches, corrections and leave,
+        and who asked and who decided, in order. Someone outside the caller's report (or
+        another company) is a 404."""
+        from app.modules.payroll.attendance_resolver import (
+            MonthAttendanceResolver,
+            attendance_cutoff,
+        )
+
+        start, end = self._period(on.year, on.month)
+        allowed = AttendanceService(self.db)._resolve_scope(company_id, actor)
+        if allowed is not None and employee_id not in allowed:
+            raise NotFoundError("Employee not found.")
+        emp = self.employee_repo.get_by_id(employee_id, company_id)
+        if emp is None:
+            raise NotFoundError("Employee not found.")
+        month = MonthAttendanceResolver(self.db, company_id).resolve(
+            emp, start, end, lop_cutoff=attendance_cutoff(self.db, company_id, on.year, on.month)
+        )
+        resolved = next(d for d in month.summary.days if d.date == on)
+        name_of = company_name_formatter(self.db, company_id)
+        names: dict[uuid.UUID, str] = {}
+
+        def user_name(user_id: uuid.UUID | None) -> str | None:
+            if user_id is None:
+                return None
+            if user_id not in names:
+                person = self.employee_repo.get_by_user_id(company_id, user_id)
+                names[user_id] = name_of(person) if person is not None else "HR"
+            return names[user_id]
+
+        record = self.attendance_repo.get_by_employee_and_date(company_id, employee_id, on)
+        punches = (
+            self.attendance_repo.list_punches_for_attendance(company_id, record.id)
+            if record is not None
+            else []
+        )
+        corrections = (
+            self.attendance_repo.regularizations_for_attendance(company_id, record.id)
+            if record is not None
+            else []
+        )
+        leaves = self.leave_repo.leaves_on(company_id, employee_id, on)
+        trail: list[dict[str, Any]] = []
+        for r in corrections:
+            trail.append(
+                {
+                    "at": r.created_at,
+                    "event": "Correction asked",
+                    "by": name_of(emp),
+                    "note": r.reason,
+                }
+            )
+            if r.approved_at is not None:
+                trail.append(
+                    {
+                        "at": r.approved_at,
+                        "event": f"Correction {r.status.value}",
+                        "by": user_name(r.approved_by),
+                        "note": r.rejection_reason,
+                    }
+                )
+        for leave, type_name in leaves:
+            trail.append(
+                {
+                    "at": leave.created_at,
+                    "event": f"{type_name} asked",
+                    "by": name_of(emp),
+                    "note": None,
+                }
+            )
+            if leave.approved_at is not None:
+                trail.append(
+                    {
+                        "at": leave.approved_at,
+                        "event": f"{type_name} {leave.status.value}",
+                        "by": user_name(leave.approved_by),
+                        "note": leave.rejection_reason,
+                    }
+                )
+        trail.sort(key=lambda t: t["at"])
+        return {
+            "employee_id": emp.id,
+            "employee_name": name_of(emp),
+            "date": on,
+            "state": resolved.state.value,
+            "code": REPORT_STATE_CODES[resolved.state.value][0],
+            "hours": None
+            if resolved.hours is None
+            else resolved.hours.quantize(_CENT, ROUND_HALF_UP),
+            "lop": resolved.lop,
+            "paid_leave": resolved.paid_leave,
+            "deferred": resolved.deferred,
+            "check_in": record.check_in if record else None,
+            "check_out": record.check_out if record else None,
+            "punches": [
+                {"at": p.punched_at, "direction": p.direction.value, "source": p.source.value}
+                for p in punches
+            ],
+            "corrections": [
+                {
+                    "requested_at": r.created_at,
+                    "check_in": r.requested_check_in,
+                    "check_out": r.requested_check_out,
+                    "reason": r.reason,
+                    "status": r.status.value,
+                    "decided_by": user_name(r.approved_by),
+                    "decided_at": r.approved_at,
+                }
+                for r in corrections
+            ],
+            "leaves": [
+                {
+                    "leave_type": type_name,
+                    "status": leave.status.value,
+                    "start_date": leave.start_date,
+                    "end_date": leave.end_date,
+                    "is_half_day": leave.is_half_day,
+                    "decided_by": user_name(leave.approved_by),
+                    "decided_at": leave.approved_at,
+                }
+                for leave, type_name in leaves
+            ],
+            "trail": trail,
+        }
+
+    # export --------------------------------------------------------------------------
+    def export_csv(
+        self,
+        company_id: uuid.UUID,
+        actor: User,
+        year: int,
+        month: int,
+        filters: dict[str, Any],
+        layout: str,
+    ) -> str:
+        """O46: ``grid`` is the screen (codes, row totals, the present count under each
+        day); ``breakdown`` is one line per person and day."""
+        import csv
+        import io
+
+        from app.core.csv_safety import csv_safe_cell
+
+        if layout not in ("grid", "breakdown"):
+            raise ValidationError("Choose grid or breakdown.", details={"field": "layout"})
+        start, end, rows, _ = self._rows(company_id, actor, year, month, filters)
+        buf = io.StringIO()
+        out = csv.writer(buf)
+
+        def write(cells: list[Any]) -> None:
+            out.writerow([csv_safe_cell("" if c is None else c) for c in cells])
+
+        totals = ["Present", "Absent", "Leave", "LOP days", "Hours", "Overtime hours"]
+        keys = ["present", "absent", "leave", "lop", "hours", "overtime_hours"]
+        if layout == "grid":
+            days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+            write(["Employee", "Code", *[d.isoformat() for d in days], *totals])
+            for row in rows:
+                write(
+                    [
+                        row["employee_name"],
+                        row["employee_code"],
+                        *[c["code"] for c in row["cells"]],
+                        *[row["totals"][k] for k in keys],
+                    ]
+                )
+            write(
+                [
+                    "Present each day",
+                    "",
+                    *[c["present"] for c in self._column_totals(start, end, rows)],
+                ]
+            )
+        else:
+            write(["Employee", "Code", "Date", "State", "Hours", "LOP days", "After cut-off"])
+            for row in rows:
+                for c in row["cells"]:
+                    write(
+                        [
+                            row["employee_name"],
+                            row["employee_code"],
+                            c["date"].isoformat(),
+                            REPORT_STATE_CODES[c["state"]][1],
+                            c["hours"],
+                            c["lop"],
+                            "yes" if c["deferred"] else "",
+                        ]
+                    )
+        self.audit.record(
+            company_id=company_id,
+            actor=actor,
+            action="ATTENDANCE_REPORT_EXPORTED",
+            entity_type="attendance_report",
+            entity_id=None,
+            details={"year": year, "month": month, "layout": layout, "rows": len(rows)},
+        )
+        self.db.commit()
+        return buf.getvalue()

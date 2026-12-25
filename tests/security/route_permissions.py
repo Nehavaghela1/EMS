@@ -1256,6 +1256,17 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/shifts/roster/changes/{change_id}/decide"): RouteRequirement(
         "time_leave.shift_assignments", PermissionLevel.view, PermissionScope.team
     ),
+    # Package 22 (O42-O48): the HR attendance report. HR sees the company, a manager the
+    # team; the export is the attendance export grant.
+    ("GET", "/api/v1/attendance/report"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.view, PermissionScope.team
+    ),
+    ("GET", "/api/v1/attendance/report/day"): RouteRequirement(
+        "time_leave.attendance", PermissionLevel.view, PermissionScope.team
+    ),
+    ("GET", "/api/v1/attendance/report/export"): RouteRequirement(
+        "time_leave.attendance_export", PermissionLevel.operate, PermissionScope.company
+    ),
     # WP38: holidays edit, copy a year, optional holidays.
     ("PUT", "/api/v1/holidays/{holiday_id}"): RouteRequirement(
         "time_leave.holidays", PermissionLevel.configure, PermissionScope.company

@@ -845,3 +845,120 @@ export type ShiftViewMode = "list" | "timeline" | "calendar" | "roster";
 export async function exportRoster(mode: ShiftViewMode, filter: RosterFilter): Promise<void> {
   await downloadCsv("/shifts/roster/export", { ...filter, mode }, `roster-${mode}.csv`);
 }
+
+// ── Package 22 Part B: the HR attendance report (O42-O48) ─────────────────────────────
+
+export type ReportState =
+  | "present"
+  | "half_day"
+  | "absent"
+  | "leave"
+  | "holiday"
+  | "week_off"
+  | "missed_punch"
+  | "awaiting_correction"
+  | "not_employed";
+
+/** Decimals arrive as strings; the browser never adds them up. */
+export interface ReportCell {
+  date: string;
+  state: ReportState;
+  code: string;
+  hours: string | null;
+  lop: string;
+  deferred: boolean;
+}
+
+export interface ReportRowTotals {
+  present: string;
+  absent: string;
+  leave: string;
+  lop: string;
+  hours: string;
+  overtime_hours: string;
+}
+
+export interface ReportRow {
+  employee_id: string;
+  employee_name: string;
+  employee_code: string | null;
+  department_id: string | null;
+  cells: ReportCell[];
+  totals: ReportRowTotals;
+  /** O47: the LOP on this person's approved or paid run item, when the month has one. */
+  run_lop_days: string | null;
+  lop_differs: boolean;
+}
+
+export interface AttendanceReport {
+  year: number;
+  month: number;
+  start: string;
+  end: string;
+  legend: { state: ReportState; code: string; label: string }[];
+  rows: ReportRow[];
+  column_totals: { date: string; present: string }[];
+  finalized_run: boolean;
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
+
+export interface ReportFilter {
+  year: number;
+  month: number;
+  department_id?: string;
+  location_id?: string;
+  shift_id?: string;
+  employment_type?: string;
+  manager_id?: string;
+}
+
+export interface ReportDay {
+  employee_id: string;
+  employee_name: string;
+  date: string;
+  state: ReportState;
+  code: string;
+  hours: string | null;
+  lop: string;
+  paid_leave: string;
+  deferred: boolean;
+  check_in: string | null;
+  check_out: string | null;
+  punches: { at: string; direction: string; source: string }[];
+  corrections: {
+    requested_at: string;
+    check_in: string | null;
+    check_out: string | null;
+    reason: string;
+    status: string;
+    decided_by: string | null;
+    decided_at: string | null;
+  }[];
+  leaves: {
+    leave_type: string;
+    status: string;
+    start_date: string;
+    end_date: string;
+    is_half_day: boolean;
+    decided_by: string | null;
+    decided_at: string | null;
+  }[];
+  trail: { at: string; event: string; by: string | null; note: string | null }[];
+}
+
+export async function getAttendanceReport(filter: ReportFilter, page: number, limit: number): Promise<AttendanceReport> {
+  const res = await apiClient.get<AttendanceReport>("/attendance/report", { params: { ...filter, page, limit } });
+  return res.data;
+}
+
+export async function getAttendanceReportDay(employeeId: string, date: string): Promise<ReportDay> {
+  const res = await apiClient.get<ReportDay>("/attendance/report/day", { params: { employee_id: employeeId, date } });
+  return res.data;
+}
+
+export async function exportAttendanceReport(filter: ReportFilter, layout: "grid" | "breakdown"): Promise<void> {
+  await downloadCsv("/attendance/report/export", { ...filter, layout }, `attendance-${layout}.csv`);
+}

@@ -143,6 +143,21 @@ class AttendanceRepository:
             out[employee_id][row_date] = (status, worked, span)
         return out
 
+    def regularizations_for_attendance(
+        self, company_id: uuid.UUID, attendance_id: uuid.UUID
+    ) -> list[AttendanceRegularizationRequest]:
+        """Package 22 (O45): every correction asked for one attendance day, oldest first."""
+        return list(
+            self.db.scalars(
+                select(AttendanceRegularizationRequest)
+                .where(
+                    AttendanceRegularizationRequest.company_id == company_id,
+                    AttendanceRegularizationRequest.attendance_id == attendance_id,
+                )
+                .order_by(AttendanceRegularizationRequest.created_at.asc())
+            ).all()
+        )
+
     def list_punches_for_attendance(
         self, company_id: uuid.UUID, attendance_id: uuid.UUID
     ) -> list[AttendancePunch]:
@@ -1279,6 +1294,25 @@ class LeaveRepository:
             .order_by(Leave.start_date)
         ).all()
         return [(leave, bool(is_paid)) for leave, is_paid in rows]
+
+    def leaves_on(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, day: date
+    ) -> list[tuple[Leave, str]]:
+        """Package 22 (O45): every leave request covering one day, any status, with its
+        leave type's name."""
+        rows = self.db.execute(
+            select(Leave, LeaveType.name)
+            .join(LeaveType, LeaveType.id == Leave.leave_type_id)
+            .where(
+                Leave.company_id == company_id,
+                Leave.employee_id == employee_id,
+                Leave.start_date <= day,
+                Leave.end_date >= day,
+                Leave.deleted_at.is_(None),
+            )
+            .order_by(Leave.created_at.asc())
+        ).all()
+        return [(leave, name) for leave, name in rows]
 
     def approved_overlapping_many(
         self,
