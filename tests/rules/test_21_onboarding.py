@@ -237,6 +237,7 @@ def test_O8_a_failure_part_way_through_conversion_writes_nothing(
     def boom(self, candidate, employee):  # the last step before the commit
         raise RuntimeError("disk full")
 
+    real_carry = OnboardingService._carry_documents
     monkeypatch.setattr(OnboardingService, "_carry_documents", boom)
     hr = _hr(db, company_a)
     with pytest.raises(RuntimeError):
@@ -251,6 +252,29 @@ def test_O8_a_failure_part_way_through_conversion_writes_nothing(
         db.scalars(select(AuditLog.action).where(AuditLog.company_id == company_a.company_id)).all()
     )
     assert "CANDIDATE_CONVERTED" not in actions and "EMPLOYEE_CREATED" not in actions
+
+    # The same candidate converts cleanly once the fault is gone, with every part done.
+    monkeypatch.setattr(OnboardingService, "_carry_documents", real_carry)
+    r = client.post(f"{API}/candidates/{cand['id']}/convert", json={}, headers=h)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
+    row = db.get(Candidate, uuid.UUID(cand["id"]))
+    assert row is not None and row.status == "converted" and row.converted_at is not None
+    emp = db.scalar(select(Employee).where(Employee.email == "half@work.example"))
+    assert emp is not None and row.employee_id == emp.id
+    titles = [
+        t.title
+        for t in db.scalars(select(CandidateTask).where(CandidateTask.candidate_id == row.id))
+    ]
+    assert titles == ["Laptop"]
+    done = db.scalar(
+        select(AuditLog).where(
+            AuditLog.company_id == company_a.company_id, AuditLog.action == "CANDIDATE_CONVERTED"
+        )
+    )
+    assert done is not None and done.entity_type == "candidate" and done.entity_id == row.id
+    assert done.details["employee_id"] == str(emp.id) and done.details["tasks_created"] == 1
 
 
 # -- invites (O9–O14) ---------------------------------------------------------------------
