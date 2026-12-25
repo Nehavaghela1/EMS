@@ -5,6 +5,7 @@ import { AxiosError, AxiosHeaders } from "axios";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../api/cycleRun";
+import * as perfApi from "../api";
 import * as ratersApi from "../api/raters";
 import * as templateApi from "../templateApi";
 import * as AuthContextModule from "../../../app/auth-context";
@@ -367,6 +368,7 @@ describe("Cycle list (screen 17) and A0", () => {
       { id: "cy1", name: "FY26 appraisal", kind: "appraisal", state: "running", start_date: "2025-04-01", end_date: "2026-03-31", population: 12, progress: { self_submitted: 5, multi_rater_submitted: 0, reviews_complete: 2, published: 0 } },
     ]);
     vi.spyOn(templateApi, "listAppraisalTemplates").mockResolvedValue([]);
+    vi.spyOn(perfApi, "getPerformanceReport").mockRejectedValue(new Error("no grant"));
     const create = vi.spyOn(api, "createCycle").mockResolvedValue({ ...CYCLE, id: "new" });
     renderAt("/performance/appraisal-cycles", "/performance/appraisal-cycles", <AppraisalCycleListPage />);
     expect(await screen.findByText("5 self · 2 reviewed · 0 published")).toBeInTheDocument();
@@ -384,6 +386,105 @@ describe("Cycle list (screen 17) and A0", () => {
       end_date: "2026-09-30",
     });
   });
+});
+
+const LIST_ROWS: api.CycleListItem[] = [
+  { id: "cy1", name: "FY26 appraisal", kind: "appraisal", state: "running", start_date: "2025-04-01", end_date: "2026-03-31", population: 12, progress: { self_submitted: 5, multi_rater_submitted: 0, reviews_complete: 2, published: 0 } },
+  { id: "cy2", name: "FY25 appraisal", kind: "appraisal", state: "closed", start_date: "2024-04-01", end_date: "2025-03-31", population: 10, progress: { self_submitted: 10, multi_rater_submitted: 0, reviews_complete: 10, published: 10 } },
+];
+
+const OLD_CYCLE: perfApi.PerformanceCycle = {
+  id: "cy1",
+  name: "FY26 appraisal",
+  cycle_type: "annual",
+  start_date: "2025-04-01",
+  end_date: "2026-03-31",
+  status: "active",
+  self_review_deadline: null,
+  manager_review_deadline: null,
+  created_at: "2025-03-01T00:00:00Z",
+};
+
+function page<T>(items: T[], has_next = false) {
+  return { items, total: items.length, page: 1, limit: 100, pages: 1, has_next };
+}
+
+describe("Moved from the old /performance cycle list (dedupe branch)", () => {
+  it("?template_id= shows only that template's cycles, read from the server, with a way back to all", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "listCycles").mockResolvedValue(LIST_ROWS);
+    vi.spyOn(perfApi, "getPerformanceReport").mockRejectedValue(new Error("no grant"));
+    const byTemplate = vi.spyOn(perfApi, "listPerformanceCycles").mockResolvedValue(page([OLD_CYCLE]));
+    renderAt("/performance/appraisal-cycles?template_id=tpl-9", "/performance/appraisal-cycles", <AppraisalCycleListPage />);
+    expect(await screen.findByText("FY26 appraisal")).toBeInTheDocument();
+    expect(screen.queryByText("FY25 appraisal")).not.toBeInTheDocument();
+    expect(byTemplate).toHaveBeenCalledWith(undefined, 1, 100, "tpl-9");
+    expect(screen.getByText(/Showing the cycles that use one appraisal template/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Show all cycles" })).toHaveAttribute("href", "/performance/appraisal-cycles");
+  });
+
+  it("without ?template_id= every cycle is listed and the template lookup is not asked", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "listCycles").mockResolvedValue(LIST_ROWS);
+    vi.spyOn(perfApi, "getPerformanceReport").mockRejectedValue(new Error("no grant"));
+    const byTemplate = vi.spyOn(perfApi, "listPerformanceCycles");
+    renderAt("/performance/appraisal-cycles", "/performance/appraisal-cycles", <AppraisalCycleListPage />);
+    expect(await screen.findByText("FY26 appraisal")).toBeInTheDocument();
+    expect(screen.getByText("FY25 appraisal")).toBeInTheDocument();
+    expect(byTemplate).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's report card and its figures filter the list", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "listCycles").mockResolvedValue(LIST_ROWS);
+    vi.spyOn(perfApi, "getPerformanceReport").mockResolvedValue({
+      active_cycle: OLD_CYCLE,
+      total_employees: 50,
+      completed_reviews: 35,
+      completion_rate_percent: "70.00",
+      rating_distribution: {},
+    });
+    renderAt("/performance/appraisal-cycles", "/performance/appraisal-cycles", <AppraisalCycleListPage />);
+    expect(await screen.findByText("Active cycle: FY26 appraisal")).toBeInTheDocument();
+    expect(screen.getByText("50 employees")).toBeInTheDocument();
+    expect(screen.getByText("70.00%")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Completion rate/ }));
+    expect(screen.queryByRole("link", { name: "FY26 appraisal" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "FY25 appraisal" })).toBeInTheDocument();
+  });
+
+  it("a running cycle can be closed by HR after a warning, through the same call as before", async () => {
+    signIn("hr_admin");
+    const running: api.Cycle = { ...CYCLE, state: "running", submitted_at: "2026-01-01T00:00:00Z", started_at: "2026-01-02T00:00:00Z" };
+    vi.spyOn(api, "getCycle").mockResolvedValueOnce(running).mockResolvedValueOnce({ ...running, state: "closed" });
+    const close = vi.spyOn(perfApi, "updatePerformanceCycle").mockResolvedValue({ ...OLD_CYCLE, status: "closed" });
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Close cycle" }));
+    expect(screen.getByText("A closed cycle cannot be reopened or edited.")).toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close cycle" }));
+    expect(close).toHaveBeenCalledWith("cy1", "closed");
+    expect(await screen.findByText(/Closed/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close cycle" })).not.toBeInTheDocument();
+  });
+
+  it("a draft cycle has no Close, and without configure on cycles there is no Close either", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "getCycle").mockResolvedValue(CYCLE);
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    expect(await screen.findByText("8. Period configuration")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close cycle" })).not.toBeInTheDocument();
+  });
+
+  it("a manager (view on cycles, team) sees a running cycle with no Close", async () => {
+    signIn("manager");
+    vi.spyOn(api, "getCycle").mockResolvedValue({ ...CYCLE, state: "running", started_at: "2026-01-02T00:00:00Z" });
+    vi.spyOn(api, "fetchMonitor").mockResolvedValue({} as api.Monitor);
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    expect(await screen.findByText(CYCLE.name)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close cycle" })).not.toBeInTheDocument();
+  });
+
 });
 
 describe("My reviews (screen 32) and the team dashboard (screen 31)", () => {

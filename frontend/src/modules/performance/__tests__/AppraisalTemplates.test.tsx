@@ -138,7 +138,7 @@ describe("Package 4: appraisal templates", () => {
     expect(await screen.findByRole("button", { name: "Annual with hike" })).toBeInTheDocument();
     expect(screen.getByText("Self, Manager")).toBeInTheDocument();
     const count = screen.getByRole("link", { name: "2 cycle(s) use Annual with hike" });
-    expect(count).toHaveAttribute("href", "/performance?template_id=t-1");
+    expect(count).toHaveAttribute("href", "/performance/appraisal-cycles?template_id=t-1");
   });
 
   it("12: steps 3 and 6 are absent from the stepper until switched on", async () => {
