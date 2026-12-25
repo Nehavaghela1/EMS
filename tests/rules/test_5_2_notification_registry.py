@@ -73,8 +73,8 @@ def test_N2_everything_is_on_by_default(client, company_a):
             assert sw["email"] is e["has_email"]
 
 
-def _apply_leave(client, h, lt_id, weeks_later: int = 0):
-    monday, friday = _next_monday_through_friday()
+def _apply_leave(client, db, ctx, h, lt_id, weeks_later: int = 0):
+    monday, friday = _next_monday_through_friday(db, ctx)
     monday, friday = monday + timedelta(weeks=weeks_later), friday + timedelta(weeks=weeks_later)
     return client.post(
         "/api/v1/leaves",
@@ -109,10 +109,10 @@ def _switch(client, tenant, event, recipient, in_app=True, email=True):
 def test_N3_switching_an_event_off_stops_only_it(client, db, company_a):
     h = _setup_hierarchy(client, db, company_a)
     lt = _create_leave_type(client, company_a.hr_headers)
-    _apply_leave(client, h, lt["id"])
+    _apply_leave(client, db, company_a, h, lt["id"])
     assert _count(db, company_a, "leave_requested") == 1
     _switch(client, company_a, "leave_requested", "manager", in_app=False)
-    leave = _apply_leave(client, h, lt["id"], weeks_later=1)
+    leave = _apply_leave(client, db, company_a, h, lt["id"], weeks_later=1)
     assert _count(db, company_a, "leave_requested") == 1  # no new one
     client.put(
         f"/api/v1/leaves/{leave['id']}",
@@ -126,7 +126,7 @@ def test_N4_email_off_keeps_in_app(client, db, company_a, email_outbox):
     h = _setup_hierarchy(client, db, company_a)
     _switch(client, company_a, "leave_rejected", "employee", email=False)
     lt = _create_leave_type(client, company_a.hr_headers)
-    leave = _apply_leave(client, h, lt["id"])
+    leave = _apply_leave(client, db, company_a, h, lt["id"])
     email_outbox.clear()
     resp = client.put(
         f"/api/v1/leaves/{leave['id']}",

@@ -11,6 +11,7 @@ from app.modules.identity.models import User, UserRole
 from app.modules.performance.models import PerformancePIP
 from tests.conftest import TenantContext
 from tests.integration.test_employees import _create_employee
+from tests.integration.test_leaves import _leave_year_starts_this_month
 
 
 def _link_user_to_employee(
@@ -409,6 +410,7 @@ def test_leaves_query_colleague_forbidden_or_safe(
     client: TestClient, db: Session, company_a: TenantContext
 ):
     """6. GET /api/v1/leaves?employee_id= - colleague access check"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     emp_own = _create_employee(
         client, company_a.hr_headers, email=f"emp-own-{uuid.uuid4().hex[:6]}@example.com"
     )
@@ -456,6 +458,7 @@ def test_leaves_query_colleague_forbidden_or_safe(
 
 def test_leaves_query_own_allowed(client: TestClient, db: Session, company_a: TenantContext):
     """6. GET /api/v1/leaves?employee_id= - own access allowed"""
+    _leave_year_starts_this_month(db, company_a)  # B26
     emp_own = _create_employee(
         client, company_a.hr_headers, email=f"emp-own-{uuid.uuid4().hex[:6]}@example.com"
     )

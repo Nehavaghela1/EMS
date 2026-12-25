@@ -157,7 +157,7 @@ def test_T7_the_leave_email_goes_out_in_the_companys_wording(client, db, company
         },
     )
     lt = _create_leave_type(client, company_a.hr_headers)
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
     leave = client.post(
         "/api/v1/leaves",
         headers=h["emp_headers"],

@@ -10,6 +10,7 @@ from app.db.rls import bind_tenant_to_session
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
 from tests.conftest import TEST_PASSWORD
+from tests.integration.test_leaves import _leave_year_starts_this_month
 
 
 def _leave_window(weeks_ahead: int) -> dict[str, str]:
@@ -262,6 +263,8 @@ def test_apply_leave_owner_consistency(client: TestClient, db: Session, company_
     """LeaveService.apply_leave (on behalf of employee):
     Owner of same company allowed, other company blocked.
     """
+    _leave_year_starts_this_month(db, company_a)  # B26
+    _leave_year_starts_this_month(db, company_b)  # B26
     emp_a_id = _create_test_emp(db, company_a.company_id, "Apply")
     leave_type_id = _create_test_leave_type(client, company_a.hr_headers)
 
@@ -291,6 +294,8 @@ def test_apply_leave_owner_consistency(client: TestClient, db: Session, company_
 
 def test_get_leave_owner_consistency(client: TestClient, db: Session, company_a, company_b):
     """LeaveService.get_leave: owner of same company allowed, other company blocked."""
+    _leave_year_starts_this_month(db, company_a)  # B26
+    _leave_year_starts_this_month(db, company_b)  # B26
     emp_a_id = _create_test_emp(db, company_a.company_id, "GetLeave")
     leave_type_id = _create_test_leave_type(client, company_a.hr_headers)
 
@@ -329,6 +334,8 @@ def test_cancel_leave_owner_consistency(client: TestClient, db: Session, company
     """LeaveService.cancel_leave:
     Owner of same company allowed to cancel approved leave, other company blocked.
     """
+    _leave_year_starts_this_month(db, company_a)  # B26
+    _leave_year_starts_this_month(db, company_b)  # B26
     emp_a_id = _create_test_emp(db, company_a.company_id, "Cancel")
     leave_type_id = _create_test_leave_type(client, company_a.hr_headers)
 

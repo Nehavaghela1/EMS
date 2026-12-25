@@ -10,6 +10,7 @@ from app.core.security import create_access_token, hash_password
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
+from tests.integration.test_leaves import _leave_year_starts_this_month
 
 
 def _leave_day(offset: int = 3) -> str:
@@ -63,6 +64,7 @@ def _create_leave_type(client, headers, **overrides) -> dict:
 
 
 def test_leave_approval_and_rejection_each_notify_the_employee(client, company_a, db):
+    _leave_year_starts_this_month(db, company_a)  # B26
     leave_type = _create_leave_type(client, company_a.hr_headers)
     employee = _create_employee(client, company_a.hr_headers)
     own_headers = _link_user_to_employee(
@@ -134,6 +136,7 @@ def test_attendance_regularization_notifies_the_employee(client, company_a, db):
 
 
 def test_mark_one_read_and_mark_all_read_and_unread_count(client, company_a, db):
+    _leave_year_starts_this_month(db, company_a)  # B26
     leave_type = _create_leave_type(client, company_a.hr_headers)
     employee = _create_employee(client, company_a.hr_headers)
     own_headers = _link_user_to_employee(
@@ -187,6 +190,7 @@ def test_a_notification_belonging_to_another_user_404s_not_403s(client, company_
     """10.1's 404-not-403 rule extends to notifications: reading someone
     else's notification id must look like it doesn't exist, not like a
     permission wall."""
+    _leave_year_starts_this_month(db, company_a)  # B26
     leave_type = _create_leave_type(client, company_a.hr_headers)
     employee = _create_employee(client, company_a.hr_headers)
     own_headers = _link_user_to_employee(

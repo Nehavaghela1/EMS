@@ -8,6 +8,7 @@ additional HTTP-level, data-shaped proof for the leave application flow.
 from datetime import timedelta
 
 from app.core.time import utcnow
+from tests.integration.test_leaves import _leave_year_starts_this_month
 
 
 def _a_working_day_soon() -> str:
@@ -19,7 +20,9 @@ def _a_working_day_soon() -> str:
     return day.isoformat()
 
 
-def test_leaves_are_tenant_isolated(client, company_a, company_b):
+def test_leaves_are_tenant_isolated(client, db, company_a, company_b):
+    _leave_year_starts_this_month(db, company_a)  # B26
+    _leave_year_starts_this_month(db, company_b)  # B26
     leave_day = _a_working_day_soon()
     leave_type = client.post(
         "/api/v1/leave-types",

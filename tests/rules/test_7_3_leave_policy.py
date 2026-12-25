@@ -26,6 +26,7 @@ from app.modules.hr.models import Employee
 from app.modules.time_leave.models import LeaveBalance, LeaveType
 from app.modules.time_leave.service import InsufficientLeaveBalanceError, LeaveService
 from tests.conftest import TenantContext
+from tests.integration.test_leaves import _leave_year_starts_this_month
 from tests.rules.test_4_1_approval_engine import _emp
 
 URL = "/api/v1/leave-types"
@@ -181,6 +182,7 @@ def test_L6_sandwich_rule(client, db: Session, company_a):
 
 
 def test_L7_type_kept_for_a_group(client: TestClient, db: Session, company_a):
+    _leave_year_starts_this_month(db, company_a)  # B26
     member, _ = _emp(client, db, company_a, None)
     outsider, _ = _emp(client, db, company_a, None)
     group = client.post(

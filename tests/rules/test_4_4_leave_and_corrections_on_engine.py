@@ -45,8 +45,8 @@ def _flow(client, tenant: TenantContext, form: str, levels: list[dict], **extra)
     assert resp.status_code == 201, resp.text
 
 
-def _apply(client, h: dict, leave_type_id: str) -> dict:
-    monday, friday = _next_monday_through_friday()
+def _apply(client, db, tenant: TenantContext, h: dict, leave_type_id: str) -> dict:
+    monday, friday = _next_monday_through_friday(db, tenant)
     resp = client.post(
         "/api/v1/leaves",
         headers=h["emp_headers"],
@@ -82,7 +82,7 @@ def _decide(client, headers: dict, leave_id: str, status: str = "approved"):
 def test_L1_a_new_leave_starts_a_request_and_cancel_cancels_it(client, db, company_a):
     h = _setup_hierarchy(client, db, company_a)
     lt = _create_leave_type(client, company_a.hr_headers)
-    leave = _apply(client, h, lt["id"])
+    leave = _apply(client, db, company_a, h, lt["id"])
     request = _request(db, company_a, "leave", leave["id"])
     assert request is not None and request.status == ApprovalStatus.pending
     resp = client.delete(f"/api/v1/leaves/{leave['id']}", headers=h["emp_headers"])
@@ -100,7 +100,7 @@ def test_L2_two_level_flow_for_leave(client, db, company_a):
         hr_can_always_decide=False,
     )
     lt = _create_leave_type(client, company_a.hr_headers)
-    leave = _apply(client, h, lt["id"])
+    leave = _apply(client, db, company_a, h, lt["id"])
 
     assert _decide(client, h["senior_headers"], leave["id"]).status_code == 403  # not level 1
     first = _decide(client, h["direct_headers"], leave["id"])
@@ -140,7 +140,7 @@ def test_L3_a_named_employee_can_decide(client, db, company_a):
         hr_can_always_decide=False,
     )
     lt = _create_leave_type(client, company_a.hr_headers)
-    leave = _apply(client, h, lt["id"])
+    leave = _apply(client, db, company_a, h, lt["id"])
     assert _decide(client, h["direct_headers"], leave["id"]).status_code == 403
     resp = _decide(client, deputy_headers, leave["id"])
     assert resp.status_code == 200, resp.text
@@ -150,7 +150,7 @@ def test_L3_a_named_employee_can_decide(client, db, company_a):
 def test_L4_a_leave_from_before_the_engine_is_decided_normally(client, db, company_a):
     h = _setup_hierarchy(client, db, company_a)
     lt = _create_leave_type(client, company_a.hr_headers)
-    monday, friday = _next_monday_through_friday()
+    monday, friday = _next_monday_through_friday(db, company_a)
     bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
     legacy = Leave(
         company_id=company_a.company_id,
@@ -198,7 +198,7 @@ def test_L5_two_level_flow_for_corrections(client, db, company_a):
 def test_L6_a_leave_put_back_to_pending_reopens_its_request(client, db, company_a):
     h = _setup_hierarchy(client, db, company_a)
     lt = _create_leave_type(client, company_a.hr_headers)
-    leave = _apply(client, h, lt["id"])
+    leave = _apply(client, db, company_a, h, lt["id"])
     assert _decide(client, h["direct_headers"], leave["id"], "rejected").status_code == 200
     bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
     db.get(Leave, uuid.UUID(leave["id"])).status = LeaveStatus.pending
