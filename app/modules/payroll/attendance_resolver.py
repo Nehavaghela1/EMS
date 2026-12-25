@@ -59,6 +59,14 @@ _STATUS_STATE: dict[AttendanceStatus, DayState] = {
     AttendanceStatus.pending_regularization: DayState.awaiting_correction,
 }
 
+#: Box 5 ``attendance.missed_punch_pay``: the loss of pay of a day left as a missed punch
+#: or awaiting a correction when the run reads the month.
+_MISSED_PUNCH_LOP: dict[str, Decimal] = {
+    "not_deducted": _ZERO,
+    "half_day": _HALF,
+    "full_day": _ONE,
+}
+
 #: The calendar kind of a non-working day as a day state (``LeaveService.day_kinds``).
 _KIND_STATE = {"holiday": DayState.holiday, "week_off": DayState.week_off}
 
@@ -165,13 +173,14 @@ def summarise_attendance(
     attendance_hours: dict[date, tuple[Decimal | None, Decimal | None]] | None = None,
     lop_cutoff: date | None = None,
     day_kinds: Mapping[date, str] | None = None,
+    missed_punch_lop: Decimal = _ZERO,
 ) -> AttendanceSummary:
     """Loss of pay for one employee and month, one date at a time so that no date is counted
     twice. A calendar day before joining or after the approved last working date is loss of
     pay. On a working date, an approved leave decides (unpaid = loss of pay, paid = none) and
     attendance is not looked at; otherwise a missing or `absent` row is a full day and a
     `half_day` row half a day. Weekends and holidays are never loss of pay. Mispunch and
-    pending_regularization rows are not deducted.
+    pending_regularization rows cost `missed_punch_lop` (box 5, default nothing).
 
     WP40: with `lop_cutoff`, a date after it while employed is not loss of pay this month
     (absence and unpaid leave there are recovered by the next run's correction); days
@@ -232,6 +241,12 @@ def summarise_attendance(
                 elif status == AttendanceStatus.half_day:
                     lop += _HALF
                     half += _ONE
+                elif status in (
+                    AttendanceStatus.mispunch,
+                    AttendanceStatus.pending_regularization,
+                ):
+                    # Box 5 `attendance.missed_punch_pay`: 0 (paid), 0.5 or 1 day.
+                    lop += missed_punch_lop
                 elif (
                     status == AttendanceStatus.present
                     and pay_mode == AttendancePayMode.hourly_prorata
@@ -512,6 +527,9 @@ class MonthAttendanceResolver:
             attendance_hours={d: (r[1], r[2]) for d, r in rows.items()},
             lop_cutoff=lop_cutoff,
             day_kinds=kinds,
+            missed_punch_lop=_MISSED_PUNCH_LOP[
+                str(value_for(self.company_id, "attendance.missed_punch_pay", emp))
+            ],
         )
         lop_days, lop_by_date, penalty, applied = apply_month_charges(
             summary=summary,

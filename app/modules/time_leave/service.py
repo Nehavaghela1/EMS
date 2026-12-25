@@ -88,7 +88,6 @@ from app.workers.tasks.email import send_email_task
 logger = logging.getLogger("app")
 
 # 4.3 rules: how old a record may be for a correction request, and the attachment kinds.
-REGULARIZATION_MAX_AGE_DAYS = 30
 REGULARIZATION_ATTACHMENT_EXTENSIONS = frozenset({"pdf", "png", "jpg", "jpeg"})
 REGULARIZATION_ATTACHMENT_URL_PREFIX = "/api/v1/attendance/regularizations/attachments/"
 
@@ -1070,9 +1069,11 @@ class AttendanceService:
         attachment: tuple[str, bytes] | None = None,
         upload_dir: str | None = None,
     ) -> AttendanceRegularizationRequest:
-        """Route 'regularize' (4.3): an employee asks to correct their OWN record, up to 30 days
-        old. An owner's own request is approved at once; every other request waits for a
-        decision by the reporting chain, HR admin or owner."""
+        """Route "regularize" (4.3): an employee asks to correct their OWN record, within
+        `attendance.regularization_max_age_days` and at most
+        `attendance.regularizations_per_month` requests for days in one month. An owner's
+        own request is approved at once; every other request waits for a decision by the
+        reporting chain, HR admin or owner."""
         record = self.repo.get_by_id(attendance_id, company_id)
         if record is None:
             raise NotFoundError("Attendance record not found.")
@@ -1116,13 +1117,29 @@ class AttendanceService:
                 )
 
         from app.core.timezone import company_today
+        from app.modules.identity.service import SettingsService
 
-        if record.date < company_today(self.db, company_id, now=utcnow()) - timedelta(
-            days=REGULARIZATION_MAX_AGE_DAYS
+        settings = SettingsService(self.db)
+        max_age = int(
+            str(settings.value_for(company_id, "attendance.regularization_max_age_days", caller))
+        )
+        if record.date < company_today(self.db, company_id, now=utcnow()) - timedelta(days=max_age):
+            raise ValidationError(
+                f"Attendance older than {max_age} days cannot be corrected with a request.",
+                details={"field": "attendance_id"},
+            )
+        per_month = int(
+            str(settings.value_for(company_id, "attendance.regularizations_per_month", caller))
+        )
+        if per_month and (
+            self.repo.count_open_regularizations_in_month(
+                company_id, caller.id, record.date.year, record.date.month
+            )
+            >= per_month
         ):
             raise ValidationError(
-                f"Attendance older than {REGULARIZATION_MAX_AGE_DAYS} days cannot be corrected "
-                "with a request.",
+                f"Your company allows {per_month} correction requests for days in one month; "
+                "this month has reached it.",
                 details={"field": "attendance_id"},
             )
         if self._day_is_on_leave(company_id, record):
@@ -3837,12 +3854,19 @@ class LeaveService:
 
         # 5. start_date >= today, unless the caller is HR (may back-date; audited).
         from app.core.timezone import company_today
+        from app.modules.identity.service import SettingsService
 
+        leave_settings = SettingsService(self.db)
         today = company_today(self.db, company_id, now=utcnow())
         back_dated = data.start_date < today
-        if back_dated and not is_hr:
+        # Box 7 `leave.backdate_days`: how far back an employee may apply (0 = not at all).
+        backdate = int(str(leave_settings.value_for(company_id, "leave.backdate_days", employee)))
+        if back_dated and not is_hr and data.start_date < today - timedelta(days=backdate):
             raise LeaveValidationError(
-                "Cannot apply for leave in the past.", details={"field": "start_date"}
+                "Cannot apply for leave in the past."
+                if backdate == 0
+                else f"Leave can be applied for at most {backdate} days back.",
+                details={"field": "start_date"},
             )
 
         # 5b. Employees on active notice period (resignation submitted or pending separation)
@@ -3882,6 +3906,15 @@ class LeaveService:
                 )
 
         # 5c. A half day is one date; a leave stays inside one leave year.
+        if (
+            data.is_half_day
+            and str(leave_settings.value_for(company_id, "leave.half_day", employee))
+            == "not_allowed"
+        ):
+            raise ValidationError(
+                "Your company takes leave in whole days only.",
+                details={"field": "is_half_day"},
+            )
         if data.is_half_day and data.start_date != data.end_date:
             raise ValidationError(
                 "A half day leave can only be for a single date.",

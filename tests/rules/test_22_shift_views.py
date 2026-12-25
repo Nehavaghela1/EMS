@@ -123,6 +123,41 @@ def test_V5_night_hours_and_the_allowance_trigger() -> None:
     assert shift_rules.earns_night_allowance(evening, w0, w1, D("4.5")) is False
 
 
+def test_V5b_rule_edges_found_by_mutation_testing() -> None:
+    """Edges mutmut showed no test held: a first covered hour followed by a gap, a quiet
+    day before a day with a gap, the smallest limits (1 hour of rest, 1 day in a row,
+    1 night hour), a shift crossing two night windows, a same-time window (all day)."""
+    one = shift_rules.coverage_gaps(
+        [
+            shift_rules.shift_interval("a", DAY, time(6, 0), time(7, 0)),
+            shift_rules.shift_interval("b", DAY, time(10, 0), time(12, 0)),
+        ],
+        [DAY - timedelta(days=1), DAY],
+    )
+    assert one == [shift_rules.CoverageGap(DAY, 7, 10)]
+
+    first = shift_rules.shift_interval("a", DAY, time(9, 0), time(17, 0))
+    soon = shift_rules.shift_interval("a", DAY, time(17, 30), time(20, 0))
+    assert shift_rules.rest_breaches([first, soon], D("1")) == [
+        shift_rules.RestBreach("a", DAY, D("0.50"))
+    ]
+    overlapping = shift_rules.shift_interval("a", DAY, time(16, 0), time(20, 0))
+    assert shift_rules.rest_breaches([first, overlapping], D("0")) == []
+
+    pair = {DAY, DAY + timedelta(days=1)}
+    assert shift_rules.consecutive_breaches({"p": pair}, 1) == [
+        shift_rules.ConsecutiveBreach("p", DAY + timedelta(days=1), 2)
+    ]
+
+    w0, w1 = time(22, 0), time(6, 0)
+    long_day = shift_rules.shift_interval("a", DAY, time(4, 0), time(23, 0))
+    assert shift_rules.night_hours(long_day, w0, w1) == D("3")  # 04-06 and 22-23
+    assert shift_rules.night_hours(first, time(0, 0), time(0, 0)) == D("8")
+    short = shift_rules.shift_interval("a", DAY, time(17, 0), time(22, 30))
+    assert shift_rules.earns_night_allowance(short, w0, w1, D("1")) is False
+    assert shift_rules.earns_night_allowance(short, w0, w1, D("0.5")) is True
+
+
 # ── the API ───────────────────────────────────────────────────────────────────────
 
 

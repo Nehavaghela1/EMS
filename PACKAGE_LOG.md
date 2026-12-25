@@ -351,3 +351,60 @@ Mutation testing (manual, one at a time, each reverted; `grep -rn MUTATION app t
 - Quiet hours in the person's own time zone (UTC used instead): killed by `test_N1_judged_on_the_persons_own_clock` and `test_N2_quiet_hours_follow_each_persons_own_timezone`.
 - Frontend hold during quiet hours removed: killed by `ReminderDelivery.test.tsx` "inside my quiet hours …".
 - Survived: none of the five.
+
+## Package 22 — Shift views, the HR attendance report, settings boxes 5, 6, 7 and 13
+Branch: `feat/time-22-views`      Cut from: main (57ff50c, PR #206)
+Status: pushed, PR open. Neha authorised merging this one tonight once CI is green.
+Migration: `c9e1a3b5d7f2` (new tenant table `shift_roster_changes`, RLS in the same migration). Needs `alembic upgrade head`.
+New routes (all in `tests/security/route_permissions.py` and `route_policy.py`, all rate-limited):
+`GET /shifts/roster/export`, `POST /shifts/roster/changes`, `POST /shifts/roster/publish`, `DELETE /shifts/roster/changes/{id}`, `POST /shifts/roster/changes/{id}/decide`, `GET /attendance/report`, `GET /attendance/report/day`, `GET /attendance/report/export`. `GET /shifts/roster` gained `location_id` and `shift_id`.
+
+O47 — the one attendance service:
+- Before: the pay run computed LOP in `PayrollService._month_attendance`; the six-step screens had their own `absent_days` query and took "Actual LOP" from the browser; nothing else could reuse it.
+- Now: `app/modules/payroll/attendance_resolver.py` `MonthAttendanceResolver.resolve/resolve_many` is the only place a month becomes day states and loss of pay. The pay run, its LOP corrections, the six-step screens (step 1 records, LOP summary) and the report all call it. Day states come from the same branch that decides each day's LOP (`summarise_attendance`), so a cell and the run cannot disagree. The browser computes no day count and no money.
+- Found and fixed with it (BLOCKERS B31): the LOP summary's "Final LOP" was saved but the run never deducted it. The run now deducts Final LOP (adjustment clamped to [0, unpaid days]). Undo line in B31. (The screen-gaps audit, PR #207, lists this as its top finding against main; this package closes it.)
+- O47 check, with the numbers (`test_A2_O47_report_lop_equals_the_finalized_run`): one employee, last month, two absent weekdays and one half day; the month's run approved by a second HR user. Pay-run item `lop_days` = 2.5; report row LOP = 2.5; `run_lop_days` = 2.5; `lop_differs` false. After a present day is deleted, the report says 3.5 against the run's 2.5 and flags the row.
+- Size: the report resolves a 500-person company (500 × 30 days) in one request in 2.5 s locally (`test_A9`). It was 28 s before the resolver read settings once per batch: `SettingsService(db, cache=True)` shared with `WorkCalendarResolver` (settings cannot change inside one request). Largest size tested: 500.
+
+Replaced (one way to do a thing; grep proof):
+- The roster grid on the rotation page (`ShiftRosterPage.tsx` `RosterGrid`) → the Roster view of `/shifts` (`ShiftViewsPage.tsx`). The rotation page links there.
+- The "My weekly shift schedule" tab on `ShiftsPage.tsx` (built a schedule in the browser) → the person's own row on `/shifts`. `ShiftsPage` is now the shift definitions table (also under Settings → Shifts). `grep -rn "My Weekly Shift Schedule" frontend/src` is empty. `getAssignedShift` remains only for today's shift on the dashboard and profile cards (not a schedule).
+- `setShiftOverride` (frontend) and the per-day roster writes → `POST /shifts/roster/changes` (drafts, publish, swap approval). `PUT /shifts/overrides` remains only to correct a day already started (attendance and shift pay); a coming day is refused with 422 (`test_V12`). `ShiftRotationService.write_override` is the one write path both use.
+- `ShiftRotationService.roster` → `ShiftRosterService.roster`.
+- `payrun_steps_repository.absent_days`, `LeaveRepository.sum_approved_lop_days`, `sum_approved_paid_leave_days`, and the client-sent `actual_lop_days` → the resolver. `LopSummaryIn` no longer has `actual_lop_days`; the only frontend use is the read-only "Actual LOP" column (`PayrunSubStepRecords.tsx:74`).
+- `REGULARIZATION_MAX_AGE_DAYS = 30` → setting `attendance.regularization_max_age_days` (default 30). `grep -rn REGULARIZATION_MAX_AGE_DAYS app tests` is empty.
+- `PayrollService._lop_cutoff` → `attendance_resolver.attendance_cutoff` (the report and the run read the cut-off from one helper).
+- Roster CSV export now writes formula-safe cells (`csv_safe_cell`), like the report export.
+
+Part A — four shift views (`/shifts`): List, Timeline (hourly), Calendar (month), Roster grid. Mode, filters and dates live in the address; the selection is kept across modes (vitest O36 covers all 12 ordered pairs). A night shift is one bar (O37, test first). Drag a shift to assign, drag one person's day onto another's to swap; a swap that needs approval shows "Pending" and Approve/Reject appear only when the server says this person may decide (O38). Coverage gaps, minimum rest and maximum days in a row come from the server (`shift_rules.py`, O39). Drag-to-assign batches until Publish (provisional, setting `shift.roster_change_mode`, default batch; O40). First column frozen (`gridCells`), export per mode, print (O41).
+
+Part B — HR attendance report (`/attendance/report`, nav "Attendance report" for HR, "Team attendance report" for managers): every employee down, the month across, one coloured cell per day with the server's state code, hours on hover; row totals present, absent, leave, LOP days, hours, overtime hours; present count per day under the grid (over every row, not the page); filters department, location, shift, employment type, manager; saved views (entity `attendance_report`) keep the columns, conditions and layout, while the filters live in the address (shareable link). A cell opens a drawer with punches, corrections, leave and the ordered trail of who asked and who decided. Export as on screen (grid) and per person (breakdown), HR only (`time_leave.attendance_export`), audited. Rows paged (50; max 200).
+
+Settings audit (S65–S69):
+| Box | Before | Added | Now |
+|---|---|---|---|
+| 5 Attendance | 5 | 3: how far back a day can be corrected (custom allowed), corrections per month (custom allowed), missed punch at payroll time (pay / half / full day, three-way, `affects_pay`) | 8 |
+| 6 Shift | 0 | 10: changes on the grid (batch/immediate), who may publish, publish ahead, minimum rest, maximum days in a row, swap approval, swaps inside one department, night window start/end, night-allowance trigger hours (`affects_pay`) | 10 |
+| 7 Leave | 2 | 2: how far back an employee may apply (custom allowed), half-day leave allowed | 4 |
+| 13 Calendar | 0 | 3: celebrations shown ahead (custom allowed), birthdays on the calendar, anniversaries on the calendar (both declare `depends_on` privacy.birthday / privacy.work_anniversary, S68) | 3 |
+Every new choice names its consequence (`test_B1`). Each has a reader: regularization request (age, monthly count), the month resolver (missed punch), leave request (back-dating, half day), celebrations (window, birthdays, anniversaries), the roster service and the pay run's night allowance (shift box).
+
+Rejected candidates (one way to do a thing, or nothing would read them):
+- Attendance: grace period, late marks, short-hours penalties (they are attendance policies, package 7.1, per target); half-day threshold (exists, `attendance.half_day_hours_threshold`); capture methods mobile/biometric (no mobile app; biometric rows arrive through import); geofence radius (on the location); IP allowlist per location (package 23 `security.ip_allowlist` with `ip_in_networks`); who approves a correction (the reporting chain, Rule 6 of 4.3; the Approvals box owns chains).
+- Shift: week-off rules per shift (a shift's own `weekend_days` already does it).
+- Leave: accrual frequency, proration, negative balance and limit, carry-forward cap and expiry, maximum days per request, the sandwich rule, encashment (all per leave type on `leave_types`: `accrual`, `negative_balance_limit`, `carry_forward_limit`, `carry_expiry_months`, `max_consecutive_days`, `sandwich_rule`, `is_encashable`); approver per duration band (Approvals box); notice required (would block sick leave unless per type: a leave-type column, package 24); holiday calendar per location (holidays already carry a location).
+- Calendar: several calendars per location (work calendars per location exist); company-event creators (no company events feature); external calendar sync (no integration).
+
+Mutation testing:
+- mutmut 3 (one worker) on `attendance_resolver.py` and `shift_rules.py` against the three package 22 rule files: 783 mutants, 634 killed, 149 survived. Most survivors are wiring that this selection does not exercise but the payroll suite does (`_one` 55, `__init__` 11, `payroll_population` 13, `attendance_cutoff` 9). The night wrap (`shift_interval`) had none. In the target rules I wrote `test_V5b_rule_edges_found_by_mutation_testing`, `test_R3_a_day_off_with_no_calendar_label_is_a_week_off` and `test_R6_*`, then re-ran those 12 survivors: 11 killed. Left, equivalent: `_observed_state` `kind or "XXXX"` (an unknown label falls back to week off either way); `_peel` sort keys over (date, amount) tuples (same order); `zip(strict=None)`; `run = None/1` before its first assignment; `overlap >= 0` (adds zero); offsets (-1, 0, 2) and `day - offset` (symmetric windows).
+- Report totals, by hand (each reverted; `grep -rn MUTATION app tests frontend/src` empty): half day counted as 1 in the column totals, killed by `test_A1`; absent total counting leave, killed by `test_A1`; row LOP off by one, killed by `test_A1` and `test_A2`; column totals from the page only, killed by `test_A3`.
+- Frontend: the night wrap in `timelineBars` (+24 h removed), killed by "O37: a night shift crossing midnight is one bar"; the per-person export sending "grid", killed by "O46".
+
+Isolation (`tests/isolation/test_22_shift_roster_and_report.py`): company B cannot read or write A's `shift_roster_changes` row (RLS); B gets 404 on A's shift (PUT, DELETE), roster change for A's employee, swap, draft discard and swap decision; B's publish leaves A's drafts alone; B's report and export never show A's people; A's day detail is 404.
+
+Not opened in a browser (no browser here). Screens to check: `/shifts` (all four modes, drag a shift, drag a swap, Publish, Approve on a pending swap), `/attendance/report` (cells, hover, drawer, filters, export, paging), `/settings/shift-roster` (rotation page, now without the grid), Settings → Shift, Attendance, Leave, Calendar boxes.
+
+Known problems left open:
+- `PUT /shifts/overrides` has no screen now (HR corrects a past day's shift through the API only); frontend list.
+- The report's "shift" filter resolves each person's shift day by day (fine at 500; slower for thousands).
+- Tests were written alongside the code, not strictly before it; the mutation results above are the proof they bite.

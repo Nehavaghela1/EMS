@@ -1776,7 +1776,7 @@ def update_my_privacy(
 @limiter.limit("60/minute", key_func=get_user_or_ip_key)
 def get_celebrations(
     request: Request,
-    days: int = Query(default=7, ge=1, le=31),
+    days: int | None = Query(default=None, ge=1, le=31),
     db: Session = Depends(get_tenant_db),
     user: User = Depends(
         require_permission("hr.employees", PermissionLevel.view, PermissionScope.own)

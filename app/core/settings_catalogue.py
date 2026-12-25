@@ -3520,6 +3520,189 @@ _SHIFT_SETTINGS: tuple[SettingSpec, ...] = (
     ),
 )
 
+_ATTENDANCE = "company.attendance_settings"
+_LEAVE = "time_leave.leave_types"
+
+# -- Package 22, boxes 5 Attendance, 7 Leave and 13 Calendar -------------------------
+# Each setting below has a reader in the code (PACKAGE_LOG "Package 22" lists them, and
+# the candidates turned down because a table already holds that rule).
+_BOX_5_7_13_SETTINGS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        key="attendance.regularization_max_age_days",
+        section="attendance",
+        box="attendance",
+        page="regularization",
+        label="How far back a day can be corrected",
+        description="An employee can ask to correct a day's attendance up to this many days "
+        "after it.",
+        type=SettingType.choice,
+        default="30",
+        choices=("7", "15", "30", "45", "60", "90"),
+        choice_labels={c: f"{c} days" for c in ("7", "15", "30", "45", "60", "90")},
+        consequence={
+            c: f"A correction for a day more than {c} days ago is refused; HR edits the "
+            "day directly instead."
+            for c in ("7", "15", "30", "45", "60", "90")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 366),
+        overridable=True,
+        permission=_ATTENDANCE,
+    ),
+    SettingSpec(
+        key="attendance.regularizations_per_month",
+        section="attendance",
+        box="attendance",
+        page="regularization",
+        label="Corrections each person may ask for in a month",
+        description="Counted by the month of the day being corrected; a rejected or "
+        "withdrawn request does not count. 0 means no limit.",
+        type=SettingType.choice,
+        default="0",
+        choices=("0", "1", "2", "3", "5", "10"),
+        choice_labels={"0": "No limit", **{c: str(c) for c in ("1", "2", "3", "5", "10")}},
+        consequence={
+            "0": "Anyone may ask for as many corrections as they need.",
+            **{
+                c: f"After {c} correction requests for days in one month, a further request "
+                "for that month is refused."
+                for c in ("1", "2", "3", "5", "10")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 31),
+        overridable=True,
+        permission=_ATTENDANCE,
+    ),
+    SettingSpec(
+        key="attendance.missed_punch_pay",
+        section="attendance",
+        box="attendance",
+        page="penalties",
+        label="A missed punch at payroll time",
+        description="A day still marked as a missed punch (or awaiting a correction) when the "
+        "pay run reads the month.",
+        type=SettingType.choice,
+        default="not_deducted",
+        choices=("not_deducted", "half_day", "full_day"),
+        choice_labels={
+            "not_deducted": "Pay the day",
+            "half_day": "Deduct half a day",
+            "full_day": "Deduct the day",
+        },
+        consequence={
+            "not_deducted": "The day is paid in full; the employee can still correct it.",
+            "half_day": "Half a day of loss of pay; a correction approved later is "
+            "returned by next month's LOP correction.",
+            "full_day": "A full day of loss of pay; a correction approved later is returned "
+            "by next month's LOP correction.",
+        },
+        overridable=True,
+        affects_pay=True,
+        permission=_ATTENDANCE,
+    ),
+    SettingSpec(
+        key="leave.backdate_days",
+        section="leave",
+        box="leave",
+        page="leave_types",
+        label="How far back an employee may apply for leave",
+        description="For leave already taken (a sick day). HR may always record leave for a "
+        "past day.",
+        type=SettingType.choice,
+        default="0",
+        choices=("0", "1", "3", "7", "15", "30"),
+        choice_labels={"0": "Not at all", **{c: f"{c} days" for c in ("1", "3", "7", "15", "30")}},
+        consequence={
+            "0": "An employee can apply only from today onwards; HR records past leave.",
+            **{
+                c: f"An employee can apply for leave that started up to {c} days ago."
+                for c in ("1", "3", "7", "15", "30")
+            },
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(0, 90),
+        overridable=True,
+        permission=_LEAVE,
+    ),
+    SettingSpec(
+        key="leave.half_day",
+        section="leave",
+        box="leave",
+        page="leave_types",
+        label="Half-day leave",
+        description="Whether a leave request may be for half a day.",
+        type=SettingType.choice,
+        default="allowed",
+        choices=("allowed", "not_allowed"),
+        choice_labels={"allowed": "Allowed", "not_allowed": "Whole days only"},
+        consequence={
+            "allowed": "A request may be for the first or second half of one day.",
+            "not_allowed": "Every request is for whole days; a half-day request is refused.",
+        },
+        overridable=True,
+        permission=_LEAVE,
+    ),
+    SettingSpec(
+        key="calendar.celebration_days_ahead",
+        section="calendar",
+        box="calendar",
+        page="visibility",
+        label="Celebrations shown ahead",
+        description="How many days ahead the birthdays and work anniversaries list looks.",
+        type=SettingType.choice,
+        default="7",
+        choices=("3", "7", "14", "30"),
+        choice_labels={c: f"{c} days" for c in ("3", "7", "14", "30")},
+        consequence={
+            c: f"The celebrations list shows the next {c} days." for c in ("3", "7", "14", "30")
+        },
+        allow_custom=True,
+        custom_validator=whole_number_between(1, 31),
+        permission="hr.employees",
+    ),
+    SettingSpec(
+        key="calendar.birthdays",
+        section="calendar",
+        box="calendar",
+        page="visibility",
+        label="Birthdays on the calendar",
+        description="Whether birthdays appear in the celebrations list. Works only while "
+        "People → Privacy → Birthday visibility lets colleagues see birthdays.",
+        type=SettingType.choice,
+        default="shown",
+        choices=("shown", "hidden"),
+        choice_labels={"shown": "Show", "hidden": "Leave out"},
+        consequence={
+            "shown": "Birthdays the privacy setting allows appear in the list.",
+            "hidden": "No birthdays appear in the list, whatever the privacy setting says.",
+        },
+        depends_on="privacy.birthday",
+        depends_on_values=("employee_chooses", "shown"),
+        permission="hr.employees",
+    ),
+    SettingSpec(
+        key="calendar.anniversaries",
+        section="calendar",
+        box="calendar",
+        page="visibility",
+        label="Work anniversaries on the calendar",
+        description="Whether work anniversaries appear in the celebrations list. Works only "
+        "while People → Privacy → Work anniversary visibility lets colleagues see them.",
+        type=SettingType.choice,
+        default="shown",
+        choices=("shown", "hidden"),
+        choice_labels={"shown": "Show", "hidden": "Leave out"},
+        consequence={
+            "shown": "Anniversaries the privacy setting allows appear in the list.",
+            "hidden": "No anniversaries appear in the list, whatever the privacy setting says.",
+        },
+        depends_on="privacy.work_anniversary",
+        depends_on_values=("employee_chooses", "shown"),
+        permission="hr.employees",
+    ),
+)
+
 _SETTINGS = (
     *_SETTINGS,
     *_PAYSLIP_TEMPLATE_SETTINGS,
@@ -3527,6 +3710,7 @@ _SETTINGS = (
     *_ONBOARDING_SETTINGS,
     *_REMAINDER_SETTINGS,
     *_SHIFT_SETTINGS,
+    *_BOX_5_7_13_SETTINGS,
 )
 
 SETTINGS: Mapping[str, SettingSpec] = {spec.key: spec for spec in _SETTINGS}

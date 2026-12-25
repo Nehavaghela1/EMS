@@ -180,6 +180,25 @@ def test_R3_worked_on_a_week_off_or_holiday_is_present_and_never_loss_of_pay() -
     assert summary.lop_days == 0
 
 
+def test_R3_a_day_off_with_no_calendar_label_is_a_week_off() -> None:
+    """A non-working date the calendar did not label (no ``day_kinds`` entry) shows as a
+    week off, never as nothing (mutation testing found this edge untested)."""
+    summary = _month(day_kinds={})
+    assert _state(summary, date(2026, 3, 7)) == (DayState.week_off, D("0"))
+    assert _state(summary, HOLIDAY) == (DayState.week_off, D("0"))
+
+
+@pytest.mark.parametrize(("rule", "lop"), [("0", "0"), ("0.5", "0.5"), ("1", "1")])
+def test_R6_a_missed_punch_costs_what_the_setting_says(rule: str, lop: str) -> None:
+    """Box 5 ``attendance.missed_punch_pay`` reaches the resolver as 0, 0.5 or 1 day."""
+    day = WORKING[3]
+    attendance = {d: AttendanceStatus.present for d in WORKING}
+    attendance[day] = AttendanceStatus.mispunch
+    summary = _month(attendance=attendance, missed_punch_lop=D(rule))
+    assert _state(summary, day) == (DayState.missed_punch, D(lop))
+    assert summary.lop_days == D(lop)
+
+
 def _summary(lop: str, paid_leave: str = "0", by_date: tuple = ()) -> AttendanceSummary:
     return AttendanceSummary(D(lop), D("0"), D("0"), D(paid_leave), by_date)
 

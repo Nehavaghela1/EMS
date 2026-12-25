@@ -143,6 +143,33 @@ class AttendanceRepository:
             out[employee_id][row_date] = (status, worked, span)
         return out
 
+    def count_open_regularizations_in_month(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int
+    ) -> int:
+        """Package 22 (box 5): a person's pending or approved correction requests for days
+        in one month (a rejected or withdrawn one does not count)."""
+        import calendar
+
+        first = date(year, month, 1)
+        last = date(year, month, calendar.monthrange(year, month)[1])
+        return int(
+            self.db.scalar(
+                select(func.count(AttendanceRegularizationRequest.id))
+                .join(Attendance, Attendance.id == AttendanceRegularizationRequest.attendance_id)
+                .where(
+                    AttendanceRegularizationRequest.company_id == company_id,
+                    AttendanceRegularizationRequest.employee_id == employee_id,
+                    AttendanceRegularizationRequest.deleted_at.is_(None),
+                    AttendanceRegularizationRequest.status.in_(
+                        (RegularizationStatus.pending, RegularizationStatus.approved)
+                    ),
+                    Attendance.date >= first,
+                    Attendance.date <= last,
+                )
+            )
+            or 0
+        )
+
     def regularizations_for_attendance(
         self, company_id: uuid.UUID, attendance_id: uuid.UUID
     ) -> list[AttendanceRegularizationRequest]:
