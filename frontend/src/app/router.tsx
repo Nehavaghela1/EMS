@@ -20,6 +20,7 @@ import { AttendancePage } from "../modules/time_leave/pages/AttendancePage";
 import { LeavePage } from "../modules/time_leave/pages/LeavePage";
 import { ShiftsPage } from "../modules/time_leave/pages/ShiftsPage";
 import { ShiftRosterPage } from "../modules/time_leave/pages/ShiftRosterPage";
+import { ShiftViewsPage } from "../modules/time_leave/pages/ShiftViewsPage";
 import { HolidaysPage } from "../modules/time_leave/pages/HolidaysPage";
 import { PayrollSetupPage } from "../modules/payroll/pages/PayrollSetupPage";
 import { PayrollRunPage } from "../modules/payroll/pages/PayrollRunPage";
@@ -286,7 +287,7 @@ export function AppRouter() {
         path="/shifts"
         element={
           <Protected path="/shifts">
-            <ShiftsPage />
+            <ShiftViewsPage />
           </Protected>
         }
       />

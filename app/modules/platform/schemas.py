@@ -749,6 +749,8 @@ SavedViewEntity = Literal[
     "audit_log",
     "people",
     "candidates",
+    "shift_schedule",
+    "attendance_report",
 ]
 SavedViewDensity = Literal["comfortable", "compact"]
 #: Widest a person may drag a column, and the narrowest, in pixels.

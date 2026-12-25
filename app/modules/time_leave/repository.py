@@ -32,6 +32,7 @@ from app.modules.time_leave.models import (
     RegularizationStatus,
     Shift,
     ShiftDayOverride,
+    ShiftRosterChange,
     ShiftRotation,
     ShiftRotationAssignment,
     WorkCalendar,
@@ -713,11 +714,67 @@ class ShiftRotationRepository:
             )
         )
 
+    # Package 22 (O38): roster-grid changes ---------------------------------------------
+    def open_changes(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], start: date, end: date
+    ) -> list[ShiftRosterChange]:
+        """Draft and pending changes of these people in the range."""
+        if not employee_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(ShiftRosterChange).where(
+                    ShiftRosterChange.company_id == company_id,
+                    ShiftRosterChange.employee_id.in_(employee_ids),
+                    ShiftRosterChange.date >= start,
+                    ShiftRosterChange.date <= end,
+                    ShiftRosterChange.status.in_(("draft", "pending")),
+                    ShiftRosterChange.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def get_change(self, company_id: uuid.UUID, change_id: uuid.UUID) -> ShiftRosterChange | None:
+        return self.db.scalar(
+            select(ShiftRosterChange).where(
+                ShiftRosterChange.id == change_id,
+                ShiftRosterChange.company_id == company_id,
+                ShiftRosterChange.deleted_at.is_(None),
+            )
+        )
+
+    def swap_rows(self, company_id: uuid.UUID, swap_id: uuid.UUID) -> list[ShiftRosterChange]:
+        return list(
+            self.db.scalars(
+                select(ShiftRosterChange)
+                .where(
+                    ShiftRosterChange.company_id == company_id,
+                    ShiftRosterChange.swap_id == swap_id,
+                    ShiftRosterChange.deleted_at.is_(None),
+                )
+                .order_by(ShiftRosterChange.created_at)
+            )
+        )
+
+    def open_change_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, on: date
+    ) -> ShiftRosterChange | None:
+        return self.db.scalar(
+            select(ShiftRosterChange).where(
+                ShiftRosterChange.company_id == company_id,
+                ShiftRosterChange.employee_id == employee_id,
+                ShiftRosterChange.date == on,
+                ShiftRosterChange.status.in_(("draft", "pending")),
+                ShiftRosterChange.deleted_at.is_(None),
+            )
+        )
+
     def roster_employees(
         self,
         company_id: uuid.UUID,
         department_id: uuid.UUID | None,
         allowed_ids: list[uuid.UUID] | None,
+        location_id: uuid.UUID | None = None,
     ) -> list[Employee]:
         stmt = select(Employee).where(
             Employee.company_id == company_id,
@@ -726,6 +783,8 @@ class ShiftRotationRepository:
         )
         if department_id is not None:
             stmt = stmt.where(Employee.department_id == department_id)
+        if location_id is not None:
+            stmt = stmt.where(Employee.location_id == location_id)
         if allowed_ids is not None:
             stmt = stmt.where(Employee.id.in_(allowed_ids))
         return list(

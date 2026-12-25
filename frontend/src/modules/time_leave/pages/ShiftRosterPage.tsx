@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseApiError } from "../../../shared/api/errors";
 import { formatDate } from "../../../shared/utils/date";
@@ -6,33 +7,23 @@ import { listDepartments, listEmployees, listGroups } from "../../hr/api";
 import {
   assignRotation,
   deleteRotation,
-  getRoster,
   listRotationAssignments,
   listRotations,
   listShifts,
   saveRotation,
-  setShiftOverride,
   unassignRotation,
-  type RosterDay,
   type RotationDay,
   type ShiftRotation,
 } from "../api";
 import { useCan } from "../../../app/useCan";
 
-/** WP37: rotations (repeating shift patterns), who they apply to, and the roster grid
- * where one day can be changed for one person. The server resolves every cell. */
+/** WP37: rotations (repeating shift patterns) and who they apply to. The roster grid
+ * itself is on the Shift schedule (package 22, `/shifts?view=roster`). */
 
 const OFF = "__off__";
-const RANGE_OPTIONS = [7, 14, 28] as const;
 
 function isoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
-}
-
-function addDays(iso: string, n: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return isoDay(d);
 }
 
 function mondayOf(today: Date): string {
@@ -116,8 +107,7 @@ export function ShiftRosterPage() {
           <li className="settings-card settings-card--amber">
             <strong className="block text-slate-900">3. Check the roster</strong>
             <span className="text-slate-600">
-              The roster shows who works what each day. Click a day to change it for one person
-              only. A rotation's days off count as that person's weekly offs, and shift
+              The Shift schedule shows who works what each day; change one person's day there. A rotation's days off count as that person's weekly offs, and shift
               allowances are paid for each day worked on the shift.
             </span>
           </li>
@@ -194,16 +184,16 @@ export function ShiftRosterPage() {
         </ul>
       </section>
 
-      <RosterGrid
-        shifts={shifts}
-        canConfigure={canConfigure}
-        onChange={(employeeId, date, shiftId) =>
-          act(
-            () => setShiftOverride({ employee_id: employeeId, date, shift_id: shiftId }),
-            "Day changed.",
-          )
-        }
-      />
+      <section className="settings-card">
+        <h3 className="font-semibold mb-1">3. Check the roster</h3>
+        <p className="text-sm text-slate-500">
+          The roster, with drag to assign and drag to swap, is on the{" "}
+          <Link to="/shifts?view=roster" className="text-indigo-700 underline">
+            Shift schedule
+          </Link>
+          , next to the list, timeline and calendar views of the same shifts.
+        </p>
+      </section>
     </div>
   );
 }
@@ -481,157 +471,3 @@ function AssignForm({
   );
 }
 
-const SOURCE_STYLE: Record<string, string> = {
-  override: "bg-amber-50 text-amber-800 border-amber-200",
-  direct: "bg-sky-50 text-sky-800 border-sky-200",
-  rotation: "bg-indigo-50 text-indigo-800 border-indigo-200",
-};
-
-function cellLabel(day: RosterDay): string {
-  if (day.day_off) return "Off";
-  return day.shift_name ?? "—";
-}
-
-function RosterGrid({
-  shifts,
-  canConfigure,
-  onChange,
-}: {
-  shifts: { id: string; name: string }[];
-  canConfigure: boolean;
-  onChange: (employeeId: string, date: string, shiftId: string | null) => Promise<void>;
-}) {
-  const [start, setStart] = useState(() => mondayOf(new Date()));
-  const [length, setLength] = useState<(typeof RANGE_OPTIONS)[number]>(7);
-  const [editing, setEditing] = useState<{ employeeId: string; date: string } | null>(null);
-  const end = addDays(start, length - 1);
-  const rosterQuery = useQuery({
-    queryKey: ["shift-roster", start, end],
-    queryFn: () => getRoster(start, end),
-  });
-  const dates = Array.from({ length }, (_, i) => addDays(start, i));
-
-  return (
-    <section className="settings-card">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-        <div>
-          <h3 className="font-semibold">Roster</h3>
-          <p className="text-sm text-slate-500">Step 3: who works what each day.{canConfigure && " Click a day to change it."}</p>
-        </div>
-        <div className="roster-controls flex flex-nowrap items-center gap-2 text-sm">
-          <button type="button" className="btn" onClick={() => setStart(addDays(start, -length))}>
-            ‹ Earlier
-          </button>
-          <input
-            aria-label="Roster from"
-            type="date"
-            style={{ width: "auto" }}
-            value={start}
-            onChange={(e) => setStart(e.target.value)}
-          />
-          <select
-            aria-label="Roster length"
-            style={{ width: "auto" }}
-            value={length}
-            onChange={(e) => setLength(Number(e.target.value) as (typeof RANGE_OPTIONS)[number])}
-          >
-            {RANGE_OPTIONS.map((n) => (
-              <option key={n} value={n}>
-                {n === 7 ? "1 week" : n === 14 ? "2 weeks" : "4 weeks"}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="btn" onClick={() => setStart(addDays(start, length))}>
-            Later ›
-          </button>
-        </div>
-      </div>
-      <div className="flex gap-4 text-xs text-slate-500 mb-2">
-        <span><span className="inline-block h-2 w-2 rounded-full bg-indigo-400 mr-1" />Rotation</span>
-        <span><span className="inline-block h-2 w-2 rounded-full bg-sky-400 mr-1" />Assigned shift</span>
-        <span><span className="inline-block h-2 w-2 rounded-full bg-amber-400 mr-1" />Changed for the day</span>
-      </div>
-      {rosterQuery.isLoading ? (
-        <p className="text-slate-400">Loading…</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-xs">
-            <thead>
-              <tr>
-                <th className="sticky left-0 bg-white px-2 py-1 text-left">Employee</th>
-                {dates.map((d) => (
-                  <th key={d} className="px-1 py-1 font-medium text-slate-500 whitespace-nowrap">
-                    {new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, {
-                      weekday: "short",
-                      day: "numeric",
-                      timeZone: "UTC",
-                    })}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {(rosterQuery.data?.rows ?? []).map((row) => (
-                <tr key={row.employee_id} className="border-t border-slate-100">
-                  <td className="sticky left-0 bg-white px-2 py-1 whitespace-nowrap">
-                    {row.employee_name}
-                    {row.employee_code && <span className="text-slate-400"> · {row.employee_code}</span>}
-                  </td>
-                  {row.days.map((day) => {
-                    const open = editing?.employeeId === row.employee_id && editing.date === day.date;
-                    return (
-                      <td key={day.date} className="px-1 py-1">
-                        {open ? (
-                          <select
-                            autoFocus
-                            aria-label={`Shift for ${row.employee_name} on ${day.date}`}
-                            defaultValue={day.day_off ? OFF : day.shift_id ?? ""}
-                            onBlur={() => setEditing(null)}
-                            onChange={async (e) => {
-                              const value = e.target.value;
-                              setEditing(null);
-                              await onChange(row.employee_id, day.date, value === OFF ? null : value);
-                            }}
-                          >
-                            <option value="" disabled>
-                              Choose…
-                            </option>
-                            <option value={OFF}>Day off</option>
-                            {shifts.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : !canConfigure ? (
-                          <span
-                            className={`block w-full rounded border px-1 py-0.5 text-center ${
-                              day.source ? SOURCE_STYLE[day.source] : "border-slate-100 text-slate-300"
-                            } ${day.day_off ? "opacity-70" : ""}`}
-                          >
-                            {cellLabel(day)}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            title="Change this day"
-                            onClick={() => setEditing({ employeeId: row.employee_id, date: day.date })}
-                            className={`w-full rounded border px-1 py-0.5 text-center ${
-                              day.source ? SOURCE_STYLE[day.source] : "border-slate-100 text-slate-300"
-                            } ${day.day_off ? "opacity-70" : ""}`}
-                          >
-                            {cellLabel(day)}
-                          </button>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}

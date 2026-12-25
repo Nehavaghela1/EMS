@@ -5,7 +5,7 @@ import uuid
 from calendar import monthrange
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -3229,6 +3229,16 @@ class PayrollRunService:
             AttendanceStatus.present: Decimal("1"),
             AttendanceStatus.half_day: Decimal("0.5"),
         }
+        from app.modules.time_leave.shift_rules import earns_night_allowance, shift_interval
+
+        settings_svc = SettingsService(self.db)
+        night_start = time.fromisoformat(
+            str(settings_svc.value(company_id, "shift.night_window_start"))
+        )
+        night_end = time.fromisoformat(
+            str(settings_svc.value(company_id, "shift.night_window_end"))
+        )
+        night_min = Decimal(str(settings_svc.value(company_id, "shift.night_allowance_min_hours")))
         out: list[dict[str, Any]] = []
         for employee_id in self.attendance_repo.employee_ids_worked_between(company_id, start, end):
             emp = self.employee_repo.get_by_id_any_status(employee_id, company_id)
@@ -3252,9 +3262,19 @@ class PayrollRunService:
             parts: list[str] = []
             for shift_id, days in days_by_shift.items():
                 shift = shift_by_id[shift_id]
-                per_day = (shift.shift_allowance or Decimal("0")) + (
+                # Package 22, box 6: the night allowance only when the shift spends the
+                # company's minimum hours inside its night window (0: always, as before).
+                night = (
                     shift.night_allowance or Decimal("0")
+                    if earns_night_allowance(
+                        shift_interval(emp.id, start, shift.start_time, shift.end_time),
+                        night_start,
+                        night_end,
+                        night_min,
+                    )
+                    else Decimal("0")
                 )
+                per_day = (shift.shift_allowance or Decimal("0")) + night
                 if per_day <= 0:
                     continue
                 amount += per_day * days

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
@@ -66,6 +66,11 @@ from app.modules.time_leave.schemas import (
     MyOptionalHolidaysResponse,
     OptionalHolidayClaimResponse,
     OptionalHolidayTakeRequest,
+    RosterChangeCreate,
+    RosterChangeResponse,
+    RosterDecisionRequest,
+    RosterPublishRequest,
+    RosterPublishResult,
     RosterResponse,
     RotationAssignmentCreate,
     RotationAssignmentResponse,
@@ -92,6 +97,7 @@ from app.modules.time_leave.service import (
     LeaveService,
     LeaveTypeService,
     LeaveYearService,
+    ShiftRosterService,
     ShiftRotationService,
     ShiftService,
     WorkCalendarService,
@@ -570,10 +576,97 @@ def get_shift_roster(
     start: date = Query(..., alias="from"),
     end: date = Query(..., alias="to"),
     department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    shift_id: uuid.UUID | None = None,
     db=Depends(get_tenant_db),
     user: User = Depends(require_permission("time_leave.shifts", PermissionLevel.view)),
 ):
-    return ShiftRotationService(db).roster(user.company_id, user, start, end, department_id)
+    """Package 22 (O35): the one roster the list, timeline, calendar and roster-grid views
+    all read, with drafts, pending swaps and the coverage warnings (O39)."""
+    return ShiftRosterService(db).roster(
+        user.company_id, user, start, end, department_id, location_id, shift_id
+    )
+
+
+@shifts_router.get("/roster/export")
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def export_shift_roster(
+    request: Request,
+    mode: str = Query(..., pattern="^(list|timeline|calendar|roster)$"),
+    start: date = Query(..., alias="from"),
+    end: date = Query(..., alias="to"),
+    department_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    shift_id: uuid.UUID | None = None,
+    db=Depends(get_tenant_db),
+    user: User = Depends(require_permission("time_leave.shifts", PermissionLevel.view)),
+):
+    """O41: the list as data, the calendar and roster as a sheet to pin up (CSV)."""
+    body = ShiftRosterService(db).export_csv(
+        user.company_id, user, mode, start, end, department_id, location_id, shift_id
+    )
+    return Response(
+        content=body,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="roster-{mode}-{start}.csv"'},
+    )
+
+
+_ROSTER_CHANGE = require_permission(
+    "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.team
+)
+
+
+@shifts_router.post("/roster/changes", response_model=list[RosterChangeResponse], status_code=201)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def create_roster_change(
+    request: Request,
+    data: RosterChangeCreate,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_ROSTER_CHANGE),
+):
+    """O38: drag to assign or drag to swap on the roster grid."""
+    return ShiftRosterService(db).create_change(user.company_id, user, data)
+
+
+@shifts_router.post("/roster/publish", response_model=RosterPublishResult)
+@limiter.limit("10/minute", key_func=get_user_or_ip_key)
+def publish_roster(
+    request: Request,
+    data: RosterPublishRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_ROSTER_CHANGE),
+):
+    return ShiftRosterService(db).publish(user.company_id, user, data.start, data.end)
+
+
+@shifts_router.delete("/roster/changes/{change_id}", status_code=204)
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def discard_roster_change(
+    change_id: uuid.UUID,
+    request: Request,
+    db=Depends(get_tenant_db),
+    user: User = Depends(_ROSTER_CHANGE),
+):
+    ShiftRosterService(db).discard(user.company_id, user, change_id)
+
+
+@shifts_router.post("/roster/changes/{change_id}/decide", response_model=list[RosterChangeResponse])
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
+def decide_roster_change(
+    change_id: uuid.UUID,
+    request: Request,
+    data: RosterDecisionRequest,
+    db=Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission(
+            "time_leave.shift_assignments", PermissionLevel.view, PermissionScope.team
+        )
+    ),
+):
+    """A pending swap. Guarded at view: the service decides who the approver is from the
+    company's ``shift.swap_approval`` setting."""
+    return ShiftRosterService(db).decide(user.company_id, user, change_id, data.approve, data.note)
 
 
 @shifts_router.get("", response_model=Page[ShiftResponse])

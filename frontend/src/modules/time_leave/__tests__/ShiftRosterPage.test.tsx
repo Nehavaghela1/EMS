@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AxiosError } from "axios";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { ShiftRosterPage } from "../pages/ShiftRosterPage";
 import * as timeLeaveApi from "../api";
 import * as hrApi from "../../hr/api";
@@ -22,7 +23,9 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
     <QueryClientProvider client={client}>
-      <ShiftRosterPage />
+      <MemoryRouter>
+        <ShiftRosterPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -56,21 +59,7 @@ describe("ShiftRosterPage (WP37)", () => {
     vi.mocked(timeLeaveApi.listRotationAssignments).mockResolvedValue([
       { id: "as-1", rotation_id: "rot-1", employee_id: null, department_id: "d-1", group_id: null, anchor_date: "2026-12-07", effective_to: null },
     ]);
-    vi.mocked(timeLeaveApi.getRoster).mockResolvedValue({
-      rows: [
-        {
-          employee_id: "e-1",
-          employee_name: "Asha Rao",
-          employee_code: "E001",
-          days: [
-            { date: "2026-12-14", shift_id: "s-night", shift_name: "Night", source: "rotation", day_off: false },
-            { date: "2026-12-15", shift_id: null, shift_name: null, source: "rotation", day_off: true },
-          ],
-        },
-      ],
-    });
     vi.mocked(timeLeaveApi.saveRotation).mockResolvedValue({ id: "rot-2", name: "x", pattern: [], is_active: true, created_at: "" });
-    vi.mocked(timeLeaveApi.setShiftOverride).mockResolvedValue();
     vi.mocked(hrApi.listEmployees).mockResolvedValue(page([{ id: "e-1", first_name: "Asha", last_name: "Rao" }]) as never);
     vi.mocked(hrApi.listDepartments).mockResolvedValue(page([{ id: "d-1", name: "Operations" }]) as never);
     vi.mocked(hrApi.listGroups).mockResolvedValue([]);
@@ -82,7 +71,7 @@ describe("ShiftRosterPage (WP37)", () => {
     renderPage();
     expect(await screen.findByText("1. Make a rotation")).toBeInTheDocument();
     expect(screen.getByText("2. Give it to people")).toBeInTheDocument();
-    expect(screen.getByText("3. Check the roster")).toBeInTheDocument();
+    expect(screen.getAllByText("3. Check the roster").length).toBeGreaterThan(0);
     expect(await screen.findByText("No rotations yet: create one in step 1 above first.")).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("For"), "group");
     expect(screen.getByText(/No groups yet. Create one in Settings → Workplace → Groups/)).toBeInTheDocument();
@@ -111,16 +100,13 @@ describe("ShiftRosterPage (WP37)", () => {
     );
   });
 
-  it("changes one person's day from the roster grid", async () => {
-    const user = userEvent.setup();
+  it("points to the shift schedule for the roster grid (package 22: one roster screen)", async () => {
     renderPage();
-    const row = (await screen.findByText("Asha Rao")).closest("tr") as HTMLElement;
-    expect(within(row).getByRole("button", { name: "Off" })).toBeInTheDocument();
-    await user.click(within(row).getByRole("button", { name: "Night" }));
-    await user.selectOptions(screen.getByLabelText("Shift for Asha Rao on 2026-12-14"), "__off__");
-    await waitFor(() =>
-      expect(timeLeaveApi.setShiftOverride).toHaveBeenCalledWith({ employee_id: "e-1", date: "2026-12-14", shift_id: null }),
-    );
+    await screen.findByText("Night · Night · Off");
+    expect(screen.queryByRole("cell", { name: "Asha Rao" })).toBeNull();
+    expect(timeLeaveApi.getRoster).not.toHaveBeenCalled();
+    const links = screen.getAllByRole("link", { name: /shift schedule/i });
+    expect(links.some((l) => l.getAttribute("href") === "/shifts?view=roster")).toBe(true);
   });
 
   it("shows the server's message when a save is refused", async () => {

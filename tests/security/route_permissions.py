@@ -1240,6 +1240,22 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("GET", "/api/v1/shifts/roster"): RouteRequirement(
         "time_leave.shifts", PermissionLevel.view, PermissionScope.own
     ),
+    # Package 22 (O35-O41): the four shift views read the roster; its grid changes it.
+    ("GET", "/api/v1/shifts/roster/export"): RouteRequirement(
+        "time_leave.shifts", PermissionLevel.view, PermissionScope.own
+    ),
+    ("POST", "/api/v1/shifts/roster/changes"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("POST", "/api/v1/shifts/roster/publish"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("DELETE", "/api/v1/shifts/roster/changes/{change_id}"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.operate, PermissionScope.team
+    ),
+    ("POST", "/api/v1/shifts/roster/changes/{change_id}/decide"): RouteRequirement(
+        "time_leave.shift_assignments", PermissionLevel.view, PermissionScope.team
+    ),
     # WP38: holidays edit, copy a year, optional holidays.
     ("PUT", "/api/v1/holidays/{holiday_id}"): RouteRequirement(
         "time_leave.holidays", PermissionLevel.configure, PermissionScope.company
