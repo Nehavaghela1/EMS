@@ -421,6 +421,19 @@ describe("bulk actions bar (O32)", () => {
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
   });
 
+  it("select all under a filter never selects the hidden rows, even after the filter is removed", async () => {
+    stored = [view({ id: "all", name: "All", columns: ["name", "dept"], criteria: [] }), view({ is_default: true })];
+    const user = userEvent.setup();
+    mount();
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(4));
+    await user.click(screen.getByRole("checkbox", { name: "Select all shown rows" }));
+    expect(screen.getByText("3 employees selected")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("View"), "all");
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(7));
+    expect(screen.getByText("3 employees selected")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select Person 2" })).not.toBeChecked();
+  });
+
   it("a row selected before the filter changed and now hidden is never acted on", async () => {
     stored = [view({ id: "all", name: "All", columns: ["name", "dept"], criteria: [] }), view()];
     const onRun = vi.fn();
