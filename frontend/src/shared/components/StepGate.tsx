@@ -115,6 +115,8 @@ export function StepGate({
                   Last changed by {step.lastChangedBy}
                   {step.lastChangedAt ? ` · ${step.lastChangedAt}` : ''}
                 </span>
+              ) : step.completed ? (
+                <span>Completed</span>
               ) : (
                 <span>Not started yet</span>
               )}
