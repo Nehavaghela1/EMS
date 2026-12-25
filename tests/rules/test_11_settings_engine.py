@@ -169,7 +169,10 @@ def test_E1_every_setting_has_a_source_and_tiles_follow_the_settings(
 
     tiles = {b["id"]: b for b in body["boxes"]}
     assert set(tiles) == {s["box"] for s in body["settings"]}
-    assert "onboarding" not in tiles  # S72: no settings yet, so no tile
+    # Package 21 filled box 3; S72 still holds per page: Induction has no settings yet,
+    # so it is not offered.
+    assert "onboarding" in tiles
+    assert "induction" not in {p["id"] for p in tiles["onboarding"]["pages"]}
     for tile in tiles.values():
         assert tile["setting_count"] == sum(1 for s in body["settings"] if s["box"] == tile["id"])
         assert tile["changed_count"] == 0
