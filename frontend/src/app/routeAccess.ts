@@ -101,6 +101,13 @@ export const ROUTE_ACCESS = {
     roles: COMPANY_ROLES,
     reason: "The settings grid: each box is shown only when the server returns a setting the person may see.",
   },
+  // The four settings surfaces (package 18, S39). Each key is the area the surface owns:
+  // everyone holds platform.notifications (own), a manager holds hr.employees at team
+  // reach, HR operates hr.employees company-wide, an admin operates company.profile.
+  "/settings/my": { key: "platform.notifications", level: "operate", scope: "own" },
+  "/settings/team": { key: "hr.employees", level: "view", scope: "team" },
+  "/settings/hr": { key: "hr.employees", level: "operate", scope: "company" },
+  "/settings/admin": { key: "company.profile", level: "operate", scope: "company" },
   "/settings/account": {
     roles: COMPANY_ROLES,
     reason: "The signed-in person's own profile and password; no feature key fits, everyone has it.",

@@ -98,6 +98,10 @@ import { EmployeeFieldsPage } from "../modules/settings/pages/EmployeeFieldsPage
 import { PerformanceSettingsPage } from "../modules/settings/pages/PerformanceSettingsPage";
 import { SettingsHomePage } from "../modules/settings/pages/SettingsHomePage";
 import { SettingsBoxPage } from "../modules/settings/pages/SettingsBoxPage";
+import { MySettingsPage } from "../modules/settings/pages/MySettingsPage";
+import { TeamSettingsPage } from "../modules/settings/pages/TeamSettingsPage";
+import { HrSettingsPage } from "../modules/settings/pages/HrSettingsPage";
+import { AdminSettingsPage } from "../modules/settings/pages/AdminSettingsPage";
 import { ApprovalInboxPage } from "../modules/platform/pages/ApprovalInboxPage";
 import { MyProfileChangesPage } from "../modules/hr/pages/MyProfileChangesPage";
 import { MyLettersPage } from "../modules/hr/pages/MyLettersPage";
@@ -517,6 +521,38 @@ export function AppRouter() {
         element={
           <Protected path="/settings">
             <SettingsHomePage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/my"
+        element={
+          <Protected path="/settings/my">
+            <MySettingsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/team"
+        element={
+          <Protected path="/settings/team">
+            <TeamSettingsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/hr"
+        element={
+          <Protected path="/settings/hr">
+            <HrSettingsPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/settings/admin"
+        element={
+          <Protected path="/settings/admin">
+            <AdminSettingsPage />
           </Protected>
         }
       />
