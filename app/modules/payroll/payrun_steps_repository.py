@@ -33,8 +33,6 @@ from app.modules.payroll.models import (
 )
 from app.modules.platform.models import AuditLog
 from app.modules.time_leave.models import (
-    Attendance,
-    AttendanceStatus,
     Leave,
     LeaveStatus,
     LeaveType,
@@ -292,20 +290,6 @@ class PayrunStepsRepository:
             .order_by(Leave.start_date, Leave.created_at)
         )
         return [(row[0], row[1]) for row in self.db.execute(stmt).all()]
-
-    def absent_days(self, company_id: uuid.UUID, start: date, end: date) -> list[Attendance]:
-        stmt = (
-            select(Attendance)
-            .where(
-                Attendance.company_id == company_id,
-                Attendance.deleted_at.is_(None),
-                Attendance.status == AttendanceStatus.absent,
-                Attendance.date >= start,
-                Attendance.date <= end,
-            )
-            .order_by(Attendance.date)
-        )
-        return list(self.db.execute(stmt).scalars().all())
 
     def joiners(self, company_id: uuid.UUID, start: date, end: date) -> list[Employee]:
         stmt = (

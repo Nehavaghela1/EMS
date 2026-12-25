@@ -79,7 +79,7 @@ export async function upsertLopSummary(payload: {
   period_year: number;
   period_month: number;
   employee_id: string;
-  actual_lop_days: string;
+  // O47: Actual LOP is computed by the server's attendance resolver, never sent.
   lop_adjustment_days: string | null;
   comment: string;
 }) {

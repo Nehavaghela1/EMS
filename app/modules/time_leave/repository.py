@@ -109,6 +109,39 @@ class AttendanceRepository:
         ).all()
         return {row_date: (worked, span) for row_date, worked, span in rows}
 
+    def month_rows(
+        self,
+        company_id: uuid.UUID,
+        employee_ids: list[uuid.UUID],
+        start_date: date,
+        end_date: date,
+    ) -> dict[uuid.UUID, dict[date, tuple[AttendanceStatus, Decimal | None, Decimal | None]]]:
+        """Package 22 (O47): status, worked and span hours of many people's live attendance
+        rows in one query, by employee and date. The attendance resolver's only read."""
+        out: dict[
+            uuid.UUID, dict[date, tuple[AttendanceStatus, Decimal | None, Decimal | None]]
+        ] = {employee_id: {} for employee_id in employee_ids}
+        if not employee_ids:
+            return out
+        rows = self.db.execute(
+            select(
+                Attendance.employee_id,
+                Attendance.date,
+                Attendance.status,
+                Attendance.worked_hours,
+                Attendance.span_hours,
+            ).where(
+                Attendance.company_id == company_id,
+                Attendance.employee_id.in_(employee_ids),
+                Attendance.date >= start_date,
+                Attendance.date <= end_date,
+                Attendance.deleted_at.is_(None),
+            )
+        ).all()
+        for employee_id, row_date, status, worked, span in rows:
+            out[employee_id][row_date] = (status, worked, span)
+        return out
+
     def list_punches_for_attendance(
         self, company_id: uuid.UUID, attendance_id: uuid.UUID
     ) -> list[AttendancePunch]:
@@ -1188,88 +1221,34 @@ class LeaveRepository:
         ).all()
         return [(leave, bool(is_paid)) for leave, is_paid in rows]
 
-    def sum_approved_lop_days(
+    def approved_overlapping_many(
         self,
         company_id: uuid.UUID,
-        employee_id: uuid.UUID,
-        month_start: date,
-        month_end: date,
-    ) -> Decimal:
-        """Sum of approved *unpaid* leave days that fall within [month_start, month_end].
-
-        Uses GREATEST/LEAST to intersect each leave record's date range with the
-        payroll month boundary — correctly handles cross-month leaves such as
-        March 28 → April 3 (counts only the March portion in March's pay run).
-        """
-        stmt = (
-            select(Leave)
+        employee_ids: list[uuid.UUID],
+        start_date: date,
+        end_date: date,
+    ) -> dict[uuid.UUID, list[tuple[Leave, bool]]]:
+        """Package 22 (O47): :meth:`list_approved_overlapping` for many people in one
+        query, in the same order per person (start date)."""
+        out: dict[uuid.UUID, list[tuple[Leave, bool]]] = {i: [] for i in employee_ids}
+        if not employee_ids:
+            return out
+        rows = self.db.execute(
+            select(Leave, LeaveType.is_paid)
             .join(LeaveType, Leave.leave_type_id == LeaveType.id)
             .where(
                 Leave.company_id == company_id,
-                Leave.employee_id == employee_id,
+                Leave.employee_id.in_(employee_ids),
                 Leave.deleted_at.is_(None),
                 Leave.status == LeaveStatus.approved,
-                LeaveType.is_paid.is_(False),
-                # Overlap: leave touches the payroll month
-                Leave.start_date <= month_end,
-                Leave.end_date >= month_start,
+                Leave.start_date <= end_date,
+                Leave.end_date >= start_date,
             )
-        )
-        leaves = list(self.db.scalars(stmt).all())
-
-        total = Decimal("0.0")
-        for leave in leaves:
-            # Clamp each leave to the payroll month boundary
-            clamped_start = max(leave.start_date, month_start)
-            clamped_end = min(leave.end_date, month_end)
-            if clamped_start > clamped_end:
-                continue
-            # Proportional share: use ratio of clamped days to full leave days
-            full_span = (leave.end_date - leave.start_date).days + 1
-            clamped_span = (clamped_end - clamped_start).days + 1
-            if full_span > 0:
-                ratio = Decimal(clamped_span) / Decimal(full_span)
-                total += (leave.total_days * ratio).quantize(Decimal("0.5"))
-        return total
-
-    def sum_approved_paid_leave_days(
-        self,
-        company_id: uuid.UUID,
-        employee_id: uuid.UUID,
-        month_start: date,
-        month_end: date,
-    ) -> Decimal:
-        """Sum of approved *paid* leave days within [month_start, month_end].
-
-        Uses the same cross-month intersection logic as sum_approved_lop_days.
-        """
-        stmt = (
-            select(Leave)
-            .join(LeaveType, Leave.leave_type_id == LeaveType.id)
-            .where(
-                Leave.company_id == company_id,
-                Leave.employee_id == employee_id,
-                Leave.deleted_at.is_(None),
-                Leave.status == LeaveStatus.approved,
-                LeaveType.is_paid.is_(True),
-                Leave.start_date <= month_end,
-                Leave.end_date >= month_start,
-            )
-        )
-        leaves = list(self.db.scalars(stmt).all())
-
-        total = Decimal("0.0")
-        for leave in leaves:
-            clamped_start = max(leave.start_date, month_start)
-            clamped_end = min(leave.end_date, month_end)
-            if clamped_start > clamped_end:
-                continue
-            full_span = (leave.end_date - leave.start_date).days + 1
-            clamped_span = (clamped_end - clamped_start).days + 1
-            if full_span > 0:
-                ratio = Decimal(clamped_span) / Decimal(full_span)
-                total += (leave.total_days * ratio).quantize(Decimal("0.5"))
-        return total
+            .order_by(Leave.start_date)
+        ).all()
+        for leave, is_paid in rows:
+            out[leave.employee_id].append((leave, bool(is_paid)))
+        return out
 
     def create(self, **kwargs) -> Leave:
         leave = Leave(**kwargs)
@@ -1526,6 +1505,27 @@ class AttendancePolicyRepository:
             )
         )
         return Decimal(total or 0)
+
+    def lop_days_for_many(
+        self, company_id: uuid.UUID, employee_ids: list[uuid.UUID], month: date
+    ) -> dict[uuid.UUID, Decimal]:
+        """Package 22 (O47): :meth:`lop_days_for` for many people in one query."""
+        out = {employee_id: Decimal("0") for employee_id in employee_ids}
+        if not employee_ids:
+            return out
+        rows = self.db.execute(
+            select(AttendancePenalty.employee_id, func.sum(AttendancePenalty.lop_days))
+            .where(
+                AttendancePenalty.company_id == company_id,
+                AttendancePenalty.employee_id.in_(employee_ids),
+                AttendancePenalty.month == month,
+                AttendancePenalty.deleted_at.is_(None),
+            )
+            .group_by(AttendancePenalty.employee_id)
+        ).all()
+        for employee_id, total in rows:
+            out[employee_id] = Decimal(total or 0)
+        return out
 
 
 class WorkCalendarRepository:

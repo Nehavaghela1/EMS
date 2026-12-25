@@ -16,6 +16,13 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.core.locale import company_name_formatter
 from app.core.time import utcnow
+from app.modules.payroll.attendance_resolver import (
+    DayState,
+    MonthAttendance,
+    MonthAttendanceResolver,
+    employed_in_month,
+    payroll_population,
+)
 from app.modules.payroll.models import (
     PayrollAdjustment,
     PayrollBonus,
@@ -98,6 +105,17 @@ class PayrunStepsService:
             details=details,
         )
 
+    def _resolved_month(
+        self, company_id: UUID, start: date, end: date
+    ) -> dict[UUID, MonthAttendance]:
+        """O47: every person the month's run looks at, resolved by the run's own resolver."""
+        people = [
+            e
+            for e in payroll_population(self.db, company_id, start, end)
+            if employed_in_month(e, start, end)
+        ]
+        return MonthAttendanceResolver(self.db, company_id).resolve_many(people, start, end)
+
     def _is_period_finalized(self, company_id: UUID, year: int, month: int) -> bool:
         return self.repo.has_finalized_run(company_id, year, month)
 
@@ -148,10 +166,12 @@ class PayrunStepsService:
         period_year: int,
         period_month: int,
         employee_id: UUID,
-        actual_lop_days: Decimal,
         lop_adjustment_days: Decimal | None,
         comment: str | None,
     ) -> PayrollLopSummary:
+        """P23: HR's adjustment to one person's loss of pay. "Actual LOP" is never taken
+        from the request: the pay run's resolver computes it (O47), and "Final LOP" is what
+        the run then deducts, read back from the same resolver after the save."""
         self._require_employee(company_id, employee_id)
         if self._is_period_finalized(company_id, period_year, period_month):
             raise ConflictError("Cannot modify LOP summary on a finalized period.")
@@ -159,20 +179,17 @@ class PayrunStepsService:
         if lop_adjustment_days is not None and not (comment and comment.strip()):
             raise ValidationError("Comment is required when setting an LOP adjustment.")
 
-        adj = lop_adjustment_days or Decimal("0")
-        final_lop = _q2(Decimal(actual_lop_days) + Decimal(adj))
+        start = date(period_year, period_month, 1)
+        end = date(period_year, period_month, monthrange(period_year, period_month)[1])
+        employee = self.repo.employees_by_ids(company_id, [employee_id])[employee_id]
+        actual = MonthAttendanceResolver(self.db, company_id).resolve(employee, start, end)
+        actual_lop = actual.actual_lop_days
+        final_lop = _q2(actual_lop + (lop_adjustment_days or Decimal("0")))
         if final_lop < Decimal("0"):
             raise ValidationError("Final LOP days cannot be negative.")
 
         existing = self.repo.get_lop_summary(company_id, period_year, period_month, employee_id)
         if existing:
-            existing.actual_lop_days = _q2(Decimal(actual_lop_days))
-            existing.lop_adjustment_days = (
-                _q2(Decimal(lop_adjustment_days)) if lop_adjustment_days is not None else None
-            )
-            existing.final_lop_days = final_lop
-            existing.comment = comment.strip() if comment else None
-            existing.updated_by = actor_id
             row = existing
         else:
             row = PayrollLopSummary(
@@ -180,15 +197,19 @@ class PayrunStepsService:
                 period_year=period_year,
                 period_month=period_month,
                 employee_id=employee_id,
-                actual_lop_days=_q2(Decimal(actual_lop_days)),
-                lop_adjustment_days=_q2(Decimal(lop_adjustment_days))
-                if lop_adjustment_days is not None
-                else None,
-                final_lop_days=final_lop,
-                comment=comment.strip() if comment else None,
-                updated_by=actor_id,
             )
             self.repo.add(row)
+        row.lop_adjustment_days = (
+            _q2(Decimal(lop_adjustment_days)) if lop_adjustment_days is not None else None
+        )
+        row.comment = comment.strip() if comment else None
+        row.updated_by = actor_id
+        self.repo.flush()
+        # Read back what the run will deduct (the resolver clamps an adjustment that would
+        # take more than the unpaid days, or less than nothing).
+        resolved = MonthAttendanceResolver(self.db, company_id).resolve(employee, start, end)
+        row.actual_lop_days = _q2(resolved.actual_lop_days)
+        row.final_lop_days = _q2(resolved.lop_days)
 
         self.repo.flush()
         self._audit(
@@ -998,6 +1019,11 @@ class PayrunStepsService:
     def _records_step1(
         self, company_id: UUID, run: PayrollRun, start: date, end: date
     ) -> dict[str, list[dict[str, Any]]]:
+        months = self._resolved_month(company_id, start, end)
+        saved = {
+            row.employee_id: row
+            for row in self.repo.list_lop_summaries(company_id, run.year, run.month)
+        }
         return {
             "leave_applied": [
                 {
@@ -1012,28 +1038,32 @@ class PayrunStepsService:
                 }
                 for leave, type_name in self.repo.leaves_in(company_id, start, end)
             ],
+            # O47: both lists come from the pay run's own resolver, never a second count.
             "no_attendance": [
                 {
-                    "id": str(day.id),
-                    "employee_id": str(day.employee_id),
+                    "id": f"{emp_id}:{day.date.isoformat()}",
+                    "employee_id": str(emp_id),
                     "date": day.date.isoformat(),
-                    "total_days": "1",
+                    "total_days": str(day.lop),
                     "action": "No action taken",
                 }
-                for day in self.repo.absent_days(company_id, start, end)
+                for emp_id, month in months.items()
+                for day in month.summary.days
+                if day.state == DayState.absent and not day.deferred
             ],
             "lop_summary": [
                 {
-                    "id": str(row.id),
-                    "employee_id": str(row.employee_id),
-                    "actual_lop_days": str(row.actual_lop_days),
+                    "id": str(saved[emp_id].id) if emp_id in saved else f"{emp_id}:lop",
+                    "employee_id": str(emp_id),
+                    "actual_lop_days": str(_q2(month.actual_lop_days)),
                     "lop_adjustment_days": None
-                    if row.lop_adjustment_days is None
-                    else str(row.lop_adjustment_days),
-                    "final_lop_days": str(row.final_lop_days),
-                    "comment": row.comment,
+                    if emp_id not in saved or saved[emp_id].lop_adjustment_days is None
+                    else str(saved[emp_id].lop_adjustment_days),
+                    "final_lop_days": str(_q2(month.lop_days)),
+                    "comment": saved[emp_id].comment if emp_id in saved else None,
                 }
-                for row in self.repo.list_lop_summaries(company_id, run.year, run.month)
+                for emp_id, month in months.items()
+                if month.lop_days > 0 or month.actual_lop_days > 0 or emp_id in saved
             ],
             "lop_reversal": [
                 {

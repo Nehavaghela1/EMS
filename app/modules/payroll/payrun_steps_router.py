@@ -55,7 +55,6 @@ def upsert_lop_summary(
         period_year=body.period_year,
         period_month=body.period_month,
         employee_id=body.employee_id,
-        actual_lop_days=body.actual_lop_days,
         lop_adjustment_days=body.lop_adjustment_days,
         comment=body.comment,
     )

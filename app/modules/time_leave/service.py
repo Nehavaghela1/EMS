@@ -293,6 +293,12 @@ def _status_for(hours: Decimal, half_threshold: Decimal) -> AttendanceStatus:
     return AttendanceStatus.present
 
 
+#: Package 22 (O47): the three kinds of calendar day.
+DAY_WORKING = "working"
+DAY_HOLIDAY = "holiday"
+DAY_WEEK_OFF = "week_off"
+
+
 @dataclass(frozen=True)
 class ResolvedShift:
     """WP37: the shift one employee works on one date. `shift` is None on a day off or
@@ -2999,7 +3005,24 @@ class LeaveService:
         end_date: date,
         employee: Any | None = None,
     ) -> list[date]:
-        resolver = WorkCalendarResolver(self.db, company_id, settings_row)
+        kinds = self._day_kinds(
+            company_id, settings_row, department_id, start_date, end_date, employee
+        )
+        return [day for day, kind in kinds.items() if kind == DAY_WORKING]
+
+    def _day_kinds(
+        self,
+        company_id: uuid.UUID,
+        settings_row: CompanySettingsView | None,
+        department_id: uuid.UUID | None,
+        start_date: date,
+        end_date: date,
+        employee: Any | None = None,
+        calendar: "WorkCalendarResolver | None" = None,
+    ) -> dict[date, str]:
+        """Package 22 (O47): every date in the range as working, holiday or week off, from
+        the one rule working dates use. A holiday wins over a week off for the label."""
+        resolver = calendar or WorkCalendarResolver(self.db, company_id, settings_row)
         holidays = {
             h.date
             for h in self.holiday_repo.list_in_range(
@@ -3011,13 +3034,33 @@ class LeaveService:
                 employee_id=getattr(employee, "id", None),
             )
         }
-        days: list[date] = []
+        kinds: dict[date, str] = {}
         current = start_date
         while current <= end_date:
-            if not resolver.is_off(employee, current) and current not in holidays:
-                days.append(current)
+            if current in holidays:
+                kinds[current] = DAY_HOLIDAY
+            elif resolver.is_off(employee, current):
+                kinds[current] = DAY_WEEK_OFF
+            else:
+                kinds[current] = DAY_WORKING
             current += timedelta(days=1)
-        return days
+        return kinds
+
+    def day_kinds(
+        self,
+        company_id: uuid.UUID,
+        department_id: uuid.UUID | None,
+        start_date: date,
+        end_date: date,
+        employee: Any | None = None,
+        calendar: "WorkCalendarResolver | None" = None,
+    ) -> dict[date, str]:
+        """Public for payroll's attendance resolver: :meth:`_day_kinds` with the company's
+        settings. ``calendar`` lets a caller resolving many people share one resolver."""
+        settings_row = self.settings_repo.get_by_company(company_id)
+        return self._day_kinds(
+            company_id, settings_row, department_id, start_date, end_date, employee, calendar
+        )
 
     def working_dates(
         self,
