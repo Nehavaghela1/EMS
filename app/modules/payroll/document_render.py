@@ -443,12 +443,12 @@ def _spreadsheet_table(st: _Styles, doc: PayslipDoc, show_ytd: bool, accent: col
 
 
 def _details_grid(
-    st: _Styles, details: list[tuple[str, str]], width: float, columns: int
+    st: _Styles, details: list[tuple[str, str]], width: float, columns: int, size: float = 8.5
 ) -> Table | None:
     if not details:
         return None
-    label = st.p("dl", 8, colour=MUTED)
-    value = st.p("dv", 8.5, bold=True)
+    label = st.p("dl", size - 0.5, colour=MUTED)
+    value = st.p("dv", size, bold=True)
     per_col = (len(details) + columns - 1) // columns
     cols = [details[i * per_col : (i + 1) * per_col] for i in range(columns)]
     rows: list[list[Any]] = []
@@ -546,7 +546,14 @@ def render_payslip(
     - lite: details beside the net pay, earnings then deductions with accent headings;
     - spreadsheet: one ruled grid for earnings and deductions, like a ledger sheet.
 
+    Package 19 (S56): the template chooses which blocks are drawn and their order
+    (``ordered_blocks``) and the body type size (``font_size``; mini draws a point
+    smaller). Earnings and deductions next to each other in the order sit side by side
+    where the layout does that; apart, each takes the full width.
+
     An unknown layout draws as standard."""
+    from app.core.document_layouts import ordered_blocks
+
     st = _Styles()
     accent = _colour(options.get("accent_color"))
     if layout not in (
@@ -560,53 +567,15 @@ def render_payslip(
     ):
         layout = "standard"
     mono = layout == "simple"
-    size = 7.5 if layout == "mini" else 8.5
+    try:
+        base = float(options.get("font_size") or 8.5)
+    except (TypeError, ValueError):
+        base = 8.5
+    size = base - 1 if layout == "mini" else base
+    gap = 6 if layout == "mini" else 10
     show_ytd = bool(options.get("show_ytd")) and any(
         line.ytd for line in doc.earnings + doc.deductions
     )
-    story: list[Any] = []
-
-    if layout == "professional":
-        head = _letterhead(st, doc.company_name, doc.address_lines, options, logo, on_band=True)
-        band = Table([[head]], colWidths=[CONTENT_WIDTH])
-        band.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, -1), accent),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 14),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 14),
-                    ("TOPPADDING", (0, 0), (-1, -1), 12),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
-                ]
-            )
-        )
-        story.append(band)
-    else:
-        story.append(_letterhead(st, doc.company_name, doc.address_lines, options, logo))
-        story.append(Spacer(1, 6 if layout == "mini" else 8))
-        rule = INK if mono else (accent if layout in ("lite", "spreadsheet") else LINE)
-        story.append(HRFlowable(width="100%", thickness=0.8, color=rule))
-    story.append(Spacer(1, 6 if layout == "mini" else 10))
-    title = Paragraph(
-        f"<b>{_t(doc.title)}</b>", st.p("title", 10 if layout == "mini" else 11.5, bold=True)
-    )
-    if layout == "elegant":
-        strip = Table([[title]], colWidths=[CONTENT_WIDTH])
-        strip.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, -1), _tint(accent, 0.93)),
-                    ("LINEBEFORE", (0, 0), (0, 0), 3, accent),
-                    ("TOPPADDING", (0, 0), (-1, -1), 6),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 10),
-                ]
-            )
-        )
-        story.append(strip)
-    else:
-        story.append(title)
-    story.append(Spacer(1, 6 if layout == "mini" else 8))
 
     def amounts(
         heading: str,
@@ -643,126 +612,181 @@ def render_payslip(
         doc.deductions_ytd,
     )
 
-    if layout in ("simple", "lite"):
-        if layout == "lite":
-            grid = _details_grid(st, doc.details, CONTENT_WIDTH - 185, 2)
-            story.append(
-                _plain_table(
-                    [[grid or "", _net_box(st, doc, accent, mono)]], [CONTENT_WIDTH - 175, 175]
+    def header() -> list[Any]:
+        out: list[Any] = []
+        if layout == "professional":
+            head = _letterhead(st, doc.company_name, doc.address_lines, options, logo, on_band=True)
+            band = Table([[head]], colWidths=[CONTENT_WIDTH])
+            band.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), accent),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 14),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 14),
+                        ("TOPPADDING", (0, 0), (-1, -1), 12),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+                    ]
                 )
             )
+            out.append(band)
         else:
-            grid = _details_grid(st, doc.details, CONTENT_WIDTH, 2)
+            out.append(_letterhead(st, doc.company_name, doc.address_lines, options, logo))
+            out.append(Spacer(1, 6 if layout == "mini" else 8))
+            rule = INK if mono else (accent if layout in ("lite", "spreadsheet") else LINE)
+            out.append(HRFlowable(width="100%", thickness=0.8, color=rule))
+        out.append(Spacer(1, gap))
+        title = Paragraph(f"<b>{_t(doc.title)}</b>", st.p("title", size + 3, bold=True))
+        if layout == "elegant":
+            strip = Table([[title]], colWidths=[CONTENT_WIDTH])
+            strip.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), _tint(accent, 0.93)),
+                        ("LINEBEFORE", (0, 0), (0, 0), 3, accent),
+                        ("TOPPADDING", (0, 0), (-1, -1), 6),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                    ]
+                )
+            )
+            out.append(strip)
+        else:
+            out.append(title)
+        return out
+
+    def details() -> list[Any]:
+        out: list[Any] = []
+        if layout in ("simple", "mini"):
+            grid = _details_grid(st, doc.details, CONTENT_WIDTH, 3 if layout == "mini" else 2, size)
             if grid is not None:
-                story.append(grid)
+                out.append(grid)
             if doc.days_line:
-                story.append(Spacer(1, 4))
-                story.append(Paragraph(_t(doc.days_line), st.p("sd", 8, colour=MUTED)))
-        story.append(Spacer(1, 10))
-        story.append(amounts(*earnings_args, CONTENT_WIDTH))
-        story.append(Spacer(1, 8))
-        story.append(amounts(*deductions_args, CONTENT_WIDTH))
-    elif layout == "spreadsheet":
-        grid = _details_grid(st, doc.details, CONTENT_WIDTH - 185, 2)
-        story.append(
+                out.append(Spacer(1, 3))
+                out.append(Paragraph(_t(doc.days_line), st.p("sd", size - 0.5, colour=MUTED)))
+            return out
+        columns = 2 if layout in ("professional", "lite", "spreadsheet") else 1
+        grid = _details_grid(st, doc.details, CONTENT_WIDTH - 185, columns, size)
+        out.append(
             _plain_table(
                 [[grid or "", _net_box(st, doc, accent, mono)]], [CONTENT_WIDTH - 175, 175]
             )
         )
-        story.append(Spacer(1, 10))
-        story.append(_spreadsheet_table(st, doc, show_ytd, accent))
-    else:
-        if layout == "mini":
-            grid = _details_grid(st, doc.details, CONTENT_WIDTH, 3)
-            if grid is not None:
-                story.append(grid)
-            if doc.days_line:
-                story.append(Spacer(1, 3))
-                story.append(Paragraph(_t(doc.days_line), st.p("md", 7.5, colour=MUTED)))
-        else:
-            columns = 2 if layout == "professional" else 1
-            grid = _details_grid(st, doc.details, CONTENT_WIDTH - 185, columns)
-            story.append(
+        return out
+
+    def money_tables(with_earnings: bool, with_deductions: bool) -> list[Any]:
+        if layout == "spreadsheet":
+            shown = PayslipDoc(
+                **{
+                    **doc.__dict__,
+                    "earnings": doc.earnings if with_earnings else [],
+                    "deductions": doc.deductions if with_deductions else [],
+                }
+            )
+            return [_spreadsheet_table(st, shown, show_ytd, accent)]
+        side_by_side = layout not in ("simple", "lite")
+        if with_earnings and with_deductions and side_by_side:
+            half = (CONTENT_WIDTH - 10) / 2
+            pad = max(len(doc.earnings), len(doc.deductions))
+            return [
                 _plain_table(
-                    [[grid or "", _net_box(st, doc, accent, mono)]], [CONTENT_WIDTH - 175, 175]
+                    [
+                        [
+                            amounts(*earnings_args, half, pad),
+                            "",
+                            amounts(*deductions_args, half, pad),
+                        ]
+                    ],
+                    [half, 10, half],
+                )
+            ]
+        out: list[Any] = []
+        if with_earnings:
+            out.append(amounts(*earnings_args, CONTENT_WIDTH))
+        if with_deductions:
+            if out:
+                out.append(Spacer(1, 8))
+            out.append(amounts(*deductions_args, CONTENT_WIDTH))
+        return out
+
+    def net_pay() -> list[Any]:
+        out: list[Any] = []
+        if doc.summary_rows:
+            rows = [
+                [Paragraph(_t(k), st.p("sk", size)), Paragraph(_t(v), st.p("sv", size, align=2))]
+                for k, v in doc.summary_rows
+            ]
+            table = Table(rows, colWidths=[CONTENT_WIDTH - 140, 140])
+            table.setStyle(
+                TableStyle(
+                    [
+                        ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ]
                 )
             )
-        story.append(Spacer(1, 8 if layout == "mini" else 12))
-        half = (CONTENT_WIDTH - 10) / 2
-        pad = max(len(doc.earnings), len(doc.deductions))
-        story.append(
-            _plain_table(
-                [
-                    [
-                        amounts(*earnings_args, half, pad),
-                        "",
-                        amounts(*deductions_args, half, pad),
-                    ]
-                ],
-                [half, 10, half],
+            out += [table, Spacer(1, 8)]
+        if options.get("show_reimbursements", True) and doc.reimbursements:
+            out.append(
+                Paragraph(
+                    f"Reimbursements paid with this salary: <b>{_t(doc.reimbursements)}</b>",
+                    st.p("r", size),
+                )
             )
-        )
-
-    if doc.summary_rows:
-        story.append(Spacer(1, 10))
-        rows = [
-            [Paragraph(_t(k), st.p("sk", 8.5)), Paragraph(_t(v), st.p("sv", 8.5, align=2))]
-            for k, v in doc.summary_rows
-        ]
-        table = Table(rows, colWidths=[CONTENT_WIDTH - 140, 140])
-        table.setStyle(
-            TableStyle(
+            out.append(Spacer(1, 8))
+        out.extend(_net_banner(st, doc, options, accent, mono))
+        if options.get("show_employer_contributions") and doc.employer_contributions:
+            out.append(Spacer(1, 12))
+            out.append(
+                Paragraph(
+                    "<b>Benefits paid by the employer</b> (not deducted from your pay)",
+                    st.p("bh", size, bold=True),
+                )
+            )
+            out.append(Spacer(1, 4))
+            rows = [
                 [
-                    ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    Paragraph(_t(c.name), st.p("bc", size)),
+                    Paragraph(_t(c.amount), st.p("ba", size, align=2)),
                 ]
-            )
-        )
-        story.append(table)
-
-    if options.get("show_reimbursements", True) and doc.reimbursements:
-        story.append(Spacer(1, 8))
-        story.append(
-            Paragraph(
-                f"Reimbursements paid with this salary: <b>{_t(doc.reimbursements)}</b>",
-                st.p("r", 8.5),
-            )
-        )
-
-    story.append(Spacer(1, 10))
-    story.extend(_net_banner(st, doc, options, accent, mono))
-
-    if options.get("show_employer_contributions") and doc.employer_contributions:
-        story.append(Spacer(1, 12))
-        story.append(
-            Paragraph(
-                "<b>Benefits paid by the employer</b> (not deducted from your pay)",
-                st.p("bh", 8.5, bold=True),
-            )
-        )
-        story.append(Spacer(1, 4))
-        rows = [
-            [
-                Paragraph(_t(c.name), st.p("bc", 8.5)),
-                Paragraph(_t(c.amount), st.p("ba", 8.5, align=2)),
+                for c in doc.employer_contributions
             ]
-            for c in doc.employer_contributions
-        ]
-        table = Table(rows, colWidths=[CONTENT_WIDTH - 140, 140])
-        table.setStyle(
-            TableStyle(
-                [
-                    ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                ]
+            table = Table(rows, colWidths=[CONTENT_WIDTH - 140, 140])
+            table.setStyle(
+                TableStyle(
+                    [
+                        ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ]
+                )
             )
-        )
-        story.append(table)
+            out.append(table)
+        return out
 
-    story.extend(_signature_block(st, options))
-    story.extend(_footer(st, options))
+    order = ordered_blocks(options)
+    story: list[Any] = []
+    i = 0
+    while i < len(order):
+        block = order[i]
+        part: list[Any]
+        if block in ("earnings", "deductions"):
+            pair = i + 1 < len(order) and {block, order[i + 1]} == {"earnings", "deductions"}
+            part = money_tables(block == "earnings" or pair, block == "deductions" or pair)
+            i += 2 if pair else 1
+        else:
+            part = {
+                "header": header,
+                "details": details,
+                "net_pay": net_pay,
+                "signature": lambda: _signature_block(st, options),
+                "footer": lambda: _footer(st, options),
+            }[block]()
+            i += 1
+        if part:
+            if story and block not in ("signature", "footer"):
+                story.append(Spacer(1, gap))
+            story.extend(part)
     return _build(story)
 
 

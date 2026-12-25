@@ -659,6 +659,9 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview"): ROLES(
         UserRole.hr_admin
     ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview-data"): ROLES(
+        UserRole.hr_admin
+    ),
     ("POST", "/api/v1/payroll/document-templates/{kind}/enabled"): ROLES(UserRole.hr_admin),
     # WP44: an employee's statutory numbers: their own, or HR for anyone.
     ("GET", "/api/v1/payroll/employees/{employee_id}/pf-settings"): ROLES(UserRole.hr_admin),

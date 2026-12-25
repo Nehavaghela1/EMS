@@ -1300,6 +1300,9 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview"): RouteRequirement(
         "payroll.documents", PermissionLevel.view, PermissionScope.company
     ),
+    ("POST", "/api/v1/payroll/document-templates/{kind}/{layout}/preview-data"): (
+        RouteRequirement("payroll.documents", PermissionLevel.view, PermissionScope.company)
+    ),
     ("GET", "/api/v1/payroll/letters/portal"): RouteRequirement(
         "payroll.payslips", PermissionLevel.view, PermissionScope.own
     ),

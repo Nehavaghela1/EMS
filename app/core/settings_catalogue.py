@@ -29,7 +29,13 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import available_timezones
 
-from app.core.document_layouts import PORTAL_DOCUMENT_CHOICES
+from app.core.document_layouts import (
+    COMMON_OPTIONS,
+    DOCUMENT_KINDS,
+    PAYSLIP_BLOCKS,
+    PAYSLIP_OPTIONS,
+    PORTAL_DOCUMENT_CHOICES,
+)
 from app.core.exit_reasons import EXIT_REASONS
 from app.modules.identity.models import PermissionLevel
 
@@ -1818,6 +1824,202 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         override_scopes=("employee",),
     ),
 )
+
+
+# -- Package 19 (S56, S57): payslip templates -------------------------------------------
+#
+# Every option a payslip template has is a setting here, not a column on a templates
+# table. The company's value is the starting point of every payslip template it has;
+# a template (a row of ``document_templates``) may change any of them for itself, and
+# each such change is checked against the setting below. The defaults are the
+# catalogue's (``app/core/document_layouts.py``); a test keeps the two in step. The
+# signature picture is the one option that is not a setting: it is an upload.
+
+PAYSLIP_TEMPLATE_PREFIX = "payslip_template."
+
+
+def _tpl(option: str, label: str, description: str, type: SettingType, **kw: Any) -> SettingSpec:
+    raw = {**COMMON_OPTIONS, **PAYSLIP_OPTIONS}[option]
+    default = Decimal(str(raw)) if type is SettingType.decimal else raw
+    return SettingSpec(
+        key=PAYSLIP_TEMPLATE_PREFIX + option,
+        section="payslip_templates",
+        box="payroll_documents",
+        page="payslip_templates",
+        label=label,
+        description=description,
+        type=type,
+        default=default,
+        permission="payroll.documents",
+        **kw,
+    )
+
+
+_B = SettingType.boolean
+_PAYSLIP_TEMPLATE_SETTINGS: tuple[SettingSpec, ...] = (
+    _tpl(
+        "blocks",
+        "Blocks on the payslip",
+        "Which parts of the payslip are printed. A part left out is not drawn at all.",
+        SettingType.choices,
+        choices=PAYSLIP_BLOCKS,
+    ),
+    _tpl(
+        "block_order",
+        "Order of the blocks",
+        "The parts of the payslip in the order they are printed, separated by commas. "
+        "A part not named keeps its usual place after the ones named.",
+        SettingType.text,
+        pattern=r"[a-z_]+(\s*,\s*[a-z_]+)*",
+        pattern_message="Name the blocks separated by commas, for example header,details.",
+    ),
+    _tpl(
+        "font_size",
+        "Type size",
+        "The size of the body text in points.",
+        SettingType.decimal,
+        minimum=Decimal("7"),
+        maximum=Decimal("12"),
+        places=1,
+    ),
+    _tpl(
+        "hidden_components",
+        "Components left off",
+        "Salary component codes that are not printed, separated by commas, for example "
+        "SPL,LTA. The totals and net pay never change: they are the run's own figures.",
+        SettingType.text,
+        allow_empty=True,
+        max_length=500,
+        pattern=r"[A-Za-z0-9_-]+(\s*,\s*[A-Za-z0-9_-]+)*",
+        pattern_message="Give component codes separated by commas, for example SPL,LTA.",
+    ),
+    _tpl("show_logo", "Show the logo", "Print the company logo in the header.", _B),
+    _tpl(
+        "logo_size",
+        "Logo height",
+        "Height of the logo on the page, in points.",
+        SettingType.integer,
+        minimum=Decimal("32"),
+        maximum=Decimal("160"),
+    ),
+    _tpl("show_address", "Show the address", "Print the company address in the header.", _B),
+    _tpl(
+        "accent_color",
+        "Accent colour",
+        "The colour of headings and rules, as a hex code such as #2563eb.",
+        SettingType.text,
+        pattern=r"#[0-9A-Fa-f]{6}",
+        pattern_message="Give the colour as # and six hex digits, for example #2563eb.",
+    ),
+    _tpl(
+        "footer_text",
+        "Footer text",
+        "A line printed at the foot of every payslip.",
+        SettingType.text,
+        allow_empty=True,
+        max_length=300,
+    ),
+    _tpl("show_signature", "Show a signature", "Print the signatory block.", _B),
+    _tpl(
+        "closing_salutation",
+        "Closing line",
+        "Printed above the signature, for example Regards.",
+        SettingType.text,
+        allow_empty=True,
+        max_length=60,
+    ),
+    _tpl(
+        "signer_name",
+        "Signatory name",
+        "Who signs the payslip.",
+        SettingType.text,
+        allow_empty=True,
+        max_length=100,
+    ),
+    _tpl(
+        "signer_title",
+        "Signatory title",
+        "The signatory's job title.",
+        SettingType.text,
+        allow_empty=True,
+        max_length=100,
+    ),
+    _tpl("show_designation", "Show the designation", "Print the employee's job title.", _B),
+    _tpl("show_department", "Show the department", "Print the employee's department.", _B),
+    _tpl("show_work_location", "Show the work location", "Print where they work.", _B),
+    _tpl("show_date_of_joining", "Show the joining date", "Print the date of joining.", _B),
+    _tpl("show_pay_date", "Show the pay date", "Print the date the salary is paid.", _B),
+    _tpl(
+        "show_tax_id",
+        "Show the tax number",
+        "Print the tax number, masked to its last characters. The full number is never printed.",
+        _B,
+    ),
+    _tpl(
+        "show_bank_account",
+        "Show the bank account",
+        "Print the bank account, masked to its last digits.",
+        _B,
+    ),
+    _tpl(
+        "show_statutory_ids",
+        "Show statutory numbers",
+        "Print the statutory numbers recorded for the employee (for example UAN).",
+        _B,
+    ),
+    _tpl(
+        "show_ytd",
+        "Year-to-date columns",
+        "Print a year-to-date column beside each earning and deduction.",
+        _B,
+    ),
+    _tpl(
+        "show_employer_contributions",
+        "Show employer contributions",
+        "Print what the company pays on top of the salary (for example employer PF).",
+        _B,
+    ),
+    _tpl("show_net_in_words", "Net pay in words", "Print the net pay in words.", _B),
+    _tpl(
+        "show_reimbursements",
+        "Show reimbursements",
+        "Print the reimbursements paid with the salary.",
+        _B,
+    ),
+)
+
+
+def _payslip_template_assignment() -> SettingSpec:
+    layouts = DOCUMENT_KINDS["payslip"].layouts
+    choices = ("default", *(layout.key for layout in layouts))
+    return SettingSpec(
+        key="payroll.payslip_template",
+        section="payslip_templates",
+        box="payroll_documents",
+        page="payslip_templates",
+        label="Payslip template",
+        description=(
+            "Which payslip template the payslips are issued with. Set it for a location, "
+            "department or employment type to give them their own template."
+        ),
+        type=SettingType.choice,
+        default="default",
+        choices=choices,
+        permission="payroll.documents",
+        overridable=True,
+        override_scopes=("location", "department", "employment_type"),
+        consequence={
+            "default": "Payslips use the template marked as the default.",
+            **{layout.key: f"Payslips use the {layout.label} template." for layout in layouts},
+        },
+        choice_labels={
+            "default": "The default template",
+            **{layout.key: layout.label for layout in layouts},
+        },
+    )
+
+
+_SETTINGS = (*_SETTINGS, *_PAYSLIP_TEMPLATE_SETTINGS, _payslip_template_assignment())
 
 SETTINGS: Mapping[str, SettingSpec] = {spec.key: spec for spec in _SETTINGS}
 
