@@ -78,6 +78,17 @@ if _database_name(settings.TEST_DATABASE_URL) == _database_name(settings.DATABAS
 settings.EMAIL_BACKEND = "console"
 settings.DEV_EMAIL_COPY_TO = ""
 
+# Argon2id at its minimum cost (8 KiB, 1 pass, 1 lane) instead of
+# production's 64 MiB x 3 x 4: a full run hashes ~16,000 passwords (every
+# company fixture makes users), which took ~600 s of a ~1,400 s run. Still
+# real Argon2id, so hashing and verifying are tested; only the cost differs.
+# 1 lane measured fastest at this size on CI's runners (perf/ci-speed PR).
+# Production cannot do this: Settings refuses a lower cost there
+# (tests/unit/test_password_hash_guard.py), and so does the hasher.
+settings.PASSWORD_HASH_MEMORY_COST = 8
+settings.PASSWORD_HASH_TIME_COST = 1
+settings.PASSWORD_HASH_PARALLELISM = 1
+
 # A fixed throwaway key for the encryption tests: CI has no ENCRYPTION_KEY and a developer's
 # .env may carry a real or empty one. Set on the settings object (this process) and in the
 # environment (the `alembic upgrade head` subprocess below). Never a real key.

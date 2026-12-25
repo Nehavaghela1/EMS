@@ -37,9 +37,9 @@ from app.core.permissions import (
     has_permission,
 )
 from app.core.security import (
-    DUMMY_HASH,
     create_access_token,
     decode_access_token,
+    dummy_hash,
     generate_refresh_token,
     hash_password,
     hash_token,
@@ -338,7 +338,7 @@ class AuthService:
         if not candidates:
             # Verify against a fixed hash anyway, so response time does not reveal
             # whether the email exists (9.3).
-            verify_password(payload.password, DUMMY_HASH)
+            verify_password(payload.password, dummy_hash())
 
         if not matched:
             locked_any = False
@@ -397,7 +397,7 @@ class AuthService:
                             )
                             raise InvalidCredentialsError()
                     else:
-                        verify_password(payload.password, DUMMY_HASH)
+                        verify_password(payload.password, dummy_hash())
                         sec_logger.warning(
                             "Login failed",
                             extra={
@@ -429,7 +429,7 @@ class AuthService:
                             )
                             raise InvalidCredentialsError()
                     else:
-                        verify_password(payload.password, DUMMY_HASH)
+                        verify_password(payload.password, dummy_hash())
                         sec_logger.warning(
                             "Login failed",
                             extra={
