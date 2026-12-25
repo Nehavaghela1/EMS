@@ -4,6 +4,9 @@ import { parseApiError } from "../../../shared/api/errors";
 import { listEmployees, type Employee } from "../../hr/api";
 import { Can } from "../../../app/Can";
 import { useCan } from "../../../app/useCan";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import {
   addAdjustment,
   clearStatutoryOverride,
@@ -285,39 +288,40 @@ function OneOffTab({ period, employees, names, onError }: { period: Period; empl
     }
   }
 
+  const columns: DataTableColumn<PayrollAdjustment>[] = [
+    { key: "employee", header: "Employee", render: (r) => names[r.employee_id] ?? "Employee" },
+    { key: "line", header: "Line", render: (r) => r.label },
+    { key: "amount", header: "Amount", align: "right", render: (r) => `${r.kind === "deduction" ? "−" : ""}${r.amount}` },
+    { key: "status", header: "Status", render: (r) => (r.status === "included" ? "In a run" : "Waiting for the run") },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (r) =>
+        canAdjust && r.status === "pending" && !r.days ? (
+          <button type="button" aria-label={`Remove ${r.label}`} className="text-slate-600 hover:underline" onClick={() => remove(r.id)}>
+            Remove
+          </button>
+        ) : null,
+    },
+  ];
+  const list = useListView({ entity: "payroll_adjustments", columns, rows: rows ?? undefined, rowKey: (r: PayrollAdjustment) => r.id });
+
   return (
     <section aria-labelledby="oo-title">
       <h2 id="oo-title" className="text-base font-semibold text-slate-900">One-off pay for {period.month}/{period.year}</h2>
       <p className="text-sm text-slate-500 mb-3">Taken into the month's next payroll run. Earnings are not part of PF, ESI or professional-tax wages.</p>
       {rows && rows.length > 0 && (
-        <table className="w-full text-left text-sm border-t border-slate-200 mb-6">
-          <thead className="text-slate-500">
-            <tr>
-              <th className="py-2 pr-4 font-medium">Employee</th>
-              <th className="py-2 pr-4 font-medium">Line</th>
-              <th className="py-2 pr-4 font-medium text-right">Amount</th>
-              <th className="py-2 pr-4 font-medium">Status</th>
-              <th className="py-2" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className="border-t border-slate-200">
-                <td className="py-2 pr-4">{names[r.employee_id] ?? "Employee"}</td>
-                <td className="py-2 pr-4">{r.label}</td>
-                <td className="py-2 pr-4 text-right">{r.kind === "deduction" ? "−" : ""}{r.amount}</td>
-                <td className="py-2 pr-4">{r.status === "included" ? "In a run" : "Waiting for the run"}</td>
-                <td className="py-2 text-right">
-                  {canAdjust && r.status === "pending" && !r.days && (
-                    <button type="button" aria-label={`Remove ${r.label}`} className="text-slate-600 hover:underline" onClick={() => remove(r.id)}>
-                      Remove
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="mb-6">
+          <ListHeader list={list} />
+          <DataTable<PayrollAdjustment>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(r) => r.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
+        </div>
       )}
       {canAdjust && (
       <>
@@ -377,23 +381,39 @@ function HoldsTab({ period, employees, names, onError }: { period: Period; emplo
     }
   }
 
+  const columns: DataTableColumn<SalaryHold>[] = [
+    { key: "employee", header: "Employee", render: (h) => names[h.employee_id] ?? "Employee" },
+    { key: "reason", header: "Reason", render: (h) => h.reason },
+    { key: "status", header: "Status", render: (h) => (h.released_at ? "Released" : "Held") },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (h) =>
+        canHold && !h.released_at ? (
+          <button type="button" aria-label={`Release ${names[h.employee_id] ?? "hold"}`} className="text-indigo-700 hover:underline" onClick={() => act(() => releaseHold(h.id))}>
+            Release
+          </button>
+        ) : null,
+    },
+  ];
+  const list = useListView({ entity: "payroll_holds", columns, rows: rows ?? undefined, rowKey: (h: SalaryHold) => h.id });
+
   return (
     <section aria-labelledby="hd-title">
       <h2 id="hd-title" className="text-base font-semibold text-slate-900">Salary holds for {period.month}/{period.year}</h2>
       <p className="text-sm text-slate-500 mb-3">A held salary is calculated but left out of the payment file until released.</p>
       {rows && rows.length > 0 && (
-        <ul className="divide-y divide-slate-200 border-y border-slate-200 mb-6 text-sm">
-          {rows.map((h) => (
-            <li key={h.id} className="py-2 flex justify-between">
-              <span>{names[h.employee_id] ?? "Employee"}: {h.reason}{h.released_at ? " (released)" : ""}</span>
-              {canHold && !h.released_at && (
-                <button type="button" aria-label={`Release ${names[h.employee_id] ?? "hold"}`} className="text-indigo-700 hover:underline" onClick={() => act(() => releaseHold(h.id))}>
-                  Release
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="mb-6">
+          <ListHeader list={list} />
+          <DataTable<SalaryHold>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(h) => h.id}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
+        </div>
       )}
       {canHold && (
       <div className="flex gap-3 items-end text-sm">

@@ -3,8 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { usePagination } from "../../../shared/hooks/usePagination";
-import { SavedViews } from "../../../shared/components/SavedViews";
-import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
@@ -114,7 +114,6 @@ export function AttendancePage() {
   }, [employeeIdParam, employeeNameParam]);
 
   const { page, limit, setPage } = usePagination();
-  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const historyQuery = useQuery({
     queryKey: ["attendance", "history", { page, limit, employee_id: filterEmployee?.id }],
     queryFn: () => listAttendance({ page, limit, employee_id: filterEmployee?.id }),
@@ -394,6 +393,14 @@ export function AttendancePage() {
   const isTargetOwnRecord = Boolean(user?.employee?.id && regularizing?.employee_id === user.employee.id);
   const isModalAdminMode = canSeeTeam && !isTargetOwnRecord;
 
+  const list = useListView({
+    entity: "attendance",
+    columns,
+    rows: historyQuery.data?.items,
+    rowKey: (a: Attendance) => a.id,
+    loadAllRows: () => loadEveryPage((p, size) => listAttendance({ page: p, limit: size, employee_id: filterEmployee?.id })),
+  });
+
   return (
     <div>
       <TodayAttendanceCard />
@@ -449,12 +456,12 @@ export function AttendancePage() {
         )}
       </div>
 
-      <div className="mb-3">
-        <SavedViews entity="attendance" columns={viewColumnsOf(columns)} onChange={setSavedView} />
-      </div>
+      <ListHeader list={list} />
       <DataTable
-        columns={applyViewColumns(columns, savedView)}
-        page={historyQuery.data ? { ...historyQuery.data, items: applyViewCriteria(historyQuery.data.items, savedView, cellText(columns)) } : undefined}
+        columns={list.columns}
+        page={historyQuery.data ? { ...historyQuery.data, items: list.rows } : undefined}
+        layout={list.layout}
+        onResize={list.setWidth}
         isLoading={historyQuery.isLoading}
         isError={historyQuery.isError}
         error={historyQuery.error}

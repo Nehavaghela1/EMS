@@ -562,13 +562,17 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       // checkboxes[0] is header, checkboxes[1] is row 1
       await userEvent.click(checkboxes[1]);
 
-      // Selection toolbar appears with Bulk Deactivate, Bulk Reactivate, Resend Invites
-      const bulkDeactBtn = await screen.findByRole("button", { name: /bulk deactivate/i });
+      // The shared bulk bar appears with Deactivate, Reactivate, Resend invites
+      const bulkDeactBtn = await screen.findByRole("button", { name: "Deactivate" });
       expect(bulkDeactBtn).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /bulk reactivate/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Reactivate" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /resend invites/i })).toBeInTheDocument();
+      expect(screen.getByText("1 employee selected")).toBeInTheDocument();
 
       await userEvent.click(bulkDeactBtn);
+      // It asks first, naming the count.
+      expect(await screen.findByText(/Deactivate 1 employee\?/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Deactivate (1)" }));
 
       await waitFor(() => {
         expect(HrApi.bulkDeactivateEmployees).toHaveBeenCalledWith(["emp-1"]);
@@ -716,15 +720,12 @@ describe("Sub-feature 2.4: Bulk actions and Export Frontend", () => {
       // Header checkbox selects every row on the page
       await userEvent.click(screen.getAllByRole("checkbox")[0]);
 
-      expect(await screen.findByText(/Maximum 100 selectable for bulk actions/i)).toBeInTheDocument();
-      expect(screen.getByText("101 Selected")).toBeInTheDocument();
+      expect(await screen.findByText("101 employees selected")).toBeInTheDocument();
+      expect(screen.getByText(/at most 100 rows at a time/i)).toBeInTheDocument();
 
-      await userEvent.click(await screen.findByRole("button", { name: /bulk deactivate/i }));
-
-      expect(mockNotify).toHaveBeenCalledWith(
-        "Bulk actions are limited to a maximum of 100 employees at a time.",
-        "error"
-      );
+      const deactivate = screen.getByRole("button", { name: "Deactivate" });
+      expect(deactivate).toBeDisabled();
+      await userEvent.click(deactivate);
       expect(HrApi.bulkDeactivateEmployees).not.toHaveBeenCalled();
     });
 

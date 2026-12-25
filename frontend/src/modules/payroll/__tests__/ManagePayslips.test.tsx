@@ -2,6 +2,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ToastProvider } from "../../../app/toast-context";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
+import * as AuthContextModule from "../../../app/auth-context";
+import { defaultGrants } from "../../../test-utils/defaultGrants";
 import { ManagePayslips } from "../components/ManagePayslips";
 import * as api from "../api/runPayslips";
 import * as hrApi from "../../hr/api";
@@ -41,15 +45,27 @@ const ROWS: api.RunPayslipRow[] = [
 ];
 
 function renderIt(canOperate = true) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <ToastProvider>
-      <ManagePayslips runId="r1" periodLabel="NOV 2026" canOperate={canOperate} />
-    </ToastProvider>,
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <ManagePayslips runId="r1" periodLabel="NOV 2026" canOperate={canOperate} />
+      </ToastProvider>
+    </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
+  vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+    status: "authenticated",
+    user: { id: "u-hr", email: "hr@acme.test", role: "hr_admin", company_id: "c", grants: defaultGrants("hr_admin") } as unknown as AuthContextModule.CurrentUser,
+    login: vi.fn(),
+    establishSession: vi.fn(),
+    logout: vi.fn(),
+    sessionExpired: false,
+  });
   vi.spyOn(api, "listRunPayslips").mockResolvedValue(ROWS);
   vi.spyOn(api, "listPayslipChannels").mockResolvedValue([{ key: "email", label: "Send Payslips by email" }]);
   vi.spyOn(hrApi, "listDepartments").mockResolvedValue({
@@ -94,9 +110,10 @@ describe("Manage payslips (P53)", () => {
     });
     renderIt();
     await screen.findByText("Asha Rao");
+    // The shared bulk bar appears once rows are ticked; the header box ticks every shown row.
+    await user.click(screen.getByRole("checkbox", { name: "Select all shown rows" }));
     expect(await screen.findByRole("button", { name: "Send Payslips by email" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /WhatsApp|SMS/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Select all 2" }));
     await user.click(screen.getByRole("button", { name: "Send Payslips by email" }));
     expect(send).toHaveBeenCalledWith("r1", "email", ["e1", "e2"]);
     expect(await screen.findByText(/1 payslips sent. 1 not sent: Relieved employees/)).toBeInTheDocument();

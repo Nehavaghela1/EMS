@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Button, Card, DataTable, Drawer, EmptyState, PageHeader, PageShell, Select } from "../../../shared/ui";
+import { Button, Card, DataTable, Drawer, EmptyState, PageHeader, PageShell, Select, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { StepGate } from "../../../shared/components/StepGate";
 import { parseApiError } from "../../../shared/api/errors";
@@ -594,28 +596,33 @@ function ApprovalsTab({ cycleId }: { cycleId: string }) {
       setError(parseApiError(err).message);
     }
   };
+  const columns: DataTableColumn<FormView>[] = [
+    { key: "reviewer", header: "Reviewer", render: (r) => r.author_name ?? "Reviewer" },
+    { key: "level", header: "Level", render: (r) => r.level_order },
+    { key: "score", header: "Score", render: (r) => (r.score_hidden ? "Hidden" : r.score ?? "—") },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (r) => (
+        <Button size="sm" variant="secondary" onClick={() => setOpen(r)}>
+          Review
+        </Button>
+      ),
+    },
+  ];
+  const list = useListView({ entity: "cycle_approvals", columns, rows, rowKey: (r: FormView) => r.id });
   return (
     <Card title="Final reviews waiting for approval">
       {error && <p role="alert" className="m-0 text-body text-danger">{error}</p>}
+      <ListHeader list={list} />
       <DataTable
-        rows={rows}
+        rows={list.rows}
         rowKey={(r) => r.id}
         emptyTitle="Nothing waiting"
-        columns={[
-          { key: "who", header: "Reviewer", render: (r) => r.author_name ?? "Reviewer" },
-          { key: "level", header: "Level", render: (r) => r.level_order },
-          { key: "score", header: "Score", render: (r) => (r.score_hidden ? "Hidden" : r.score ?? "—") },
-          {
-            key: "open",
-            header: "",
-            align: "right",
-            render: (r) => (
-              <Button size="sm" variant="secondary" onClick={() => setOpen(r)}>
-                Review
-              </Button>
-            ),
-          },
-        ]}
+        columns={list.columns}
+        layout={list.layout}
+        onResize={list.setWidth}
       />
       <Drawer
         open={open !== null}

@@ -25,8 +25,8 @@ import {
   type AssetWithValue,
 } from "../assetApi";
 import { listEmployees } from "../api";
-import { SavedViews } from "../../../shared/components/SavedViews";
-import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 /**
  * The company asset register (package 6). Categories are records the admin keeps on the
@@ -41,7 +41,6 @@ export function AssetsPage() {
   const canAssign = useCan("hr.asset_assign", "operate", "team");
   const canWaive = useCan("hr.asset_waive", "operate", "company");
   const [q, setQ] = useState("");
-  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const [category, setCategory] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -186,6 +185,7 @@ export function AssetsPage() {
 
   const assets = assetsQuery.data ?? [];
   const employees = employeesQuery.data?.items ?? [];
+  const list = useListView({ entity: "assets", columns, rows: assets, rowKey: (a: AssetWithValue) => a.id });
 
   return (
     <PageShell>
@@ -241,16 +241,16 @@ export function AssetsPage() {
           </Select>
         </div>
 
-        <div className="mb-3">
-          <SavedViews entity="assets" columns={viewColumnsOf(columns)} onChange={setSavedView} />
-        </div>
+        <ListHeader list={list} />
         {assets.length === 0 ? (
           <EmptyState title="No assets found" description="Add a company asset to start tracking." />
         ) : (
           <DataTable<AssetWithValue>
-            columns={applyViewColumns(columns, savedView)}
-            rows={applyViewCriteria(assets, savedView, cellText(columns))}
+            columns={list.columns}
+            rows={list.rows}
             rowKey={(a) => a.id}
+            layout={list.layout}
+            onResize={list.setWidth}
           />
         )}
       </Card>

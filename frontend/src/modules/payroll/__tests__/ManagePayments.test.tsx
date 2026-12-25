@@ -2,6 +2,8 @@ import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ToastProvider } from "../../../app/toast-context";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as savedViews from "../../../shared/api/savedViews";
 import { ManagePayments } from "../components/ManagePayments";
 import * as batchApi from "../api/paymentBatches";
 import * as payrollApi from "../api";
@@ -47,15 +49,19 @@ const BATCH: batchApi.PaymentBatchDetail = {
 };
 
 function renderIt(canOperate = true) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <ToastProvider>
-      <ManagePayments runId="r1" periodLabel="Nov-2026" canOperate={canOperate} />
-    </ToastProvider>,
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <ManagePayments runId="r1" periodLabel="Nov-2026" canOperate={canOperate} />
+      </ToastProvider>
+    </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
     status: "authenticated",
     user: {

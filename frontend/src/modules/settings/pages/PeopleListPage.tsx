@@ -3,8 +3,9 @@ import { PageHeader, PageShell, Card, DataTable, Button, type DataTableColumn } 
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
 import { PeopleCountLink, type PeopleFilter } from "../../../shared/components/PeopleCountLink";
-import { SavedViews } from "../../../shared/components/SavedViews";
-import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
+import type { SavedViewEntity } from "../../../shared/api/savedViews";
 import {
   createPeopleListItem,
   deletePeopleListItem,
@@ -50,6 +51,13 @@ const COPY: Record<PeopleListKind, { title: string; intro: string; noun: string 
   },
 };
 
+/** The saved-view list each kind keeps its views under. */
+const VIEW_ENTITY: Record<PeopleListKind, SavedViewEntity> = {
+  designations: "designations",
+  grades: "grades",
+  "employment-types": "employment_types",
+};
+
 const CATEGORIES: { value: EmploymentType; label: string }[] = [
   { value: "full_time", label: "Paid as full time" },
   { value: "part_time", label: "Paid as part time" },
@@ -62,7 +70,6 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
   const copy = COPY[kind];
   const canEdit = useCan("hr.people_lists", "configure", "company");
   const [rows, setRows] = useState<PeopleListItem[] | null>(null);
-  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -222,42 +229,48 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
             key: "actions",
             header: "Actions",
             align: "right" as const,
-            render: (r: PeopleListItem, i: number) => (
-              <div className="inline-flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Move ${r.name} up`}
-                  disabled={i === 0}
-                  onClick={() => move(i, i - 1)}
-                >
-                  ↑
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Move ${r.name} down`}
-                  disabled={!rows || i === rows.length - 1}
-                  onClick={() => move(i, i + 1)}
-                >
-                  ↓
-                </Button>
-                {r.in_use === 0 && (
+            render: (r: PeopleListItem, shown: number) => {
+              // A view's conditions may hide rows: move by the row's place in the full list.
+              const i = rows ? rows.indexOf(r) : shown;
+              return (
+                <div className="inline-flex items-center gap-1">
                   <Button
                     variant="ghost"
                     size="sm"
-                    aria-label={`Delete ${r.name}`}
-                    onClick={() => act(() => deletePeopleListItem(kind, r.id))}
+                    aria-label={`Move ${r.name} up`}
+                    disabled={i === 0}
+                    onClick={() => move(i, i - 1)}
                   >
-                    Delete
+                    ↑
                   </Button>
-                )}
-              </div>
-            ),
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Move ${r.name} down`}
+                    disabled={!rows || i === rows.length - 1}
+                    onClick={() => move(i, i + 1)}
+                  >
+                    ↓
+                  </Button>
+                  {r.in_use === 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Delete ${r.name}`}
+                      onClick={() => act(() => deletePeopleListItem(kind, r.id))}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                </div>
+              );
+            },
           },
         ]
       : []),
   ];
+
+  const list = useListView({ entity: VIEW_ENTITY[kind], columns, rows: rows ?? undefined, rowKey: (r: PeopleListItem) => r.id });
 
   return (
     <PageShell>
@@ -268,18 +281,16 @@ export function PeopleListPage({ kind }: { kind: PeopleListKind }) {
         </p>
       )}
       <Card>
-        {kind === "designations" && (
-          <div className="mb-3">
-            <SavedViews entity="designations" columns={viewColumnsOf(columns)} onChange={setSavedView} />
-          </div>
-        )}
+        <ListHeader list={list} />
         {rows === null ? (
           !error && <p className="text-body text-text-muted m-0">Loading…</p>
         ) : (
           <DataTable
-            columns={applyViewColumns(columns, savedView)}
-            rows={applyViewCriteria(rows, savedView, cellText(columns))}
+            columns={list.columns}
+            rows={list.rows}
             rowKey={(r) => r.id}
+            layout={list.layout}
+            onResize={list.setWidth}
             emptyTitle={`No ${copy.title.toLowerCase()} yet`}
             emptyDescription={`Add your first ${copy.noun} below.`}
           />

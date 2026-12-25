@@ -20,7 +20,18 @@ import { listEmployees, type Employee } from "../../hr/api";
 import { useToast } from "../../../app/toast-context";
 import { formatDate } from "../../../shared/utils/date";
 import { parseApiError } from "../../../shared/api/errors";
+import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { useCan } from "../../../app/useCan";
+
+function goalFlags(g: PerformanceGoal) {
+  return {
+    isLocked: g.self_rating !== null && g.self_rating !== undefined,
+    isPending: g.approval_status === "pending_approval",
+    isRejected: g.approval_status === "rejected",
+  };
+}
 
 export function TeamGoalsPage() {
   const { notify } = useToast();
@@ -302,6 +313,213 @@ export function TeamGoalsPage() {
   // C3: Both header and dropdown read from this exact same employee object
   const currentEmployee = employees.find((e) => e.id === selectedEmployeeId);
 
+  const columns: DataTableColumn<PerformanceGoal>[] = [
+    {
+      key: "title",
+      label: "Goal Title",
+      render: (g) => {
+        const { isLocked, isRejected } = goalFlags(g);
+        return (
+          <>
+            <div className="fw-bold flex items-center gap-1">
+              {isLocked && (
+                <span role="img" aria-label="Locked" title="Locked: self-review submitted">
+                  🔒
+                </span>
+              )}
+              <span>{g.title}</span>
+            </div>
+            <div className="text-xs text-muted">{g.description || "No description"}</div>
+            {isRejected && g.rejection_reason && (
+              <div
+                style={{
+                  marginTop: "4px",
+                  padding: "4px 8px",
+                  backgroundColor: "#fef2f2",
+                  borderRadius: "4px",
+                  color: "#dc2626",
+                  fontSize: "0.75rem",
+                  border: "1px solid #fecaca",
+                }}
+              >
+                <strong>Rejection Note:</strong> {g.rejection_reason}
+              </div>
+            )}
+          </>
+        );
+      },
+    },
+    {
+      key: "target",
+      label: "Target / Metric",
+      render: (g) => g.target_value || "—",
+    },
+    {
+      key: "weightage",
+      label: "Weightage",
+      render: (g) => {
+        const { isPending } = goalFlags(g);
+        return (
+          <div className="fw-bold">
+            {g.weightage}%
+            {isPending && (
+              <div className="text-xs text-muted" style={{ fontWeight: "normal" }}>
+                (Not counted yet)
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "approval",
+      label: "Approval State",
+      render: (g) => {
+        const { isPending } = goalFlags(g);
+        return (
+          <>
+            {g.approval_status === "approved" ? (
+              <span className="badge badge-success">Approved</span>
+            ) : isPending ? (
+              <span
+                className="badge"
+                style={{ backgroundColor: "#eff6ff", color: "#1d4ed8", border: "1px solid #bfdbfe" }}
+              >
+                Pending Approval
+              </span>
+            ) : (
+              <span className="badge badge-danger">Rejected</span>
+            )}
+          </>
+        );
+      },
+    },
+    {
+      key: "progress",
+      label: "Progress",
+      render: (g) => {
+        return (
+          <div onDoubleClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-1">
+              {g.self_rating || !canManageGoals ? (
+                <span title={g.self_rating ? "Locked: self-review submitted" : undefined}>
+                  {g.progress ?? 0}%
+                </span>
+              ) : (
+                <span style={{ position: "relative", display: "inline-block" }}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    aria-label={`Progress for ${g.title}`}
+                    defaultValue={g.progress ?? 0}
+                    style={{ width: "80px", paddingRight: "22px" }}
+                    onBlur={(e) => handleProgressSave(g, e.currentTarget.value)}
+                  />
+                  <span
+                    style={{
+                      position: "absolute",
+                      right: "8px",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      pointerEvents: "none",
+                      color: "var(--text-muted, #64748b)",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    %
+                  </span>
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm p-1"
+                title="View progress change history"
+                aria-label={`View history for ${g.title}`}
+                onClick={() => openHistory(g)}
+                style={{ fontSize: "0.9rem", color: "var(--color-primary, #3b82f6)", cursor: "pointer" }}
+              >
+                🕒
+              </button>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: "status",
+      label: "Status",
+      render: (g) => <span className="badge badge-outline">{g.status}</span>,
+    },
+    {
+      key: "self_rating",
+      label: "Self Rating",
+      render: (g) => {
+        return (
+          <>
+            {g.self_rating ? (
+              <span className="badge badge-success font-mono">{g.self_rating} / 5.0</span>
+            ) : (
+              <span className="text-muted text-xs">Not submitted</span>
+            )}
+          </>
+        );
+      },
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      render: (g) => {
+        const { isPending, isRejected } = goalFlags(g);
+        return (
+          <>
+            <div className="flex gap-2 justify-end items-center">
+              {isPending && canManageGoals && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleApprove(g);
+                    }}
+                    disabled={actionBusyId === g.id}
+                  >
+                    {actionBusyId === g.id ? "Approving…" : "Approve"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline text-danger"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRejectingGoal(g);
+                      setRejectionReasonInput("");
+                    }}
+                    disabled={actionBusyId === g.id}
+                  >
+                    Reject
+                  </button>
+                </>
+              )}
+              {g.approval_status === "approved" && (
+                <span className="text-xs text-muted" style={{ fontStyle: "italic" }}>
+                  Ready for review
+                </span>
+              )}
+              {isRejected && (
+                <span className="text-xs text-muted" style={{ fontStyle: "italic" }}>
+                  Rejected
+                </span>
+              )}
+            </div>
+          </>
+        );
+      },
+    },
+  ];
+  const list = useListView({ entity: "team_goals", columns, rows: goals, rowKey: (g: PerformanceGoal) => g.id });
+
   return (
     <div className="container">
       <div className="page-header flex justify-between align-center page-header-responsive">
@@ -456,188 +674,26 @@ export function TeamGoalsPage() {
             <span className="text-xs text-muted">💡 Tip: Double-click on any unlocked goal to edit its details</span>
           )}
         </div>
+        <ListHeader list={list} />
         {loading ? (
           <p>Loading performance goals...</p>
         ) : goals.length === 0 ? (
           <p className="text-muted">No goals submitted yet for this employee in the current performance cycle.</p>
         ) : (
-          <div className="mobile-table-wrap">
-            <table className="table" style={{ minWidth: "600px" }}>
-              <thead>
-                <tr>
-                  <th>Goal Title</th>
-                  <th>Target / Metric</th>
-                  <th>Weightage</th>
-                  <th>Approval State</th>
-                  <th>Progress</th>
-                  <th>Status</th>
-                  <th>Self Rating</th>
-                  <th style={{ textAlign: "right" }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {goals.map((g) => {
-                  const isLocked = g.self_rating !== null && g.self_rating !== undefined;
-                  const isPending = g.approval_status === "pending_approval";
-                  const isRejected = g.approval_status === "rejected";
-                  return (
-                    <tr
-                      key={g.id}
-                      onDoubleClick={() => openEditGoal(g)}
-                      style={{ cursor: isLocked || !canManageGoals ? "default" : "pointer" }}
-                      title={isLocked ? "Locked: self-review submitted" : canManageGoals ? "Double-click to edit goal" : undefined}
-                    >
-                      <td>
-                        <div className="fw-bold flex items-center gap-1">
-                          {isLocked && (
-                            <span role="img" aria-label="Locked" title="Locked: self-review submitted">
-                              🔒
-                            </span>
-                          )}
-                          <span>{g.title}</span>
-                        </div>
-                        <div className="text-xs text-muted">{g.description || "No description"}</div>
-                        {isRejected && g.rejection_reason && (
-                          <div
-                            style={{
-                              marginTop: "4px",
-                              padding: "4px 8px",
-                              backgroundColor: "#fef2f2",
-                              borderRadius: "4px",
-                              color: "#dc2626",
-                              fontSize: "0.75rem",
-                              border: "1px solid #fecaca",
-                            }}
-                          >
-                            <strong>Rejection Note:</strong> {g.rejection_reason}
-                          </div>
-                        )}
-                      </td>
-                      <td>{g.target_value || "—"}</td>
-                      <td className="fw-bold">
-                        {g.weightage}%
-                        {isPending && (
-                          <div className="text-xs text-muted" style={{ fontWeight: "normal" }}>
-                            (Not counted yet)
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        {g.approval_status === "approved" ? (
-                          <span className="badge badge-success">Approved</span>
-                        ) : isPending ? (
-                          <span
-                            className="badge"
-                            style={{ backgroundColor: "#eff6ff", color: "#1d4ed8", border: "1px solid #bfdbfe" }}
-                          >
-                            Pending Approval
-                          </span>
-                        ) : (
-                          <span className="badge badge-danger">Rejected</span>
-                        )}
-                      </td>
-                      <td onDoubleClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center gap-1">
-                          {g.self_rating || !canManageGoals ? (
-                            <span title={g.self_rating ? "Locked: self-review submitted" : undefined}>
-                              {g.progress ?? 0}%
-                            </span>
-                          ) : (
-                            <span style={{ position: "relative", display: "inline-block" }}>
-                              <input
-                                type="number"
-                                min={0}
-                                max={100}
-                                step={5}
-                                aria-label={`Progress for ${g.title}`}
-                                defaultValue={g.progress ?? 0}
-                                style={{ width: "80px", paddingRight: "22px" }}
-                                onBlur={(e) => handleProgressSave(g, e.currentTarget.value)}
-                              />
-                              <span
-                                style={{
-                                  position: "absolute",
-                                  right: "8px",
-                                  top: "50%",
-                                  transform: "translateY(-50%)",
-                                  pointerEvents: "none",
-                                  color: "var(--text-muted, #64748b)",
-                                  fontSize: "0.85rem",
-                                }}
-                              >
-                                %
-                              </span>
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm p-1"
-                            title="View progress change history"
-                            aria-label={`View history for ${g.title}`}
-                            onClick={() => openHistory(g)}
-                            style={{ fontSize: "0.9rem", color: "var(--color-primary, #3b82f6)", cursor: "pointer" }}
-                          >
-                            🕒
-                          </button>
-                        </div>
-                      </td>
-                      <td>
-                        <span className="badge badge-outline">{g.status}</span>
-                      </td>
-                      <td>
-                        {g.self_rating ? (
-                          <span className="badge badge-success font-mono">{g.self_rating} / 5.0</span>
-                        ) : (
-                          <span className="text-muted text-xs">Not submitted</span>
-                        )}
-                      </td>
-                      <td style={{ textAlign: "right" }}>
-                        <div className="flex gap-2 justify-end items-center">
-                          {isPending && canManageGoals && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleApprove(g);
-                                }}
-                                disabled={actionBusyId === g.id}
-                              >
-                                {actionBusyId === g.id ? "Approving…" : "Approve"}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline text-danger"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setRejectingGoal(g);
-                                  setRejectionReasonInput("");
-                                }}
-                                disabled={actionBusyId === g.id}
-                              >
-                                Reject
-                              </button>
-                            </>
-                          )}
-                          {g.approval_status === "approved" && (
-                            <span className="text-xs text-muted" style={{ fontStyle: "italic" }}>
-                              Ready for review
-                            </span>
-                          )}
-                          {isRejected && (
-                            <span className="text-xs text-muted" style={{ fontStyle: "italic" }}>
-                              Rejected
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            columns={list.columns}
+            page={{ items: list.rows, page: 1, limit: list.rows.length, total: list.rows.length, pages: 1, has_next: false }}
+            isLoading={false}
+            isError={false}
+            currentPage={1}
+            onPageChange={() => undefined}
+            sort={null}
+            onSortChange={() => undefined}
+            rowKey={(g) => g.id}
+            onRowDoubleClick={openEditGoal}
+            layout={list.layout}
+            onResize={list.setWidth}
+          />
         )}
       </div>
 

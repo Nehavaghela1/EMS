@@ -4,6 +4,12 @@ import { MemoryRouter } from 'react-router-dom'
 import { LocationListPage } from '../pages/LocationListPage'
 import * as apiModule from '../../identity/api'
 import * as AuthContextModule from "../../../app/auth-context"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+/** Package 20: the list header loads saved views through react-query. */
+function testQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
 
 describe('Sub-feature 1.6: LocationListPage', () => {
   beforeEach(() => {
@@ -21,9 +27,9 @@ describe('Sub-feature 1.6: LocationListPage', () => {
 
   function renderLocationListPage() {
     return render(
-      <MemoryRouter initialEntries={['/settings/locations']}>
+      <QueryClientProvider client={testQueryClient()}><MemoryRouter initialEntries={['/settings/locations']}>
         <LocationListPage />
-      </MemoryRouter>
+      </MemoryRouter></QueryClientProvider>
     )
   }
 

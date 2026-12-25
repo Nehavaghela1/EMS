@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
 import { usePagination } from "../../../shared/hooks/usePagination";
 import { parseApiError } from "../../../shared/api/errors";
 import { useToast } from "../../../app/toast-context";
@@ -134,6 +136,14 @@ export function ShiftsPage() {
       ),
     },
   ];
+
+  const list = useListView({
+    entity: "shifts",
+    columns,
+    rows: shiftsQuery.data?.items,
+    rowKey: (s: Shift) => s.id,
+    loadAllRows: () => loadEveryPage((p, size) => listShifts(p, size)),
+  });
 
   // Assigned shift data for weekly calendar grid
   const myAssignedShift = myShiftQuery.data?.shift;
@@ -382,9 +392,12 @@ export function ShiftsPage() {
             />
           )}
 
+          <ListHeader list={list} />
           <DataTable
-            columns={columns}
-            page={shiftsQuery.data}
+            columns={list.columns}
+            page={shiftsQuery.data ? { ...shiftsQuery.data, items: list.rows } : undefined}
+            layout={list.layout}
+            onResize={list.setWidth}
             isLoading={shiftsQuery.isLoading}
             isError={shiftsQuery.isError}
             error={shiftsQuery.error}

@@ -16,6 +16,9 @@ import {
 } from "../api";
 import { LETTER_STATUS } from "./MyLettersPage";
 import { useCan } from "../../../app/useCan";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 /**
  * Letter requests (phase 6, package 6.4), for HR. Issue or reject what employees asked
@@ -85,6 +88,91 @@ export function LetterRequestsPage() {
     }
   }
 
+  const columns: DataTableColumn<Letter>[] = [
+    {
+      key: "employee",
+      header: "Employee",
+      render: (r) => (
+        <span className="font-medium">
+          {r.employee_name}
+          {r.employee_code ? ` (${r.employee_code})` : ""}
+        </span>
+      ),
+    },
+    { key: "letter_type", header: "Letter", render: (r) => labelOf(r.letter_type) },
+    { key: "status", header: "Status", render: (r) => LETTER_STATUS[r.status] },
+    {
+      key: "details",
+      header: "Details",
+      render: (r) => [r.purpose, r.rejection_reason].filter(Boolean).join(" · ") || "—",
+    },
+    {
+      key: "actions",
+      header: "",
+      render: (r) => (
+        <div className="flex flex-col gap-2">
+          <div className="flex gap-3">
+            {r.status === "pending" && canIssue && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => act(() => issueLetter(r.id), "Letter issued.")}
+                  className="text-sm text-indigo-700 hover:underline"
+                >
+                  Issue
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRejecting(r.id)}
+                  className="text-sm text-slate-600 hover:underline"
+                >
+                  Reject
+                </button>
+              </>
+            )}
+            {r.status === "issued" && canDownload && (
+              <button
+                type="button"
+                onClick={() => downloadLetter(r.id).catch((err: unknown) => setError(parseApiError(err).message))}
+                className="text-sm text-indigo-700 hover:underline"
+              >
+                Download
+              </button>
+            )}
+          </div>
+          {rejecting === r.id && canIssue && (
+            <div className="flex gap-2 items-center">
+              <label htmlFor={`reason-${r.id}`} className="text-sm text-slate-700">
+                Reason
+              </label>
+              <input
+                id={`reason-${r.id}`}
+                value={reason}
+                maxLength={500}
+                onChange={(e) => setReason(e.target.value)}
+                className="flex-1 border border-slate-300 rounded-md px-2 py-1 text-sm"
+              />
+              <button
+                type="button"
+                disabled={!reason.trim()}
+                onClick={() => act(() => rejectLetter(r.id, reason.trim()), "Request rejected.")}
+                className="px-3 py-1 bg-red-600 text-white text-sm rounded-md disabled:opacity-50"
+              >
+                Confirm reject
+              </button>
+            </div>
+          )}
+        </div>
+      ),
+    },
+  ];
+  const list = useListView({
+    entity: "letter_requests",
+    columns,
+    rows: rows ?? undefined,
+    rowKey: (r: Letter) => r.id,
+  });
+
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="sticky top-0 z-10 bg-white border-b border-slate-200">
@@ -134,76 +222,17 @@ export function LetterRequestsPage() {
           ) : rows.length === 0 ? (
             <p className="text-sm text-slate-600">Nothing here.</p>
           ) : (
-            <ul className="divide-y divide-slate-200 border-y border-slate-200">
-              {rows.map((r) => (
-                <li key={r.id} className="py-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <p className="text-sm font-medium text-slate-900">
-                        {r.employee_name}
-                        {r.employee_code ? ` (${r.employee_code})` : ""} — {labelOf(r.letter_type)}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {LETTER_STATUS[r.status]}
-                        {r.purpose ? ` · ${r.purpose}` : ""}
-                        {r.rejection_reason ? ` · ${r.rejection_reason}` : ""}
-                      </p>
-                    </div>
-                    <div className="flex gap-3">
-                      {r.status === "pending" && canIssue && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => act(() => issueLetter(r.id), "Letter issued.")}
-                            className="text-sm text-indigo-700 hover:underline"
-                          >
-                            Issue
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRejecting(r.id)}
-                            className="text-sm text-slate-600 hover:underline"
-                          >
-                            Reject
-                          </button>
-                        </>
-                      )}
-                      {r.status === "issued" && canDownload && (
-                        <button
-                          type="button"
-                          onClick={() => downloadLetter(r.id).catch((err: unknown) => setError(parseApiError(err).message))}
-                          className="text-sm text-indigo-700 hover:underline"
-                        >
-                          Download
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {rejecting === r.id && canIssue && (
-                    <div className="mt-2 flex gap-2 items-center">
-                      <label htmlFor={`reason-${r.id}`} className="text-sm text-slate-700">
-                        Reason
-                      </label>
-                      <input
-                        id={`reason-${r.id}`}
-                        value={reason}
-                        maxLength={500}
-                        onChange={(e) => setReason(e.target.value)}
-                        className="flex-1 border border-slate-300 rounded-md px-2 py-1 text-sm"
-                      />
-                      <button
-                        type="button"
-                        disabled={!reason.trim()}
-                        onClick={() => act(() => rejectLetter(r.id, reason.trim()), "Request rejected.")}
-                        className="px-3 py-1 bg-red-600 text-white text-sm rounded-md disabled:opacity-50"
-                      >
-                        Confirm reject
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <>
+              <ListHeader list={list} />
+              <DataTable
+                columns={list.columns}
+                rows={list.rows}
+                rowKey={(r) => r.id}
+                layout={list.layout}
+                onResize={list.setWidth}
+                emptyTitle="No requests in this view"
+              />
+            </>
           )}
         </section>
 

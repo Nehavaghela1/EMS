@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Button, Card, DataTable, PageHeader, PageShell, Select } from "../../../shared/ui";
+import { Button, Card, DataTable, PageHeader, PageShell, Select, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { parseApiError } from "../../../shared/api/errors";
 import { fetchMyReviews, type QueueRow } from "../api/cycleRun";
 import { StatusPill } from "../components/cycleRun/FormBits";
@@ -39,6 +41,41 @@ export function MyReviewsPage() {
     [rows, kind, q],
   );
 
+  const columns: DataTableColumn<QueueRow>[] = [
+    { key: "who", header: "Employee", render: (r) => r.employee_name },
+    { key: "kind", header: "Review", render: (r) => `${KIND[r.form_type]}${r.form_type === "manager" ? ` · level ${r.level_order}` : ""}` },
+    { key: "cycle", header: "Cycle", render: (r) => r.cycle_name },
+    { key: "deadline", header: "Deadline", render: (r) => r.deadline ?? "Process period" },
+    {
+      key: "status",
+      header: "Status",
+      render: (r) => (r.locked ? <span className="text-caption text-warning">Locked</span> : <StatusPill status={r.status} />),
+    },
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (r) => (
+        <div className="flex justify-end gap-3">
+          {r.can_choose_raters && (
+            <Button size="sm" variant="ghost" onClick={() => setPicker(r)}>
+              Choose raters
+            </Button>
+          )}
+          <Link to={formPath(r)} className="text-body text-accent">
+            {r.form_type === "multi_rater" ? "Share feedback" : r.status === "submitted" ? "View" : "Open"}
+          </Link>
+        </div>
+      ),
+    },
+  ];
+  const list = useListView({
+    entity: "reviews",
+    columns,
+    rows: shown,
+    rowKey: (r: QueueRow) => `${r.cycle_id}-${r.form_type}-${r.employee_id}-${r.level_order}`,
+  });
+
   return (
     <PageShell>
       <PageHeader title="Reviews I owe" description="Each review is separate work with its own deadline." />
@@ -48,6 +85,7 @@ export function MyReviewsPage() {
         </p>
       )}
       <Card>
+        <ListHeader list={list} />
         <div className="flex flex-wrap gap-3">
           <label className="flex flex-col gap-1 text-caption text-text-secondary">
             Kind
@@ -72,38 +110,13 @@ export function MyReviewsPage() {
           <p className="m-0 text-body text-text-secondary">Loading your reviews…</p>
         ) : (
           <DataTable
-            rows={shown}
-            rowKey={(r) => `${r.cycle_id}-${r.form_type}-${r.employee_id}-${r.level_order}`}
+            rows={list.rows}
+            rowKey={(r: QueueRow) => `${r.cycle_id}-${r.form_type}-${r.employee_id}-${r.level_order}`}
             emptyTitle="Nothing to write"
             emptyDescription="You owe no reviews right now."
-            columns={[
-              { key: "who", header: "Employee", render: (r) => r.employee_name },
-              { key: "kind", header: "Review", render: (r) => `${KIND[r.form_type]}${r.form_type === "manager" ? ` · level ${r.level_order}` : ""}` },
-              { key: "cycle", header: "Cycle", render: (r) => r.cycle_name },
-              { key: "deadline", header: "Deadline", render: (r) => r.deadline ?? "Process period" },
-              {
-                key: "status",
-                header: "Status",
-                render: (r) => (r.locked ? <span className="text-caption text-warning">Locked</span> : <StatusPill status={r.status} />),
-              },
-              {
-                key: "open",
-                header: "",
-                align: "right",
-                render: (r) => (
-                  <div className="flex justify-end gap-3">
-                    {r.can_choose_raters && (
-                      <Button size="sm" variant="ghost" onClick={() => setPicker(r)}>
-                        Choose raters
-                      </Button>
-                    )}
-                    <Link to={formPath(r)} className="text-body text-accent">
-                      {r.form_type === "multi_rater" ? "Share feedback" : r.status === "submitted" ? "View" : "Open"}
-                    </Link>
-                  </div>
-                ),
-              },
-            ]}
+            columns={list.columns}
+            layout={list.layout}
+            onResize={list.setWidth}
           />
         )}
       </Card>

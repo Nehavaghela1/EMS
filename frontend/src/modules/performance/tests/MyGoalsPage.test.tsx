@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MyGoalsPage } from "../pages/MyGoalsPage";
@@ -6,6 +7,8 @@ import * as api from "../api";
 import * as hrApi from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+
+const freshClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 vi.mock("../api");
 vi.mock("../../hr/api");
@@ -139,9 +142,11 @@ describe("MyGoalsPage (Part C: C1, C5, C6)", () => {
     });
 
     render(
+      <QueryClientProvider client={freshClient()}>
       <ToastProvider>
         <MyGoalsPage />
       </ToastProvider>
+      </QueryClientProvider>
     );
 
     await waitFor(() => {
@@ -156,9 +161,11 @@ describe("MyGoalsPage (Part C: C1, C5, C6)", () => {
 
   it("shows lock icon for locked goal and does not open edit modal or fire toast on double click (C5)", async () => {
     render(
+      <QueryClientProvider client={freshClient()}>
       <ToastProvider>
         <MyGoalsPage />
       </ToastProvider>
+      </QueryClientProvider>
     );
 
     await waitFor(() => {
@@ -223,9 +230,11 @@ describe("TeamGoalsPage (Part C: C2, C3, C4, C6)", () => {
 
   it("renders 'Team Goals' with switcher and header matching dropdown selection (C2, C3, C6)", async () => {
     render(
+      <QueryClientProvider client={freshClient()}>
       <ToastProvider>
         <TeamGoalsPage />
       </ToastProvider>
+      </QueryClientProvider>
     );
 
     await waitFor(() => {
@@ -245,9 +254,11 @@ describe("TeamGoalsPage (Part C: C2, C3, C4, C6)", () => {
     });
 
     render(
+      <QueryClientProvider client={freshClient()}>
       <ToastProvider>
         <TeamGoalsPage />
       </ToastProvider>
+      </QueryClientProvider>
     );
 
     await waitFor(() => {

@@ -222,7 +222,8 @@ describe("Sub-feature 4.1: Shifts Frontend (ShiftsPage)", () => {
       expect(screen.getByText(/Assign "General Day Shift" Shift/)).toBeInTheDocument();
     });
 
-    const select = screen.getByRole("combobox");
+    // The list header's view selector is a combobox too; pick the dialog's employee select.
+    const select = screen.getByDisplayValue("— Select Employee —");
     fireEvent.change(select, { target: { value: "emp-1" } });
 
     fireEvent.click(screen.getByText("Confirm & Assign"));

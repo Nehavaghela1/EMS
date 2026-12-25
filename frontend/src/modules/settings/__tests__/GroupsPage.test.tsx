@@ -10,6 +10,12 @@ import * as AuthContextModule from "../../../app/auth-context";
 import type { Department, Employee, Group } from "../../hr/api";
 import type { CompanyLocation } from "../../identity/api";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+/** Package 20: the list header loads saved views through react-query. */
+function testQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
 
 function signIn(role: AuthContextModule.UserRole) {
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
@@ -60,9 +66,9 @@ function stubLookups() {
 
 function renderPage() {
   return render(
-    <MemoryRouter initialEntries={["/settings/groups"]}>
+    <QueryClientProvider client={testQueryClient()}><MemoryRouter initialEntries={["/settings/groups"]}>
       <GroupsPage />
-    </MemoryRouter>,
+    </MemoryRouter></QueryClientProvider>,
   );
 }
 

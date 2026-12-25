@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { parseApiError } from "../../../shared/api/errors";
+import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
 import {
   downloadAuditLogExport,
   fetchAuditLogs,
   getJobStatus,
   requestAuditLogExport,
   type AuditLogFilters,
+  type AuditLogItem,
   type AuditLogListResponse,
 } from "../api";
 
@@ -109,6 +113,20 @@ export function AuditLogPage({ pollMs = POLL_MS }: { pollMs?: number }) {
     }
   }
 
+  const columns: DataTableColumn<AuditLogItem>[] = [
+    { key: "created_at", label: "When", render: (item) => new Date(item.created_at).toLocaleString() },
+    { key: "actor_email", label: "Who", render: (item) => item.actor_email ?? "System" },
+    { key: "action", label: "Action", render: (item) => item.action },
+    { key: "entity_type", label: "Record", render: (item) => item.entity_type ?? "" },
+  ];
+  const list = useListView({
+    entity: "audit_log",
+    columns,
+    rows: data?.items,
+    rowKey: (item: AuditLogItem) => item.id,
+    loadAllRows: () => loadEveryPage((p, size) => fetchAuditLogs({ ...applied, page: p, limit: size })),
+  });
+
   const field = (key: keyof AuditLogFilters, label: string, type = "text") => (
     <div className="field">
       <label htmlFor={`audit_${key}`}>{label}</label>
@@ -163,47 +181,24 @@ export function AuditLogPage({ pollMs = POLL_MS }: { pollMs?: number }) {
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {data && (
-        <div className="card">
-          {data.items.length === 0 ? (
-            <p>No entries match.</p>
-          ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>When</th>
-                  <th>Who</th>
-                  <th>Action</th>
-                  <th>Record</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((item) => (
-                  <tr key={item.id}>
-                    <td>{new Date(item.created_at).toLocaleString()}</td>
-                    <td>{item.actor_email ?? "System"}</td>
-                    <td>{item.action}</td>
-                    <td>{item.entity_type ?? ""}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <div className="row-between" style={{ marginTop: 12 }}>
-            <span className="text-sm">
-              {data.total} entries · page {data.page} of {Math.max(data.pages, 1)}
-            </span>
-            <div className="row" style={{ gap: 8 }}>
-              <button className="btn" type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                Previous
-              </button>
-              <button className="btn" type="button" disabled={!data.has_next} onClick={() => setPage(page + 1)}>
-                Next
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <div className="card">
+        {/* The audit log keeps its own export: the complete compliance file (job, 100,000 rows). One export per list. */}
+        <ListHeader list={list} noExport />
+        <DataTable
+          columns={list.columns}
+          page={data ? { ...data, items: list.rows } : undefined}
+          layout={list.layout}
+          onResize={list.setWidth}
+          isLoading={data === null && error === null}
+          isError={false}
+          currentPage={page}
+          onPageChange={setPage}
+          sort={null}
+          onSortChange={() => undefined}
+          emptyMessage="No entries match."
+          rowKey={(item: AuditLogItem) => item.id}
+        />
+      </div>
     </div>
   );
 }

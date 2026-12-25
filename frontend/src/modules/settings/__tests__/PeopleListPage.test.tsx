@@ -2,9 +2,11 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PeopleListPage } from "../pages/PeopleListPage";
 import * as hrApi from "../../hr/api";
 import * as AuthContextModule from "../../../app/auth-context";
+import * as savedViews from "../../../shared/api/savedViews";
 import type { PeopleListItem } from "../../hr/api";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
 
@@ -43,14 +45,19 @@ const GRADES = [
 
 function open(kind: hrApi.PeopleListKind) {
   render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter>
       <PeopleListPage kind={kind} />
-    </MemoryRouter>,
+    </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 describe("work prompt 24 people lists", () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
+  });
 
   it("shows the shipped list ticked, and no Delete on a row someone has", async () => {
     signIn("owner");

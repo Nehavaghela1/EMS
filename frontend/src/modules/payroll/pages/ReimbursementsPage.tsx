@@ -16,6 +16,9 @@ import { parseApiError } from "../../../shared/api/errors";
 import { uploadFile } from "../../platform/api";
 import { canGrant } from "../../../app/useCan";
 import { useMoney } from "../../../shared/hooks/useMoney";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
 
 const RECEIPT_TYPES = ["application/pdf", "image/png", "image/jpeg"];
 const RECEIPT_MAX_BYTES = 25 * 1024 * 1024;
@@ -209,6 +212,85 @@ export function ReimbursementsPage() {
     withdrawn: "WITHDRAWN",
   };
 
+  const columns: DataTableColumn<Reimbursement>[] = [
+    { key: "date", header: "Date", render: (c) => formatDate(c.expense_date) },
+    {
+      key: "type",
+      header: "Type",
+      render: (c) => <span className="badge badge-outline capitalize">{c.type}</span>,
+    },
+    {
+      key: "description",
+      header: "Description",
+      render: (c) => <div className="max-w-[260px] truncate font-medium">{c.description}</div>,
+    },
+    {
+      key: "amount",
+      header: "Amount",
+      render: (c) => <span className="fw-bold font-mono">{money(Number(c.amount))}</span>,
+    },
+    {
+      // 3-state reimbursement lifecycle badges
+      key: "status",
+      header: "Status",
+      render: (c) =>
+        c.status === "paid" ? (
+          <span className="badge badge-success" title="Included and paid in a finalised payroll run">
+            ✅ Paid in Payroll
+          </span>
+        ) : c.status === "approved" && c.added_to_payroll_run_id ? (
+          <span
+            className="badge"
+            style={{ backgroundColor: "#fef3c7", color: "#92400e", border: "1px solid #fcd34d" }}
+            title="Locked into an active pay run — awaiting payroll finalization"
+          >
+            🔒 Locked in Pay Run
+          </span>
+        ) : c.status === "approved" ? (
+          <span
+            className="badge"
+            style={{ backgroundColor: "#ecfdf5", color: "#065f46", border: "1px solid #6ee7b7" }}
+            title="Approved — will roll into the next open pay run automatically"
+          >
+            ⏳ Pending Payroll
+          </span>
+        ) : c.status === "rejected" ? (
+          <span className="badge badge-danger text-red">Rejected</span>
+        ) : c.status === "withdrawn" ? (
+          <span className="badge">Withdrawn</span>
+        ) : (
+          <span className="badge badge-warning">Pending Approval</span>
+        ),
+    },
+    ...(canReview
+      ? ([
+          {
+            key: "actions",
+            header: "Actions",
+            render: (c) =>
+              c.status === "pending" ? (
+                <button
+                  className="btn btn-sm btn-outline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedClaim(c);
+                  }}
+                >
+                  Review
+                </button>
+              ) : null,
+          },
+        ] satisfies DataTableColumn<Reimbursement>[])
+      : []),
+  ];
+  const list = useListView({
+    entity: "reimbursements",
+    columns,
+    rows: claims,
+    rowKey: (c: Reimbursement) => c.id,
+    loadAllRows: () => loadEveryPage((p, size) => listReimbursements(statusFilter === "all" ? undefined : statusFilter, p, size)),
+  });
+
   return (
     <div className="w-full">
       <div className="page-header flex justify-between align-center page-header-responsive">
@@ -299,6 +381,7 @@ export function ReimbursementsPage() {
         ))}
       </div>
 
+      <ListHeader list={list} />
       <div className="card mt-4" style={{ padding: "0" }}>
         {loading ? (
           <div className="p-6 text-center text-muted">Loading reimbursement claims...</div>
@@ -308,88 +391,15 @@ export function ReimbursementsPage() {
             No reimbursement claims found for this filter.
           </div>
         ) : (
-          <div className="mobile-table-wrap">
-            <table className="table" style={{ margin: 0 }}>
-              <thead>
-                <tr style={{ background: "#f8fafc" }}>
-                  <th style={{ padding: "12px 16px" }}>Date</th>
-                  <th style={{ padding: "12px 16px" }}>Type</th>
-                  <th style={{ padding: "12px 16px" }}>Description</th>
-                  <th style={{ padding: "12px 16px" }}>Amount</th>
-                  <th style={{ padding: "12px 16px" }}>Status</th>
-                  {canReview && <th style={{ padding: "12px 16px" }}>Actions</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {claims.map((c) => (
-                  <tr
-                    key={c.id}
-                    onClick={() => setSelectedClaim(c)}
-                    style={{ cursor: "pointer", transition: "background 0.15s ease" }}
-                    title="Click to view full receipt and audit details"
-                  >
-                    <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>{formatDate(c.expense_date)}</td>
-                    <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>
-                      <span className="badge badge-outline" style={{ textTransform: "capitalize" }}>{c.type}</span>
-                    </td>
-                    <td style={{ padding: "12px 16px", maxWidth: "260px" }}>
-                      <div style={{ fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {c.description}
-                      </div>
-                    </td>
-                    <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }} className="fw-bold font-mono">
-                      {money(Number(c.amount))}
-                    </td>
-                    <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>
-                      {/* 3-state reimbursement lifecycle badges */}
-                      {c.status === "paid" ? (
-                        <span className="badge badge-success" title="Included and paid in a finalised payroll run">
-                          ✅ Paid in Payroll
-                        </span>
-                      ) : c.status === "approved" && c.added_to_payroll_run_id ? (
-                        <span
-                          className="badge"
-                          style={{ backgroundColor: "#fef3c7", color: "#92400e", border: "1px solid #fcd34d" }}
-                          title="Locked into an active pay run — awaiting payroll finalization"
-                        >
-                          🔒 Locked in Pay Run
-                        </span>
-                      ) : c.status === "approved" ? (
-                        <span
-                          className="badge"
-                          style={{ backgroundColor: "#ecfdf5", color: "#065f46", border: "1px solid #6ee7b7" }}
-                          title="Approved — will roll into the next open pay run automatically"
-                        >
-                          ⏳ Pending Payroll
-                        </span>
-                      ) : c.status === "rejected" ? (
-                        <span className="badge badge-danger text-red">Rejected</span>
-                      ) : c.status === "withdrawn" ? (
-                        <span className="badge">Withdrawn</span>
-                      ) : (
-                        <span className="badge badge-warning">Pending Approval</span>
-                      )}
-                    </td>
-                    {canReview && (
-                      <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>
-                        {c.status === "pending" && (
-                          <button
-                            className="btn btn-sm btn-outline"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedClaim(c);
-                            }}
-                          >
-                            Review
-                          </button>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable<Reimbursement>
+            columns={list.columns}
+            rows={list.rows}
+            rowKey={(c) => c.id}
+            onRowClick={(c) => setSelectedClaim(c)}
+            layout={list.layout}
+            onResize={list.setWidth}
+            emptyTitle="No claims match this view"
+          />
         )}
       </div>
 

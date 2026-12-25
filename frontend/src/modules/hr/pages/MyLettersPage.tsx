@@ -11,6 +11,9 @@ import {
   type LetterTypeInfo,
 } from "../api";
 import { useCanEdit } from "../../../app/useCanEdit";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 /**
  * My letters (phase 6, package 6.4). An employee asks HR for a bonafide certificate or
@@ -78,6 +81,43 @@ export function MyLettersPage() {
       setError(parseApiError(err).message);
     }
   }
+
+  const columns: DataTableColumn<Letter>[] = [
+    { key: "letter_type", header: "Letter", render: (l) => <span className="font-medium">{labelOf(l.letter_type)}</span> },
+    { key: "status", header: "Status", render: (l) => LETTER_STATUS[l.status] },
+    {
+      key: "details",
+      header: "Details",
+      render: (l) => [l.purpose, l.rejection_reason].filter(Boolean).join(" · ") || "—",
+    },
+    {
+      key: "actions",
+      header: "",
+      render: (l) => (
+        <>
+          {l.status === "issued" && (
+            <button
+              type="button"
+              onClick={() => act(() => downloadLetter(l.id))}
+              className="text-sm text-indigo-700 hover:underline"
+            >
+              Download {labelOf(l.letter_type)}
+            </button>
+          )}
+          {l.status === "pending" && canOperate && (
+            <button
+              type="button"
+              onClick={() => act(() => cancelLetter(l.id), "Request cancelled.")}
+              className="text-sm text-slate-600 hover:underline"
+            >
+              Cancel
+            </button>
+          )}
+        </>
+      ),
+    },
+  ];
+  const list = useListView({ entity: "letters", columns, rows: letters ?? undefined, rowKey: (l: Letter) => l.id });
 
   return (
     <div className="flex flex-col h-full bg-white">
@@ -156,38 +196,17 @@ export function MyLettersPage() {
           ) : letters.length === 0 ? (
             <p className="text-sm text-slate-600">No letters yet.</p>
           ) : (
-            <ul className="divide-y divide-slate-200 border-y border-slate-200">
-              {letters.map((l) => (
-                <li key={l.id} className="py-3 flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-slate-900">{labelOf(l.letter_type)}</p>
-                    <p className="text-xs text-slate-500">
-                      {LETTER_STATUS[l.status]}
-                      {l.purpose ? ` · ${l.purpose}` : ""}
-                      {l.rejection_reason ? ` · ${l.rejection_reason}` : ""}
-                    </p>
-                  </div>
-                  {l.status === "issued" && (
-                    <button
-                      type="button"
-                      onClick={() => act(() => downloadLetter(l.id))}
-                      className="text-sm text-indigo-700 hover:underline"
-                    >
-                      Download {labelOf(l.letter_type)}
-                    </button>
-                  )}
-                  {l.status === "pending" && canOperate && (
-                    <button
-                      type="button"
-                      onClick={() => act(() => cancelLetter(l.id), "Request cancelled.")}
-                      className="text-sm text-slate-600 hover:underline"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <>
+              <ListHeader list={list} />
+              <DataTable
+                columns={list.columns}
+                rows={list.rows}
+                rowKey={(l) => l.id}
+                layout={list.layout}
+                onResize={list.setWidth}
+                emptyTitle="No letters in this view"
+              />
+            </>
           )}
         </section>
       </div>

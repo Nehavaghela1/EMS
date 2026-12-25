@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -16,6 +17,8 @@ import { AppraisalCycleListPage } from "../pages/AppraisalCycleListPage";
 import { MyReviewsPage } from "../pages/MyReviewsPage";
 import { PerformanceCyclesPage } from "../pages/PerformanceCyclesPage";
 import { TeamPerformancePage } from "../pages/TeamPerformancePage";
+
+const freshClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 /** Package 10 screens. Only the network layer is mocked; every figure comes from it. */
 
@@ -107,11 +110,13 @@ function form(over: Partial<api.AppraisalForm> = {}): api.AppraisalForm {
 
 function renderAt(path: string, routePath: string, el: ReactElement) {
   render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path={routePath} element={el} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={freshClient()}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path={routePath} element={el} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

@@ -5,12 +5,24 @@ import * as payrollApi from "../api";
 import * as platformApi from "../../platform/api";
 import * as AuthContextModule from "../../../app/auth-context";
 import { ToastProvider } from "../../../app/toast-context";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import * as savedViews from "../../../shared/api/savedViews";
 import { defaultGrants } from "../../../test-utils/defaultGrants";
 // Screens write money from the company locale (work prompt 34): these tests sign in as an Indian company.
 import { INDIA_LOCALE } from "../../../test-utils/locale";
 
 vi.mock("../api");
 vi.mock("../../platform/api");
+
+function Providers({ children }: { children: ReactNode }) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return (
+    <QueryClientProvider client={qc}>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryClientProvider>
+  );
+}
 
 const mockClaims: payrollApi.Reimbursement[] = [
   {
@@ -68,6 +80,7 @@ const mockHrUser: AuthContextModule.CurrentUser = {
 describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
     vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
       status: "authenticated",
       user: mockHrUser,
@@ -88,9 +101,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
 
   it("5.6 F1: loads and displays reimbursement claims list and KPI metrics", async () => {
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     await waitFor(() => {
@@ -123,9 +136,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
     });
 
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     await waitFor(() => {
@@ -169,9 +182,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
     vi.mocked(payrollApi.downloadReimbursementReceipt).mockResolvedValue(undefined);
 
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     const row = await screen.findByText("Client on-site visit taxi fare");
@@ -187,9 +200,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
 
   it("5.6 F2b: refuses to submit a claim with no receipt attached", async () => {
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     await waitFor(() => {
@@ -216,9 +229,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
     });
 
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     await waitFor(() => {
@@ -248,9 +261,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
 
   it("5.6 F4 & L2: clicking Reject shows rejection reason and requires it before confirming", async () => {
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     await waitFor(() => {
@@ -335,9 +348,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
     });
 
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     await waitFor(() => {
@@ -423,9 +436,9 @@ describe("Sub-feature 5.6: ReimbursementsPage Frontend", () => {
     });
 
     render(
-      <ToastProvider>
+      <Providers>
         <ReimbursementsPage />
-      </ToastProvider>
+      </Providers>
     );
 
     await waitFor(() => {

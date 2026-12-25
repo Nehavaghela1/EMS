@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Button, Card, DataTable, Drawer, PageHeader, PageShell, RadioGroup, Select } from "../../../shared/ui";
+import { Button, Card, DataTable, Drawer, PageHeader, PageShell, RadioGroup, Select, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 import { parseApiError } from "../../../shared/api/errors";
 import { listAppraisalTemplates } from "../templateApi";
 import { createCycle, listCycles, type CycleKind, type CycleListItem } from "../api/cycleRun";
@@ -92,6 +94,31 @@ export function AppraisalCycleListPage() {
     [rows, state, q, templateFilter, templateCycleIds],
   );
 
+  const columns: DataTableColumn<CycleListItem>[] = [
+    {
+      key: "name",
+      header: "Cycle",
+      render: (r) => (
+        <Link to={`/performance/appraisal-cycles/${r.id}`} className="text-body text-accent">
+          {r.name}
+        </Link>
+      ),
+    },
+    { key: "kind", header: "Type", render: (r) => (r.kind === "hike" ? "Salary hike" : "Appraisal") },
+    { key: "state", header: "State", render: (r) => STATE_TEXT[r.state] ?? r.state },
+    { key: "period", header: "Period", render: (r) => `${r.start_date} to ${r.end_date}` },
+    { key: "pop", header: "People", align: "right", render: (r) => r.population },
+    {
+      key: "progress",
+      header: "Progress",
+      render: (r) =>
+        r.kind === "hike"
+          ? "—"
+          : `${r.progress.self_submitted} self · ${r.progress.reviews_complete} reviewed · ${r.progress.published} published`,
+    },
+  ];
+  const list = useListView({ entity: "appraisal_cycles", columns, rows: shown, rowKey: (r: CycleListItem) => r.id });
+
   const create = async () => {
     setBusy(true);
     setFormError(null);
@@ -158,6 +185,7 @@ export function AppraisalCycleListPage() {
             </Link>
           </p>
         )}
+        <ListHeader list={list} />
         <div className="flex flex-wrap gap-3">
           <Select aria-label="State" value={state} onChange={(e) => setState(e.target.value)}>
             <option value="all">All states</option>
@@ -178,33 +206,13 @@ export function AppraisalCycleListPage() {
           <p className="m-0 text-body text-text-secondary">Loading cycles…</p>
         ) : (
           <DataTable
-            rows={shown}
-            rowKey={(r) => r.id}
+            rows={list.rows}
+            rowKey={(r: CycleListItem) => r.id}
             emptyTitle="No cycles yet"
             emptyDescription="Add a cycle from a template, from scratch, or for a salary hike only."
-            columns={[
-              {
-                key: "name",
-                header: "Cycle",
-                render: (r) => (
-                  <Link to={`/performance/appraisal-cycles/${r.id}`} className="text-body text-accent">
-                    {r.name}
-                  </Link>
-                ),
-              },
-              { key: "kind", header: "Type", render: (r) => (r.kind === "hike" ? "Salary hike" : "Appraisal") },
-              { key: "state", header: "State", render: (r) => STATE_TEXT[r.state] ?? r.state },
-              { key: "period", header: "Period", render: (r) => `${r.start_date} to ${r.end_date}` },
-              { key: "pop", header: "People", align: "right", render: (r) => r.population },
-              {
-                key: "progress",
-                header: "Progress",
-                render: (r) =>
-                  r.kind === "hike"
-                    ? "—"
-                    : `${r.progress.self_submitted} self · ${r.progress.reviews_complete} reviewed · ${r.progress.published} published`,
-              },
-            ]}
+            columns={list.columns}
+            layout={list.layout}
+            onResize={list.setWidth}
           />
         )}
       </Card>

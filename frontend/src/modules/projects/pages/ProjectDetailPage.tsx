@@ -22,6 +22,9 @@ import { parseApiError } from "../../../shared/api/errors";
 import { UPLOAD_ACCEPT, UPLOAD_HINT } from "../../platform/api";
 import { canGrant } from "../../../app/useCan";
 import { useMoney } from "../../../shared/hooks/useMoney";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -543,6 +546,31 @@ export function ProjectDetailPage() {
       notify(parseApiError(err).message, "error");
     }
   }
+
+  const timeLogColumns: DataTableColumn<TimeEntry>[] = [
+    { key: "date", header: "Date", render: (e) => formatDate(e.date) },
+    { key: "employee", header: "Logged By", render: (e) => <span className="font-semibold">{e.employee_name || "Team Member"}</span> },
+    { key: "task", header: "Task", render: (e) => <span className="text-muted text-xs">{e.task_title || "General Project Work"}</span> },
+    { key: "hours", header: "Hours", render: (e) => <span className="font-bold text-accent">{e.hours} hrs</span> },
+    {
+      key: "billable",
+      header: "Billable",
+      render: (e) => (
+        <span className={`badge ${e.is_billable ? "badge-success" : "badge-muted"}`}>{e.is_billable ? "Billable" : "Non-billable"}</span>
+      ),
+    },
+    { key: "description", header: "Description", render: (e) => e.description || "—" },
+    {
+      key: "status",
+      header: "Status",
+      render: (e) => (
+        <span className={`badge ${e.status === "approved" ? "badge-success" : e.status === "rejected" ? "badge-danger" : "badge-muted"}`}>
+          {e.status}
+        </span>
+      ),
+    },
+  ];
+  const timeLogList = useListView({ entity: "time_entries", columns: timeLogColumns, rows: timeLogs, rowKey: (e: TimeEntry) => e.id });
 
   if (loading || !summary) {
     return <p className="text-muted">Loading workspace details...</p>;
@@ -1492,83 +1520,16 @@ export function ProjectDetailPage() {
             </button>
           </div>
 
-          <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-            <div className="mobile-table-wrap">
-              <table className="table text-sm" style={{ minWidth: "640px" }}>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Logged By</th>
-                  <th>Task</th>
-                  <th>Hours</th>
-                  <th>Billable</th>
-                  <th>Description</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {timeLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="text-center text-muted p-4">
-                      No time entries recorded for this project yet.
-                    </td>
-                  </tr>
-                ) : (
-                  timeLogs.map((entry) => (
-                    <tr key={entry.id}>
-                      <td>{formatDate(entry.date)}</td>
-                      <td>
-                        <div className="flex items-center gap-2">
-                          <div
-                            style={{
-                              width: "24px",
-                              height: "24px",
-                              borderRadius: "50%",
-                              background: "#eff6ff",
-                              color: "#2563eb",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              fontSize: "11px",
-                              fontWeight: 700,
-                            }}
-                          >
-                            {(entry.employee_name || "M").charAt(0).toUpperCase()}
-                          </div>
-                          <span style={{ fontWeight: 600 }}>{entry.employee_name || "Team Member"}</span>
-                        </div>
-                      </td>
-                      <td>
-                        <span className="text-muted text-xs">{entry.task_title || "General Project Work"}</span>
-                      </td>
-                      <td style={{ fontWeight: 700, color: "var(--color-primary)" }}>
-                        {entry.hours} hrs
-                      </td>
-                      <td>
-                        <span className={`badge ${entry.is_billable ? "badge-success" : "badge-muted"}`}>
-                          {entry.is_billable ? "Billable" : "Non-billable"}
-                        </span>
-                      </td>
-                      <td className="text-muted">{entry.description || "—"}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            entry.status === "approved"
-                              ? "badge-success"
-                              : entry.status === "rejected"
-                              ? "badge-danger"
-                              : "badge-muted"
-                          }`}
-                        >
-                          {entry.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-            </div>
+          <div>
+            <ListHeader list={timeLogList} />
+            <DataTable
+              columns={timeLogList.columns}
+              rows={timeLogList.rows}
+              rowKey={(e: TimeEntry) => e.id}
+              layout={timeLogList.layout}
+              onResize={timeLogList.setWidth}
+              emptyTitle="No time entries recorded for this project yet."
+            />
           </div>
         </div>
       )}

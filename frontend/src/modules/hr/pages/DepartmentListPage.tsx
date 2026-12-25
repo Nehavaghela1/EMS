@@ -6,8 +6,8 @@ import { DataTable, type DataTableColumn } from "../../../shared/components/Data
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { PeopleCountLink } from "../../../shared/components/PeopleCountLink";
 import { usePagination } from "../../../shared/hooks/usePagination";
-import { SavedViews } from "../../../shared/components/SavedViews";
-import { applyViewColumns, applyViewCriteria, cellText, viewColumnsOf, type AppliedView } from "../../../shared/components/savedViewRules";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
 import { parseApiError } from "../../../shared/api/errors";
 import { useToast } from "../../../app/toast-context";
 import { useAuth } from "../../../app/auth-context";
@@ -39,7 +39,6 @@ export function DepartmentListPage() {
   const { user } = useAuth();
   const isAdmin = canGrant(user, "hr.departments", "configure", "company");
   const { page, limit, setPage } = usePagination();
-  const [savedView, setSavedView] = useState<AppliedView | null>(null);
   const [sort, setSort] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { notify } = useToast();
@@ -206,6 +205,14 @@ export function DepartmentListPage() {
   const ruleText = (s: (typeof rules)[number]) =>
     typeof s.value === "boolean" ? (s.value ? "Yes" : "No") : String(s.value);
 
+  const list = useListView({
+    entity: "departments",
+    columns,
+    rows: departmentsQuery.data?.items,
+    rowKey: (d: Department) => d.id,
+    loadAllRows: () => loadEveryPage((p, size) => listDepartments({ page: p, limit: size })),
+  });
+
   return (
     <div>
       <PageHeader
@@ -255,12 +262,12 @@ export function DepartmentListPage() {
         />
       )}
 
-      <div className="mb-3">
-        <SavedViews entity="departments" columns={viewColumnsOf(columns)} onChange={setSavedView} />
-      </div>
+      <ListHeader list={list} />
       <DataTable
-        columns={applyViewColumns(columns, savedView)}
-        page={departmentsQuery.data ? { ...departmentsQuery.data, items: applyViewCriteria(departmentsQuery.data.items, savedView, cellText(columns)) } : undefined}
+        columns={list.columns}
+        page={departmentsQuery.data ? { ...departmentsQuery.data, items: list.rows } : undefined}
+        layout={list.layout}
+        onResize={list.setWidth}
         isLoading={departmentsQuery.isLoading}
         isError={departmentsQuery.isError}
         error={departmentsQuery.error}

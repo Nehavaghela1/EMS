@@ -4,6 +4,12 @@ import { MemoryRouter } from "react-router-dom";
 import { LocationListPage } from "../pages/LocationListPage";
 import * as identity from "../../identity/api";
 import * as AuthContextModule from "../../../app/auth-context";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+/** Package 20: the list header loads saved views through react-query. */
+function testQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
 
 /**
  * UI-01 paired permission test. Both cases render the same page with the same network
@@ -54,9 +60,9 @@ function signIn(level: Level) {
 async function renderAs(level: Level) {
   signIn(level);
   render(
-    <MemoryRouter initialEntries={["/settings/locations"]}>
+    <QueryClientProvider client={testQueryClient()}><MemoryRouter initialEntries={["/settings/locations"]}>
       <LocationListPage />
-    </MemoryRouter>,
+    </MemoryRouter></QueryClientProvider>,
   );
   expect(await screen.findByText("Pune Branch")).toBeInTheDocument();
 }
@@ -69,7 +75,7 @@ describe("UI-01: LocationListPage draws only what company.locations allows", () 
 
   it("A: view grant shows the list with no change controls", async () => {
     await renderAs("view");
-    expect(screen.queryByRole("button", { name: /add|create|edit|delete|save/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /\b(add|create|edit|delete|save)\b/i })).toBeNull();
     for (const c of GATED) expect(screen.queryByRole(c.role, { name: c.name })).toBeNull();
   });
 

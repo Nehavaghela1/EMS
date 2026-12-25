@@ -21,6 +21,9 @@ import { PayrunSixStepSection } from "../components/PayrunSixStepSection";
 import { ReviewAllEmployeesModal } from "../components/ReviewAllEmployeesModal";
 import { PayPeriodStrip, payPeriods } from "../components/PayPeriodStrip";
 import { canGrant } from "../../../app/useCan";
+import { DataTable, type DataTableColumn } from "../../../shared/ui";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { loadEveryPage, useListView } from "../../../shared/components/useListView";
 
 
 /** Days in a 1-based month (30 for November, 28 or 29 for February). */
@@ -243,6 +246,61 @@ export function PayrollRunPage() {
     if (payrollTypeFilter === "All") return runs;
     return runs.filter((r) => r.run_type.toLowerCase() === payrollTypeFilter.toLowerCase());
   }, [runs, payrollTypeFilter]);
+
+  // The pay run history table (package 20: the shared list view).
+  const runColumns: DataTableColumn<PayrollRun>[] = [
+    {
+      key: "pay_date",
+      header: "Pay date",
+      // WP40: the run's pay date; runs made before it show the approval day.
+      render: (r) =>
+        r.pay_date
+          ? new Date(`${r.pay_date}T00:00:00`).toLocaleDateString("en-GB")
+          : r.approved_at
+            ? new Date(r.approved_at).toLocaleDateString("en-GB")
+            : "—",
+    },
+    {
+      key: "run_type",
+      header: "Payroll type",
+      render: (r) => (
+        <span className="font-semibold">
+          {r.run_type === "final_settlement" ? "Bulk Final Settlement Payroll" : r.run_type === "off_cycle" ? "Off-Cycle Payroll" : "Regular Payroll"}
+        </span>
+      ),
+    },
+    {
+      key: "details",
+      header: "Details",
+      render: (r) => {
+        const monthStr = String(r.month).padStart(2, "0");
+        return `01/${monthStr}/${r.year} - ${daysInMonth(r.year, r.month)}/${monthStr}/${r.year}`;
+      },
+    },
+    {
+      key: "status",
+      header: "Payroll status",
+      render: (r) => {
+        const isPaid = r.status === "approved" || r.status === "paid";
+        return (
+          <span className={`rounded px-2 py-0.5 text-xs font-bold ${isPaid ? "bg-success-bg text-success" : "bg-warning-bg text-warning"}`}>
+            {isPaid ? "Paid" : r.status.replace("_", " ")}
+          </span>
+        );
+      },
+    },
+  ];
+  const list = useListView({
+    entity: "payroll_runs",
+    columns: runColumns,
+    rows: filteredRuns,
+    rowKey: (r: PayrollRun) => r.id,
+    // Export carries every run under the type filter, not just the first page.
+    loadAllRows: async () => {
+      const all = await loadEveryPage((p, size) => listPayrollRuns(undefined, p, size));
+      return payrollTypeFilter === "All" ? all : all.filter((r) => r.run_type.toLowerCase() === payrollTypeFilter.toLowerCase());
+    },
+  });
 
   // If a run is selected for viewing (Screen 3: Full Zoho Pay Run Details page)
   if (selectedRunDetail || loadingDetail) {
@@ -775,83 +833,20 @@ export function PayrollRunPage() {
             </div>
           </div>
 
-          {/* Clean Zoho Table (Screen 2) */}
-          <div style={{ background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.84rem" }}>
-              <thead>
-                <tr style={{ borderBottom: "1px solid #e2e8f0", color: "#64748b", fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "left" }}>
-                  <th style={{ padding: "12px 16px" }}>PAY DATE</th>
-                  <th style={{ padding: "12px 16px" }}>PAYROLL TYPE</th>
-                  <th style={{ padding: "12px 16px" }}>DETAILS</th>
-                  <th style={{ padding: "12px 16px" }}>PAYROLL STATUS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
-                  <tr>
-                    <td colSpan={4} style={{ textAlign: "center", padding: "2rem", color: "#64748b" }}>
-                      Loading payroll history...
-                    </td>
-                  </tr>
-                ) : filteredRuns.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ textAlign: "center", padding: "2.5rem", color: "#94a3b8" }}>
-                      No payroll runs found.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredRuns.map((r) => {
-                    const isPaid = r.status === "approved" || r.status === "paid";
-                    const isSettlement = r.run_type === "final_settlement";
-                    const monthStr = String(r.month).padStart(2, "0");
-
-                    return (
-                      <tr
-                        key={r.id}
-                        onClick={() => handleViewDetail(r.id)}
-                        style={{
-                          borderBottom: "1px solid #f1f5f9",
-                          cursor: "pointer",
-                          transition: "background 0.15s ease",
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                      >
-                        <td style={{ padding: "14px 16px", color: "#334155", fontWeight: 500 }}>
-                          {/* WP40: the run's pay date; runs made before it show the approval day. */}
-                          {r.pay_date
-                            ? new Date(`${r.pay_date}T00:00:00`).toLocaleDateString("en-GB")
-                            : r.approved_at
-                              ? new Date(r.approved_at).toLocaleDateString("en-GB")
-                              : "—"}
-                        </td>
-                        <td style={{ padding: "14px 16px", color: "#0f172a", fontWeight: 600 }}>
-                          {isSettlement ? "Bulk Final Settlement Payroll" : r.run_type === "off_cycle" ? "Off-Cycle Payroll" : "Regular Payroll"}
-                        </td>
-                        <td style={{ padding: "14px 16px", color: "#64748b" }}>
-                          01/{monthStr}/{r.year} - {daysInMonth(r.year, r.month)}/{monthStr}/{r.year}
-                        </td>
-                        <td style={{ padding: "14px 16px" }}>
-                          <span
-                            style={{
-                              background: isPaid ? "#dcfce7" : "#fef3c7",
-                              color: isPaid ? "#15803d" : "#b45309",
-                              fontSize: "0.75rem",
-                              fontWeight: 700,
-                              padding: "2px 8px",
-                              borderRadius: "4px",
-                            }}
-                          >
-                            {isPaid ? "Paid" : r.status.replace("_", " ")}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+          <ListHeader list={list} />
+          {loading ? (
+            <p className="py-8 text-center text-text-secondary">Loading payroll history...</p>
+          ) : (
+            <DataTable<PayrollRun>
+              columns={list.columns}
+              rows={list.rows}
+              rowKey={(r) => r.id}
+              onRowClick={(r) => void handleViewDetail(r.id)}
+              layout={list.layout}
+              onResize={list.setWidth}
+              emptyTitle="No payroll runs found."
+            />
+          )}
         </div>
       </section>
 

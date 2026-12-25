@@ -10,6 +10,16 @@ import {
 } from "../api";
 import { listEmployees } from "../../hr/api";
 import { useCan } from "../../../app/useCan";
+import { DataTable, type DataTableColumn } from "../../../shared/components/DataTable";
+import { ListHeader } from "../../../shared/components/ListHeader";
+import { useListView } from "../../../shared/components/useListView";
+
+type SortField =
+  | "employee_name"
+  | "final_rating"
+  | "salary_revision_recommended"
+  | "recommended_increment_percent"
+  | "finalized_at";
 
 interface TooltipState {
   visible: boolean;
@@ -22,7 +32,7 @@ interface TooltipState {
 export function PerformanceSummariesPage() {
   const canProposeRaise = useCan("payroll.raises", "operate", "team");
   const [selectedCycleId, setSelectedCycleId] = useState<string>("");
-  const [sortField, setSortField] = useState<keyof PerformanceSummary | "employee_name">("employee_name");
+  const [sortField, setSortField] = useState<SortField>("employee_name");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
   const [tooltip, setTooltip] = useState<TooltipState>({
@@ -194,7 +204,125 @@ export function PerformanceSummariesPage() {
     return sortOrder === "asc" ? comp : -comp;
   });
 
-  const handleSort = (field: keyof PerformanceSummary | "employee_name") => {
+  const columns: DataTableColumn<SummaryTableRow>[] = [
+    {
+      key: "employee_name",
+      label: "Employee",
+      sortable: true,
+      render: (row) => (
+        <>
+          <div style={{ fontWeight: 600, color: "var(--color-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {row.employee_name}
+          </div>
+          {row.employee_code && (
+            <div style={{ fontSize: "0.72rem", color: "var(--color-text-muted)" }}>{row.employee_code}</div>
+          )}
+        </>
+      ),
+    },
+    {
+      key: "final_rating",
+      label: "Final Rating",
+      sortable: true,
+      render: (row) =>
+        row.final_rating !== null ? (
+          <span
+            style={{
+              display: "inline-block",
+              padding: "2px 8px",
+              borderRadius: "4px",
+              fontWeight: 700,
+              fontSize: "0.85rem",
+              background: row.final_rating >= 4 ? "rgba(47, 158, 68, 0.15)" : row.final_rating >= 3 ? "rgba(59, 91, 219, 0.15)" : "rgba(232, 89, 12, 0.15)",
+              color: row.final_rating >= 4 ? "#2f9e44" : row.final_rating >= 3 ? "#3b5bdb" : "#e8590c",
+            }}
+          >
+            ★ {row.final_rating.toFixed(1)}
+          </span>
+        ) : (
+          <span className="badge badge-muted" style={{ fontSize: "0.72rem" }}>
+            Pending
+          </span>
+        ),
+    },
+    {
+      key: "salary_revision_recommended",
+      label: "Revision Recommended",
+      sortable: true,
+      render: (row) =>
+        row.salary_revision_recommended !== null ? (
+          row.salary_revision_recommended ? (
+            <span style={{ color: "#2f9e44", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
+              <span>✓</span> Recommended
+            </span>
+          ) : (
+            <span style={{ color: "var(--color-text-muted)" }}>Not Recommended</span>
+          )
+        ) : (
+          <span style={{ color: "var(--color-text-muted)" }}>—</span>
+        ),
+    },
+    {
+      key: "recommended_increment_percent",
+      label: "Increment %",
+      sortable: true,
+      render: (row) =>
+        row.recommended_increment_percent !== null ? (
+          <span className="font-semibold" style={{ color: "#1864ab" }}>+{row.recommended_increment_percent}%</span>
+        ) : (
+          <span style={{ color: "var(--color-text-muted)" }}>—</span>
+        ),
+    },
+    {
+      key: "finalized_at",
+      label: "Finalised Date",
+      sortable: true,
+      render: (row) => (row.finalized_at ? formatDate(row.finalized_at) : "Pending"),
+    },
+    {
+      key: "reviewed_by",
+      label: "Reviewed By",
+      render: (row) =>
+        row.reviewed_by_name ? (
+          <span style={{ color: "var(--color-text)" }}>{row.reviewed_by_name}</span>
+        ) : (
+          <span style={{ color: "var(--color-text-muted)" }}>—</span>
+        ),
+    },
+    {
+      key: "actions",
+      label: "Action",
+      render: (row) => (
+        <div className="flex justify-end">
+          <Link
+            to={`/performance/review/${row.employee_id}`}
+            className="btn btn-sm btn-ghost"
+            style={{ fontSize: "0.75rem" }}
+          >
+            {row.status === "finalized" ? "View Summary →" : "Review →"}
+          </Link>
+          {canProposeRaise && row.salary_revision_recommended && row.summary_id && (
+            <Link
+              to={`/payroll/raises?employee=${row.employee_id}&summary=${row.summary_id}`}
+              className="btn btn-sm btn-ghost"
+              style={{ fontSize: "0.75rem" }}
+              aria-label={`Propose raise for ${row.employee_name}`}
+            >
+              Propose raise
+            </Link>
+          )}
+        </div>
+      ),
+    },
+  ];
+  const list = useListView({
+    entity: "performance_summaries",
+    columns,
+    rows: tableRows,
+    rowKey: (row: SummaryTableRow) => row.employee_id,
+  });
+
+  const handleSort = (field: SortField) => {
     if (sortField === field) {
       setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
@@ -532,140 +660,21 @@ export function PerformanceSummariesPage() {
           <span className="badge badge-muted">{tableRows.length} total roster</span>
         </div>
 
-        <div style={{ overflowX: "auto" }}>
-          <table className="table" style={{ width: "100%", tableLayout: "auto", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid var(--color-border, #e2e8f0)", textAlign: "left" }}>
-                <th
-                  style={{ width: "220px", maxWidth: "260px", padding: "10px", cursor: "pointer", fontSize: "0.8rem", color: "var(--color-text-muted)" }}
-                  onClick={() => handleSort("employee_name")}
-                >
-                  Employee {sortField === "employee_name" ? (sortOrder === "asc" ? "▲" : "▼") : ""}
-                </th>
-                <th
-                  style={{ width: "110px", padding: "10px", cursor: "pointer", fontSize: "0.8rem", color: "var(--color-text-muted)" }}
-                  onClick={() => handleSort("final_rating")}
-                >
-                  Final Rating {sortField === "final_rating" ? (sortOrder === "asc" ? "▲" : "▼") : ""}
-                </th>
-                <th
-                  style={{ width: "150px", padding: "10px", cursor: "pointer", fontSize: "0.8rem", color: "var(--color-text-muted)" }}
-                  onClick={() => handleSort("salary_revision_recommended")}
-                >
-                  Revision Recommended {sortField === "salary_revision_recommended" ? (sortOrder === "asc" ? "▲" : "▼") : ""}
-                </th>
-                <th
-                  style={{ width: "110px", padding: "10px", cursor: "pointer", fontSize: "0.8rem", color: "var(--color-text-muted)" }}
-                  onClick={() => handleSort("recommended_increment_percent")}
-                >
-                  Increment % {sortField === "recommended_increment_percent" ? (sortOrder === "asc" ? "▲" : "▼") : ""}
-                </th>
-                <th
-                  style={{ width: "120px", padding: "10px", cursor: "pointer", fontSize: "0.8rem", color: "var(--color-text-muted)" }}
-                  onClick={() => handleSort("finalized_at")}
-                >
-                  Finalised Date {sortField === "finalized_at" ? (sortOrder === "asc" ? "▲" : "▼") : ""}
-                </th>
-                <th style={{ width: "140px", padding: "10px", fontSize: "0.8rem", color: "var(--color-text-muted)" }}>
-                  Reviewed By
-                </th>
-                <th style={{ width: "120px", padding: "10px", fontSize: "0.8rem", color: "var(--color-text-muted)", textAlign: "right" }}>
-                  Action
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {tableRows.map((row) => (
-                <tr key={row.employee_id} style={{ borderBottom: "1px solid var(--color-border, #f1f5f9)" }}>
-                  <td style={{ width: "220px", maxWidth: "260px", padding: "10px" }}>
-                    <div style={{ fontWeight: 600, color: "var(--color-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {row.employee_name}
-                    </div>
-                    {row.employee_code && (
-                      <div style={{ fontSize: "0.72rem", color: "var(--color-text-muted)" }}>{row.employee_code}</div>
-                    )}
-                  </td>
-
-                  <td style={{ padding: "10px" }}>
-                    {row.final_rating !== null ? (
-                      <span
-                        style={{
-                          display: "inline-block",
-                          padding: "2px 8px",
-                          borderRadius: "4px",
-                          fontWeight: 700,
-                          fontSize: "0.85rem",
-                          background: row.final_rating >= 4 ? "rgba(47, 158, 68, 0.15)" : row.final_rating >= 3 ? "rgba(59, 91, 219, 0.15)" : "rgba(232, 89, 12, 0.15)",
-                          color: row.final_rating >= 4 ? "#2f9e44" : row.final_rating >= 3 ? "#3b5bdb" : "#e8590c",
-                        }}
-                      >
-                        ★ {row.final_rating.toFixed(1)}
-                      </span>
-                    ) : (
-                      <span className="badge badge-muted" style={{ fontSize: "0.72rem" }}>
-                        Pending
-                      </span>
-                    )}
-                  </td>
-
-                  <td style={{ padding: "10px" }}>
-                    {row.salary_revision_recommended !== null ? (
-                      row.salary_revision_recommended ? (
-                        <span style={{ color: "#2f9e44", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-                          <span>✓</span> Recommended
-                        </span>
-                      ) : (
-                        <span style={{ color: "var(--color-text-muted)" }}>Not Recommended</span>
-                      )
-                    ) : (
-                      <span style={{ color: "var(--color-text-muted)" }}>—</span>
-                    )}
-                  </td>
-
-                  <td style={{ padding: "10px", fontWeight: 600 }}>
-                    {row.recommended_increment_percent !== null ? (
-                      <span style={{ color: "#1864ab" }}>+{row.recommended_increment_percent}%</span>
-                    ) : (
-                      <span style={{ color: "var(--color-text-muted)" }}>—</span>
-                    )}
-                  </td>
-
-                  <td style={{ padding: "10px", fontSize: "0.82rem", color: "var(--color-text-muted)" }}>
-                    {row.finalized_at ? formatDate(row.finalized_at) : "Pending"}
-                  </td>
-
-                  <td style={{ padding: "10px", fontSize: "0.85rem" }}>
-                    {row.reviewed_by_name ? (
-                      <span style={{ color: "var(--color-text)" }}>{row.reviewed_by_name}</span>
-                    ) : (
-                      <span style={{ color: "var(--color-text-muted)" }}>—</span>
-                    )}
-                  </td>
-
-                  <td style={{ padding: "10px", textAlign: "right" }}>
-                    <Link
-                      to={`/performance/review/${row.employee_id}`}
-                      className="btn btn-sm btn-ghost"
-                      style={{ fontSize: "0.75rem" }}
-                    >
-                      {row.status === "finalized" ? "View Summary →" : "Review →"}
-                    </Link>
-                    {canProposeRaise && row.salary_revision_recommended && row.summary_id && (
-                      <Link
-                        to={`/payroll/raises?employee=${row.employee_id}&summary=${row.summary_id}`}
-                        className="btn btn-sm btn-ghost"
-                        style={{ fontSize: "0.75rem" }}
-                        aria-label={`Propose raise for ${row.employee_name}`}
-                      >
-                        Propose raise
-                      </Link>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ListHeader list={list} />
+        <DataTable
+          columns={list.columns}
+          page={{ items: list.rows, page: 1, limit: list.rows.length, total: list.rows.length, pages: 1, has_next: false }}
+          isLoading={false}
+          isError={false}
+          currentPage={1}
+          onPageChange={() => undefined}
+          sort={sortOrder === "asc" ? sortField : `-${sortField}`}
+          onSortChange={(next) => handleSort(next.replace(/^-/, "") as SortField)}
+          rowKey={(row) => row.employee_id}
+          emptyMessage="No employees in this cycle."
+          layout={list.layout}
+          onResize={list.setWidth}
+        />
       </div>
     </div>
   );
