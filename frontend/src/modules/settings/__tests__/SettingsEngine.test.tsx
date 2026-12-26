@@ -101,15 +101,15 @@ const WORKING_DAYS = setting("payroll.working_days_basis", {
   override_scopes: ["location", "employee"],
   override_count: 1,
 });
-const PHOTO = setting("profile.photo_needs_approval", {
-  label: "Photo needs approval",
-  type: "boolean",
-  value: false,
-  default: false,
+const PHOTO = setting("profile.max_personal_emails", {
+  label: "Most personal emails",
+  type: "integer",
+  value: 2,
+  default: 2,
   box: "people",
   page: "profile_self_service",
   is_active: false,
-  inactive_reason: "Only used when employees update their own photo.",
+  inactive_reason: "Only used when employees may edit their contacts.",
 });
 
 function engine(settings: EngineSetting[] = [PAY_RULE, PAY_DAY, ROUND, WORKING_DAYS, PHOTO]): EngineSettings {
@@ -296,8 +296,8 @@ describe("11 one box", () => {
 
   it("an inactive setting says why and cannot be changed", async () => {
     renderAt("/settings/box/people");
-    const photo = await screen.findByRole("article", { name: /Photo needs approval/ });
-    expect(within(photo).getByRole("note")).toHaveTextContent("Not in use: Only used when employees update their own photo.");
+    const photo = await screen.findByRole("article", { name: /Most personal emails/ });
+    expect(within(photo).getByRole("note")).toHaveTextContent("Not in use: Only used when employees may edit their contacts.");
     expect(within(photo).queryByRole("button", { name: /^Change/ })).not.toBeInTheDocument();
   });
 

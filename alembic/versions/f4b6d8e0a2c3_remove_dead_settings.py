@@ -25,6 +25,11 @@ REMOVED_KEYS = (
     "performance.employee_may_tag_kra",
     "performance.calibration_by",
     "performance.final_rating_visible",
+    "profile.self_editable_fields",
+    "profile.photo_updated_by",
+    "profile.photo_needs_approval",
+    "nav.company_customisation",
+    "nav.personal_customisation",
 )
 
 

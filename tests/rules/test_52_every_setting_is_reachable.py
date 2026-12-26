@@ -16,8 +16,6 @@ ALLOW_LIST: dict[str, str] = {
     "profile.self_edit_contacts": "Settings engine: /settings/box/people/profile_self_service.",
     "profile.max_personal_emails": "Settings engine: /settings/box/people/profile_self_service.",
     "profile.max_phones": "Settings engine: /settings/box/people/profile_self_service.",
-    "profile.self_editable_fields": "Settings engine: /settings/box/people/profile_self_service.",
-    "profile.photo_updated_by": "Settings engine: /settings/box/people/profile_self_service.",
     "privacy.birthday": "Settings engine: /settings/box/people/privacy.",
     "privacy.work_anniversary": "Settings engine: /settings/box/people/privacy.",
     "privacy.mobile_number": "Settings engine: /settings/box/people/privacy.",

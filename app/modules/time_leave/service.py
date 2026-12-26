@@ -790,8 +790,7 @@ class AttendanceService:
         hours = (Decimal((now - record.check_in).total_seconds()) / Decimal(3600)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
-        settings_row = self.settings_repo.get_by_company(company_id)
-        half_thresh = settings_row.half_day_hours_threshold if settings_row else Decimal("4")
+        half_thresh = self._half_day_threshold(company_id, employee.id)
         # Rule B: Status thresholds. Total worked time < 1.0 hr (e.g. short 4-second punch)
         # must never be marked as half day — it is absent / invalid punch.
         # 1.0 <= hours < half_thresh is half_day, and hours >= half_thresh is present.
@@ -883,8 +882,7 @@ class AttendanceService:
             hours = (
                 Decimal(str((end - record.check_in).total_seconds())) / Decimal(3600)
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            settings_row = self.settings_repo.get_by_company(record.company_id)
-            half = settings_row.half_day_hours_threshold if settings_row else Decimal("4")
+            half = self._half_day_threshold(record.company_id, record.employee_id)
             self.repo.add_punch(
                 company_id=record.company_id,
                 employee_id=record.employee_id,
@@ -1014,10 +1012,7 @@ class AttendanceService:
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             updates["hours_worked"] = calc_hours
             if "status" not in updates or updates["status"] is None:
-                settings_row = self.settings_repo.get_by_company(company_id)
-                half_thresh = (
-                    settings_row.half_day_hours_threshold if settings_row else Decimal("4")
-                )
+                half_thresh = self._half_day_threshold(company_id, record.employee_id)
                 if calc_hours < Decimal("1.0"):
                     updates["status"] = AttendanceStatus.absent
                 elif calc_hours < half_thresh:
@@ -1281,16 +1276,33 @@ class AttendanceService:
         if path and os.path.exists(path):
             os.remove(path)
 
+    def _half_day_threshold(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> Decimal:
+        """Package 25 (finding 20): the person's own half-day threshold: a person,
+        location, department or group override of the setting, else the company's."""
+        from app.modules.identity.service import SettingsService
+
+        employee = self.employee_repo.get_by_id(employee_id, company_id)
+        return Decimal(
+            str(
+                SettingsService(self.db).value_for(
+                    company_id, "attendance.half_day_hours_threshold", employee
+                )
+            )
+        )
+
     def _hours_and_status(
-        self, company_id: uuid.UUID, check_in: datetime, check_out: datetime
+        self,
+        company_id: uuid.UUID,
+        check_in: datetime,
+        check_out: datetime,
+        employee_id: uuid.UUID,
     ) -> tuple[Decimal, AttendanceStatus]:
         """Real elapsed hours, Decimal rounded half up to 2 places; under 1 hour is absent,
         under the company threshold is a half day, otherwise present."""
         hours = (Decimal((check_out - check_in).total_seconds()) / Decimal(3600)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
-        settings_row = self.settings_repo.get_by_company(company_id)
-        half_thresh = settings_row.half_day_hours_threshold if settings_row else Decimal("4")
+        half_thresh = self._half_day_threshold(company_id, employee_id)
         if hours < Decimal("1.0"):
             return hours, AttendanceStatus.absent
         if hours < half_thresh:
@@ -1310,7 +1322,7 @@ class AttendanceService:
             record.check_out = check_out
         if record.check_in and record.check_out and record.check_out > record.check_in:
             record.hours_worked, record.status = self._hours_and_status(
-                company_id, record.check_in, record.check_out
+                company_id, record.check_in, record.check_out, record.employee_id
             )
         else:
             record.status = AttendanceStatus.mispunch

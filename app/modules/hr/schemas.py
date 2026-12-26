@@ -1664,7 +1664,6 @@ class MeContactsResponse(BaseModel):
     self_edit_contacts: str
     max_personal_emails: int
     max_phones: int
-    self_editable_fields: list[str]
 
 
 class MePrivacyUpdateRequest(BaseModel):

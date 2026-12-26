@@ -1256,3 +1256,28 @@ def test_part_2a_six_day_company_accepts_saturday_request(
     finally:
         settings_row.weekend_days = old_weekend_days
         db.commit()
+
+
+# ------------------------------------------------- Package 25 (finding 20)
+
+
+def test_P25_an_approved_regularization_uses_the_persons_half_day_threshold(
+    client, db, org
+) -> None:
+    ctx = org["ctx"]
+    r = client.post(
+        "/api/v1/companies/me/settings/attendance.half_day_hours_threshold/overrides",
+        json={"scope_type": "employee", "scope_value": org["emp"]["id"], "value": "2.00"},
+        headers=ctx.hr_headers,
+    )
+    assert r.status_code in (200, 201), r.text
+    rec = _record(db, ctx, org["emp"]["id"])
+    day = _day(3)
+    reg = _request(client, org["emp"]["h"], rec, requested_check_out=_at(day, 12).isoformat())
+    assert reg.status_code == 201, reg.text
+    assert _decide(client, org["boss"]["h"], reg.json()["id"]).status_code == 200
+    bind_tenant_to_session(db, company_id=ctx.company_id, is_platform_admin=False)
+    row = db.get(Attendance, uuid.UUID(rec))
+    assert row is not None
+    db.refresh(row)
+    assert row.status == AttendanceStatus.present  # 3 h: a half day by the company's 4 h

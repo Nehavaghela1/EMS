@@ -193,3 +193,23 @@ def test_D5_hr_cannot_log_or_edit_overtime_while_the_setting_is_off(client, db: 
         f"/api/v1/projects/time-entries/{entry_id}", json={"is_overtime": True}, headers=hr
     )
     assert r.status_code == 422, r.text
+
+
+def test_D6_every_setting_can_be_changed_by_some_role_by_default() -> None:
+    """Finding 17: a setting nobody may change is the same bug as one nothing reads. The
+    owner's grants are fixed, so some role must hold the change level by default."""
+    from app.core.permission_catalogue import CATALOGUE_DATA
+    from app.core.settings_catalogue import SETTINGS
+    from app.modules.identity.models import PermissionLevel, PermissionScope
+
+    rank = {level: i for i, level in enumerate(PermissionLevel)}
+    stuck = []
+    for key, spec in SETTINGS.items():
+        grants = CATALOGUE_DATA[spec.permission][1].values()
+        best = max(
+            (rank[level] for level, scope in grants if scope is PermissionScope.company),
+            default=-1,
+        )
+        if best < rank[spec.change_level]:
+            stuck.append(key)
+    assert stuck == []
