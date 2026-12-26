@@ -23,6 +23,8 @@ export const ROUTE_ACCESS = {
   "/dashboard": { key: "platform.dashboard", level: "view" },
   "/admin": { roles: ["super_admin"], reason: PLATFORM },
   "/admin/statutory": { roles: ["super_admin"], reason: PLATFORM },
+  // Package 25 phase 3: /platform/rate-sources and /platform/rate-drafts (super admin).
+  "/admin/rate-changes": { roles: ["super_admin"], reason: PLATFORM },
   "/admin/payroll": { roles: ["super_admin"], reason: PLATFORM },
   "/admin/activity": { roles: ["super_admin"], reason: PLATFORM },
   "/admin/health": { roles: ["super_admin"], reason: PLATFORM },

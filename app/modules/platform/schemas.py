@@ -555,6 +555,8 @@ class ApprovalInboxItem(BaseModel):
     id: uuid.UUID
     form: str
     form_label: str
+    #: Set when the item is here only because someone handed their approvals over.
+    on_behalf_of: str | None = None
     entity_id: uuid.UUID
     requester_employee_id: uuid.UUID
     requester_name: str
@@ -583,6 +585,43 @@ class ApprovalDecisionOut(BaseModel):
     id: uuid.UUID
     outcome: str  # approved, rejected or advanced
     status: str
+
+
+# --- Approval delegation (SETTINGS_SPEC S41, package 25 phase 3 finding 25) ---
+
+
+class DelegationIn(BaseModel):
+    """Hand my approvals to a colleague while I am away. ``approval_type`` is one form
+    key (``app/core/approval_forms.py``) or ``all``; the service checks it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    delegate_id: uuid.UUID
+    approval_type: str = Field(default="all", min_length=1, max_length=40)
+    start_date: date
+    end_date: date
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
+class DelegationOut(BaseModel):
+    id: uuid.UUID
+    delegator_id: uuid.UUID
+    delegator_name: str
+    delegate_id: uuid.UUID
+    delegate_name: str
+    approval_type: str
+    approval_label: str
+    start_date: date
+    end_date: date
+    ended_early_at: datetime | None
+    #: "upcoming", "active", "ended" (past its end date or ended early)
+    state: str
+    created_at: datetime
 
 
 # --- Templates (phase 5) ---

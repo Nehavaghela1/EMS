@@ -23,6 +23,7 @@ from app.modules.payroll.models import (
 )
 from app.modules.platform.models import (
     Announcement,
+    ApprovalDelegation,
     ApprovalFlow,
     ApprovalFlowLevel,
     ApprovalRequest,
@@ -1661,6 +1662,81 @@ class PlatformStatsRepository:
             "storage_bytes_by_company": storage_map,
             "notification_backlog": notification_backlog,
         }
+
+
+class ApprovalDelegationRepository:
+    """Approval hand-overs while someone is away (SETTINGS_SPEC S41). Queries only."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, row: ApprovalDelegation) -> ApprovalDelegation:
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+    def get(self, company_id: uuid.UUID, delegation_id: uuid.UUID) -> ApprovalDelegation | None:
+        return self.db.scalar(
+            select(ApprovalDelegation).where(
+                ApprovalDelegation.company_id == company_id,
+                ApprovalDelegation.id == delegation_id,
+                ApprovalDelegation.deleted_at.is_(None),
+            )
+        )
+
+    def list_for(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID | None = None
+    ) -> list[ApprovalDelegation]:
+        """Every hand-over of the company, or only those a person gave or received."""
+        stmt = select(ApprovalDelegation).where(
+            ApprovalDelegation.company_id == company_id,
+            ApprovalDelegation.deleted_at.is_(None),
+        )
+        if employee_id is not None:
+            stmt = stmt.where(
+                or_(
+                    ApprovalDelegation.delegator_id == employee_id,
+                    ApprovalDelegation.delegate_id == employee_id,
+                )
+            )
+        return list(
+            self.db.scalars(
+                stmt.order_by(ApprovalDelegation.start_date.desc(), ApprovalDelegation.created_at)
+            )
+        )
+
+    def open_for_delegator(
+        self, company_id: uuid.UUID, delegator_id: uuid.UUID
+    ) -> list[ApprovalDelegation]:
+        """The delegator's hand-overs that were not ended early (for the overlap check)."""
+        return list(
+            self.db.scalars(
+                select(ApprovalDelegation).where(
+                    ApprovalDelegation.company_id == company_id,
+                    ApprovalDelegation.delegator_id == delegator_id,
+                    ApprovalDelegation.ended_early_at.is_(None),
+                    ApprovalDelegation.deleted_at.is_(None),
+                )
+            )
+        )
+
+    def active_delegators(
+        self, company_id: uuid.UUID, delegate_id: uuid.UUID, form: str, on: date
+    ) -> set[uuid.UUID]:
+        """Who has handed ``form`` (or everything) to ``delegate_id`` on day ``on``."""
+        return set(
+            self.db.scalars(
+                select(ApprovalDelegation.delegator_id).where(
+                    ApprovalDelegation.company_id == company_id,
+                    ApprovalDelegation.delegate_id == delegate_id,
+                    ApprovalDelegation.approval_type.in_((form, "all")),
+                    ApprovalDelegation.start_date <= on,
+                    ApprovalDelegation.end_date >= on,
+                    ApprovalDelegation.ended_early_at.is_(None),
+                    ApprovalDelegation.deleted_at.is_(None),
+                )
+            )
+        )
 
 
 class ApprovalRepository:

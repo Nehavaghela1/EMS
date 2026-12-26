@@ -14,6 +14,7 @@ import { EmployeeFormPage } from "../modules/hr/pages/EmployeeFormPage";
 import { DepartmentListPage } from "../modules/hr/pages/DepartmentListPage";
 import { PlatformActivityPage } from "../modules/platform/pages/PlatformActivityPage";
 import { PlatformHealthPage } from "../modules/platform/pages/PlatformHealthPage";
+import { RateChangesPage } from "../modules/platform/pages/RateChangesPage";
 import { PlatformPayrollPage } from "../modules/platform/pages/PlatformPayrollPage";
 import { PlatformStatutoryPage } from "../modules/platform/pages/PlatformStatutoryPage";
 import { AttendancePage } from "../modules/time_leave/pages/AttendancePage";
@@ -241,6 +242,14 @@ export function AppRouter() {
         element={
           <Protected path="/admin/activity">
             <PlatformActivityPage />
+          </Protected>
+        }
+      />
+      <Route
+        path="/admin/rate-changes"
+        element={
+          <Protected path="/admin/rate-changes">
+            <RateChangesPage />
           </Protected>
         }
       />

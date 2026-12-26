@@ -75,6 +75,8 @@ function renderPage() {
 describe("Package 4.2: ApprovalsPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // Package 25 phase 3: the page also lists approval hand-overs.
+    vi.spyOn(platformApi, "listCompanyDelegations").mockResolvedValue([]);
     signIn();
     vi.spyOn(hrApi, "listGroups").mockResolvedValue([
       { id: "g1", name: "Sales", description: null, match: "all", is_system: false, member_count: 4 },

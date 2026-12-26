@@ -465,6 +465,8 @@ export interface ApprovalInboxItem {
   id: string;
   form: string;
   form_label: string;
+  /** Set when this is here only because that person handed their approvals to me. */
+  on_behalf_of?: string | null;
   entity_id: string;
   requester_employee_id: string;
   requester_name: string;
@@ -477,6 +479,63 @@ export interface ApprovalInboxItem {
 
 export async function getApprovalInbox(): Promise<ApprovalInboxItem[]> {
   const { data } = await apiClient.get<ApprovalInboxItem[]>("/approvals/inbox");
+  return data;
+}
+
+// ── Approval delegation (SETTINGS_SPEC S41, package 25 phase 3 finding 25) ───────
+
+/** The kinds a hand-over can cover: the approval forms (app/core/approval_forms.py)
+ * plus "all". The server checks the value; this only labels the choices. */
+export const DELEGATION_KINDS: { value: string; label: string }[] = [
+  { value: "all", label: "All approvals" },
+  { value: "leave", label: "Leave requests" },
+  { value: "regularization", label: "Attendance corrections" },
+  { value: "timesheet", label: "Timesheet entries" },
+  { value: "goal", label: "Goals" },
+  { value: "profile_change", label: "Profile change requests" },
+  { value: "salary_revision", label: "Raises" },
+];
+
+export interface Delegation {
+  id: string;
+  delegator_id: string;
+  delegator_name: string;
+  delegate_id: string;
+  delegate_name: string;
+  approval_type: string;
+  approval_label: string;
+  start_date: string;
+  end_date: string;
+  ended_early_at: string | null;
+  state: "upcoming" | "active" | "ended";
+  created_at: string;
+}
+
+export interface DelegationInput {
+  delegate_id: string;
+  approval_type: string;
+  start_date: string;
+  end_date: string;
+}
+
+export async function listMyDelegations(): Promise<Delegation[]> {
+  const { data } = await apiClient.get<Delegation[]>("/approvals/delegations/mine");
+  return data;
+}
+
+/** HR level (platform.approvals view company): every hand-over in the company. */
+export async function listCompanyDelegations(): Promise<Delegation[]> {
+  const { data } = await apiClient.get<Delegation[]>("/approvals/delegations");
+  return data;
+}
+
+export async function createDelegation(input: DelegationInput): Promise<Delegation> {
+  const { data } = await apiClient.post<Delegation>("/approvals/delegations", input);
+  return data;
+}
+
+export async function endDelegation(id: string): Promise<Delegation> {
+  const { data } = await apiClient.post<Delegation>(`/approvals/delegations/${id}/end`);
   return data;
 }
 
@@ -714,4 +773,117 @@ export async function updateCalendarEvent(id: string, input: Partial<CalendarEve
 
 export async function deleteCalendarEvent(id: string): Promise<void> {
   await apiClient.delete(`/calendar-events/${id}`);
+}
+
+// ── Statutory rate changes: sources and drafts (super admin; package 25 phase 3) ─────
+// GET/POST/PATCH /platform/rate-sources, /platform/rate-drafts* (require_platform_role).
+
+export type RateSchemeGroup = "epf_esi" | "professional_tax" | "income_tax" | "social_security" | "other";
+export type RateDraftKind = "statutory_rate" | "pt_slabs" | "tax_slabs" | "no_numbers";
+export type RateDraftStatus = "pending" | "verified" | "approved" | "rejected";
+
+export interface RateSource {
+  id: string;
+  country: string;
+  state: string | null;
+  scheme_group: RateSchemeGroup;
+  title: string;
+  source_url: string;
+  interval_months: number;
+  next_check_on: string;
+  active: boolean;
+  last_checked_on: string | null;
+  last_result: string;
+  content_hash: string | null;
+}
+
+export interface RateSourceInput {
+  country: string;
+  state?: string | null;
+  scheme_group: RateSchemeGroup;
+  title: string;
+  source_url: string;
+  interval_months: number;
+  next_check_on: string;
+  active?: boolean;
+}
+
+export type RateSourceUpdate = Partial<Pick<RateSource, "title" | "source_url" | "interval_months" | "next_check_on" | "active">>;
+
+export interface RateDraftListItem {
+  id: string;
+  source_id: string | null;
+  country: string;
+  state: string | null;
+  kind: RateDraftKind;
+  status: RateDraftStatus;
+  effective_from: string | null;
+  reason: string;
+  created_at: string;
+}
+
+export interface RateDraftDetail extends RateDraftListItem {
+  proposed: Record<string, unknown> | null;
+  fetched_sources: Record<string, unknown>[];
+  created_by: string | null;
+  verified_by: string | null;
+  verified_at: string | null;
+  sources_checked: string[] | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  decision_note: string | null;
+  current: { statutory_rates: unknown[]; pt_slabs: unknown[]; tax_slabs: unknown[] };
+  sources: { title?: string | null; url: string; fetched_at?: string | null; hash?: string | null }[];
+}
+
+export async function listRateSources(): Promise<Page<RateSource>> {
+  const { data } = await apiClient.get<Page<RateSource>>("/platform/rate-sources", { params: { limit: 100 } });
+  return data;
+}
+
+export async function createRateSource(input: RateSourceInput): Promise<RateSource> {
+  const { data } = await apiClient.post<RateSource>("/platform/rate-sources", input);
+  return data;
+}
+
+export async function updateRateSource(id: string, input: RateSourceUpdate): Promise<RateSource> {
+  const { data } = await apiClient.patch<RateSource>(`/platform/rate-sources/${id}`, input);
+  return data;
+}
+
+export async function listRateDrafts(status?: RateDraftStatus): Promise<Page<RateDraftListItem>> {
+  const { data } = await apiClient.get<Page<RateDraftListItem>>("/platform/rate-drafts", {
+    params: { status, limit: 100 },
+  });
+  return data;
+}
+
+export async function getRateDraft(id: string): Promise<RateDraftDetail> {
+  const { data } = await apiClient.get<RateDraftDetail>(`/platform/rate-drafts/${id}`);
+  return data;
+}
+
+export async function updateRateDraft(
+  id: string,
+  input: { kind?: RateDraftKind; reason?: string; proposed?: Record<string, unknown> | null },
+): Promise<RateDraftDetail> {
+  const { data } = await apiClient.put<RateDraftDetail>(`/platform/rate-drafts/${id}`, input);
+  return data;
+}
+
+export async function verifyRateDraft(id: string, sourcesChecked: string[]): Promise<RateDraftDetail> {
+  const { data } = await apiClient.post<RateDraftDetail>(`/platform/rate-drafts/${id}/verify`, {
+    sources_checked: sourcesChecked,
+  });
+  return data;
+}
+
+export async function approveRateDraft(id: string): Promise<RateDraftDetail> {
+  const { data } = await apiClient.post<RateDraftDetail>(`/platform/rate-drafts/${id}/approve`, {});
+  return data;
+}
+
+export async function rejectRateDraft(id: string, note: string): Promise<RateDraftDetail> {
+  const { data } = await apiClient.post<RateDraftDetail>(`/platform/rate-drafts/${id}/reject`, { note });
+  return data;
 }

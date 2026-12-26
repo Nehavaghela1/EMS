@@ -25,6 +25,8 @@ const ITEM: ApprovalInboxItem = {
 
 function renderPage() {
   vi.spyOn(savedViews, "listSavedViews").mockResolvedValue([]);
+  // Package 25 phase 3: the inbox page also shows the hand-over card.
+  vi.spyOn(platformApi, "listMyDelegations").mockResolvedValue([]);
   vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
     status: "authenticated",
     user: { id: "u1", email: "hr@acme.test", role: "hr_admin", company_id: "c", grants: {} } as unknown as AuthContextModule.CurrentUser,

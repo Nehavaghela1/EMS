@@ -56,6 +56,8 @@ from app.modules.platform.schemas import (
     DashboardLayoutOut,
     DashboardResponse,
     DashboardType,
+    DelegationIn,
+    DelegationOut,
     EmployeeDocumentResponse,
     FileUploadResponse,
     GlobalSearchResponse,
@@ -96,6 +98,7 @@ from app.modules.platform.schemas import (
 )
 from app.modules.platform.service import (
     AnnouncementService,
+    ApprovalDelegationService,
     ApprovalFlowService,
     ApprovalInboxService,
     AuditService,
@@ -1180,6 +1183,53 @@ def approval_inbox(
     user: User = Depends(require_permission("platform.approval_inbox", PermissionLevel.view)),
 ):
     return ApprovalInboxService(db).inbox(user)
+
+
+# --- Approval delegation (SETTINGS_SPEC S41, package 25 phase 3 finding 25) ---
+
+
+@approvals_router.get("/delegations/mine", response_model=list[DelegationOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def my_delegations(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("platform.approval_inbox", PermissionLevel.view)),
+):
+    return ApprovalDelegationService(db).mine(user)
+
+
+@approvals_router.get("/delegations", response_model=list[DelegationOut])
+@limiter.limit("60/minute", key_func=get_user_or_ip_key)
+def company_delegations(
+    request: Request,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(
+        require_permission("platform.approvals", PermissionLevel.view, PermissionScope.company)
+    ),
+):
+    return ApprovalDelegationService(db).company(user)
+
+
+@approvals_router.post("/delegations", response_model=DelegationOut, status_code=201)
+@limiter.limit("20/minute", key_func=get_user_or_ip_key)
+def create_delegation(
+    request: Request,
+    data: DelegationIn,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("platform.approval_inbox", PermissionLevel.operate)),
+):
+    return ApprovalDelegationService(db).create(user, data)
+
+
+@approvals_router.post("/delegations/{delegation_id}/end", response_model=DelegationOut)
+@limiter.limit("20/minute", key_func=get_user_or_ip_key)
+def end_delegation(
+    request: Request,
+    delegation_id: uuid.UUID,
+    db: Session = Depends(get_tenant_db),
+    user: User = Depends(require_permission("platform.approval_inbox", PermissionLevel.operate)),
+):
+    return ApprovalDelegationService(db).end(user, delegation_id)
 
 
 @approvals_router.post("/{request_id}/decision", response_model=ApprovalDecisionOut)

@@ -85,6 +85,12 @@ _EVENTS = (
     _E(
         "approval_reminder", "Approvals", "A request is still waiting for a decision", ("approver",)
     ),
+    _E(
+        "approval_delegated",
+        "Approvals",
+        "A colleague handed you their approvals while away",
+        ("approver",),
+    ),
     # Payroll
     _E("PAYROLL_PAID", "Payroll", "Salary paid", ("employee",)),
     _E(

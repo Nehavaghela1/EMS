@@ -4,10 +4,12 @@ import { DataTable, type DataTableColumn } from "../../../shared/ui";
 import { ListHeader } from "../../../shared/components/ListHeader";
 import { useListView } from "../../../shared/components/useListView";
 import { decideApproval, getApprovalInbox, type ApprovalInboxItem } from "../api";
+import { DelegationsCard } from "../components/DelegationsCard";
 
 /**
  * Approvals inbox (phase 4, package 4.3): everything waiting for the caller's decision,
- * across forms. Approving at one level of a multi-level flow passes the request on to
+ * across forms. Since package 25 phase 3 that includes leave, attendance corrections,
+ * timesheets and goals (their own module decides), and what colleagues handed over. Approving at one level of a multi-level flow passes the request on to
  * the next approver; the last approval applies it.
  */
 
@@ -68,6 +70,7 @@ export function ApprovalInboxPage() {
             {item.form_label}
             {item.level_count > 1 ? ` · level ${item.level} of ${item.level_count}` : ""}
           </div>
+          {item.on_behalf_of && <div className="text-xs text-indigo-700">On behalf of {item.on_behalf_of}</div>}
         </>
       ),
     },
@@ -142,6 +145,7 @@ export function ApprovalInboxPage() {
             />
           </>
         )}
+        <DelegationsCard />
       </div>
     </div>
   );

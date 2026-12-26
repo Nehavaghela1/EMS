@@ -90,6 +90,7 @@ from app.modules.platform.schemas import (
     DashboardCardOut,
     DashboardLayoutIn,
     DashboardLayoutOut,
+    DelegationOut,
     EmployeeDocumentResponse,
     GlobalSearchResponse,
     NotificationEventOut,
@@ -1920,30 +1921,73 @@ class ApprovalEngine:
         """``can_decide`` without the status check: whether ``user`` is an approver of
         this request at its current level. Lets a caller answer an approver who acts on a
         settled request with 409, and anyone else with 403, as before the engine."""
+        return self._authority(user, request)[0]
+
+    def _authority(self, user: User, request: ApprovalRequest) -> tuple[bool, uuid.UUID | None]:
+        """(may act, the delegator's employee id when the user acts only because that
+        approver handed their approvals over (S41); None when acting in their own right)."""
         if user.role == UserRole.super_admin or user.company_id != request.company_id:
-            return False
+            return False, None
+        return self._authority_checked(user, request)
+
+    def _authority_checked(
+        self, user: User, request: ApprovalRequest
+    ) -> tuple[bool, uuid.UUID | None]:
         requester = self._requester(request)
         if requester.user_id == user.id:
-            return user.role == UserRole.owner
+            return user.role == UserRole.owner, None
         is_hr = user.role in HR_LEVEL_ROLES
         if is_hr and request.hr_can_always_decide:
-            return True
+            return True, None
         if request.current_level >= len(request.levels):
-            return is_hr  # fell through to HR level
+            return is_hr, None  # fell through to HR level
         level = request.levels[request.current_level]
         if level["kind"] == "role":
             role = level.get("role")
-            return user.role.value == role or (role == "hr_admin" and user.role == UserRole.owner)
-        if level["kind"] != "employee" and user.role == UserRole.employee:
-            # Reporting-line levels need a manager or HR role, as before the engine: a
-            # manager demoted to employee stops deciding at once. Only a person named on
-            # a level may decide while holding the employee role.
-            return False
+            own = user.role.value == role or (role == "hr_admin" and user.role == UserRole.owner)
+            return own, None
         actor = self.employees.get_by_user_id(user.company_id, user.id)
         if actor is None or not actor.is_active:
-            return False
+            return False, None
         ids = self._level_approver_ids(requester, level) or set()
-        return actor.id in ids
+        # Reporting-line levels need a manager or HR role, as before the engine: a
+        # manager demoted to employee stops deciding at once. Only a person named on a
+        # level may decide while holding the employee role.
+        if actor.id in ids and not (level["kind"] != "employee" and user.role == UserRole.employee):
+            return True, None
+        delegator = self._delegator_for(request, level, actor.id, ids)
+        return delegator is not None, delegator
+
+    def _delegator_for(
+        self,
+        request: ApprovalRequest,
+        level: dict[str, Any],
+        delegate_id: uuid.UUID,
+        approver_ids: set[uuid.UUID],
+    ) -> uuid.UUID | None:
+        """An approver of this level who handed this form (or everything) to
+        ``delegate_id`` for today, and who could still act here themselves. One hop only:
+        a delegate's own hand-over does not pass on what they received."""
+        from app.modules.platform.repository import ApprovalDelegationRepository
+
+        if not approver_ids:
+            return None
+        handed = ApprovalDelegationRepository(self.db).active_delegators(
+            request.company_id, delegate_id, request.form, utcnow().date()
+        )
+        users = UserRepository(self.db)
+        for delegator_id in sorted(handed & approver_ids):
+            if level["kind"] != "employee":
+                person = self.employees.get_by_id_any_status(delegator_id, request.company_id)
+                account = (
+                    users.get_by_id(person.user_id, request.company_id)
+                    if person and person.user_id
+                    else None
+                )
+                if account is None or not account.is_active or account.role == UserRole.employee:
+                    continue
+            return delegator_id
+        return None
 
     def decide(
         self, user: User, request: ApprovalRequest, approve: bool, comment: str | None = None
@@ -1957,12 +2001,29 @@ class ApprovalEngine:
             raise ConflictError(
                 f"This request is not pending (current status: {request.status.value})."
             )
-        if not self.can_decide(user, request):
+        allowed, delegator = self._authority(user, request)
+        if not allowed:
             raise ForbiddenError(
                 "Unauthorized: You are not authorized to approve requests for this employee."
             )
         action = ApprovalStepAction.approved if approve else ApprovalStepAction.rejected
         self.repo.add_step(request, action, actor_user_id=user.id, comment=comment)
+        if delegator is not None:
+            # S41: the audit entry names both people.
+            delegate = self.employees.get_by_user_id(user.company_id, user.id)
+            AuditService(self.db).record(
+                company_id=request.company_id,
+                actor=user,
+                action="APPROVAL_DECIDED_BY_DELEGATE",
+                entity_type="approval_request",
+                entity_id=request.id,
+                details={
+                    "form": request.form,
+                    "decision": "approved" if approve else "rejected",
+                    "delegator_employee_id": str(delegator),
+                    "delegate_employee_id": str(delegate.id) if delegate else None,
+                },
+            )
         if not approve:
             request.status = ApprovalStatus.rejected
             request.decided_at = utcnow()
@@ -2049,6 +2110,190 @@ class ApprovalEngine:
                     entity_type="approval_request",
                     entity_id=request.id,
                 )
+
+
+class ApprovalDelegationService:
+    """Hand my approvals to a colleague while I am away (SETTINGS_SPEC S41, finding 25).
+
+    The delegate may then act wherever the delegator could, for the chosen form or for
+    all of them, from the start day to the end day (inclusive) unless it is ended early.
+    The delegator keeps their own right to act. One hop only. Every decision a delegate
+    takes is audited with both people (``ApprovalEngine.decide``)."""
+
+    def __init__(self, db: Session):
+        from app.modules.platform.repository import ApprovalDelegationRepository
+
+        self.db = db
+        self.repo = ApprovalDelegationRepository(db)
+        self.employees = EmployeeRepository(db)
+        self.audit = AuditService(db)
+
+    def _me(self, user: User) -> Any:
+        me = self.employees.get_by_user_id(user.company_id, user.id)
+        if me is None or not me.is_active:
+            raise ValidationError("Only an employee can hand over approvals.")
+        return me
+
+    def _name(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> str:
+        person = self.employees.get_by_id_any_status(employee_id, company_id)
+        if person is None:
+            return ""
+        return " ".join(p for p in (person.first_name, person.last_name) if p)
+
+    def _out(self, row: Any) -> DelegationOut:
+        from app.core.approval_forms import FORMS
+
+        today = utcnow().date()
+        if row.ended_early_at is not None or row.end_date < today:
+            state = "ended"
+        elif row.start_date > today:
+            state = "upcoming"
+        else:
+            state = "active"
+        label = (
+            "All approvals"
+            if row.approval_type == "all"
+            else FORMS[row.approval_type].label
+            if row.approval_type in FORMS
+            else row.approval_type
+        )
+        return DelegationOut(
+            id=row.id,
+            delegator_id=row.delegator_id,
+            delegator_name=self._name(row.company_id, row.delegator_id),
+            delegate_id=row.delegate_id,
+            delegate_name=self._name(row.company_id, row.delegate_id),
+            approval_type=row.approval_type,
+            approval_label=label,
+            start_date=row.start_date,
+            end_date=row.end_date,
+            ended_early_at=row.ended_early_at,
+            state=state,
+            created_at=row.created_at,
+        )
+
+    def mine(self, user: User) -> list[DelegationOut]:
+        """What I handed over and what was handed to me. Nobody else's."""
+        me = self.employees.get_by_user_id(user.company_id, user.id)
+        if me is None:
+            return []
+        return [self._out(r) for r in self.repo.list_for(user.company_id, me.id)]
+
+    def company(self, user: User) -> list[DelegationOut]:
+        return [self._out(r) for r in self.repo.list_for(user.company_id)]
+
+    def create(self, user: User, data: Any) -> DelegationOut:
+        from app.core.approval_forms import FORMS
+        from app.modules.platform.models import ApprovalDelegation
+
+        me = self._me(user)
+        if data.approval_type != "all" and data.approval_type not in FORMS:
+            raise ValidationError(
+                "Choose one kind of approval, or all of them.",
+                details={"field": "approval_type"},
+            )
+        if data.start_date < utcnow().date():
+            raise ValidationError(
+                "A hand-over cannot start in the past.", details={"field": "start_date"}
+            )
+        if data.delegate_id == me.id:
+            raise ValidationError(
+                "You cannot hand approvals to yourself.", details={"field": "delegate_id"}
+            )
+        delegate = self.employees.get_by_id(data.delegate_id, user.company_id)
+        if delegate is None:
+            raise NotFoundError("Employee not found.")
+        if not delegate.is_active or delegate.user_id is None:
+            raise ValidationError(
+                "This person cannot sign in, so they could not act on your approvals.",
+                details={"field": "delegate_id"},
+            )
+        for other in self.repo.open_for_delegator(user.company_id, me.id):
+            same_kind = "all" in (other.approval_type, data.approval_type) or (
+                other.approval_type == data.approval_type
+            )
+            overlaps = data.start_date <= other.end_date and other.start_date <= data.end_date
+            if same_kind and overlaps:
+                raise ConflictError(
+                    f"You already handed these approvals over from {other.start_date} "
+                    f"to {other.end_date}. End that one first."
+                )
+        row = self.repo.add(
+            ApprovalDelegation(
+                company_id=user.company_id,
+                delegator_id=me.id,
+                delegate_id=delegate.id,
+                approval_type=data.approval_type,
+                start_date=data.start_date,
+                end_date=data.end_date,
+                created_by=user.id,
+            )
+        )
+        self.audit.record(
+            company_id=user.company_id,
+            actor=user,
+            action="APPROVAL_DELEGATION_CREATED",
+            entity_type="approval_delegation",
+            entity_id=row.id,
+            details={
+                "delegator_employee_id": str(me.id),
+                "delegate_employee_id": str(delegate.id),
+                "approval_type": data.approval_type,
+                "start_date": data.start_date.isoformat(),
+                "end_date": data.end_date.isoformat(),
+            },
+        )
+        if delegate.user_id is not None:
+            NotificationService(self.db).notify(
+                company_id=user.company_id,
+                user_id=delegate.user_id,
+                type="approval_delegated",
+                title="Approvals handed to you",
+                message=(
+                    f"{self._name(user.company_id, me.id)} handed you their approvals from "
+                    f"{data.start_date} to {data.end_date}."
+                ),
+                action_url="/approvals",
+                entity_type="approval_delegation",
+                entity_id=row.id,
+            )
+        self.db.commit()
+        return self._out(row)
+
+    def end(self, user: User, delegation_id: uuid.UUID) -> DelegationOut:
+        """The delegator ends their own hand-over; whoever configures approvals
+        (``platform.approvals`` configure company, HR by default) may end anyone's.
+        Anyone else gets 404, as for a hand-over of another company."""
+        from app.core.permissions import has_permission
+        from app.modules.identity.models import PermissionLevel, PermissionScope
+
+        hr_level = has_permission(
+            self.db,
+            company_id=user.company_id,
+            role=user.role,
+            key="platform.approvals",
+            required=PermissionLevel.configure,
+            scope=PermissionScope.company,
+        )
+        row = self.repo.get(user.company_id, delegation_id)
+        me = self.employees.get_by_user_id(user.company_id, user.id)
+        if row is None or not (hr_level or (me is not None and row.delegator_id == me.id)):
+            raise NotFoundError("Hand-over not found.")
+        if row.ended_early_at is None:
+            row.ended_early_at = utcnow()
+            self.audit.record(
+                company_id=user.company_id,
+                actor=user,
+                action="APPROVAL_DELEGATION_ENDED",
+                entity_type="approval_delegation",
+                entity_id=row.id,
+                details={
+                    "delegator_employee_id": str(row.delegator_id),
+                    "delegate_employee_id": str(row.delegate_id),
+                },
+            )
+            self.db.commit()
+        return self._out(row)
 
 
 class ApprovalFlowService:
@@ -2209,9 +2454,12 @@ class ApprovalFlowService:
         self.db.commit()
 
 
-#: Forms whose decisions are taken in the Approvals inbox (package 4.3). Leave and
-#: attendance corrections keep their own screens and routes, which run the engine.
+#: Forms whose decisions are taken in the Approvals inbox (package 4.3).
 INBOX_FORMS = ("profile_change", "salary_revision")
+#: Forms decided by their own module (its rules, balances and side effects). The inbox
+#: lists them too and passes the decision to that same module function, so a delegate
+#: (S41), who does not see the delegator's team on those screens, can act (finding 25).
+MODULE_FORMS = ("leave", "regularization", "timesheet", "goal")
 
 
 class ApprovalInboxService:
@@ -2239,15 +2487,53 @@ class ApprovalInboxService:
 
             raise_row = RaiseRepository(self.db).get(request.company_id, request.entity_id)
             return RaiseService(self.db).summary_text(raise_row) if raise_row else "Raise"
-        return request.form
+        if request.form == "leave":
+            from app.modules.time_leave.repository import LeaveRepository
+
+            leave = LeaveRepository(self.db).get_by_id(request.entity_id, request.company_id)
+            if leave is not None:
+                return f"Leave {leave.start_date.isoformat()} to {leave.end_date.isoformat()}"
+        if request.form == "regularization":
+            from app.modules.time_leave.repository import AttendanceRepository
+
+            repo = AttendanceRepository(self.db)
+            reg = repo.get_regularization_by_id(request.entity_id, request.company_id)
+            day = repo.get_by_id(reg.attendance_id, request.company_id) if reg else None
+            if day is not None:
+                return f"Attendance correction for {day.date.isoformat()}"
+        if request.form == "timesheet":
+            from app.modules.projects.repository import ProjectRepository
+
+            entry = ProjectRepository(self.db).get_time_entry_by_id(
+                request.company_id, request.entity_id
+            )
+            if entry is not None:
+                return f"{entry.hours} h on {entry.date.isoformat()}"
+        if request.form == "goal":
+            from app.modules.performance.repository import PerformanceGoalRepository
+
+            goal = PerformanceGoalRepository(self.db).get_by_id(
+                request.entity_id, request.company_id
+            )
+            if goal is not None:
+                return f"Goal: {goal.title}"
+        from app.core.approval_forms import FORMS
+
+        return FORMS[request.form].label if request.form in FORMS else request.form
 
     def inbox(self, user: User) -> list[ApprovalInboxItem]:
         from app.core.approval_forms import FORMS
 
         items = []
         for request in self.engine.pending_for(user):
-            if request.form not in INBOX_FORMS:
+            if request.form not in FORMS:
                 continue
+            _, delegator = self.engine._authority(user, request)
+            behalf = (
+                self.employees.get_by_id_any_status(delegator, request.company_id)
+                if delegator
+                else None
+            )
             requester = self.employees.get_by_id_any_status(
                 request.requester_employee_id, request.company_id
             )
@@ -2256,6 +2542,9 @@ class ApprovalInboxService:
                     id=request.id,
                     form=request.form,
                     form_label=FORMS[request.form].label,
+                    on_behalf_of=" ".join(p for p in (behalf.first_name, behalf.last_name) if p)
+                    if behalf
+                    else None,
                     entity_id=request.entity_id,
                     requester_employee_id=request.requester_employee_id,
                     requester_name=" ".join(
@@ -2272,10 +2561,71 @@ class ApprovalInboxService:
             )
         return items
 
+    def _decide_in_module(
+        self, user: User, request: ApprovalRequest, data: Any
+    ) -> ApprovalDecisionOut:
+        """Hand the decision to the form's own module function: it checks the approver
+        with the engine, applies balances and side effects, and commits."""
+        company_id = request.company_id
+        entity_id = request.entity_id
+        if request.form == "leave":
+            from app.modules.time_leave.schemas import LeaveDecisionRequest
+            from app.modules.time_leave.service import LeaveService
+
+            LeaveService(self.db).decide_leave(
+                company_id,
+                entity_id,
+                LeaveDecisionRequest(
+                    status="approved" if data.approve else "rejected",
+                    rejection_reason=None if data.approve else data.comment,
+                ),
+                user,
+            )
+        elif request.form == "regularization":
+            from app.modules.time_leave.schemas import AttendanceRegularizationApprove
+            from app.modules.time_leave.service import AttendanceService
+
+            AttendanceService(self.db).approve_regularization(
+                company_id,
+                entity_id,
+                AttendanceRegularizationApprove(
+                    status="approved" if data.approve else "rejected",
+                    admin_notes=data.comment if data.approve else None,
+                    rejection_reason=None if data.approve else data.comment,
+                ),
+                user,
+            )
+        elif request.form == "timesheet":
+            from app.modules.projects.service import ProjectService
+
+            ProjectService(self.db).approve_reject_time_entry(
+                company_id,
+                entity_id,
+                "approved" if data.approve else "rejected",
+                user.id,
+                actor=user,
+                rejection_reason=None if data.approve else data.comment,
+            )
+        else:  # goal
+            from app.modules.performance.service import PerformanceService
+
+            if data.approve:
+                PerformanceService(self.db).approve_goal(company_id, entity_id, user)
+            else:
+                PerformanceService(self.db).reject_goal(
+                    company_id, entity_id, data.comment or "", user
+                )
+        self.db.refresh(request)
+        status = request.status.value
+        outcome = status if status in ("approved", "rejected") else ApprovalOutcome.ADVANCED
+        return ApprovalDecisionOut(id=request.id, outcome=outcome, status=status)
+
     def decide(self, user: User, request_id: uuid.UUID, data: Any) -> ApprovalDecisionOut:
         request = self.repo.get_request(user.company_id, request_id, lock=True)
         if request is None:
             raise NotFoundError("Request not found.")
+        if request.form in MODULE_FORMS:
+            return self._decide_in_module(user, request, data)
         if request.form not in INBOX_FORMS:
             raise ConflictError("Decide this request from its own screen.")
         if request.form == "salary_revision":
