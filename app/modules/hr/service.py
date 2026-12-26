@@ -2,7 +2,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -149,6 +149,10 @@ _CAREER_COLUMNS = {
     "department_id": "department",
     "location_id": "location",
 }
+
+
+#: Money is rounded to the paisa, half up, always explicitly (rule 4).
+_CENT = Decimal("0.01")
 
 
 class InvalidReferenceError(AppError):
@@ -2808,8 +2812,8 @@ class EmployeeService:
 
         # Daily rate calculation: monthly / 30
         if monthly_gross > Decimal("0.00"):
-            per_day_gross = (monthly_gross / Decimal("30")).quantize(Decimal("0.01"))
-            per_day_basic = (monthly_basic / Decimal("30")).quantize(Decimal("0.01"))
+            per_day_gross = (monthly_gross / Decimal("30")).quantize(_CENT, rounding=ROUND_HALF_UP)
+            per_day_basic = (monthly_basic / Decimal("30")).quantize(_CENT, rounding=ROUND_HALF_UP)
 
         notice_recovery_amount = (Decimal(str(notice_recovery_days)) * per_day_gross).quantize(
             Decimal("0.01")
@@ -2830,7 +2834,9 @@ class EmployeeService:
                 if available > 0:
                     encashable_days += available
 
-        leave_encashment_amount = (encashable_days * per_day_basic).quantize(Decimal("0.01"))
+        leave_encashment_amount = (encashable_days * per_day_basic).quantize(
+            _CENT, rounding=ROUND_HALF_UP
+        )
         # Check if payslip already exists for last working month
         from app.modules.payroll.models import PayrollItem, PayrollRun, PayrollRunStatus
 
@@ -2865,11 +2871,15 @@ class EmployeeService:
         )
 
         # Extra FnF components: severance, reimbursements, gratuity, asset deductions
-        severance_pay = Decimal(str(employee.severance_pay or 0)).quantize(Decimal("0.01"))
+        severance_pay = Decimal(str(employee.severance_pay or 0)).quantize(
+            _CENT, rounding=ROUND_HALF_UP
+        )
         pending_reimbursements = Decimal(str(employee.pending_reimbursements or 0)).quantize(
             Decimal("0.01")
         )
-        gratuity_bonus = Decimal(str(employee.gratuity_bonus or 0)).quantize(Decimal("0.01"))
+        gratuity_bonus = Decimal(str(employee.gratuity_bonus or 0)).quantize(
+            _CENT, rounding=ROUND_HALF_UP
+        )
         # WP27: the statutory end-of-service gratuity of the company's country (the UAE), on
         # the monthly basic, from the country's rule in force on the last working day. HR's
         # gratuity/bonus figure stays a separate, additional amount.
@@ -2891,11 +2901,11 @@ class EmployeeService:
         ).all()
         computed_asset_recovery = sum(
             (effective_recovery_amount(a) for a in asset_rows), Decimal("0.00")
-        ).quantize(Decimal("0.01"))
+        ).quantize(_CENT, rounding=ROUND_HALF_UP)
         asset_deductions = (
-            Decimal(str(employee.asset_deductions or 0)).quantize(Decimal("0.01"))
+            Decimal(str(employee.asset_deductions or 0)).quantize(_CENT, rounding=ROUND_HALF_UP)
             + computed_asset_recovery
-        ).quantize(Decimal("0.01"))
+        ).quantize(_CENT, rounding=ROUND_HALF_UP)
 
         # Net Formula:
         # FnF Net Payout = (Payable Days Salary + Encashable Leaves + Pending Reimbursements
@@ -2910,7 +2920,9 @@ class EmployeeService:
             + severance_pay
         )
         total_deductions = notice_recovery_amount + asset_deductions
-        total_settlement = (total_additions - total_deductions).quantize(Decimal("0.01"))
+        total_settlement = (total_additions - total_deductions).quantize(
+            _CENT, rounding=ROUND_HALF_UP
+        )
 
         can_release = bool(
             employee.it_clearance and employee.hr_clearance and employee.finance_clearance
