@@ -54,6 +54,7 @@ export const ROUTE_ACCESS = {
   "/departments": { key: "hr.departments", level: "view" },
   "/org-chart": { key: "hr.employees", level: "view" },
   "/exits/clearance": { key: "hr.clearance", level: "view", scope: "team" },
+  "/exits/resignations": { key: "hr.resignations", level: "view", scope: "team" },
   "/letters": { key: "hr.letters", level: "view" },
   "/letters/requests": { key: "hr.letters_issue", level: "view", scope: "company" },
   "/profile/changes": { key: "hr.profile_changes", level: "view" },

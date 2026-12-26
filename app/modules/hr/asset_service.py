@@ -6,7 +6,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.modules.hr.asset_schemas import (
     AssetAssignmentResponse,
     AssetCreate,
@@ -20,6 +20,21 @@ from app.modules.hr.asset_schemas import (
 from app.modules.hr.models import Asset, AssetAssignment, Employee
 from app.modules.identity.models import User
 from app.modules.platform.service import AuditService
+
+# The statuses HR may set by hand. "assigned" is set only by Issue (package 25 phase 3).
+MANUAL_ASSET_STATUSES = ("available", "damaged", "lost", "retired")
+_EDITABLE_ASSET_FIELDS = (
+    "asset_code",
+    "name",
+    "category_id",
+    "purchase_date",
+    "purchase_amount",
+    "warranty_expiry",
+    "condition",
+    "status",
+    "location_id",
+    "notes",
+)
 
 _TWO_DP = Decimal("0.01")
 
@@ -157,9 +172,27 @@ class AssetService:
         return self._asset_resp(company_id, asset)
 
     def update_asset(
-        self, company_id: uuid.UUID, asset_id: uuid.UUID, data: AssetUpdate
+        self,
+        company_id: uuid.UUID,
+        asset_id: uuid.UUID,
+        data: AssetUpdate,
+        actor: User | None = None,
     ) -> AssetResponse:
+        """HR corrects an asset (package 25 phase 3). The status may be set by hand only to
+        one of MANUAL_ASSET_STATUSES, and never while someone holds the asset: "assigned"
+        comes from Issue, and a held asset goes back through Return. Audited by field name."""
         asset = self.get_asset(company_id, asset_id)
+        if data.status is not None and data.status.strip() != asset.status:
+            wanted = data.status.strip()
+            if wanted not in MANUAL_ASSET_STATUSES:
+                raise ValidationError(
+                    "Status must be one of: " + ", ".join(MANUAL_ASSET_STATUSES) + "."
+                )
+            if asset.status == "assigned":
+                raise ConflictError(
+                    "This asset is with an employee. Take it back with Return first."
+                )
+        before = {f: getattr(asset, f) for f in _EDITABLE_ASSET_FIELDS}
         if data.category_id is not None or data.category is not None:
             from app.modules.hr.asset_lifecycle import AssetLifecycleService
 
@@ -182,6 +215,16 @@ class AssetService:
                 setattr(asset, field, val.strip() if isinstance(val, str) else val)
         if data.purchase_amount is not None:
             asset.purchase_amount = _q2(data.purchase_amount)
+        changed = sorted(f for f in _EDITABLE_ASSET_FIELDS if getattr(asset, f) != before[f])
+        if changed:
+            AuditService(self.db).record(
+                company_id=company_id,
+                actor=actor,
+                action="ASSET_UPDATED",
+                entity_type="asset",
+                entity_id=asset.id,
+                details={"fields": changed},
+            )
         try:
             self.db.commit()
         except IntegrityError as exc:
@@ -212,6 +255,12 @@ class AssetService:
             from app.modules.hr.asset_lifecycle import AssetLifecycleService
 
             AssetLifecycleService(self.db).check_assign_reach(actor, emp)
+        # A damaged, lost or retired asset is not handed out (package 25 phase 3): set it
+        # back to available first. An assigned one fails below on the open assignment.
+        if asset.status in ("damaged", "lost", "retired"):
+            raise ConflictError(
+                f"This asset is {asset.status}. Only an available asset can be assigned."
+            )
 
         assignment = AssetAssignment(
             company_id=company_id,

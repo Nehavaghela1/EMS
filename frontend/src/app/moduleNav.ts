@@ -110,7 +110,7 @@ export const MODULE_NAV: ModuleNav[] = [
   {
     id: "employees",
     label: "Employees",
-    paths: ["/employees", "/exits/clearance", "/profile/changes", "/letters"],
+    paths: ["/employees", "/exits/clearance", "/exits/resignations", "/profile/changes", "/letters"],
     scopeLabels: { my: "My Profile", team: "My Team", org: "People" },
     items: {
       my: [
@@ -122,11 +122,13 @@ export const MODULE_NAV: ModuleNav[] = [
         { label: "My team", to: "/employees", need: need("hr.employees", "view", TEAM) },
         // Package 21 (O3): a manager sees the candidates joining their own team.
         { label: "Joining my team", to: "/employees/onboarding", need: need("hr.onboarding", "view", TEAM) },
+        { label: "Resignations", to: "/exits/resignations", need: need("hr.resignations", "view", TEAM) },
       ],
       org: [
         { label: "Directory", to: "/employees", need: need("hr.employees", "view", ORG) },
         // Package 21 (O1, O2): one item; its four pages carry their own sub-navigation.
         { label: "Onboarding", to: "/employees/onboarding", need: need("hr.onboarding", "view", ORG) },
+        { label: "Resignations", to: "/exits/resignations", need: need("hr.resignations", "view", ORG) },
         { label: "Offboarding", to: "/exits/clearance", need: need("hr.clearance", "view", ORG) },
         { label: "Groups", to: "/settings/groups", need: need("hr.groups", "view", ORG) },
       ],

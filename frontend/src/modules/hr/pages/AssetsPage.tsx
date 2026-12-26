@@ -25,6 +25,7 @@ import {
   type AssetWithValue,
 } from "../assetApi";
 import { listEmployees } from "../api";
+import { AssetEditDrawer } from "../components/AssetEditDrawer";
 import { ListHeader } from "../../../shared/components/ListHeader";
 import { useListView } from "../../../shared/components/useListView";
 
@@ -46,6 +47,7 @@ export function AssetsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [issueTarget, setIssueTarget] = useState<AssetWithValue | null>(null);
   const [returnTarget, setReturnTarget] = useState<AssetWithValue | null>(null);
+  const [editTarget, setEditTarget] = useState<AssetWithValue | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Create form
@@ -166,20 +168,28 @@ export function AssetsPage() {
         ),
     },
   ];
-  if (canAssign || canWaive) {
+  if (canAssign || canWaive || canAdd) {
     columns.push({
       key: "actions",
       header: "Actions",
-      render: (a) =>
-        a.open_assignment ? (
-          <Button size="sm" variant="secondary" onClick={() => setReturnTarget(a)}>
-            Resolve / Return
-          </Button>
-        ) : canAssign ? (
-          <Button size="sm" variant="primary" onClick={() => setIssueTarget(a)}>
-            Assign
-          </Button>
-        ) : null,
+      render: (a) => (
+        <span className="flex gap-2">
+          {a.open_assignment && (canAssign || canWaive) ? (
+            <Button size="sm" variant="secondary" onClick={() => setReturnTarget(a)}>
+              Resolve / Return
+            </Button>
+          ) : !a.open_assignment && canAssign && a.status === "available" ? (
+            <Button size="sm" variant="primary" onClick={() => setIssueTarget(a)}>
+              Assign
+            </Button>
+          ) : null}
+          {canAdd && (
+            <Button size="sm" variant="ghost" onClick={() => setEditTarget(a)}>
+              Edit
+            </Button>
+          )}
+        </span>
+      ),
     });
   }
 
@@ -319,6 +329,17 @@ export function AssetsPage() {
             </Button>
           </div>
         </Drawer>
+      )}
+
+      {editTarget && (
+        <AssetEditDrawer
+          asset={editTarget}
+          onClose={() => setEditTarget(null)}
+          onSaved={() => {
+            setEditTarget(null);
+            void qc.invalidateQueries({ queryKey: ["assets"] });
+          }}
+        />
       )}
 
       {canAssign && (

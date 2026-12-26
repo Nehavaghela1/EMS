@@ -10,6 +10,7 @@ import { changePassword, listAdministrators, updateUserRole, getMyCompany, updat
 import { changePasswordSchema } from "../schemas";
 import { canGrant } from "../../../app/useCan";
 import { MyPrivacyCard } from "../../hr/components/MyPrivacyCard";
+import { MyContactsCard } from "../../hr/components/MyContactsCard";
 import { formatDate } from "../../../shared/utils/date";
 
 /**
@@ -83,6 +84,9 @@ export function SettingsPage() {
       )}
 
       {/* Who sees my birthday, work anniversary and mobile number (privacy choice) */}
+      {/* My extra emails and phones (package 25 phase 3) */}
+      {user?.employee && employee ? <MyContactsCard /> : null}
+
       {user?.employee && employee ? <MyPrivacyCard /> : null}
 
       {/* Employee Track A Resignation & Departure Section (Only for standard employees, not workspace owners) */}

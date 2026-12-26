@@ -462,8 +462,11 @@ class EmployeeRepository:
         designation_id: uuid.UUID | None = None,
         grade_id: uuid.UUID | None = None,
         employment_type_id: uuid.UUID | None = None,
+        resigned_only: bool = False,
     ) -> tuple[list[Employee], int, int]:
         stmt = select(Employee).where(Employee.deleted_at.is_(None))
+        if resigned_only:
+            stmt = stmt.where(Employee.resignation_status != ResignationStatus.none)
         if company_id is not None:
             stmt = stmt.where(Employee.company_id == company_id)
         if role and role.strip() and role.strip().lower() != "all":

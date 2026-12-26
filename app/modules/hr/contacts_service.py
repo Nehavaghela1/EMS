@@ -9,6 +9,7 @@ from typing import cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.email_templates import contact_email_verification_email
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -38,6 +39,10 @@ from app.modules.hr.schemas import (
 from app.modules.identity.models import PermissionLevel, PermissionScope, User
 from app.modules.identity.service import SettingsService
 from app.modules.platform.service import AuditService
+from app.workers.tasks.email import send_email_task
+
+# How long a personal-email verification code lives.
+CONTACT_OTP_MINUTES = 10
 
 
 class _TooManyAttemptsError(AppError):
@@ -267,7 +272,7 @@ class ContactPrivacyService:
             is_primary=len(existing) == 0,
             verified_at=None,
             otp_hash=otp_hash,
-            otp_expires_at=now + timedelta(minutes=10),
+            otp_expires_at=now + timedelta(minutes=CONTACT_OTP_MINUTES),
             otp_attempts=0,
             created_at=now,
             updated_at=now,
@@ -283,6 +288,14 @@ class ContactPrivacyService:
             details={"kind": "email"},
         )
         self.db.commit()
+        # The code goes to the new address only, so only its owner can verify it
+        # (package 25 phase 3: it used to be made and never sent).
+        subject, text_body, html_body = contact_email_verification_email(
+            otp=code, expires_minutes=CONTACT_OTP_MINUTES
+        )
+        send_email_task.delay(
+            to=row.value, subject=subject, text_body=text_body, html_body=html_body
+        )
         return self._to_response(row), code
 
     def verify_email(self, actor: User, contact_id: uuid.UUID, code: str) -> ContactResponse:

@@ -373,3 +373,22 @@ export async function unsuppressChecklistItem(itemId: string, departmentId: stri
     params: { department_id: departmentId },
   });
 }
+
+/** The statuses HR may set by hand; "assigned" comes only from Assign (package 25 phase 3). */
+export const MANUAL_ASSET_STATUSES = ["available", "damaged", "lost", "retired"] as const;
+
+export interface AssetUpdateInput {
+  name?: string;
+  condition?: string;
+  status?: string;
+  purchase_date?: string;
+  purchase_amount?: string;
+  warranty_expiry?: string;
+  notes?: string;
+}
+
+/** HR corrects an asset, or retires it or marks it lost (PUT /assets/{id}). */
+export async function updateAsset(id: string, input: AssetUpdateInput): Promise<AssetItem> {
+  const { data } = await apiClient.put<AssetItem>(`/assets/${id}`, input);
+  return data;
+}

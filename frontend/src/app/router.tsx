@@ -77,6 +77,7 @@ import { AuditLogPage } from "../modules/platform/pages/AuditLogPage";
 import { AnnouncementsPage } from "../modules/platform/pages/AnnouncementsPage";
 import { OrgChartPage } from "../modules/hr/pages/OrgChartPage";
 import { ClearanceQueuePage } from "../modules/hr/pages/ClearanceQueuePage";
+import { ResignationQueuePage } from "../modules/hr/pages/ResignationQueuePage";
 import { CandidatesPage } from "../modules/onboarding/pages/CandidatesPage";
 import { NewCandidatePage } from "../modules/onboarding/pages/NewCandidatePage";
 import { CandidateRecordPage } from "../modules/onboarding/pages/CandidateRecordPage";
@@ -669,6 +670,14 @@ export function AppRouter() {
         element={
           <Protected path="/settings/audit-log">
             <SettingsLayout><AuditLogPage /></SettingsLayout>
+          </Protected>
+        }
+      />
+      <Route
+        path="/exits/resignations"
+        element={
+          <Protected path="/exits/resignations">
+            <ResignationQueuePage />
           </Protected>
         }
       />
