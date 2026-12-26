@@ -46,6 +46,7 @@ export const NAV_SECTIONS: NavSection[] = [
     // they open them: what is broken, who is paying, who is using it, the list.
     children: [
       { to: "/admin/statutory", label: "Statutory Rates" },
+      { to: "/admin/rate-changes", label: "Rate Changes" },
       { to: "/admin/health", label: "Health" },
       { to: "/admin/payroll", label: "Payroll" },
       { to: "/admin/activity", label: "Activity" },
