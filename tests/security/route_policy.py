@@ -1088,6 +1088,9 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/approve"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/budget-status"): ROLES(
+        UserRole.hr_admin, UserRole.owner
+    ),
     ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization"): ROLES(
         UserRole.hr_admin, UserRole.owner
     ),

@@ -183,6 +183,23 @@ class HikePropose(BaseModel):
     hike_percent: Decimal = Field(ge=0, le=100)
 
 
+class HikeApproveIn(BaseModel):
+    """Package 25 (finding 12): a reason is needed only to approve hikes over the budget."""
+
+    over_budget_reason: str | None = Field(default=None, max_length=500)
+
+
+class HikeBudgetStatus(BaseModel):
+    """The cycle's hike budget (its default percentage on each hike row's current salary)
+    against what the hike rows now give. ``budget`` is None when no default is set."""
+
+    budget_set: bool
+    budget: Decimal | None
+    allocated: Decimal
+    over_by: Decimal
+    currency: str | None
+
+
 class EntryIn(BaseModel):
     method: Literal["kra", "goals", "competency", "review_questions"]
     item_key: str = Field(min_length=1, max_length=64)

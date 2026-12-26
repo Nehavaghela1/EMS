@@ -1813,6 +1813,9 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/approve"): RouteRequirement(
         "performance.hike", PermissionLevel.configure, PermissionScope.company
     ),
+    ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/hikes/budget-status"): (
+        RouteRequirement("performance.hike", PermissionLevel.configure, PermissionScope.company)
+    ),
     ("GET", "/api/v1/performance/appraisal-cycles/{cycle_id}/normalization"): RouteRequirement(
         "performance.normalization", PermissionLevel.view, PermissionScope.company
     ),

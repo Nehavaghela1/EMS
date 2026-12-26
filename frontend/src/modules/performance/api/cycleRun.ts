@@ -439,8 +439,25 @@ export async function proposeHike(id: string, employeeId: string, percent: strin
   return data;
 }
 
-export async function approveHikes(id: string): Promise<HikeRow[]> {
-  const { data } = await apiClient.post<HikeRow[]>(`${base}/${id}/hikes/approve`);
+/** Package 25 (finding 12): the cycle's hike budget against what the hike rows give. */
+export interface HikeBudgetStatus {
+  budget_set: boolean;
+  budget: string | null;
+  allocated: string;
+  over_by: string;
+  currency: string | null;
+}
+
+export async function fetchHikeBudgetStatus(id: string): Promise<HikeBudgetStatus> {
+  const { data } = await apiClient.get<HikeBudgetStatus>(`${base}/${id}/hikes/budget-status`);
+  return data;
+}
+
+/** Over the budget the server refuses unless a reason is given (it is audited). */
+export async function approveHikes(id: string, overBudgetReason?: string): Promise<HikeRow[]> {
+  const { data } = overBudgetReason
+    ? await apiClient.post<HikeRow[]>(`${base}/${id}/hikes/approve`, { over_budget_reason: overBudgetReason })
+    : await apiClient.post<HikeRow[]>(`${base}/${id}/hikes/approve`);
   return data;
 }
 

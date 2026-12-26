@@ -42,6 +42,7 @@ from app.modules.performance.cycle_schemas import (
     FormSubmit,
     FormView,
     HikeBudgetOut,
+    HikeBudgetStatus,
     HikeRow,
     ItemOut,
     MonitorOut,
@@ -140,6 +141,26 @@ def hike_budget(ctcs: Iterable[Decimal], percent: Decimal) -> tuple[Decimal, Dec
         total += money(ctc)
         hike += hike_amount(ctc, percent)
     return money(total), money(hike), money(total + hike)
+
+
+def hike_overspend(
+    rows: Iterable[tuple[Decimal, Decimal]], percent: Decimal | None
+) -> tuple[Decimal | None, Decimal, Decimal]:
+    """Package 25 (finding 12): budget, allocated and amount over the budget for hike rows
+    given as (current salary, new salary). The budget is the cycle's default percentage on
+    each current salary, rounded per person like ``hike_budget``. With no default set
+    there is no budget and nothing is over it."""
+    budget = ZERO
+    allocated = ZERO
+    for current, new in rows:
+        allocated += money(new) - money(current)
+        if percent is not None:
+            budget += hike_amount(current, percent)
+    allocated = money(allocated)
+    if percent is None:
+        return None, allocated, money(ZERO)
+    budget = money(budget)
+    return budget, allocated, money(max(allocated - budget, ZERO))
 
 
 def method_average(ratings: Iterable[Decimal | None]) -> Decimal | None:
@@ -1241,19 +1262,56 @@ class CycleRunService:
         self.db.commit()
         return self.list_hikes(company_id, cycle_id, actor)
 
+    def hike_budget_status(self, company_id: uuid.UUID, cycle_id: uuid.UUID) -> HikeBudgetStatus:
+        cycle = self._cycle(company_id, cycle_id)
+        return self._budget_status(cycle, self.repo.hikes(company_id, cycle_id))
+
+    @staticmethod
+    def _budget_status(cycle: PerformanceCycle, hikes: list[CycleHike]) -> HikeBudgetStatus:
+        budget, allocated, over = hike_overspend(
+            ((h.current_ctc, h.new_ctc) for h in hikes), cycle.default_hike_percent
+        )
+        return HikeBudgetStatus(
+            budget_set=budget is not None,
+            budget=budget,
+            allocated=allocated,
+            over_by=over,
+            currency=cycle.salary_currency,
+        )
+
     def approve_hikes(
-        self, company_id: uuid.UUID, cycle_id: uuid.UUID, actor: User
+        self,
+        company_id: uuid.UUID,
+        cycle_id: uuid.UUID,
+        actor: User,
+        over_budget_reason: str | None = None,
     ) -> list[HikeRow]:
         cycle = self._cycle(company_id, cycle_id)
         if cycle.started_at is None:
             raise ConflictError("Start the cycle before approving hikes.")
+        hikes = self.repo.hikes(company_id, cycle_id)
+        # Package 25 (finding 12): every hike row counts, approved or not, so approving in
+        # several batches cannot step past the budget one batch at a time.
+        status = self._budget_status(cycle, hikes)
+        reason = (over_budget_reason or "").strip()
+        if status.over_by > ZERO and not reason:
+            raise ConflictError(
+                f"These hikes give {status.allocated} against a budget of {status.budget}"
+                f" ({status.over_by} over). Lower some hikes, or give a reason to approve"
+                " over the budget."
+            )
         count = 0
-        for h in self.repo.hikes(company_id, cycle_id):
+        for h in hikes:
             if h.status == "proposed":
                 h.status = "approved"
                 h.approved_by = actor.id
                 count += 1
-        self._audit(actor, "APPRAISAL_HIKES_APPROVED", cycle, count=count)
+        extra: dict[str, Any] = {}
+        if status.budget_set:
+            extra = {"budget": str(status.budget), "allocated": str(status.allocated)}
+        if status.over_by > ZERO:
+            extra.update(over_by=str(status.over_by), over_budget_reason=reason)
+        self._audit(actor, "APPRAISAL_HIKES_APPROVED", cycle, count=count, **extra)
         self.db.commit()
         return self.list_hikes(company_id, cycle_id, actor)
 
