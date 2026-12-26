@@ -270,6 +270,12 @@ POLICY: dict[tuple[str, str], Any] = {
     # call them; the engine and the service decide what each one sees and may do.
     ("GET", "/api/v1/approvals/inbox"): AUTHENTICATED,
     ("POST", "/api/v1/approvals/{request_id}/decision"): AUTHENTICATED,
+    # Approval delegation (package 25 phase 3, finding 25): anyone may hand over their own
+    # approvals; the company list is HR level (platform.approvals view company).
+    ("GET", "/api/v1/approvals/delegations/mine"): AUTHENTICATED,
+    ("POST", "/api/v1/approvals/delegations"): AUTHENTICATED,
+    ("POST", "/api/v1/approvals/delegations/{delegation_id}/end"): AUTHENTICATED,
+    ("GET", "/api/v1/approvals/delegations"): ROLES(UserRole.hr_admin),
     ("POST", "/api/v1/profile-changes"): AUTHENTICATED,
     ("GET", "/api/v1/profile-changes"): AUTHENTICATED,
     ("POST", "/api/v1/profile-changes/{request_id}/cancel"): AUTHENTICATED,

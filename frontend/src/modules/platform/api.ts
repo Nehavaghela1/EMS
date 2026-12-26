@@ -465,6 +465,8 @@ export interface ApprovalInboxItem {
   id: string;
   form: string;
   form_label: string;
+  /** Set when this is here only because that person handed their approvals to me. */
+  on_behalf_of?: string | null;
   entity_id: string;
   requester_employee_id: string;
   requester_name: string;
@@ -477,6 +479,63 @@ export interface ApprovalInboxItem {
 
 export async function getApprovalInbox(): Promise<ApprovalInboxItem[]> {
   const { data } = await apiClient.get<ApprovalInboxItem[]>("/approvals/inbox");
+  return data;
+}
+
+// ── Approval delegation (SETTINGS_SPEC S41, package 25 phase 3 finding 25) ───────
+
+/** The kinds a hand-over can cover: the approval forms (app/core/approval_forms.py)
+ * plus "all". The server checks the value; this only labels the choices. */
+export const DELEGATION_KINDS: { value: string; label: string }[] = [
+  { value: "all", label: "All approvals" },
+  { value: "leave", label: "Leave requests" },
+  { value: "regularization", label: "Attendance corrections" },
+  { value: "timesheet", label: "Timesheet entries" },
+  { value: "goal", label: "Goals" },
+  { value: "profile_change", label: "Profile change requests" },
+  { value: "salary_revision", label: "Raises" },
+];
+
+export interface Delegation {
+  id: string;
+  delegator_id: string;
+  delegator_name: string;
+  delegate_id: string;
+  delegate_name: string;
+  approval_type: string;
+  approval_label: string;
+  start_date: string;
+  end_date: string;
+  ended_early_at: string | null;
+  state: "upcoming" | "active" | "ended";
+  created_at: string;
+}
+
+export interface DelegationInput {
+  delegate_id: string;
+  approval_type: string;
+  start_date: string;
+  end_date: string;
+}
+
+export async function listMyDelegations(): Promise<Delegation[]> {
+  const { data } = await apiClient.get<Delegation[]>("/approvals/delegations/mine");
+  return data;
+}
+
+/** HR level (platform.approvals view company): every hand-over in the company. */
+export async function listCompanyDelegations(): Promise<Delegation[]> {
+  const { data } = await apiClient.get<Delegation[]>("/approvals/delegations");
+  return data;
+}
+
+export async function createDelegation(input: DelegationInput): Promise<Delegation> {
+  const { data } = await apiClient.post<Delegation>("/approvals/delegations", input);
+  return data;
+}
+
+export async function endDelegation(id: string): Promise<Delegation> {
+  const { data } = await apiClient.post<Delegation>(`/approvals/delegations/${id}/end`);
   return data;
 }
 

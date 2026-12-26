@@ -3,6 +3,7 @@ import { PageHeader } from "../../../shared/components/PageHeader";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useCan } from "../../../app/useCan";
+import { CompanyDelegationsCard } from "../../platform/components/CompanyDelegationsCard";
 import { useCanEdit } from "../../../app/useCanEdit";
 import { listEmployees, listGroups, type GroupListItem } from "../../hr/api";
 import {
@@ -483,6 +484,7 @@ export function ApprovalsPage() {
             )}
           </>
         )}
+        <CompanyDelegationsCard canEnd={canConfigure} />
       </div>
       <ConfirmDialog
         open={confirmDelete}

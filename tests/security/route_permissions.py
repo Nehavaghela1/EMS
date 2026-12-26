@@ -911,6 +911,18 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ("POST", "/api/v1/approvals/{request_id}/decision"): RouteRequirement(
         "platform.approval_inbox", PermissionLevel.operate, PermissionScope.own
     ),
+    ("GET", "/api/v1/approvals/delegations/mine"): RouteRequirement(
+        "platform.approval_inbox", PermissionLevel.view, PermissionScope.own
+    ),
+    ("GET", "/api/v1/approvals/delegations"): RouteRequirement(
+        "platform.approvals", PermissionLevel.view, PermissionScope.company
+    ),
+    ("POST", "/api/v1/approvals/delegations"): RouteRequirement(
+        "platform.approval_inbox", PermissionLevel.operate, PermissionScope.own
+    ),
+    ("POST", "/api/v1/approvals/delegations/{delegation_id}/end"): RouteRequirement(
+        "platform.approval_inbox", PermissionLevel.operate, PermissionScope.own
+    ),
     ("POST", "/api/v1/profile-changes"): RouteRequirement(
         "hr.profile_changes", PermissionLevel.operate, PermissionScope.own
     ),

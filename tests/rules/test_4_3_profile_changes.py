@@ -211,7 +211,10 @@ def test_P6_cancel_takes_it_out_of_every_inbox(client, db, company_a):
     assert client.post(f"{CHANGES}/{created['id']}/cancel", headers=org["boss"]).status_code == 404
 
 
-def test_P7_the_inbox_route_settles_only_its_own_forms(client, db, company_a, company_b):
+def test_P7_the_inbox_passes_a_module_form_to_its_module(client, db, company_a, company_b):
+    # Package 25 phase 3 (finding 25): the inbox no longer refuses leave (409); it hands the
+    # decision to the leave module, whose own rules answer. This request points at no real
+    # leave, so the leave module answers 404, and nothing is settled by the inbox itself.
     org = _setup(client, db, company_a)
     bind_tenant_to_session(db, company_id=company_a.company_id, is_platform_admin=False)
     leave = ApprovalEngine(db).start(
@@ -221,7 +224,10 @@ def test_P7_the_inbox_route_settles_only_its_own_forms(client, db, company_a, co
     resp = client.post(
         f"/api/v1/approvals/{leave.id}/decision", headers=org["boss"], json={"approve": True}
     )
-    assert resp.status_code == 409, resp.text
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["error"]["message"] == "Leave not found."
+    db.refresh(leave)
+    assert leave.status.value == "pending"
     other = client.post(
         f"/api/v1/approvals/{leave.id}/decision",
         headers=company_b.hr_headers,
