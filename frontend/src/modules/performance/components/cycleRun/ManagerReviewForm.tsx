@@ -61,6 +61,29 @@ export function ManagerReviewForm({ form, onSaved }: { form: AppraisalForm; onSa
               onChange={(e) => d.setOverall(e.target.value)}
             />
           </Field>
+          {form.may_override_band && (
+            <Field id="mgr-final-band" label="Final rating">
+              <select
+                id="mgr-final-band"
+                className={FIELD_CLASS}
+                value={d.finalBand}
+                disabled={!d.editable || d.busy}
+                onChange={(e) => d.setFinalBand(e.target.value)}
+              >
+                <option value="">Calculated from the score</option>
+                {form.band_names.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {form.is_final_level && form.form_type === "manager" && !form.may_override_band && (
+            <p className="m-0 text-caption text-text-secondary">
+              The final rating is calculated from the score and locked for this cycle.
+            </p>
+          )}
           {d.editable && (
             <div className="flex flex-wrap justify-end gap-3">
               <Button variant="secondary" disabled={d.busy} onClick={() => void d.saveDraft()}>

@@ -526,7 +526,6 @@ class AppraisalTemplate(TenantBase):
     normalization_distribution: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     publish_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
     publish_outcomes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    allow_employee_feedback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # Step 5 "advanced" (PERFORMANCE_SPEC 2, step 5). The three hide_score_from_*
     # switches are independent: each hides the score from one audience only.
@@ -762,6 +761,8 @@ class AppraisalForm(TenantBase):
     return_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     score: Mapped[Decimal | None] = mapped_column(SANumeric(6, 2), nullable=True)
+    #: Package 25 (finding 21): the final reviewer's override of the calculated band.
+    final_band: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     entries: Mapped[list["AppraisalFormEntry"]] = relationship(
         "AppraisalFormEntry",

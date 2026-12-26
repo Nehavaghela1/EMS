@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
@@ -16,6 +16,7 @@ from app.core.locale import company_name_formatter
 from app.core.time import utcnow
 from app.core.timezone import company_today
 from app.modules.identity.models import User, UserRole
+from app.modules.identity.service import SettingsService
 from app.modules.payroll.models import EmployeeSalary
 from app.modules.platform.service import AuditService, NotificationService
 from app.modules.projects.models import Task
@@ -44,7 +45,11 @@ from app.modules.projects.schemas import (
     TimeEntryResponse,
     TimeEntryUpdate,
 )
-from app.modules.projects.time_service import compute_overtime_amount
+from app.modules.projects.time_service import (
+    TimesheetRules,
+    check_daily_weekly_limits,
+    compute_overtime_amount,
+)
 
 STANDARD_MONTHLY_HOURS = Decimal("176.00")
 
@@ -1529,6 +1534,82 @@ class ProjectService:
         return [TaskCommentResponse.model_validate(c) for c in comments]
 
     # --- Time Entries ---
+    # --- package 25, phase 2: the timesheet settings, read where time is logged --------
+
+    def settings_values(self, company_id: UUID) -> dict[str, Any]:
+        return SettingsService(self.db).values(company_id)
+
+    def assert_may_log(
+        self,
+        company_id: UUID,
+        employee_id: UUID,
+        project_id: UUID,
+        task_id: UUID | None,
+        actor: User | None,
+        is_admin_or_manager: bool = False,
+    ) -> tuple[Any, Task | None]:
+        """Who may log time where: the one set of rules for manual entries, the timer and
+        the weekly grid."""
+        project = self.repo.get_project_by_id(company_id, project_id)
+        if not project:
+            raise NotFoundError("Project not found.")
+        # Rule 7: Cannot log time on a project in status on_hold, completed, archived (409)
+        if project.status in ("on_hold", "completed", "archived"):
+            raise ConflictError(f"Cannot log time on a project in '{project.status}' status.")
+        # Rule 1: Project membership check (HR/Owner can log time on any project)
+        is_hr_or_owner = actor is not None and actor.role in (UserRole.owner, UserRole.hr_admin)
+        member = self.repo.get_member(company_id, project_id, employee_id)
+        if not is_hr_or_owner and not member and project.manager_id != employee_id:
+            raise NotFoundError("Project not found or you are not a member of this project.")
+        task = None
+        if task_id:
+            task = self.repo.get_task_by_id(company_id, task_id)
+            if not task:
+                raise NotFoundError("Task not found.")
+            if task.project_id != project.id:
+                raise NotFoundError("Task not found in this project.")
+            # Rule 2: regular employees log time only against their own assigned tasks
+            is_lead = bool(member and member.role in ("lead", "manager"))
+            if (
+                not is_admin_or_manager
+                and task.assigned_to
+                and task.assigned_to != employee_id
+                and not is_lead
+            ):
+                raise ForbiddenError(
+                    "You cannot log time against a task assigned to another teammate. "
+                    "Employees can only log hours on their own assigned tasks."
+                )
+        return project, task
+
+    def check_hour_caps(
+        self,
+        company_id: UUID,
+        employee_id: UUID,
+        on: date,
+        hours: Decimal,
+        rules: "TimesheetRules",
+        skip_id: UUID | None = None,
+        extra: dict[date, Decimal] | None = None,
+    ) -> None:
+        """The day and week caps (``timesheet.max_hours_per_day`` / ``_per_week``) across
+        every project; rejected entries and ``skip_id`` do not count. ``extra`` adds hours
+        about to be written on other days in the same save (the weekly grid)."""
+        week_start = on - timedelta(days=on.weekday())
+        week_end = week_start + timedelta(days=6)
+        rows = self.repo.list_time_entries(
+            company_id, employee_id=employee_id, start_date=week_start, end_date=week_end
+        )
+        counted = [e for e in rows if e.status != "rejected" and e.id != skip_id]
+        day_total = sum((e.hours for e in counted if e.date == on), Decimal("0.00"))
+        week_total = sum((e.hours for e in counted), Decimal("0.00"))
+        for d, h in (extra or {}).items():
+            if week_start <= d <= week_end:
+                week_total += h
+        check_daily_weekly_limits(
+            day_total + hours, week_total + hours, rules.max_per_day, rules.max_per_week
+        )
+
     def create_time_entry(
         self,
         company_id: UUID | None,
@@ -1540,82 +1621,31 @@ class ProjectService:
         if company_id is None:
             raise ForbiddenError("Company context is required to log time.")
 
-        project = self.repo.get_project_by_id(company_id, data.project_id)
-        if not project:
-            raise NotFoundError("Project not found.")
-
-        # Rule 7: Cannot log time on a project in status on_hold, completed, archived (409)
-        if project.status in ("on_hold", "completed", "archived"):
-            raise ConflictError(f"Cannot log time on a project in '{project.status}' status.")
-
-        # Rule 1: Project membership check (HR/Owner can log time on any project)
-        is_hr_or_owner = actor and actor.role in (UserRole.owner, UserRole.hr_admin)
-        if not is_hr_or_owner:
-            member = self.repo.get_member(company_id, data.project_id, employee_id)
-            if not member and project.manager_id != employee_id:
-                raise NotFoundError("Project not found or you are not a member of this project.")
-
-        # Rule 3: Date validation (not in future, not older than 90 days)
-        today = company_today(self.db, company_id, now=utcnow())
-        if data.date > today:
-            raise ValidationError("Time entry date cannot be in the future.")
-        if (today - data.date).days > 90:
-            raise ValidationError("Time entry date cannot be older than 90 days.")
-
-        # Rule 3: Description trimmed (1–500 chars)
-        desc = (data.description or "").strip()
-        if not desc or len(desc) > 500:
-            raise ValidationError("Description must be between 1 and 500 characters.")
-        data.description = desc
-
-        # Rule 3: Hours check (0 < hours <= 24)
-        if data.hours <= Decimal("0.00") or data.hours > Decimal("24.00"):
-            raise ValidationError("Hours must be greater than 0 and at most 24.")
+        is_hr_or_owner = bool(actor and actor.role in (UserRole.owner, UserRole.hr_admin))
+        project, task = self.assert_may_log(
+            company_id, employee_id, data.project_id, data.task_id, actor, is_admin_or_manager
+        )
+        rules = TimesheetRules.of(self.settings_values(company_id))
+        rules.check_date(data.date, company_today(self.db, company_id, now=utcnow()))
+        data.description = rules.check_description(data.description)
+        rules.check_hours(data.hours)
+        if data.is_billable is None:
+            data.is_billable = rules.billable_by_default
 
         # Overtime and its multiplier change pay (BUG-079). Package 25 (finding 8): HR or
         # the owner may log it directly; a manager marks it when approving, never on
         # their own time or outside the approval, so no one flags pay unseen.
         if not is_hr_or_owner and (data.is_overtime or data.overtime_multiplier is not None):
             raise ForbiddenError("Overtime is marked by the approver when approving, or by HR.")
+        if (
+            data.is_overtime
+            and not self.settings_values(company_id)["timesheet.overtime_from_timesheet"]
+        ):
+            raise ValidationError("This company does not pay overtime from timesheets.")
 
-        if data.task_id:
-            task = self.repo.get_task_by_id(company_id, data.task_id)
-            if not task:
-                raise NotFoundError("Task not found.")
-            if task.project_id != project.id:
-                raise NotFoundError("Task not found in this project.")
-
-            # Rule 2: Server-side validation:
-            # Regular employees can only log time against their own assigned tasks
-            if not is_admin_or_manager:
-                is_lead = False
-                member = self.repo.get_member(company_id, data.project_id, employee_id)
-                if member and member.role in ("lead", "manager"):
-                    is_lead = True
-
-                if task.assigned_to and task.assigned_to != employee_id and not is_lead:
-                    assignee_name = (
-                        task.assigned_to_name
-                        if hasattr(task, "assigned_to_name")
-                        else "another teammate"
-                    )
-                    raise ForbiddenError(
-                        f"You cannot log time against a task assigned to {assignee_name}. "
-                        "Employees can only log hours on their own assigned tasks."
-                    )
-
-        # Rule 4: Total hours across all projects combined cannot exceed 24 hours per employee.
-        # Note: Rejected entries do not count towards the 24-hour cap.
-        existing_entries = self.repo.list_time_entries(
-            company_id, employee_id=employee_id, start_date=data.date, end_date=data.date
-        )
-        non_rejected_entries = [e for e in existing_entries if e.status != "rejected"]
-        daily_total = sum((e.hours for e in non_rejected_entries), Decimal("0.00"))
-        if daily_total + data.hours > Decimal("24.00"):
-            raise ValidationError(
-                "Total logged time across all projects cannot exceed 24 hours per day. "
-                f"(Currently logged: {daily_total} hrs, attempting: {data.hours} hrs)"
-            )
+        # Rule 4 and package 25: the day and week caps across all projects (rejected
+        # entries do not count).
+        self.check_hour_caps(company_id, employee_id, data.date, data.hours, rules)
 
         entry = self.repo.create_time_entry(company_id, employee_id, data)
 
@@ -1665,7 +1695,7 @@ class ProjectService:
             resp.employee_name = company_name_formatter(self.db, company_id)(emp)
             resp.employee_email = emp.email
             resp.employee_code = emp.employee_code
-        if data.task_id and task:
+        if task is not None:
             resp.task_title = task.title
         if project:
             resp.project_name = project.name
@@ -1741,22 +1771,13 @@ class ProjectService:
                     "Only draft or rejected entries can be edited."
                 )
 
+        rules = TimesheetRules.of(self.settings_values(company_id))
         target_date = data.date if data.date is not None else entry.date
-        today = company_today(self.db, company_id, now=utcnow())
-        if target_date > today:
-            raise ValidationError("Time entry date cannot be in the future.")
-        if (today - target_date).days > 90:
-            raise ValidationError("Time entry date cannot be older than 90 days.")
-
+        rules.check_date(target_date, company_today(self.db, company_id, now=utcnow()))
         if data.description is not None:
-            desc = data.description.strip()
-            if not desc or len(desc) > 500:
-                raise ValidationError("Description must be between 1 and 500 characters.")
-            data.description = desc
-
+            data.description = rules.check_description(data.description)
         target_hours = data.hours if data.hours is not None else entry.hours
-        if target_hours <= Decimal("0.00") or target_hours > Decimal("24.00"):
-            raise ValidationError("Hours must be greater than 0 and at most 24.")
+        rules.check_hours(target_hours)
 
         # Only HR or the owner turn an entry into overtime by editing it (BUG-079); a
         # manager does it when approving (package 25, finding 8).
@@ -1764,21 +1785,15 @@ class ProjectService:
             data.is_overtime or data.overtime_multiplier is not None
         ):
             raise ForbiddenError("Overtime is marked by the approver when approving, or by HR.")
+        if (
+            data.is_overtime
+            and not self.settings_values(company_id)["timesheet.overtime_from_timesheet"]
+        ):
+            raise ValidationError("This company does not pay overtime from timesheets.")
 
-        # Check daily 24h cap across all projects, excluding rejected entries and current entry
-        existing_entries = self.repo.list_time_entries(
-            company_id,
-            employee_id=entry.employee_id,
-            start_date=target_date,
-            end_date=target_date,
+        self.check_hour_caps(
+            company_id, entry.employee_id, target_date, target_hours, rules, skip_id=entry.id
         )
-        non_rejected = [e for e in existing_entries if e.id != entry.id and e.status != "rejected"]
-        daily_total = sum((e.hours for e in non_rejected), Decimal("0.00"))
-        if daily_total + target_hours > Decimal("24.00"):
-            raise ValidationError(
-                "Total logged time across all projects cannot exceed 24 hours per day. "
-                f"(Currently logged: {daily_total} hrs, attempting: {target_hours} hrs)"
-            )
 
         old_status = entry.status
         updated = self.repo.update_time_entry(entry, data)
@@ -1844,6 +1859,8 @@ class ProjectService:
             raise ValidationError("Status must be either 'approved' or 'rejected'.")
         if overtime is not None and status != "approved":
             raise ValidationError("Only an approval can mark time as overtime.")
+        if overtime and not self.settings_values(company_id)["timesheet.overtime_from_timesheet"]:
+            raise ValidationError("This company does not pay overtime from timesheets.")
         if status == "rejected" and not (rejection_reason and rejection_reason.strip()):
             raise ValidationError("A rejection reason is required when rejecting a time entry.")
 

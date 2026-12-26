@@ -735,28 +735,28 @@ ADDED_ROUTE_PERMISSIONS: dict[tuple[str, str], RouteRequirement] = {
     ),
     # Package 14 — Projects Time, Timer, Utilization, Plan vs Actual, Issues
     ("GET", "/api/v1/projects/time/timer"): RouteRequirement(
-        "projects.projects", PermissionLevel.view, PermissionScope.own
+        "projects.time_entries", PermissionLevel.view, PermissionScope.own
     ),
     ("POST", "/api/v1/projects/time/timer/start"): RouteRequirement(
-        "projects.projects", PermissionLevel.operate, PermissionScope.own
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
     ),
     ("POST", "/api/v1/projects/time/timer/pause"): RouteRequirement(
-        "projects.projects", PermissionLevel.operate, PermissionScope.own
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
     ),
     ("POST", "/api/v1/projects/time/timer/resume"): RouteRequirement(
-        "projects.projects", PermissionLevel.operate, PermissionScope.own
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
     ),
     ("POST", "/api/v1/projects/time/timer/stop"): RouteRequirement(
-        "projects.projects", PermissionLevel.operate, PermissionScope.own
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
     ),
     ("GET", "/api/v1/projects/time/weekly-grid"): RouteRequirement(
-        "projects.projects", PermissionLevel.view, PermissionScope.own
+        "projects.time_entries", PermissionLevel.view, PermissionScope.own
     ),
     ("POST", "/api/v1/projects/time/weekly-grid"): RouteRequirement(
-        "projects.projects", PermissionLevel.operate, PermissionScope.own
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
     ),
     ("POST", "/api/v1/projects/time/weekly-grid/copy-previous"): RouteRequirement(
-        "projects.projects", PermissionLevel.operate, PermissionScope.own
+        "projects.time_entries", PermissionLevel.operate, PermissionScope.own
     ),
     ("GET", "/api/v1/projects/time/utilization"): RouteRequirement(
         "projects.projects", PermissionLevel.view, PermissionScope.company

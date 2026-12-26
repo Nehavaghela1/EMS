@@ -823,15 +823,15 @@ POLICY: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/performance/summary/{employee_id}"): ROLES(UserRole.hr_admin),
     ("GET", "/api/v1/projects"): AUTHENTICATED,
     ("GET", "/api/v1/projects/settings"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("PUT", "/api/v1/projects/settings"): AUTHENTICATED,
+    ("PUT", "/api/v1/projects/settings"): ROLES(UserRole.owner),
     ("GET", "/api/v1/projects/statuses"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("POST", "/api/v1/projects/statuses"): AUTHENTICATED,
-    ("DELETE", "/api/v1/projects/statuses/{status_id}"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/statuses"): ROLES(UserRole.owner),
+    ("DELETE", "/api/v1/projects/statuses/{status_id}"): ROLES(UserRole.owner),
     ("GET", "/api/v1/projects/layouts"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("POST", "/api/v1/projects/layouts"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/layouts"): ROLES(UserRole.owner),
     ("GET", "/api/v1/projects/layouts/{layout_id}"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("GET", "/api/v1/projects/templates"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("POST", "/api/v1/projects/templates"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/templates"): ROLES(UserRole.owner),
     ("GET", "/api/v1/projects/{project_id}/task-lists"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("POST", "/api/v1/projects/{project_id}/task-lists"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("DELETE", "/api/v1/projects/task-lists/{task_list_id}"): ROLES(
@@ -896,25 +896,13 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/projects/{project_id}/tasks"): AUTHENTICATED,
     ("POST", "/api/v1/projects/{project_id}/tasks"): AUTHENTICATED,
     ("GET", "/api/v1/projects/time/timer"): AUTHENTICATED,
-    ("POST", "/api/v1/projects/time/timer/start"): ROLES(
-        UserRole.owner, UserRole.hr_admin, UserRole.manager
-    ),
-    ("POST", "/api/v1/projects/time/timer/pause"): ROLES(
-        UserRole.owner, UserRole.hr_admin, UserRole.manager
-    ),
-    ("POST", "/api/v1/projects/time/timer/resume"): ROLES(
-        UserRole.owner, UserRole.hr_admin, UserRole.manager
-    ),
-    ("POST", "/api/v1/projects/time/timer/stop"): ROLES(
-        UserRole.owner, UserRole.hr_admin, UserRole.manager
-    ),
+    ("POST", "/api/v1/projects/time/timer/start"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/time/timer/pause"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/time/timer/resume"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/time/timer/stop"): AUTHENTICATED,
     ("GET", "/api/v1/projects/time/weekly-grid"): AUTHENTICATED,
-    ("POST", "/api/v1/projects/time/weekly-grid"): ROLES(
-        UserRole.owner, UserRole.hr_admin, UserRole.manager
-    ),
-    ("POST", "/api/v1/projects/time/weekly-grid/copy-previous"): ROLES(
-        UserRole.owner, UserRole.hr_admin, UserRole.manager
-    ),
+    ("POST", "/api/v1/projects/time/weekly-grid"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/time/weekly-grid/copy-previous"): AUTHENTICATED,
     ("GET", "/api/v1/projects/time/utilization"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("POST", "/api/v1/projects/time/utilization/rebalance"): ROLES(
         UserRole.owner, UserRole.hr_admin
@@ -922,9 +910,9 @@ POLICY: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/projects/time/plan-vs-actual"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("GET", "/api/v1/projects/issues"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("POST", "/api/v1/projects/issues"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("POST", "/api/v1/projects/client-users"): AUTHENTICATED,
-    ("POST", "/api/v1/projects/client-users/{client_user_id}/deactivate"): AUTHENTICATED,
-    ("POST", "/api/v1/projects/client-users/{client_user_id}/projects"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/client-users"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/projects/client-users/{client_user_id}/deactivate"): ROLES(UserRole.owner),
+    ("POST", "/api/v1/projects/client-users/{client_user_id}/projects"): ROLES(UserRole.owner),
     ("GET", "/api/v1/projects/portal/projects"): AUTHENTICATED,
     ("GET", "/api/v1/projects/portal/projects/{project_id}/tasks"): AUTHENTICATED,
     ("GET", "/api/v1/projects/portal/projects/{project_id}/milestones"): AUTHENTICATED,
@@ -934,7 +922,7 @@ POLICY: dict[tuple[str, str], Any] = {
     ),
     ("POST", "/api/v1/projects/{project_id}/baselines"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("GET", "/api/v1/projects/{project_id}/baselines"): ROLES(UserRole.owner, UserRole.hr_admin),
-    ("POST", "/api/v1/projects/workflow-rules"): AUTHENTICATED,
+    ("POST", "/api/v1/projects/workflow-rules"): ROLES(UserRole.owner),
     ("GET", "/api/v1/projects/workflow-rules"): ROLES(UserRole.owner, UserRole.hr_admin),
     ("GET", "/api/v1/search"): AUTHENTICATED,
     ("GET", "/api/v1/shifts"): AUTHENTICATED,

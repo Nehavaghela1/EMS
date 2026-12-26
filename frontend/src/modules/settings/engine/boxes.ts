@@ -28,7 +28,6 @@ export const boxPath = (box: string, page?: string) =>
   page ? `/settings/box/${box}/${page}` : `/settings/box/${box}`;
 
 export const TIMESHEET_SETTINGS_KEYS = [
-  "timesheet.entry_frequency",
   "timesheet.min_granularity_minutes",
   "timesheet.max_hours_per_day",
   "timesheet.max_hours_per_week",
@@ -37,12 +36,8 @@ export const TIMESHEET_SETTINGS_KEYS = [
   "timesheet.mandatory_description",
   "timesheet.timer_idle_limit_minutes",
   "timesheet.second_start_behavior",
-  "timesheet.approval_chain",
-  "timesheet.approval_escalation_days",
   "timesheet.billable_by_default",
   "timesheet.overtime_from_timesheet",
   "timesheet.utilization_optimal_min_pct",
   "timesheet.utilization_optimal_max_pct",
-  "timesheet.reminder_schedule",
-  "timesheet.auto_lock_after_days",
 ] as const;

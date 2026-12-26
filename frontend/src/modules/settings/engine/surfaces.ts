@@ -1,10 +1,5 @@
 export type SettingsSurface = "employee" | "manager" | "hr" | "admin";
 
-export const NAV_SETTINGS_KEYS = [
-  "nav.company_customisation",
-  "nav.personal_customisation",
-] as const;
-
 export interface SurfaceMeta {
   id: SettingsSurface;
   label: string;

@@ -1,14 +1,17 @@
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundError, ValidationError
-from app.core.settings_catalogue import SETTINGS
-from app.modules.hr.models import Employee
-from app.modules.projects.models import Project, RunningTimer, Task, TimeEntry
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.time import utcnow
+from app.core.timezone import company_today
+from app.modules.identity.models import User
+from app.modules.projects.models import RunningTimer, Task
+from app.modules.projects.time_repository import ProjectTimeRepository
 from app.modules.projects.time_schemas import (
     EmployeeUtilizationRow,
     IssueCreateRequest,
@@ -23,7 +26,62 @@ from app.modules.projects.time_schemas import (
     WeeklyGridRow,
 )
 
+if TYPE_CHECKING:
+    from app.modules.projects.service import ProjectService
+
 TWO_PLACES = Decimal("0.01")
+MINUTES_PER_HOUR = Decimal(60)
+
+
+@dataclass(frozen=True)
+class TimesheetRules:
+    """Package 25, phase 2: the timesheet settings that decide whether time may be logged.
+    Read from the company's settings, never the catalogue default alone."""
+
+    allow_future_dates: bool
+    lookback_days: int
+    description_required: bool
+    granularity_minutes: int
+    max_per_day: Decimal
+    max_per_week: Decimal
+    billable_by_default: bool
+
+    @classmethod
+    def of(cls, values: dict[str, Any]) -> "TimesheetRules":
+        return cls(
+            allow_future_dates=bool(values["timesheet.allow_future_dates"]),
+            lookback_days=int(values["timesheet.edit_lookback_days"]),
+            description_required=bool(values["timesheet.mandatory_description"]),
+            granularity_minutes=int(values["timesheet.min_granularity_minutes"]),
+            max_per_day=Decimal(str(values["timesheet.max_hours_per_day"])),
+            max_per_week=Decimal(str(values["timesheet.max_hours_per_week"])),
+            billable_by_default=bool(values["timesheet.billable_by_default"]),
+        )
+
+    def check_date(self, on: date, today: date) -> None:
+        if on > today and not self.allow_future_dates:
+            raise ValidationError("Time entry date cannot be in the future.")
+        if (today - on).days > self.lookback_days:
+            raise ValidationError(
+                f"Time entry date cannot be older than {self.lookback_days} days."
+            )
+
+    def check_description(self, text: str | None) -> str | None:
+        desc = (text or "").strip()
+        if len(desc) > 500:
+            raise ValidationError("Description must be at most 500 characters.")
+        if not desc:
+            if self.description_required:
+                raise ValidationError("Description must be between 1 and 500 characters.")
+            return None
+        return desc
+
+    def check_hours(self, hours: Decimal) -> None:
+        if hours <= Decimal("0.00") or hours > Decimal("24.00"):
+            raise ValidationError("Hours must be greater than 0 and at most 24.")
+        minutes = (hours * MINUTES_PER_HOUR).quantize(Decimal(1), ROUND_HALF_UP)
+        if self.granularity_minutes > 1 and minutes % self.granularity_minutes:
+            raise ValidationError(f"Hours must be in steps of {self.granularity_minutes} minutes.")
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -63,7 +121,8 @@ def should_auto_stop(
 def seconds_to_billable_hours(total_seconds: int, min_granularity_minutes: int = 1) -> Decimal:
     """Convert seconds to Decimal hours rounded to 2 decimal places (ROUND_HALF_UP)."""
     if total_seconds <= 0:
-        return Decimal("0.01")
+        # A timer stopped at once still logs one step, never a sliver below it.
+        total_seconds = 1
     granularity_sec = max(1, min_granularity_minutes) * 60
     if min_granularity_minutes > 1:
         # Round up to nearest granularity block if > 0
@@ -120,82 +179,35 @@ def check_daily_weekly_limits(
 
 
 class ProjectTimeService:
-    def __init__(self, db: AsyncSession):
+    """The timer, weekly grid, utilization, plan-vs-actual and issues (Projects pass 2).
+
+    Package 25, phase 2: these routes queried an async session that never existed, so
+    every one answered 500. Now sync. Writes go through ``ProjectService`` so the timer
+    and the grid obey exactly the rules a manual time entry does (membership, locked
+    entries, the timesheet settings), and reads honour the company's settings."""
+
+    def __init__(self, db: Session):
         self.db = db
+        self.repo = ProjectTimeRepository(db)
 
-    async def _get_setting(self, company_id: uuid.UUID, key: str):
-        spec = SETTINGS.get(key)
-        return spec.default if spec else None
+    def _projects(self) -> "ProjectService":
+        from app.modules.projects.service import ProjectService
 
-    async def _get_timer_row(
-        self, company_id: uuid.UUID, user_id: uuid.UUID
-    ) -> RunningTimer | None:
-        res = await self.db.execute(
-            select(RunningTimer).where(
-                and_(
-                    RunningTimer.company_id == company_id,
-                    RunningTimer.user_id == user_id,
-                    RunningTimer.deleted_at.is_(None),
-                )
-            )
-        )
-        return res.scalar_one_or_none()
+        return ProjectService(self.db)
 
-    async def _finalize_timer(
-        self,
-        timer: RunningTimer,
-        now: datetime,
-        is_auto_stopped: bool = False,
-        idle_limit_minutes: int | None = None,
-    ) -> TimeEntry:
-        if is_auto_stopped and idle_limit_minutes is not None:
-            total_seconds = timer.accumulated_seconds + (idle_limit_minutes * 60)
-        else:
-            total_seconds = compute_elapsed_seconds(
-                timer.started_at, timer.accumulated_seconds, timer.paused_at, now
-            )
-        granularity = await self._get_setting(timer.company_id, "timesheet.min_granularity_minutes")
-        billable_default = await self._get_setting(
-            timer.company_id, "timesheet.billable_by_default"
-        )
-        hours = seconds_to_billable_hours(total_seconds, int(granularity or 1))
-        entry = TimeEntry(
-            company_id=timer.company_id,
-            task_id=timer.task_id,
-            project_id=timer.project_id,
-            employee_id=timer.employee_id,
-            date=_ensure_utc(now).date(),
-            hours=hours,
-            description=timer.pause_note,
-            is_billable=bool(billable_default if billable_default is not None else True),
-            status="draft",
-            is_auto_stopped=is_auto_stopped,
-            pause_note=timer.pause_note,
-        )
-        self.db.add(entry)
-        await self.db.delete(timer)
-        await self.db.flush()
-        return entry
+    def _values(self, company_id: uuid.UUID) -> dict[str, Any]:
+        return self._projects().settings_values(company_id)
 
-    async def get_running_timer(
-        self, company_id: uuid.UUID, user_id: uuid.UUID, now: datetime | None = None
-    ) -> RunningTimerResponse | None:
-        now = now or datetime.now(UTC)
-        timer = await self._get_timer_row(company_id, user_id)
-        if not timer:
-            return None
-        idle_limit = int(
-            await self._get_setting(company_id, "timesheet.timer_idle_limit_minutes") or 480
-        )
-        if should_auto_stop(timer.started_at, timer.paused_at, idle_limit, now):
-            await self._finalize_timer(
-                timer, now, is_auto_stopped=True, idle_limit_minutes=idle_limit
-            )
-            await self.db.commit()
-            return None
-        elapsed = compute_elapsed_seconds(
-            timer.started_at, timer.accumulated_seconds, timer.paused_at, now
-        )
+    def employee_for(self, actor: User) -> uuid.UUID:
+        emp = self.repo.employee_for_user(actor.company_id, actor.id)
+        if emp is None:
+            raise NotFoundError("Employee profile not found for current user")
+        return emp.id
+
+    # --- the timer ------------------------------------------------------------------
+
+    @staticmethod
+    def _timer_out(timer: RunningTimer, elapsed: int) -> RunningTimerResponse:
         return RunningTimerResponse(
             id=timer.id,
             company_id=timer.company_id,
@@ -211,67 +223,113 @@ class ProjectTimeService:
             elapsed_seconds=elapsed,
         )
 
-    async def start_timer(
+    def _finalize(
         self,
-        company_id: uuid.UUID,
-        user_id: uuid.UUID,
-        employee_id: uuid.UUID,
-        task_id: uuid.UUID,
-        now: datetime | None = None,
-    ) -> RunningTimerResponse:
-        now = now or datetime.now(UTC)
-        task_res = await self.db.execute(
-            select(Task).where(and_(Task.id == task_id, Task.company_id == company_id))
-        )
-        task = task_res.scalar_one_or_none()
-        if not task:
-            raise NotFoundError("Task not found")
+        actor: User,
+        timer: RunningTimer,
+        now: datetime,
+        values: dict[str, Any],
+        auto_stopped: bool = False,
+    ) -> uuid.UUID:
+        """Turn the timer into a draft time entry through the manual-entry rules, and
+        delete the timer in the same commit. A refused entry keeps the timer."""
+        from app.modules.projects.schemas import TimeEntryCreate
 
-        existing = await self._get_timer_row(company_id, user_id)
+        idle = int(values["timesheet.timer_idle_limit_minutes"])
+        if auto_stopped:
+            total = timer.accumulated_seconds + idle * 60
+        else:
+            total = compute_elapsed_seconds(
+                timer.started_at, timer.accumulated_seconds, timer.paused_at, now
+            )
+        hours = seconds_to_billable_hours(total, int(values["timesheet.min_granularity_minutes"]))
+        task = self.repo.task(timer.company_id, timer.task_id) if timer.task_id else None
+        note = (timer.pause_note or "").strip()
+        description = note or (f"Timer: {task.title}" if task else "Timer")
+        self.repo.delete(timer)
+        created = self._projects().create_time_entry(
+            timer.company_id,
+            timer.employee_id,
+            TimeEntryCreate(
+                project_id=timer.project_id,
+                task_id=timer.task_id,
+                date=company_today(self.db, timer.company_id, now=now),
+                hours=hours,
+                description=description[:500],
+                is_billable=None,
+                overtime_multiplier=None,
+            ),
+            actor=actor,
+        )
+        if auto_stopped or note:
+            entry = self._projects().repo.get_time_entry_by_id(timer.company_id, created.id)
+            if entry is not None:
+                entry.is_auto_stopped = auto_stopped
+                entry.pause_note = note or None
+                self.db.commit()
+        return created.id
+
+    def get_running_timer(
+        self, actor: User, now: datetime | None = None
+    ) -> RunningTimerResponse | None:
+        now = now or utcnow()
+        timer = self.repo.timer_for_user(actor.company_id, actor.id)
+        if not timer:
+            return None
+        values = self._values(actor.company_id)
+        idle = int(values["timesheet.timer_idle_limit_minutes"])
+        if should_auto_stop(timer.started_at, timer.paused_at, idle, now):
+            self._finalize(actor, timer, now, values, auto_stopped=True)
+            return None
+        return self._timer_out(
+            timer,
+            compute_elapsed_seconds(
+                timer.started_at, timer.accumulated_seconds, timer.paused_at, now
+            ),
+        )
+
+    def start_timer(
+        self, actor: User, task_id: uuid.UUID, now: datetime | None = None
+    ) -> RunningTimerResponse:
+        now = now or utcnow()
+        employee_id = self.employee_for(actor)
+        task = self.repo.task(actor.company_id, task_id)
+        if task is None:
+            raise NotFoundError("Task not found")
+        # The same rules as logging the time by hand, checked now rather than at stop.
+        self._projects().assert_may_log(
+            actor.company_id, employee_id, task.project_id, task.id, actor
+        )
+        existing = self.repo.timer_for_user(actor.company_id, actor.id)
         if existing:
-            behavior = await self._get_setting(company_id, "timesheet.second_start_behavior")
-            if behavior == "refuse":
-                raise ValidationError(
+            values = self._values(actor.company_id)
+            if values["timesheet.second_start_behavior"] == "refuse":
+                raise ConflictError(
                     "Another timer is already running. Stop it before starting a new one."
                 )
-            await self._finalize_timer(existing, now, is_auto_stopped=False)
-
+            self._finalize(actor, existing, now, values)
         timer = RunningTimer(
-            company_id=company_id,
-            user_id=user_id,
+            company_id=actor.company_id,
+            user_id=actor.id,
             employee_id=employee_id,
             project_id=task.project_id,
             task_id=task.id,
             started_at=now,
             accumulated_seconds=0,
+            # The running_timers migration gave these no database default.
+            created_at=now,
+            updated_at=now,
         )
-        self.db.add(timer)
-        await self.db.commit()
-        await self.db.refresh(timer)
-        return RunningTimerResponse(
-            id=timer.id,
-            company_id=timer.company_id,
-            user_id=timer.user_id,
-            employee_id=timer.employee_id,
-            project_id=timer.project_id,
-            task_id=timer.task_id,
-            started_at=timer.started_at,
-            accumulated_seconds=0,
-            paused_at=None,
-            pause_note=None,
-            is_paused=False,
-            elapsed_seconds=0,
-        )
+        self.repo.add(timer)
+        self.db.commit()
+        self.db.refresh(timer)
+        return self._timer_out(timer, 0)
 
-    async def pause_timer(
-        self,
-        company_id: uuid.UUID,
-        user_id: uuid.UUID,
-        pause_note: str | None = None,
-        now: datetime | None = None,
+    def pause_timer(
+        self, actor: User, pause_note: str | None = None, now: datetime | None = None
     ) -> RunningTimerResponse:
-        now = now or datetime.now(UTC)
-        timer = await self._get_timer_row(company_id, user_id)
+        now = now or utcnow()
+        timer = self.repo.timer_for_user(actor.company_id, actor.id)
         if not timer:
             raise NotFoundError("No running timer found")
         if timer.paused_at is None:
@@ -281,65 +339,33 @@ class ProjectTimeService:
             timer.paused_at = now
         if pause_note is not None:
             timer.pause_note = pause_note
-        await self.db.commit()
-        await self.db.refresh(timer)
-        return RunningTimerResponse(
-            id=timer.id,
-            company_id=timer.company_id,
-            user_id=timer.user_id,
-            employee_id=timer.employee_id,
-            project_id=timer.project_id,
-            task_id=timer.task_id,
-            started_at=timer.started_at,
-            accumulated_seconds=timer.accumulated_seconds,
-            paused_at=timer.paused_at,
-            pause_note=timer.pause_note,
-            is_paused=True,
-            elapsed_seconds=timer.accumulated_seconds,
-        )
+        self.db.commit()
+        self.db.refresh(timer)
+        return self._timer_out(timer, timer.accumulated_seconds)
 
-    async def resume_timer(
-        self, company_id: uuid.UUID, user_id: uuid.UUID, now: datetime | None = None
-    ) -> RunningTimerResponse:
-        now = now or datetime.now(UTC)
-        timer = await self._get_timer_row(company_id, user_id)
+    def resume_timer(self, actor: User, now: datetime | None = None) -> RunningTimerResponse:
+        now = now or utcnow()
+        timer = self.repo.timer_for_user(actor.company_id, actor.id)
         if not timer:
             raise NotFoundError("No running timer found")
         if timer.paused_at is not None:
             timer.paused_at = None
             timer.started_at = now
-        await self.db.commit()
-        await self.db.refresh(timer)
-        return RunningTimerResponse(
-            id=timer.id,
-            company_id=timer.company_id,
-            user_id=timer.user_id,
-            employee_id=timer.employee_id,
-            project_id=timer.project_id,
-            task_id=timer.task_id,
-            started_at=timer.started_at,
-            accumulated_seconds=timer.accumulated_seconds,
-            paused_at=None,
-            pause_note=timer.pause_note,
-            is_paused=False,
-            elapsed_seconds=timer.accumulated_seconds,
-        )
+        self.db.commit()
+        self.db.refresh(timer)
+        return self._timer_out(timer, timer.accumulated_seconds)
 
-    async def stop_timer(
-        self, company_id: uuid.UUID, user_id: uuid.UUID, now: datetime | None = None
-    ) -> TimerStopResponse:
-        now = now or datetime.now(UTC)
-        timer = await self._get_timer_row(company_id, user_id)
+    def stop_timer(self, actor: User, now: datetime | None = None) -> TimerStopResponse:
+        now = now or utcnow()
+        timer = self.repo.timer_for_user(actor.company_id, actor.id)
         if not timer:
             raise NotFoundError("No running timer found")
-        idle_limit = int(
-            await self._get_setting(company_id, "timesheet.timer_idle_limit_minutes") or 480
-        )
-        auto = should_auto_stop(timer.started_at, timer.paused_at, idle_limit, now)
-        entry = await self._finalize_timer(
-            timer, now, is_auto_stopped=auto, idle_limit_minutes=idle_limit if auto else None
-        )
-        await self.db.commit()
+        values = self._values(actor.company_id)
+        idle = int(values["timesheet.timer_idle_limit_minutes"])
+        auto = should_auto_stop(timer.started_at, timer.paused_at, idle, now)
+        entry_id = self._finalize(actor, timer, now, values, auto_stopped=auto)
+        entry = self._projects().repo.get_time_entry_by_id(actor.company_id, entry_id)
+        assert entry is not None
         return TimerStopResponse(
             time_entry_id=entry.id,
             hours=entry.hours,
@@ -347,27 +373,16 @@ class ProjectTimeService:
             pause_note=entry.pause_note,
         )
 
-    async def get_weekly_grid(
-        self, company_id: uuid.UUID, employee_id: uuid.UUID, week_start: date
-    ) -> WeeklyGridResponse:
+    # --- the weekly grid ------------------------------------------------------------
+
+    def get_weekly_grid(self, actor: User, week_start: date) -> WeeklyGridResponse:
+        employee_id = self.employee_for(actor)
         dates = [week_start + timedelta(days=i) for i in range(7)]
-        week_end = dates[-1]
-        res = await self.db.execute(
-            select(TimeEntry, Task, Project)
-            .join(Task, TimeEntry.task_id == Task.id)
-            .join(Project, TimeEntry.project_id == Project.id)
-            .where(
-                and_(
-                    TimeEntry.company_id == company_id,
-                    TimeEntry.employee_id == employee_id,
-                    TimeEntry.date >= week_start,
-                    TimeEntry.date <= week_end,
-                )
-            )
-        )
         rows_map: dict[uuid.UUID, WeeklyGridRow] = {}
         col_totals: dict[str, Decimal] = {d.isoformat(): Decimal("0.00") for d in dates}
-        for entry, task, project in res.all():
+        for entry, task, project in self.repo.grid_rows(
+            actor.company_id, employee_id, week_start, dates[-1]
+        ):
             if task.id not in rows_map:
                 rows_map[task.id] = WeeklyGridRow(
                     task_id=task.id,
@@ -377,166 +392,158 @@ class ProjectTimeService:
                     days={d.isoformat(): Decimal("0.00") for d in dates},
                     row_total=Decimal("0.00"),
                 )
-            d_key = entry.date.isoformat()
-            rows_map[task.id].days[d_key] = (rows_map[task.id].days[d_key] + entry.hours).quantize(
-                TWO_PLACES, rounding=ROUND_HALF_UP
-            )
-            rows_map[task.id].row_total = (rows_map[task.id].row_total + entry.hours).quantize(
-                TWO_PLACES, rounding=ROUND_HALF_UP
-            )
-            col_totals[d_key] = (col_totals[d_key] + entry.hours).quantize(
-                TWO_PLACES, rounding=ROUND_HALF_UP
-            )
-        grand_total = sum(col_totals.values(), Decimal("0.00")).quantize(
-            TWO_PLACES, rounding=ROUND_HALF_UP
-        )
+            key = entry.date.isoformat()
+            row = rows_map[task.id]
+            row.days[key] = (row.days[key] + entry.hours).quantize(TWO_PLACES, ROUND_HALF_UP)
+            row.row_total = (row.row_total + entry.hours).quantize(TWO_PLACES, ROUND_HALF_UP)
+            col_totals[key] = (col_totals[key] + entry.hours).quantize(TWO_PLACES, ROUND_HALF_UP)
         return WeeklyGridResponse(
             week_start=week_start,
-            week_end=week_end,
+            week_end=dates[-1],
             dates=dates,
             rows=list(rows_map.values()),
             column_totals=col_totals,
-            grand_total=grand_total,
+            grand_total=sum(col_totals.values(), Decimal("0.00")).quantize(
+                TWO_PLACES, ROUND_HALF_UP
+            ),
         )
 
-    async def save_weekly_grid(
-        self,
-        company_id: uuid.UUID,
-        employee_id: uuid.UUID,
-        week_start: date,
-        cells: list[WeeklyGridCellInput],
+    def save_weekly_grid(
+        self, actor: User, week_start: date, cells: list[WeeklyGridCellInput]
     ) -> WeeklyGridResponse:
-        max_daily = Decimal(
-            str(await self._get_setting(company_id, "timesheet.max_hours_per_day") or "12.00")
-        )
-        max_weekly = Decimal(
-            str(await self._get_setting(company_id, "timesheet.max_hours_per_week") or "60.00")
-        )
-        day_sums: dict[date, Decimal] = {}
-        week_sum = Decimal("0.00")
-        for cell in cells:
-            day_sums[cell.entry_date] = day_sums.get(cell.entry_date, Decimal("0.00")) + cell.hours
-            week_sum += cell.hours
-        for _d, d_total in day_sums.items():
-            check_daily_weekly_limits(d_total, week_sum, max_daily, max_weekly)
+        """Every cell passes the manual-entry rules. The whole grid is checked before
+        anything is written, so a refused cell never leaves half a week saved."""
+        from app.modules.projects.schemas import TimeEntryCreate, TimeEntryUpdate
 
+        company_id = actor.company_id
+        employee_id = self.employee_for(actor)
+        projects = self._projects()
+        rules = TimesheetRules.of(projects.settings_values(company_id))
+        today = company_today(self.db, company_id, now=utcnow())
+        week_end = week_start + timedelta(days=6)
+        existing = {
+            (e.task_id, e.date): e
+            for e in self.repo.entries_between(company_id, employee_id, week_start, week_end)
+        }
+        plan: list[tuple[WeeklyGridCellInput, Task]] = []
+        new_hours: dict[date, Decimal] = {}
+        replaced: set[uuid.UUID] = set()
         for cell in cells:
             if cell.hours <= Decimal("0"):
                 continue
-            task_res = await self.db.execute(
-                select(Task).where(and_(Task.id == cell.task_id, Task.company_id == company_id))
-            )
-            task = task_res.scalar_one_or_none()
-            if not task:
-                raise NotFoundError(f"Task {cell.task_id} not found")
-            existing_res = await self.db.execute(
-                select(TimeEntry).where(
-                    and_(
-                        TimeEntry.company_id == company_id,
-                        TimeEntry.employee_id == employee_id,
-                        TimeEntry.task_id == cell.task_id,
-                        TimeEntry.date == cell.entry_date,
+            if not week_start <= cell.entry_date <= week_end:
+                raise ValidationError("Every cell must fall inside the week being saved.")
+            task = self.repo.task(company_id, cell.task_id)
+            if task is None:
+                raise NotFoundError("Task not found.")
+            projects.assert_may_log(company_id, employee_id, task.project_id, task.id, actor)
+            rules.check_date(cell.entry_date, today)
+            rules.check_hours(cell.hours)
+            rules.check_description(cell.description)
+            old = existing.get((task.id, cell.entry_date))
+            if old is not None:
+                if old.status in ("approved", "submitted"):
+                    raise ConflictError(
+                        f"The {cell.entry_date} entry on {task.title} is {old.status} and "
+                        "cannot be changed here."
                     )
-                )
+                replaced.add(old.id)
+            new_hours[cell.entry_date] = new_hours.get(cell.entry_date, Decimal("0")) + cell.hours
+            plan.append((cell, task))
+        counted = [
+            e
+            for e in self.repo.entries_between(
+                company_id,
+                employee_id,
+                week_start - timedelta(days=week_start.weekday()),
+                week_end + timedelta(days=6),
             )
-            entry = existing_res.scalar_one_or_none()
-            if entry:
-                entry.hours = cell.hours
-                entry.is_billable = cell.is_billable
-                if cell.description is not None:
-                    entry.description = cell.description
+            if e.status != "rejected" and e.id not in replaced
+        ]
+        week_total = sum((e.hours for e in counted if week_start <= e.date <= week_end), Decimal(0))
+        week_total += sum(new_hours.values(), Decimal(0))
+        for day, hours in new_hours.items():
+            day_total = sum((e.hours for e in counted if e.date == day), Decimal(0)) + hours
+            check_daily_weekly_limits(day_total, week_total, rules.max_per_day, rules.max_per_week)
+        for cell, task in plan:
+            old = existing.get((task.id, cell.entry_date))
+            if old is not None:
+                projects.update_time_entry(
+                    company_id,
+                    old.id,
+                    employee_id,
+                    TimeEntryUpdate(
+                        hours=cell.hours,
+                        is_billable=cell.is_billable,
+                        description=cell.description,
+                        status=None,
+                        overtime_multiplier=None,
+                    ),
+                    actor=actor,
+                )
             else:
-                self.db.add(
-                    TimeEntry(
-                        company_id=company_id,
-                        task_id=task.id,
+                projects.create_time_entry(
+                    company_id,
+                    employee_id,
+                    TimeEntryCreate(
                         project_id=task.project_id,
-                        employee_id=employee_id,
+                        task_id=task.id,
                         date=cell.entry_date,
                         hours=cell.hours,
                         description=cell.description,
                         is_billable=cell.is_billable,
-                        status="draft",
-                    )
+                        overtime_multiplier=None,
+                    ),
+                    actor=actor,
                 )
-        await self.db.commit()
-        return await self.get_weekly_grid(company_id, employee_id, week_start)
+        return self.get_weekly_grid(actor, week_start)
 
-    async def copy_previous_week(
-        self, company_id: uuid.UUID, employee_id: uuid.UUID, target_week_start: date
-    ) -> list[dict]:
+    def copy_previous_week(self, actor: User, target_week_start: date) -> list[dict]:
+        employee_id = self.employee_for(actor)
         prev_start = target_week_start - timedelta(days=7)
-        prev_end = prev_start + timedelta(days=6)
-        res = await self.db.execute(
-            select(Task.id, Task.title, Project.id, Project.name)
-            .join(TimeEntry, TimeEntry.task_id == Task.id)
-            .join(Project, TimeEntry.project_id == Project.id)
-            .where(
-                and_(
-                    TimeEntry.company_id == company_id,
-                    TimeEntry.employee_id == employee_id,
-                    TimeEntry.date >= prev_start,
-                    TimeEntry.date <= prev_end,
-                )
-            )
-            .distinct()
-        )
         return [
             {
-                "task_id": str(row[0]),
-                "task_title": row[1],
-                "project_id": str(row[2]),
-                "project_name": row[3],
+                "task_id": str(task_id),
+                "task_title": title,
+                "project_id": str(project_id),
+                "project_name": project_name,
             }
-            for row in res.all()
+            for task_id, title, project_id, project_name in self.repo.tasks_logged_between(
+                actor.company_id, employee_id, prev_start, prev_start + timedelta(days=6)
+            )
         ]
 
-    async def get_utilization(
+    # --- utilization and plan vs actual (company scope) ------------------------------
+
+    def get_utilization(
         self, company_id: uuid.UUID, start_date: date, end_date: date
     ) -> UtilizationResponse:
-        opt_min = int(
-            await self._get_setting(company_id, "timesheet.utilization_optimal_min_pct") or 70
-        )
-        opt_max = int(
-            await self._get_setting(company_id, "timesheet.utilization_optimal_max_pct") or 95
-        )
-        # Capacity: 8h per working day (Mon-Fri) in range, matching standard attendance work week
+        if end_date < start_date:
+            raise ValidationError("The end date must be on or after the start date.")
+        if (end_date - start_date).days > 366:
+            raise ValidationError("Choose a range of at most a year.")
+        values = self._values(company_id)
+        opt_min = int(values["timesheet.utilization_optimal_min_pct"])
+        opt_max = int(values["timesheet.utilization_optimal_max_pct"])
+        # Capacity: the company's full-day hours on each working day (its weekly offs
+        # excluded), not a fixed 8 hours Monday to Friday.
+        day_hours = Decimal(str(values["attendance.full_day_hours"]))
+        offs = {int(d) for d in (values["attendance.weekend_days"] or [])}
         working_days = sum(
             1
             for i in range((end_date - start_date).days + 1)
-            if (start_date + timedelta(days=i)).weekday() < 5
+            if (start_date + timedelta(days=i)).weekday() not in offs
         )
-        capacity = Decimal(working_days * 8).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-
-        emp_res = await self.db.execute(
-            select(Employee).where(
-                and_(Employee.company_id == company_id, Employee.deleted_at.is_(None))
-            )
-        )
-        employees = emp_res.scalars().all()
-
-        entry_res = await self.db.execute(
-            select(TimeEntry).where(
-                and_(
-                    TimeEntry.company_id == company_id,
-                    TimeEntry.date >= start_date,
-                    TimeEntry.date <= end_date,
-                )
-            )
-        )
+        capacity = (day_hours * working_days).quantize(TWO_PLACES, ROUND_HALF_UP)
         logged_by_emp: dict[uuid.UUID, Decimal] = {}
-        for entry in entry_res.scalars().all():
+        for entry in self.repo.company_entries_between(company_id, start_date, end_date):
             logged_by_emp[entry.employee_id] = (
                 logged_by_emp.get(entry.employee_id, Decimal("0.00")) + entry.hours
             )
-
         rows: list[EmployeeUtilizationRow] = []
-        for emp in employees:
-            logged = logged_by_emp.get(emp.id, Decimal("0.00")).quantize(
-                TWO_PLACES, rounding=ROUND_HALF_UP
-            )
+        for emp in self.repo.active_employees(company_id):
+            logged = logged_by_emp.get(emp.id, Decimal("0.00")).quantize(TWO_PLACES, ROUND_HALF_UP)
             pct = compute_utilization_pct(logged, capacity)
-            status = classify_utilization(pct, opt_min, opt_max)
             rows.append(
                 EmployeeUtilizationRow(
                     employee_id=emp.id,
@@ -544,7 +551,7 @@ class ProjectTimeService:
                     capacity_hours=capacity,
                     logged_hours=logged,
                     utilization_pct=pct,
-                    status=status,
+                    status=classify_utilization(pct, opt_min, opt_max),
                 )
             )
         return UtilizationResponse(
@@ -555,102 +562,75 @@ class ProjectTimeService:
             rows=rows,
         )
 
-    async def rebalance_task(
+    def rebalance_task(
         self,
-        company_id: uuid.UUID,
+        actor: User,
         task_id: uuid.UUID,
         target_employee_id: uuid.UUID,
         start_date: date,
         end_date: date,
     ) -> UtilizationResponse:
-        task_res = await self.db.execute(
-            select(Task).where(and_(Task.id == task_id, Task.company_id == company_id))
-        )
-        task = task_res.scalar_one_or_none()
+        company_id = actor.company_id
+        task = self.repo.task(company_id, task_id)
         if not task:
             raise NotFoundError("Task not found")
-
-        emp_res = await self.db.execute(
-            select(Employee).where(
-                and_(
-                    Employee.id == target_employee_id,
-                    Employee.company_id == company_id,
-                    Employee.deleted_at.is_(None),
-                )
-            )
-        )
-        if not emp_res.scalar_one_or_none():
+        target = self.repo.employee(company_id, target_employee_id)
+        if target is None:
             raise NotFoundError("Target employee not found")
-
-        util = await self.get_utilization(company_id, start_date, end_date)
+        project = self.repo.project(company_id, task.project_id)
+        if project is None:
+            raise NotFoundError("Task not found")
+        if project.manager_id != target.id and not self.repo.is_member(
+            company_id, project.id, target.id
+        ):
+            raise ValidationError("The person must be a member of the task's project.")
+        util = self.get_utilization(company_id, start_date, end_date)
         target_row = next((r for r in util.rows if r.employee_id == target_employee_id), None)
         task_hours = Decimal(str(task.estimated_hours or "0.00"))
         if target_row and target_row.capacity_hours > Decimal("0"):
-            projected_pct = compute_utilization_pct(
+            projected = compute_utilization_pct(
                 target_row.logged_hours + task_hours, target_row.capacity_hours
             )
-            if projected_pct > Decimal(util.optimal_max_pct):
+            if projected > Decimal(util.optimal_max_pct):
                 raise ValidationError(
-                    f"Rebalancing would push {target_row.employee_name} to {projected_pct}% "
+                    f"Rebalancing would push {target_row.employee_name} to {projected}% "
                     f"(exceeds optimal limit of {util.optimal_max_pct}%)"
                 )
-
         task.assigned_to = target_employee_id
-        await self.db.commit()
-        return await self.get_utilization(company_id, start_date, end_date)
+        self.db.commit()
+        return self.get_utilization(company_id, start_date, end_date)
 
-    async def get_plan_vs_actual(
+    def get_plan_vs_actual(
         self, company_id: uuid.UUID, project_id: uuid.UUID | None = None
     ) -> PlanVsActualResponse:
-        task_q = (
-            select(Task, Project)
-            .join(Project, Task.project_id == Project.id)
-            .where(Task.company_id == company_id)
-        )
-        if project_id:
-            task_q = task_q.where(Task.project_id == project_id)
-        tasks_res = await self.db.execute(task_q)
-        tasks_all = tasks_res.all()
-
-        entry_q = select(TimeEntry).where(TimeEntry.company_id == company_id)
-        if project_id:
-            entry_q = entry_q.where(TimeEntry.project_id == project_id)
-        entries = (await self.db.execute(entry_q)).scalars().all()
-
+        zero = Decimal("0.00")
         actual_by_task: dict[uuid.UUID, Decimal] = {}
         actual_by_project: dict[uuid.UUID, Decimal] = {}
         actual_by_person: dict[uuid.UUID, Decimal] = {}
-        for e in entries:
+        for e in self.repo.entries_for(company_id, project_id):
             if e.task_id:
-                actual_by_task[e.task_id] = actual_by_task.get(e.task_id, Decimal("0.00")) + e.hours
-            actual_by_project[e.project_id] = (
-                actual_by_project.get(e.project_id, Decimal("0.00")) + e.hours
-            )
-            actual_by_person[e.employee_id] = (
-                actual_by_person.get(e.employee_id, Decimal("0.00")) + e.hours
-            )
+                actual_by_task[e.task_id] = actual_by_task.get(e.task_id, zero) + e.hours
+            actual_by_project[e.project_id] = actual_by_project.get(e.project_id, zero) + e.hours
+            actual_by_person[e.employee_id] = actual_by_person.get(e.employee_id, zero) + e.hours
 
         by_task: list[PlanVsActualRow] = []
         planned_by_project: dict[uuid.UUID, Decimal] = {}
         project_names: dict[uuid.UUID, str] = {}
         planned_by_person: dict[uuid.UUID, Decimal] = {}
-        total_planned = Decimal("0.00")
-        total_actual = Decimal("0.00")
-
-        for task, proj in tasks_all:
+        total_planned = zero
+        total_actual = zero
+        for task, proj in self.repo.tasks_with_projects(company_id, project_id):
             planned = Decimal(str(task.estimated_hours or "0.00")).quantize(
-                TWO_PLACES, rounding=ROUND_HALF_UP
+                TWO_PLACES, ROUND_HALF_UP
             )
-            actual = actual_by_task.get(task.id, Decimal("0.00")).quantize(
-                TWO_PLACES, rounding=ROUND_HALF_UP
-            )
+            actual = actual_by_task.get(task.id, zero).quantize(TWO_PLACES, ROUND_HALF_UP)
             total_planned += planned
             total_actual += actual
             project_names[proj.id] = proj.name
-            planned_by_project[proj.id] = planned_by_project.get(proj.id, Decimal("0.00")) + planned
+            planned_by_project[proj.id] = planned_by_project.get(proj.id, zero) + planned
             if task.assigned_to:
                 planned_by_person[task.assigned_to] = (
-                    planned_by_person.get(task.assigned_to, Decimal("0.00")) + planned
+                    planned_by_person.get(task.assigned_to, zero) + planned
                 )
             by_task.append(
                 PlanVsActualRow(
@@ -658,85 +638,80 @@ class ProjectTimeService:
                     label=task.title,
                     planned_hours=planned,
                     actual_hours=actual,
-                    variance_hours=(actual - planned).quantize(TWO_PLACES, rounding=ROUND_HALF_UP),
+                    variance_hours=(actual - planned).quantize(TWO_PLACES, ROUND_HALF_UP),
                 )
             )
 
+        def _row(key: uuid.UUID, label: str, planned: Decimal, actual: Decimal) -> PlanVsActualRow:
+            return PlanVsActualRow(
+                key_id=key,
+                label=label,
+                planned_hours=planned,
+                actual_hours=actual,
+                variance_hours=(actual - planned).quantize(TWO_PLACES, ROUND_HALF_UP),
+            )
+
         by_project = [
-            PlanVsActualRow(
-                key_id=pid,
-                label=project_names.get(pid, str(pid)),
-                planned_hours=planned_by_project.get(pid, Decimal("0.00")),
-                actual_hours=actual_by_project.get(pid, Decimal("0.00")),
-                variance_hours=(
-                    actual_by_project.get(pid, Decimal("0.00"))
-                    - planned_by_project.get(pid, Decimal("0.00"))
-                ).quantize(TWO_PLACES, rounding=ROUND_HALF_UP),
+            _row(
+                pid,
+                project_names.get(pid, str(pid)),
+                planned_by_project.get(pid, zero),
+                actual_by_project.get(pid, zero),
             )
-            for pid in set(planned_by_project.keys()) | set(actual_by_project.keys())
+            for pid in set(planned_by_project) | set(actual_by_project)
         ]
-
+        people_ids = set(planned_by_person) | set(actual_by_person)
+        people = self.repo.employees_by_ids(company_id, people_ids)
         by_person = [
-            PlanVsActualRow(
-                key_id=eid,
-                label=str(eid),
-                planned_hours=planned_by_person.get(eid, Decimal("0.00")),
-                actual_hours=actual_by_person.get(eid, Decimal("0.00")),
-                variance_hours=(
-                    actual_by_person.get(eid, Decimal("0.00"))
-                    - planned_by_person.get(eid, Decimal("0.00"))
-                ).quantize(TWO_PLACES, rounding=ROUND_HALF_UP),
+            _row(
+                eid,
+                (
+                    f"{people[eid].first_name} {people[eid].last_name}".strip()
+                    if eid in people
+                    else str(eid)
+                ),
+                planned_by_person.get(eid, zero),
+                actual_by_person.get(eid, zero),
             )
-            for eid in set(planned_by_person.keys()) | set(actual_by_person.keys())
+            for eid in people_ids
         ]
-
         return PlanVsActualResponse(
             by_task=by_task,
             by_project=by_project,
             by_person=by_person,
-            total_planned=total_planned.quantize(TWO_PLACES, rounding=ROUND_HALF_UP),
-            total_actual=total_actual.quantize(TWO_PLACES, rounding=ROUND_HALF_UP),
-            total_variance=(total_actual - total_planned).quantize(
-                TWO_PLACES, rounding=ROUND_HALF_UP
-            ),
+            total_planned=total_planned.quantize(TWO_PLACES, ROUND_HALF_UP),
+            total_actual=total_actual.quantize(TWO_PLACES, ROUND_HALF_UP),
+            total_variance=(total_actual - total_planned).quantize(TWO_PLACES, ROUND_HALF_UP),
         )
 
-    async def list_issues(
+    # --- issues ----------------------------------------------------------------------
+
+    @staticmethod
+    def _issue_out(t: Task) -> IssueResponse:
+        return IssueResponse(
+            id=t.id,
+            project_id=t.project_id,
+            title=t.title,
+            description=t.description,
+            severity=t.priority,
+            status=t.status,
+            reporter_id=t.created_by,
+            assigned_to=t.assigned_to,
+            due_date=t.due_date,
+            created_at=t.created_at,
+        )
+
+    def list_issues(
         self, company_id: uuid.UUID, project_id: uuid.UUID | None = None
     ) -> list[IssueResponse]:
         """Issues are Tasks with a configurable vocabulary (severity/reporter)."""
-        q = select(Task).where(Task.company_id == company_id)
-        if project_id:
-            q = q.where(Task.project_id == project_id)
-        tasks = (await self.db.execute(q)).scalars().all()
-        return [
-            IssueResponse(
-                id=t.id,
-                project_id=t.project_id,
-                title=t.title,
-                description=t.description,
-                severity=t.priority,
-                status=t.status,
-                reporter_id=t.created_by,
-                assigned_to=t.assigned_to,
-                due_date=t.due_date,
-                created_at=t.created_at,
-            )
-            for t in tasks
-        ]
+        return [self._issue_out(t) for t in self.repo.tasks_for(company_id, project_id)]
 
-    async def create_issue(
-        self, company_id: uuid.UUID, user_id: uuid.UUID, data: IssueCreateRequest
-    ) -> IssueResponse:
-        proj_res = await self.db.execute(
-            select(Project).where(
-                and_(Project.id == data.project_id, Project.company_id == company_id)
-            )
-        )
-        if not proj_res.scalar_one_or_none():
+    def create_issue(self, actor: User, data: IssueCreateRequest) -> IssueResponse:
+        if self.repo.project(actor.company_id, data.project_id) is None:
             raise NotFoundError("Project not found")
         task = Task(
-            company_id=company_id,
+            company_id=actor.company_id,
             project_id=data.project_id,
             title=data.title,
             description=data.description,
@@ -744,20 +719,9 @@ class ProjectTimeService:
             status="todo",
             due_date=data.due_date,
             estimated_hours=data.estimated_hours,
-            created_by=user_id,
+            created_by=actor.id,
         )
-        self.db.add(task)
-        await self.db.commit()
-        await self.db.refresh(task)
-        return IssueResponse(
-            id=task.id,
-            project_id=task.project_id,
-            title=task.title,
-            description=task.description,
-            severity=task.priority,
-            status=task.status,
-            reporter_id=task.created_by,
-            assigned_to=task.assigned_to,
-            due_date=task.due_date,
-            created_at=task.created_at,
-        )
+        self.repo.add(task)
+        self.db.commit()
+        self.db.refresh(task)
+        return self._issue_out(task)

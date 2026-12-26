@@ -1137,7 +1137,7 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "hr.employees": {
-      "level": "operate",
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -1317,7 +1317,7 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "performance.goals": {
-      "level": "operate",
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -1342,7 +1342,7 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "performance.publish": {
-      "level": "operate",
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },
@@ -1472,7 +1472,7 @@ export const DEFAULT_GRANTS: Record<string, Grants> = {
       "scope": "company"
     },
     "projects.projects": {
-      "level": "operate",
+      "level": "configure",
       "mode": "default",
       "scope": "company"
     },

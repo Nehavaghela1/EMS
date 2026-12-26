@@ -105,6 +105,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.workers.tasks.performance.push_due_hikes_task",
         "schedule": crontab(),
     },
+    # Package 25 (finding 21): a cycle set to publish automatically is published once
+    # its publish period has begun (company time).
+    "publish-due-appraisal-cycles-hourly": {
+        "task": "app.workers.tasks.performance.publish_due_cycles_task",
+        "schedule": crontab(minute=7),
+    },
     # Package 19 (A3): a support ticket whose send failed, or was never queued, is tried
     # again every ten minutes, up to five attempts; the super admin sees each failure.
     # Package 21 (O14): a scheduled candidate invite goes out on its day; cancellable

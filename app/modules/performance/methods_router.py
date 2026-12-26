@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_tenant_db, require_permission
@@ -25,20 +25,14 @@ router = APIRouter(prefix="/performance", tags=["performance-methods"])
 @router.post("/feedback", response_model=FeedbackOut, status_code=status.HTTP_201_CREATED)
 def give_feedback(
     data: FeedbackCreateIn,
-    reach_setting: str = Query(default="organization"),
-    anonymity_allowed: bool = Query(default=True),
     user: User = Depends(
         require_permission("performance.reviews", PermissionLevel.operate, PermissionScope.own)
     ),
     db: Session = Depends(get_tenant_db),
 ):
-    return MethodsService(db).give_feedback(
-        user.company_id,
-        data,
-        user,
-        reach_setting=reach_setting,
-        anonymity_allowed=anonymity_allowed,
-    )
+    # Package 25, phase 2: reach and anonymity are the company's settings
+    # (performance.feedback_reach, performance.anonymity_allowed), never the caller's.
+    return MethodsService(db).give_feedback(user.company_id, data, user)
 
 
 @router.get("/feedback/employee/{employee_id}", response_model=list[FeedbackOut])

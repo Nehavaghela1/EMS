@@ -12,6 +12,7 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User
+from app.modules.identity.service import SettingsService
 from app.modules.performance.models import (
     AppraisalReviewExtension,
     CycleMember,
@@ -139,10 +140,10 @@ class MethodsService:
         company_id: uuid.UUID,
         data: FeedbackCreateIn,
         actor: User,
-        *,
-        reach_setting: str = "organization",
-        anonymity_allowed: bool = True,
     ) -> FeedbackOut:
+        values = SettingsService(self.db).values(company_id)
+        reach_setting = str(values["performance.feedback_reach"])
+        anonymity_allowed = bool(values["performance.anonymity_allowed"])
         recipient = self.db.scalar(
             select(Employee).where(
                 Employee.company_id == company_id, Employee.id == data.recipient_id

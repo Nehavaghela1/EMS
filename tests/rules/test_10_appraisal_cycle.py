@@ -252,7 +252,7 @@ def _started(client: TestClient, team: dict[str, Any], **tmpl: Any) -> tuple[str
 
 
 def test_A0_A1_template_scratch_and_hike_only_and_the_step_count(
-    client: TestClient, team: dict[str, Any]
+    client: TestClient, team: dict[str, Any], db: Session, company_a: TenantContext
 ):
     hr = team["hr"]
     plain = _cycle(client, hr, _template(client, hr))
@@ -268,6 +268,10 @@ def test_A0_A1_template_scratch_and_hike_only_and_the_step_count(
         "publish",
         "periods",
     ]
+    # Package 25: a normalization template needs the company switch on.
+    from tests.settings_helpers import set_company_setting
+
+    set_company_setting(db, company_a.company_id, performance__normalization_on=True)
     norm = _cycle(client, hr, _template(client, hr, normalization=True))
     r = client.patch(
         f"{API}/appraisal-cycles/{norm['id']}",
@@ -915,3 +919,305 @@ def test_submit_form_is_rate_limited(client: TestClient, team: dict[str, Any], l
         for _ in range(31)
     ]
     assert codes[-1] == 429
+
+
+# --- Package 25 phase 2 (finding 16): the performance settings decide ---------------------
+
+
+def test_P25_self_review_mandatory_holds_the_first_reviewer(
+    client: TestClient, db: Session, team: dict[str, Any], company_a: TenantContext
+):
+    from tests.settings_helpers import set_company_setting
+
+    cid, _ = _started(client, team)
+    a, a_h = team["a"]
+    mgr, mgr_h = team["mgr"]
+    # Off (the default): the reviewer may start before the self-appraisal.
+    assert client.get(_form_url(cid, "manager", a.id, 1), headers=mgr_h).json()["locked"] is False
+    set_company_setting(db, company_a.company_id, performance__self_review_mandatory=True)
+    held = client.get(_form_url(cid, "manager", a.id, 1), headers=mgr_h).json()
+    assert held["locked"] is True
+    assert "self-appraisal" in held["locked_reason"]
+    put = client.put(_form_url(cid, "manager", a.id, 1), json={"entries": []}, headers=mgr_h)
+    assert put.status_code == 409, put.text
+    self_form = client.get(_form_url(cid, "self", a.id), headers=a_h).json()
+    sub = client.post(
+        _form_url(cid, "self", a.id).replace("?", "/submit?"),
+        json={"entries": _rate_all(self_form, "4")},
+        headers=a_h,
+    )
+    assert sub.status_code == 200, sub.text
+    assert client.get(_form_url(cid, "manager", a.id, 1), headers=mgr_h).json()["locked"] is False
+
+
+def test_P25_company_anonymity_off_caps_the_cycle(
+    client: TestClient, db: Session, team: dict[str, Any], company_a: TenantContext
+):
+    from tests.settings_helpers import set_company_setting
+
+    hr = team["hr"]
+    cid, _ = _started(client, team)
+    a, a_h = team["a"]
+    b, b_h = team["b"]
+    rtype = client.get(f"{API}/multi-rater-types", headers=hr).json()[0]["id"]
+    client.post(
+        f"{API}/cycles/{cid}/raters",
+        json={"employee_id": str(a.id), "rater_id": str(b.id), "rater_type_id": rtype},
+        headers=a_h,
+    )
+    assert client.get(_form_url(cid, "multi_rater", a.id), headers=b_h).json()["anonymity_allowed"]
+    set_company_setting(db, company_a.company_id, performance__anonymity_allowed=False)
+    form = client.get(_form_url(cid, "multi_rater", a.id), headers=b_h).json()
+    assert form["anonymity_allowed"] is False
+    r = client.post(
+        _form_url(cid, "multi_rater", a.id).replace("?", "/submit?"),
+        json={"entries": _rate_all(form, "3"), "is_anonymous": True},
+        headers=b_h,
+    )
+    assert r.status_code == 422, r.text
+    turn_on = client.patch(
+        f"{API}/appraisal-cycles/{cid}", json={"anonymity_allowed": True}, headers=hr
+    )
+    assert turn_on.status_code == 422, turn_on.text
+
+
+def test_P25_template_levels_weights_and_normalization_follow_the_settings(
+    client: TestClient, db: Session, team: dict[str, Any], company_a: TenantContext
+):
+    from tests.settings_helpers import set_company_setting
+
+    hr = team["hr"]
+    co = company_a.company_id
+    tid = _template(client, hr)
+    two = [
+        {"level_order": n, "source": "reporting_to", "depth": n, "requires_approval": False}
+        for n in (1, 2)
+    ]
+    assert (
+        client.put(f"{API}/templates/{tid}/reviewer-levels", json=two, headers=hr).status_code
+        == 200
+    )
+    set_company_setting(db, co, performance__reviewer_levels_max=1)
+    r = client.put(f"{API}/templates/{tid}/reviewer-levels", json=two, headers=hr)
+    assert r.status_code == 422, r.text
+
+    sixty = [{"method": "competency", "weight": "60"}]
+    assert client.put(f"{API}/templates/{tid}/weights", json=sixty, headers=hr).status_code == 422
+    set_company_setting(db, co, performance__weights_must_total_100=False)
+    r = client.put(f"{API}/templates/{tid}/weights", json=sixty, headers=hr)
+    assert r.status_code == 200, r.text
+
+    # Normalization off (the default): a template cannot include it.
+    body = {"name": f"N {uuid.uuid4().hex[:6]}", "includes_normalization": True}
+    assert client.post(f"{API}/templates", json=body, headers=hr).status_code == 422
+
+
+def test_P25_normalize_refused_when_the_company_switch_is_off(
+    client: TestClient, db: Session, team: dict[str, Any], company_a: TenantContext
+):
+    from tests.settings_helpers import set_company_setting
+
+    set_company_setting(db, company_a.company_id, performance__normalization_on=True)
+    cid, _ = _started(client, team, normalization=True)
+    a, _ = team["a"]
+    url = f"{API}/appraisal-cycles/{cid}/normalization/{a.id}"
+    body = {"band_name": "Good", "reason": "Calibrated"}
+    # On: the request reaches the rating rules (no final rating yet: 404).
+    assert client.put(url, json=body, headers=team["hr"]).status_code == 404
+    set_company_setting(db, company_a.company_id, performance__normalization_on=False)
+    r = client.put(url, json=body, headers=team["hr"])
+    assert r.status_code == 409, r.text
+    assert "turned off" in r.text
+
+
+# --- Package 25 phase 2 (finding 21): the five template and cycle options decide ----------
+
+
+def _trim(client: TestClient, hr: dict[str, str], cid: str, codes: list[str]) -> None:
+    for row in client.get(f"{API}/appraisal-cycles/{cid}/roster", headers=hr).json():
+        if row["employee_code"] not in codes:
+            client.delete(f"{API}/appraisal-cycles/{cid}/roster/{row['employee_id']}", headers=hr)
+
+
+def _ok(r: Any) -> Any:
+    assert r.status_code == 200, r.text
+    return r
+
+
+def _final_review(client: TestClient, team: dict[str, Any], cid: str, band: str | None) -> Any:
+    a, _ = team["a"]
+    _, mgr_h = team["mgr"]
+    form = client.get(_form_url(cid, "manager", a.id, 1), headers=mgr_h).json()
+    return client.post(
+        _form_url(cid, "manager", a.id, 1).replace("?", "/submit?"),
+        json={"entries": _rate_all(form, "2"), "final_band": band},
+        headers=mgr_h,
+    )
+
+
+def test_P25_unlocked_cycle_lets_the_final_reviewer_choose_the_band(
+    client: TestClient, db: Session, team: dict[str, Any], company_a: TenantContext
+):
+    from app.modules.performance.models import CycleMember
+
+    hr = team["hr"]
+    tid = _template(client, hr)
+    r = client.put(
+        f"{API}/templates/{tid}", json={"restrict_editing_final_rating": False}, headers=hr
+    )
+    assert r.status_code == 200, r.text
+    c = _cycle(client, hr, tid)
+    assert c["rating_lock"] is False  # the template's switch is copied
+    _ready(client, hr, c["id"], team["codes"])
+    _ok(client.post(f"{API}/appraisal-cycles/{c['id']}/start", headers=hr))
+    a, _ = team["a"]
+    _, mgr_h = team["mgr"]
+    form = client.get(_form_url(c["id"], "manager", a.id, 1), headers=mgr_h).json()
+    assert form["may_override_band"] is True
+    assert form["band_names"] == ["Low", "Good", "Top"]
+    bad = _final_review(client, team, c["id"], "Nope")
+    assert bad.status_code == 422, bad.text
+    ok = _final_review(client, team, c["id"], "Top")
+    assert ok.status_code == 200, ok.text
+    member = db.scalar(
+        select(CycleMember).where(
+            CycleMember.cycle_id == uuid.UUID(c["id"]), CycleMember.employee_id == a.id
+        )
+    )
+    assert member is not None
+    db.refresh(member)
+    assert member.band_name == "Top"  # the score 2 alone would give "Low"
+
+
+def test_P25_rating_lock_refuses_a_chosen_band(
+    client: TestClient, db: Session, team: dict[str, Any], company_a: TenantContext
+):
+    hr = team["hr"]
+    tid = _template(client, hr)
+    client.put(f"{API}/templates/{tid}", json={"restrict_editing_final_rating": True}, headers=hr)
+    c = _cycle(client, hr, tid)
+    assert c["rating_lock"] is True
+    _ready(client, hr, c["id"], team["codes"])
+    _ok(client.post(f"{API}/appraisal-cycles/{c['id']}/start", headers=hr))
+    a, _ = team["a"]
+    _, mgr_h = team["mgr"]
+    form = client.get(_form_url(c["id"], "manager", a.id, 1), headers=mgr_h).json()
+    assert form["may_override_band"] is False and form["band_names"] == []
+    r = _final_review(client, team, c["id"], "Top")
+    assert r.status_code == 422, r.text
+    assert "locked" in r.text
+
+
+def test_P25_automatic_publish_needs_a_period_and_publishes_once(
+    client: TestClient,
+    db: Session,
+    team: dict[str, Any],
+    company_a: TenantContext,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.workers.tasks import performance as perf_tasks
+
+    hr = team["hr"]
+    tid = _template(client, hr)
+    client.put(f"{API}/templates/{tid}", json={"publish_mode": "automatic"}, headers=hr)
+    c = _cycle(client, hr, tid)
+    r = client.patch(
+        f"{API}/appraisal-cycles/{c['id']}",
+        json={
+            "periods": _periods(),
+            "applicability": [{"field": "role", "op": "in", "values": ["employee", "manager"]}],
+        },
+        headers=hr,
+    )
+    publish_step = next(s for s in r.json()["steps"] if s["key"] == "publish")
+    assert publish_step["reason"] == "Automatic publishing needs a publish period."
+    today = utcnow().date()
+    periods = _periods()
+    periods["publish"] = {"start": today.isoformat(), "end": today.isoformat()}
+    r = client.patch(f"{API}/appraisal-cycles/{c['id']}", json={"periods": periods}, headers=hr)
+    assert r.status_code == 200, r.text
+    _ok(client.post(f"{API}/appraisal-cycles/{c['id']}/submit", headers=hr))
+    _trim(client, hr, c["id"], team["codes"])
+    _ok(client.post(f"{API}/appraisal-cycles/{c['id']}/start", headers=hr))
+    # A manual cycle started the same way stays unpublished.
+    manual = _cycle(client, hr, _template(client, hr))
+    _ready(client, hr, manual["id"], team["codes"])
+    # _ready sets the process period only; the publish period stays as set above
+    _ok(
+        client.patch(
+            f"{API}/appraisal-cycles/{manual['id']}", json={"periods": periods}, headers=hr
+        )
+    )
+    client.post(f"{API}/appraisal-cycles/{manual['id']}/start", headers=hr)
+
+    monkeypatch.setattr(perf_tasks, "get_task_db_session", lambda: db)
+    assert perf_tasks.publish_due_cycles_task() == 1
+    assert perf_tasks.publish_due_cycles_task() == 0
+    got = client.get(f"{API}/appraisal-cycles/{c['id']}", headers=hr).json()
+    assert got["published_at"] is not None
+    still = client.get(f"{API}/appraisal-cycles/{manual['id']}", headers=hr).json()
+    assert still["published_at"] is None
+
+
+def test_P25_automatic_publish_waits_for_the_publish_period(
+    client: TestClient,
+    db: Session,
+    team: dict[str, Any],
+    company_a: TenantContext,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.workers.tasks import performance as perf_tasks
+
+    hr = team["hr"]
+    tid = _template(client, hr)
+    client.put(f"{API}/templates/{tid}", json={"publish_mode": "automatic"}, headers=hr)
+    c = _cycle(client, hr, tid)
+    later = utcnow().date() + timedelta(days=5)
+    periods = _periods(days_after=30)
+    periods["publish"] = {"start": later.isoformat(), "end": later.isoformat()}
+    r = client.patch(
+        f"{API}/appraisal-cycles/{c['id']}",
+        json={
+            "periods": periods,
+            "applicability": [{"field": "role", "op": "in", "values": ["employee", "manager"]}],
+        },
+        headers=hr,
+    )
+    assert r.status_code == 200, r.text
+    _ok(client.post(f"{API}/appraisal-cycles/{c['id']}/submit", headers=hr))
+    _trim(client, hr, c["id"], team["codes"])
+    _ok(client.post(f"{API}/appraisal-cycles/{c['id']}/start", headers=hr))
+    monkeypatch.setattr(perf_tasks, "get_task_db_session", lambda: db)
+    assert perf_tasks.publish_due_cycles_task() == 0
+    got = client.get(f"{API}/appraisal-cycles/{c['id']}", headers=hr).json()
+    assert got["published_at"] is None
+
+
+def test_P25_reportees_are_added_as_raters_when_the_template_says_so(
+    client: TestClient, db: Session, team: dict[str, Any], company_a: TenantContext
+):
+    hr = team["hr"]
+    mgr, mgr_h = team["mgr"]
+    a, _ = team["a"]
+    b, _ = team["b"]
+    codes = [mgr.employee_code, a.employee_code]
+
+    off = _cycle(client, hr, _template(client, hr))
+    _ready(client, hr, off["id"], codes)
+    _ok(client.post(f"{API}/appraisal-cycles/{off['id']}/start", headers=hr))
+    none = client.get(f"{API}/cycles/{off['id']}/raters?employee_id={mgr.id}", headers=hr).json()
+    assert none == []
+
+    tid = _template(client, hr)
+    r = client.put(
+        f"{API}/templates/{tid}", json={"multi_rater_add_reportees_default": True}, headers=hr
+    )
+    assert r.status_code == 200, r.text
+    on = _cycle(client, hr, tid)
+    _ready(client, hr, on["id"], codes)
+    _ok(client.post(f"{API}/appraisal-cycles/{on['id']}/start", headers=hr))
+    rows = client.get(f"{API}/cycles/{on['id']}/raters?employee_id={mgr.id}", headers=hr).json()
+    assert sorted(x["rater_id"] for x in rows) == sorted([str(a.id), str(b.id)])
+    assert {x["selected_by"] for x in rows} == {"rule"}
+    # Asha has no reportees: nobody is added for her.
+    assert client.get(f"{API}/cycles/{on['id']}/raters?employee_id={a.id}", headers=hr).json() == []

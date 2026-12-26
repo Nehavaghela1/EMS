@@ -16,11 +16,13 @@ class ProgramCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=150)
-    frequency: Frequency = "monthly"
+    # None: the company's setting (package 25, phase 2): performance.continuous_review_period,
+    # performance.continuous_review_publish, performance.rating_scale_max.
+    frequency: Frequency | None = None
     custom_interval_days: int | None = Field(default=None, ge=1, le=365)
     self_review_enabled: bool = True
-    publish_enabled: bool = False
-    rating_scale_max: int = Field(default=5, ge=1, le=10)
+    publish_enabled: bool | None = None
+    rating_scale_max: int | None = Field(default=None, ge=1, le=10)
 
     @model_validator(mode="after")
     def _check_custom(self) -> "ProgramCreate":

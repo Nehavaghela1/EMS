@@ -62,7 +62,6 @@ const TEMPLATE: api.AppraisalTemplate = {
   restrict_editing_final_rating: false,
   normalization_distribution: null,
   publish_mode: "manual",
-  allow_employee_feedback: false,
   round_off_score: false,
   hide_score_from_appraisee: false,
   hide_score_from_multi_raters: false,

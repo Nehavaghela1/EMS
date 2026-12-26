@@ -116,7 +116,10 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
     "hr.employees": (
         "The employee directory and employee lifecycle",
         {
-            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.owner: (
+                PermissionLevel.configure,
+                PermissionScope.company,
+            ),  # package 25 (finding 17)
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
             UserRole.manager: (PermissionLevel.view, PermissionScope.team),
             UserRole.employee: (PermissionLevel.view, PermissionScope.own),
@@ -476,7 +479,10 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
     "performance.publish": (
         "Publish appraisal results",
         {
-            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.owner: (
+                PermissionLevel.configure,
+                PermissionScope.company,
+            ),  # package 25 (finding 17)
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
         },
     ),
@@ -507,7 +513,10 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
     "performance.goals": (
         "Goals",
         {
-            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.owner: (
+                PermissionLevel.configure,
+                PermissionScope.company,
+            ),  # package 25 (finding 17)
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
             UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
             UserRole.employee: (PermissionLevel.operate, PermissionScope.own),
@@ -724,7 +733,10 @@ CATALOGUE_DATA: dict[str, CatalogueEntry] = {
     "projects.projects": (
         "Projects",
         {
-            UserRole.owner: (PermissionLevel.operate, PermissionScope.company),
+            UserRole.owner: (
+                PermissionLevel.configure,
+                PermissionScope.company,
+            ),  # package 25 (finding 17)
             UserRole.hr_admin: (PermissionLevel.operate, PermissionScope.company),
             UserRole.manager: (PermissionLevel.operate, PermissionScope.team),
             UserRole.employee: (PermissionLevel.view, PermissionScope.own),

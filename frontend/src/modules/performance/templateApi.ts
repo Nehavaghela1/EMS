@@ -30,7 +30,6 @@ export interface TemplateSettings {
   restrict_editing_final_rating: boolean;
   normalization_distribution: Record<string, string> | null;
   publish_mode: "manual" | "automatic";
-  allow_employee_feedback: boolean;
   round_off_score: boolean;
   hide_score_from_appraisee: boolean;
   hide_score_from_multi_raters: boolean;

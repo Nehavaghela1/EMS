@@ -17,7 +17,6 @@ def test_weighted_score_band_and_publish(client: TestClient, db: Session, compan
             "weights_enabled": True,
             "rating_decimal_places": 2,
             "publish_mode": "automatic",
-            "allow_employee_feedback": True,
         },
         headers=company_a.hr_headers,
     )

@@ -15,6 +15,7 @@ from app.core.approval_authority import can_approve_for
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
+from app.modules.identity.service import SettingsService
 from app.modules.performance.models import (
     AppraisalTemplate,
     AppraisalTemplateReviewerLevel,
@@ -81,7 +82,8 @@ _HIDE_FLAG: dict[str, str] = {
 }
 
 # Product defaults offered to a company that has none yet; editable afterwards.
-_DEFAULT_RATER_TYPES = ("Peers", "Manager", "Junior", "Senior")
+DEFAULT_RATER_TYPES = ("Peers", "Manager", "Junior", "Senior")
+_DEFAULT_RATER_TYPES = DEFAULT_RATER_TYPES
 
 
 def _fmt(value: Decimal) -> str:
@@ -187,11 +189,23 @@ class TemplateService:
         t = self._get_template(company_id, template_id)
         return self._response(t, self.repo.cycle_count(company_id, t.id))
 
+    def _values(self, company_id: uuid.UUID) -> dict[str, Any]:
+        return SettingsService(self.db).values(company_id)
+
+    def _check_normalization_allowed(self, company_id: uuid.UUID, wanted: bool | None) -> None:
+        """performance.normalization_on off: no template may switch normalization on."""
+        if wanted and not self._values(company_id)["performance.normalization_on"]:
+            raise ValidationError(
+                "Normalization is switched off for this company (Settings, Performance).",
+                details={"field": "includes_normalization"},
+            )
+
     def create_template(
         self, company_id: uuid.UUID, data: AppraisalTemplateCreate, actor: User
     ) -> AppraisalTemplateResponse:
         self._check_rater_range(data.multi_rater_min, data.multi_rater_max)
         self._check_normalization(data.normalization_distribution)
+        self._check_normalization_allowed(company_id, data.includes_normalization)
         t = AppraisalTemplate(
             company_id=company_id,
             name=data.name.strip(),
@@ -228,6 +242,8 @@ class TemplateService:
         )
         if "normalization_distribution" in changes:
             self._check_normalization(changes["normalization_distribution"])
+        if changes.get("includes_normalization"):
+            self._check_normalization_allowed(company_id, True)
         for field, val in changes.items():
             setattr(t, field, val.strip() if isinstance(val, str) else val)
         try:
@@ -358,6 +374,12 @@ class TemplateService:
             raise ValidationError(
                 "Each reviewer level needs its own order.", details={"field": "reviewer_levels"}
             )
+        most = int(self._values(company_id)["performance.reviewer_levels_max"])
+        if len(items) > most:
+            raise ValidationError(
+                f"At most {most} reviewer levels (company setting).",
+                details={"field": "reviewer_levels"},
+            )
         self.repo.delete_children(AppraisalTemplateReviewerLevel, template_id)
         created = [
             AppraisalTemplateReviewerLevel(
@@ -456,7 +478,8 @@ class TemplateService:
             raise ValidationError(
                 "Each module can have only one weight.", details={"field": "weights"}
             )
-        if items:
+        # Package 25, phase 2: performance.weights_must_total_100 decides the rule.
+        if items and self._values(company_id)["performance.weights_must_total_100"]:
             total = sum((w.weight for w in items), Decimal("0"))
             if total != Decimal("100"):
                 raise ValidationError(

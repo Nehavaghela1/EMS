@@ -10,9 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.roles import HR_LEVEL_ROLES
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User
+from app.modules.identity.service import SettingsService
 from app.modules.performance.models import (
     EmployeeSkill,
     PerformanceSkill,
@@ -196,8 +198,21 @@ class SkillsService:
         )
         if es is None:
             raise NotFoundError("Employee skill not found.")
+        # Package 25, phase 2: a person asks to upgrade their own skill (the route is
+        # scope ``own``); someone else's skill is not found. HR-level may ask for anyone.
+        if actor.role not in HR_LEVEL_ROLES:
+            me = self.db.scalar(
+                select(Employee.id).where(
+                    Employee.company_id == company_id, Employee.user_id == actor.id
+                )
+            )
+            if me is None or me != es.employee_id:
+                raise NotFoundError("Employee skill not found.")
         if data.to_level <= es.level:
             raise ValidationError("Requested level must be higher than current level.")
+        needs_approval = bool(
+            SettingsService(self.db).value(company_id, "performance.skill_upgrade_approval")
+        )
         req = SkillUpgradeRequest(
             company_id=company_id,
             employee_skill_id=es.id,
@@ -205,8 +220,23 @@ class SkillsService:
             to_level=data.to_level,
             document_url=data.document_url.strip(),
             reason=data.reason.strip(),
-            status="pending",
+            status="pending" if needs_approval else "approved",
         )
+        if not needs_approval:
+            # performance.skill_upgrade_approval off: the upgrade takes effect at once.
+            req.reviewed_at = utcnow()
+            self.db.add(
+                SkillLevelHistory(
+                    company_id=company_id,
+                    employee_skill_id=es.id,
+                    from_level=es.level,
+                    to_level=data.to_level,
+                    action="upgraded",
+                    reason=req.reason,
+                    changed_by=actor.id,
+                )
+            )
+            es.level = data.to_level
         self.db.add(req)
         self.db.flush()
         self.audit.record(

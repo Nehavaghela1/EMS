@@ -209,7 +209,6 @@ class ContactPrivacyService:
             self_edit_contacts=str(svc.value(cid, "profile.self_edit_contacts")),
             max_personal_emails=int(svc.value(cid, "profile.max_personal_emails")),
             max_phones=int(svc.value(cid, "profile.max_phones")),
-            self_editable_fields=list(svc.value(cid, "profile.self_editable_fields")),
         )
 
     def _privacy_choices(self, emp: Employee, svc: SettingsService) -> PrivacyChoicesResponse:

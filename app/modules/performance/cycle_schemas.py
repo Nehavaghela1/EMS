@@ -212,6 +212,9 @@ class FormSave(BaseModel):
     entries: list[EntryIn] = Field(default_factory=list, max_length=500)
     overall_comment: str | None = Field(default=None, max_length=5000)
     document_url: str | None = Field(default=None, max_length=500)
+    #: Package 25 (finding 21): the final reviewer's chosen band, refused while the
+    #: cycle's rating lock is on. Blank keeps the calculated band.
+    final_band: str | None = Field(default=None, max_length=100)
 
 
 class FormSubmit(FormSave):
@@ -284,6 +287,9 @@ class FormOut(BaseModel):
     locked: bool
     locked_reason: str | None
     anonymity_allowed: bool
+    may_override_band: bool = False
+    band_names: list[str] = Field(default_factory=list)
+    final_band: str | None = None
     is_anonymous: bool
     guideline_document_url: str | None
     document_url: str | None

@@ -253,6 +253,10 @@ export interface AppraisalForm {
   locked: boolean;
   locked_reason: string | null;
   anonymity_allowed: boolean;
+  /** The final reviewer may override the calculated band (the cycle's rating lock is off). */
+  may_override_band: boolean;
+  band_names: string[];
+  final_band: string | null;
   is_anonymous: boolean;
   guideline_document_url: string | null;
   document_url: string | null;
@@ -288,6 +292,7 @@ export interface FormSave {
   entries: EntryIn[];
   overall_comment: string | null;
   document_url: string | null;
+  final_band?: string | null;
 }
 
 export interface QueueRow {

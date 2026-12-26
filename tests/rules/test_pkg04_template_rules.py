@@ -126,8 +126,12 @@ def test_weights_totalling_95_are_rejected_with_the_total(
 
 
 def test_normalization_totalling_105_is_rejected_with_the_total(
-    client: TestClient, company_a: TenantContext
+    client: TestClient, db: Session, company_a: TenantContext
 ):
+    # Package 25: a template includes normalization only while the company switch is on.
+    from tests.settings_helpers import set_company_setting
+
+    set_company_setting(db, company_a.company_id, performance__normalization_on=True)
     dist = {"Outstanding": 20, "Excellent": 30, "Satisfactory": 40, "Needs Improvement": 15}
     r = client.post(
         f"{BASE}/templates",
