@@ -1637,6 +1637,11 @@ class ProjectService:
         # their own time or outside the approval, so no one flags pay unseen.
         if not is_hr_or_owner and (data.is_overtime or data.overtime_multiplier is not None):
             raise ForbiddenError("Overtime is marked by the approver when approving, or by HR.")
+        if (
+            data.is_overtime
+            and not self.settings_values(company_id)["timesheet.overtime_from_timesheet"]
+        ):
+            raise ValidationError("This company does not pay overtime from timesheets.")
 
         # Rule 4 and package 25: the day and week caps across all projects (rejected
         # entries do not count).
@@ -1780,6 +1785,11 @@ class ProjectService:
             data.is_overtime or data.overtime_multiplier is not None
         ):
             raise ForbiddenError("Overtime is marked by the approver when approving, or by HR.")
+        if (
+            data.is_overtime
+            and not self.settings_values(company_id)["timesheet.overtime_from_timesheet"]
+        ):
+            raise ValidationError("This company does not pay overtime from timesheets.")
 
         self.check_hour_caps(
             company_id, entry.employee_id, target_date, target_hours, rules, skip_id=entry.id
@@ -1849,6 +1859,8 @@ class ProjectService:
             raise ValidationError("Status must be either 'approved' or 'rejected'.")
         if overtime is not None and status != "approved":
             raise ValidationError("Only an approval can mark time as overtime.")
+        if overtime and not self.settings_values(company_id)["timesheet.overtime_from_timesheet"]:
+            raise ValidationError("This company does not pay overtime from timesheets.")
         if status == "rejected" and not (rejection_reason and rejection_reason.strip()):
             raise ValidationError("A rejection reason is required when rejecting a time entry.")
 

@@ -1651,6 +1651,22 @@ class PayrollAdjustmentRepository:
         )
         return Decimal(total or 0)
 
+    def pending_autos(
+        self, company_id: uuid.UUID, auto_source: str, month: date
+    ) -> list[PayrollAdjustment]:
+        """Every pending line the system made from ``auto_source`` for one month."""
+        return list(
+            self.db.scalars(
+                select(PayrollAdjustment).where(
+                    PayrollAdjustment.company_id == company_id,
+                    PayrollAdjustment.auto_source == auto_source,
+                    PayrollAdjustment.status == "pending",
+                    PayrollAdjustment.month == month,
+                    PayrollAdjustment.deleted_at.is_(None),
+                )
+            )
+        )
+
     def pending_auto(
         self,
         company_id: uuid.UUID,

@@ -3377,6 +3377,14 @@ class PayrollRunService:
         from app.modules.payroll.repository import OvertimePolicyRepository
 
         start = date(year, month, 1)
+        # Package 25, phase 2: a company that switches timesheet overtime off pays none,
+        # so the month's pending overtime lines (never yet in a run) go too.
+        if not SettingsService(self.db).value(company_id, "timesheet.overtime_from_timesheet"):
+            if write:
+                for row in self.adjustment_repo.pending_autos(company_id, "overtime", start):
+                    row.deleted_at = utcnow()
+                self.db.flush()
+            return []
         end = date(year, month, monthrange(year, month)[1])
         hours_by_employee = OvertimePolicyRepository(self.db).overtime_hours(company_id, start, end)
         if not hours_by_employee:
