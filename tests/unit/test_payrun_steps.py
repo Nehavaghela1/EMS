@@ -94,8 +94,10 @@ def test_lop_summary_and_reversal(db):
     db.add(run_nov)
     db.commit()
 
-    rev = svc.create_lop_reversal(cid, uid, 2026, 12, 2026, 11, eid, Decimal("1"), "Approved")
-    assert rev.reversed_days == Decimal("1.00")
+    # Package 25: a reversal pays days back at the rate the source month paid, so an
+    # employee with no pay in that run has nothing to give back (paid path: test_25).
+    with pytest.raises(ValidationError):
+        svc.create_lop_reversal(cid, uid, 2026, 12, 2026, 11, eid, Decimal("1"), "Approved")
 
 
 def test_bonus_partial_pay_and_carry_forward(db):

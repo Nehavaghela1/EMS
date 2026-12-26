@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   applyBonusAction,
+  createLopReversal,
   upsertLopSummary,
   type StepRecordRow,
   type StepRecordValue,
@@ -9,6 +10,7 @@ import {
 import { decideLeave } from '../../time_leave/api';
 import { useToast } from '../../../app/toast-context';
 import { parseApiError } from '../../../shared/api/errors';
+import { PersonPicker, type PickedPerson } from '../../settings/engine/PersonPicker';
 
 /** 8b F6: the sub-step slugs the server keys its records by, in screen order. */
 export const SUB_STEP_SLUGS: Record<string, string[]> = {
@@ -83,6 +85,7 @@ const VIEWS: Record<string, SubStepView> = {
     columns: [
       col('Earlier Period', 'source_period'),
       col('Days Reversed', 'reversed_days'),
+      col('Amount', 'amount'),
       col('Comment', 'comment'),
     ],
   },
@@ -282,6 +285,22 @@ export function PayrunSubStepRecords({
         </div>
       )}
 
+      {!readOnly && slug === 'lop_reversal' && (
+        <LopReversalForm
+          onSave={(payload) =>
+            act(
+              () =>
+                createLopReversal({
+                  ...payload,
+                  period_year: period.year,
+                  period_month: period.month,
+                }),
+              'LOP reversal saved. It is paid in this run under Arrears.',
+            )
+          }
+        />
+      )}
+
       {selectable && (
         <div className="flex gap-2">
           <button
@@ -402,6 +421,81 @@ export function PayrunSubStepRecords({
         </table>
       )}
     </div>
+  );
+}
+
+interface ReversalInput {
+  employee_id: string;
+  source_period_year: number;
+  source_period_month: number;
+  reversed_days: string;
+  comment: string;
+}
+
+/** Package 25 (finding 3): HR gives back loss of pay from an earlier, paid month. The
+ * amount is the server's; the screen sends only the person, month, days and reason. */
+function LopReversalForm({ onSave }: { onSave: (payload: ReversalInput) => Promise<void> }) {
+  const [person, setPerson] = useState<PickedPerson | null>(null);
+  const [source, setSource] = useState('');
+  const [days, setDays] = useState('');
+  const [comment, setComment] = useState('');
+  const ready = person !== null && /^\d{4}-\d{2}$/.test(source) && days.trim() !== '' && comment.trim() !== '';
+  async function save() {
+    if (!person || !ready) return;
+    const [y, m] = source.split('-').map(Number);
+    await onSave({
+      employee_id: person.id,
+      source_period_year: y,
+      source_period_month: m,
+      reversed_days: days.trim(),
+      comment: comment.trim(),
+    });
+    setPerson(null);
+    setSource('');
+    setDays('');
+    setComment('');
+  }
+  return (
+    <fieldset className="space-y-2 rounded-md border border-slate-200 p-3">
+      <legend className="px-1 text-xs font-medium text-slate-700">Give back loss of pay</legend>
+      <PersonPicker label="Employee" value={person} onChange={setPerson} />
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs text-slate-600">
+          Month the LOP was taken
+          <input
+            type="month"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+            className="mt-1 block rounded border border-slate-300 px-2 py-1 text-xs"
+          />
+        </label>
+        <label className="text-xs text-slate-600">
+          Days to give back
+          <input
+            inputMode="decimal"
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+            className="mt-1 block w-20 rounded border border-slate-300 px-2 py-1 text-xs"
+          />
+        </label>
+        <label className="flex-1 text-xs text-slate-600">
+          Reason
+          <input
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            className="mt-1 block w-full rounded border border-slate-300 px-2 py-1 text-xs"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!ready}
+          onClick={save}
+          className="rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+        >
+          Give back
+        </button>
+      </div>
+    </fieldset>
   );
 }
 

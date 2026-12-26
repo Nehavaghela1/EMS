@@ -87,6 +87,21 @@ export async function upsertLopSummary(payload: {
   return data;
 }
 
+/** Package 25: give back loss of pay taken in an earlier, finalized month. The server
+ * works out the amount at the rate that month paid and pays it in this month's run. */
+export async function createLopReversal(payload: {
+  period_year: number;
+  period_month: number;
+  source_period_year: number;
+  source_period_month: number;
+  employee_id: string;
+  reversed_days: string;
+  comment: string;
+}) {
+  const { data } = await apiClient.post(`/payroll/lop-reversals`, payload);
+  return data;
+}
+
 export async function listBonuses(year?: number, month?: number) {
   const { data } = await apiClient.get(`/payroll/bonuses`, { params: { year, month } });
   return data;
