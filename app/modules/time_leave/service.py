@@ -306,6 +306,8 @@ class ResolvedShift:
     shift: Shift | None
     source: str | None  # "override" | "direct" | "rotation" | None
     day_off: bool = False
+    #: The day override that decided, so a screen can clear it (package 25 phase 3).
+    override_id: uuid.UUID | None = None
 
 
 class ShiftResolver:
@@ -390,8 +392,10 @@ class ShiftResolver:
         override = self._overrides_for(employee_id).get(day)
         if override is not None:
             if override.shift_id is None:
-                return ResolvedShift(None, "override", day_off=True)
-            return ResolvedShift(self._shift_map().get(override.shift_id), "override")
+                return ResolvedShift(None, "override", day_off=True, override_id=override.id)
+            return ResolvedShift(
+                self._shift_map().get(override.shift_id), "override", override_id=override.id
+            )
         for start, end, shift in self._direct_for(employee_id):
             if start <= day and (end is None or day <= end):
                 return ResolvedShift(shift, "direct")
@@ -2057,6 +2061,8 @@ class ShiftRotationService:
             )
         if data.shift_id is not None and not self.repo.live_shift_ids(company_id, {data.shift_id}):
             raise NotFoundError("Shift not found.")
+        # Shift pay was paid on this day: no correction once the month's payroll is paid.
+        AttendanceService(self.db)._check_attendance_not_payroll_locked(company_id, data.date)
         row = self.write_override(company_id, data.employee_id, data.date, data.shift_id, data.note)
         self._audit(
             company_id,
@@ -2070,9 +2076,19 @@ class ShiftRotationService:
         return row
 
     def remove_override(self, company_id: uuid.UUID, override_id: uuid.UUID, actor: User) -> None:
+        """Clear a past day's correction (package 25 phase 3). A coming day changes only on the
+        roster, as in set_override; a day in a paid payroll month is locked."""
+        from app.core.timezone import company_today
+
         row = self.repo.get_override(company_id, override_id)
         if row is None:
             raise NotFoundError("Override not found.")
+        if row.date > company_today(self.db, company_id, now=utcnow()):
+            raise ValidationError(
+                "A coming day is changed on the roster (Shift schedule, Roster view).",
+                details={"field": "date"},
+            )
+        AttendanceService(self.db)._check_attendance_not_payroll_locked(company_id, row.date)
         row.deleted_at = utcnow()
         self._audit(
             company_id,
@@ -2256,6 +2272,7 @@ class ShiftRosterService:
                         and shown.end_time <= shown.start_time,
                         "source": live.source,
                         "day_off": live.day_off,
+                        "override_id": live.override_id,
                         "change": None
                         if change is None
                         else {
@@ -2907,6 +2924,7 @@ class ShiftService:
                 "effective_to must be on or after effective_from.",
                 details={"field": "effective_to"},
             )
+        self._check_assignment_end_not_paid(company_id, assignment.effective_to, data.effective_to)
         self.employee_shift_repo.update(assignment, effective_to=data.effective_to)
         if actor:
             self.audit.record(
@@ -2923,6 +2941,24 @@ class ShiftService:
             )
         self.db.commit()
         return assignment
+
+    def _check_assignment_end_not_paid(
+        self, company_id: uuid.UUID, old_to: date | None, new_to: date | None
+    ) -> None:
+        """Moving an assignment's end changes the shift of every day between the old
+        and the new end. A day already in the past whose month's payroll is paid
+        cannot change (shift pay went out on it)."""
+        if old_to == new_to:
+            return
+        first = min(d for d in (old_to, new_to) if d is not None) + timedelta(days=1)
+        last = utcnow().date()
+        if old_to is not None and new_to is not None:
+            last = min(last, max(old_to, new_to))
+        checker = AttendanceService(self.db)
+        month = first.replace(day=1)
+        while month <= last:
+            checker._check_attendance_not_payroll_locked(company_id, max(month, first))
+            month = (month + timedelta(days=32)).replace(day=1)
 
     def get_assigned_shift(
         self,
@@ -4917,8 +4953,41 @@ class AttendancePolicyService:
 
     def penalties(
         self, company_id: uuid.UUID, year: int, month: int, employee_id: uuid.UUID | None
-    ) -> list[AttendancePenalty]:
-        return self.repo.penalties(company_id, date(year, month, 1), employee_id)
+    ) -> list[dict[str, Any]]:
+        """The month's settled penalties, each with the employee's name and code so the
+        HR screen can list them (package 25 phase 3, finding 26)."""
+        from app.modules.hr.repository import GroupRepository
+
+        rows = self.repo.penalties(company_id, date(year, month, 1), employee_id)
+        people = {
+            e.id: e
+            for e in GroupRepository(self.db).employees_by_ids(
+                company_id, list({r.employee_id for r in rows})
+            )
+        }
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            person = people.get(r.employee_id)
+            out.append(
+                {
+                    "employee_id": r.employee_id,
+                    "employee_name": (
+                        " ".join(p for p in (person.first_name, person.last_name) if p)
+                        if person
+                        else None
+                    ),
+                    "employee_code": person.employee_code if person else None,
+                    "policy_id": r.policy_id,
+                    "kind": r.kind,
+                    "marks": r.marks,
+                    "dates": r.dates,
+                    "days": r.days,
+                    "leave_type_id": r.leave_type_id,
+                    "leave_days": r.leave_days,
+                    "lop_days": r.lop_days,
+                }
+            )
+        return out
 
 
 # --- Work calendars (phase 7, package 7.2) ---

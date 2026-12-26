@@ -19,6 +19,9 @@ export interface Props {
   onSubmit: (data: FormData) => Promise<void>;
   onApprove?: (adjustedCheckIn?: string, adjustedCheckOut?: string, adminNotes?: string) => Promise<void>;
   onReject?: (rejectionReason: string) => Promise<void>;
+  /** HR correcting a day with no employee request (PUT /attendance/{id}): the note is the
+   * required reason kept in the audit, and there is nothing to reject. */
+  directEdit?: boolean;
 }
 
 export const RegularizeAttendanceModal: React.FC<Props> = ({
@@ -35,6 +38,7 @@ export const RegularizeAttendanceModal: React.FC<Props> = ({
   onSubmit,
   onApprove,
   onReject,
+  directEdit = false,
 }) => {
   // Helper to convert ISO string to datetime-local input string YYYY-MM-DDTHH:mm
   const toDateTimeLocal = (isoStr?: string | null, fallbackDate?: string, defaultTime = "09:00"): string => {
@@ -137,6 +141,11 @@ export const RegularizeAttendanceModal: React.FC<Props> = ({
 
     if (checkIn && checkOut && new Date(checkOut) <= new Date(checkIn)) {
       setError("Actual Check-Out must be strictly after Actual Check-In time.");
+      return;
+    }
+
+    if (directEdit && !adminNotes.trim()) {
+      setError("Please give the reason for this correction. It is kept in the audit log.");
       return;
     }
 
@@ -243,7 +252,11 @@ export const RegularizeAttendanceModal: React.FC<Props> = ({
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <span style={{ fontSize: "1.2rem" }}>{isAdmin ? "🛡️" : "⏱️"}</span>
               <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700, color: "#1e293b" }}>
-                {isAdmin ? `Review Regularization — ${employeeName}` : "Apply for Regularization"}
+                {directEdit
+                  ? `Correct Attendance — ${employeeName}`
+                  : isAdmin
+                    ? `Review Regularization — ${employeeName}`
+                    : "Apply for Regularization"}
               </h3>
             </div>
             <p style={{ margin: "4px 0 0 0", fontSize: "0.8rem", color: "#64748b" }}>
@@ -447,7 +460,8 @@ export const RegularizeAttendanceModal: React.FC<Props> = ({
             {isAdmin ? (
               /* ADMIN / MANAGER PERSPECTIVE: "Review & Regularize" */
               <div style={{ display: "flex", flexDirection: "column", gap: "14px", marginBottom: "20px" }}>
-                {/* Audit Trail Inspection */}
+                {/* Audit Trail Inspection: only when the employee asked (a direct correction has no request) */}
+                {!directEdit && (
                 <div
                   style={{
                     backgroundColor: "#f1f5f9",
@@ -516,14 +530,16 @@ export const RegularizeAttendanceModal: React.FC<Props> = ({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Admin Optional Notes */}
                 <div>
                   <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "#334155", marginBottom: "4px" }}>
-                    Admin / Manager Notes (Optional)
+                    {directEdit ? "Reason for the correction (required)" : "Admin / Manager Notes (Optional)"}
                   </label>
                   <input
                     type="text"
+                    aria-label={directEdit ? "Reason for the correction" : "Admin notes"}
                     placeholder="e.g., Client visit confirmed with client lead"
                     value={adminNotes}
                     onChange={(e) => setAdminNotes(e.target.value)}
@@ -601,7 +617,7 @@ export const RegularizeAttendanceModal: React.FC<Props> = ({
               }}
             >
               <div>
-                {isAdmin && onReject && (
+                {isAdmin && !directEdit && onReject && (
                   <button
                     type="button"
                     onClick={() => setRejecting(true)}
@@ -660,6 +676,8 @@ export const RegularizeAttendanceModal: React.FC<Props> = ({
                     <span>
                       {busy
                         ? "Saving…"
+                        : directEdit
+                        ? "Save correction"
                         : checkIn !== toDateTimeLocal(initialCheckIn, attendanceDate, "09:00") || checkOut !== toDateTimeLocal(initialCheckOut, attendanceDate, "18:00")
                         ? "Adjust & Approve"
                         : "Approve & Regularize"}

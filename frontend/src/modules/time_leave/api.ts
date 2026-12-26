@@ -135,6 +135,11 @@ export async function regularizeAttendance(id: string, input: RegularizeAttendan
   return data;
 }
 
+/** HR only (time_leave.attendance operate company); soft delete, audited, refused in a paid month. */
+export async function deleteAttendance(id: string): Promise<void> {
+  await apiClient.delete(`/attendance/${id}`);
+}
+
 export async function submitRegularizationRequest(
   attendanceId: string,
   formData: FormData
@@ -188,6 +193,11 @@ export interface Shift {
   night_allowance: string | null;
   shift_allowance?: string | null;
   is_active: boolean;
+  /** Null means the company's own value applies (package 25 phase 3). ISO weekdays 1-7. */
+  weekend_days?: number[] | null;
+  margin_before_minutes?: number | null;
+  margin_after_minutes?: number | null;
+  auto_checkout_after_minutes?: number | null;
   created_at: string;
 }
 
@@ -198,6 +208,10 @@ export interface ShiftInput {
   break_minutes?: number;
   night_allowance?: string;
   shift_allowance?: string;
+  weekend_days?: number[] | null;
+  margin_before_minutes?: number | null;
+  margin_after_minutes?: number | null;
+  auto_checkout_after_minutes?: number | null;
 }
 
 export async function listShifts(page: number, limit: number): Promise<Page<Shift>> {
@@ -238,7 +252,49 @@ export async function assignShift(shiftId: string, input: AssignShiftInput): Pro
   return data;
 }
 
+export interface DepartmentAssignResult {
+  assigned: string[];
+  skipped: { employee_id: string; reason: string }[];
+}
+
+/** The server assigns every active employee of the department; anyone who already has a
+ * shift on those dates is skipped and listed, never changed (package 25 phase 3). */
+export async function assignShiftToDepartment(
+  shiftId: string,
+  input: { department_id: string; effective_from: string; effective_to?: string },
+): Promise<DepartmentAssignResult> {
+  const { data } = await apiClient.post<DepartmentAssignResult>(`/shifts/${shiftId}/assign-department`, input);
+  return data;
+}
+
+/** End (or move the end of) one person's shift assignment. */
+export async function updateShiftAssignment(assignmentId: string, effectiveTo: string | null): Promise<EmployeeShift> {
+  const { data } = await apiClient.put<EmployeeShift>(`/shifts/assignments/${assignmentId}`, {
+    effective_to: effectiveTo,
+  });
+  return data;
+}
+
+/** HR corrects a day that has already started (what the person really worked). A coming
+ * day is changed on the roster instead; the server refuses it here. */
+export async function setShiftOverride(input: {
+  employee_id: string;
+  date: string;
+  shift_id: string | null;
+  note?: string;
+}): Promise<{ id: string }> {
+  const { data } = await apiClient.put<{ id: string }>("/shifts/overrides", input);
+  return data;
+}
+
+/** Clear a past day's correction; the regular rule applies again. */
+export async function deleteShiftOverride(overrideId: string): Promise<void> {
+  await apiClient.delete(`/shifts/overrides/${overrideId}`);
+}
+
 export interface AssignedShiftDetail {
+  /** The assignment row, so HR can end it (PUT /shifts/assignments/{id}). */
+  assignment_id: string | null;
   shift: Shift;
   effective_from: string;
   effective_to: string | null;
@@ -573,6 +629,9 @@ export async function deleteAttendancePolicy(id: string): Promise<void> {
 
 export interface AttendancePenalty {
   employee_id: string;
+  /** Filled on the penalties list (GET /attendance-policies/penalties). */
+  employee_name?: string | null;
+  employee_code?: string | null;
   policy_id: string | null;
   kind: "late" | "short_hours" | "missed_punch";
   marks: number;
@@ -581,6 +640,14 @@ export interface AttendancePenalty {
   leave_type_id: string | null;
   leave_days: string;
   lop_days: string;
+}
+
+/** A month's settled penalties. HR only: time_leave.attendance_policies, view, company. */
+export async function listAttendancePenalties(year: number, month: number): Promise<AttendancePenalty[]> {
+  const { data } = await apiClient.get<AttendancePenalty[]>("/attendance-policies/penalties", {
+    params: { year, month },
+  });
+  return data;
 }
 
 export interface SettleResult {
@@ -703,6 +770,8 @@ export interface RosterDay {
   crosses_midnight: boolean;
   source: "override" | "direct" | "rotation" | null;
   day_off: boolean;
+  /** Set when a day override decided this day: clearing it uses this id. */
+  override_id?: string | null;
   change: RosterChange | null;
 }
 

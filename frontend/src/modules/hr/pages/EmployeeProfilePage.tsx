@@ -9,6 +9,7 @@ import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
+import { ShiftAssignmentField } from "../../time_leave/components/ShiftAssignmentField";
 import { useToast } from "../../../app/toast-context";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import {
@@ -52,6 +53,7 @@ import {
 } from "../../payroll/api";
 import {
   getAssignedShift,
+  type AssignedShiftDetail,
   getLeaveBalance,
   listHolidays,
   listLeaveTypes,
@@ -1294,8 +1296,8 @@ export function EmployeeProfilePage() {
                 <Field label="Gender" value="Not Specified" isLocked />
                 <Field
                   label="Assigned Shift"
-                  value={assignedShiftQuery.data?.shift?.name ?? "General Shift (09:00 - 18:00)"}
-                  isLocked={!isHr}
+                  value={<ShiftAssignmentField employeeId={id as string} assigned={assignedShiftQuery.data} />}
+                  isLocked
                 />
               </div>
             </div>
@@ -5885,7 +5887,7 @@ function EmployeePayslipsTab({ employeeId }: { employeeId: string }) {
 }
 
 function EmployeeDossierPrintView({ employee: e }: { employee: Employee }) {
-  const [shiftData, setShiftData] = useState<any>(null);
+  const [shiftData, setShiftData] = useState<AssignedShiftDetail | null>(null);
 
   useEffect(() => {
     getAssignedShift(e.id).then(res => setShiftData(res)).catch(() => { });
@@ -5935,7 +5937,7 @@ function EmployeeDossierPrintView({ employee: e }: { employee: Employee }) {
             <tr><td className="td-label">Date of Joining (DOJ)</td><td className="td-value">{doj}</td></tr>
             <tr><td className="td-label">Probation Period</td><td className="td-value">0 days / Completed</td></tr>
             <tr><td className="td-label">Contractual Notice Period</td><td className="td-value">30 days</td></tr>
-            <tr><td className="td-label">Assigned Shift</td><td className="td-value">{shiftData ? `${shiftData.name} (${shiftData.start_time} - ${shiftData.end_time})` : "General Shift (09:00 AM – 06:00 PM)"}</td></tr>
+            <tr><td className="td-label">Assigned Shift</td><td className="td-value">{shiftData ? `${shiftData.shift.name} (${shiftData.shift.start_time.slice(0, 5)} - ${shiftData.shift.end_time.slice(0, 5)})` : "Company default shift"}</td></tr>
             <tr><td className="td-label">Reporting Manager</td><td className="td-value">Organization Head / CEO</td></tr>
           </tbody>
         </table>

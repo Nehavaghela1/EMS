@@ -10,8 +10,12 @@ import { canGrant } from "../../../app/useCan";
 import { useToast } from "../../../app/toast-context";
 import { TodayAttendanceCard } from "../components/TodayAttendanceCard";
 import { RegularizeAttendanceModal } from "../components/RegularizeAttendanceModal";
+import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
+import { parseApiError } from "../../../shared/api/errors";
 import {
+  deleteAttendance,
   listAttendance,
+  regularizeAttendance,
   submitRegularizationRequest,
   approveRegularizationRequest,
   type Attendance,
@@ -122,6 +126,23 @@ export function AttendancePage() {
 
   const [regularizing, setRegularizing] = useState<Attendance | null>(null);
   const [actionMenuOpen, setActionMenuOpen] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<Attendance | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setDeleteBusy(true);
+    try {
+      await deleteAttendance(deleting.id);
+      notify("Attendance record deleted.");
+      setDeleting(null);
+      await refreshAll();
+    } catch (err) {
+      notify(parseApiError(err).message, "error");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
   function handleSelectEmployee(empId: string, empName: string) {
     setFilterEmployee({ id: empId, name: empName });
@@ -377,7 +398,32 @@ export function AttendancePage() {
                         setActionMenuOpen(null);
                       }}
                     >
-                      <span>🛡️</span> <span>Review / Regularize</span>
+                      <span>🛡️</span>{" "}
+                      <span>{a.active_regularization?.status === "pending" ? "Review / Regularize" : "Correct"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        width: "100%",
+                        textAlign: "left",
+                        padding: "8px 14px",
+                        border: "none",
+                        background: "transparent",
+                        fontSize: "0.84rem",
+                        fontWeight: 500,
+                        color: "#b91c1c",
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                      }}
+                      onClick={(evt) => {
+                        evt.stopPropagation();
+                        setDeleting(a);
+                        setActionMenuOpen(null);
+                      }}
+                    >
+                      <span>🗑️</span> <span>Delete record</span>
                     </button>
                   </div>
                 )}
@@ -391,7 +437,19 @@ export function AttendancePage() {
 
   // Determine whether current user opens modal in Admin Review mode vs Employee Application mode
   const isTargetOwnRecord = Boolean(user?.employee?.id && regularizing?.employee_id === user.employee.id);
-  const isModalAdminMode = canSeeTeam && !isTargetOwnRecord;
+  const hasPendingRequest = regularizing?.active_regularization?.status === "pending";
+  // With no employee request the only admin action is HR's direct correction (PUT
+  // /attendance/{id}, attendance operate company). A team manager has nothing to review then.
+  const isDirectEdit = isHr && !isTargetOwnRecord && !hasPendingRequest;
+  const isModalAdminMode = !isTargetOwnRecord && (isDirectEdit || (canSeeTeam && hasPendingRequest));
+
+  /** Double-click opens the same action the row offers, and nothing when it offers none. */
+  function canOpen(a: Attendance): boolean {
+    const own = Boolean(user?.employee?.id && a.employee_id === user.employee.id);
+    const pending = a.status === "pending_regularization" || a.active_regularization?.status === "pending";
+    if (own) return canRegularizeOwn || (user?.role === "owner" && pending);
+    return isHr || (canSeeTeam && pending);
+  }
 
   const list = useListView({
     entity: "attendance",
@@ -478,7 +536,7 @@ export function AttendancePage() {
           }
         }}
         onRowDoubleClick={(a) => {
-          setRegularizing(a);
+          if (canOpen(a)) setRegularizing(a);
         }}
       />
 
@@ -508,23 +566,20 @@ export function AttendancePage() {
                 adjusted_check_out: adjustedCheckOut,
                 admin_notes: adminNotes,
               });
+              notify("Attendance regularized and approved.");
             } else {
-              // Direct override if no pending request
-              const inIso = adjustedCheckIn ? new Date(adjustedCheckIn).toISOString() : undefined;
-              const outIso = adjustedCheckOut ? new Date(adjustedCheckOut).toISOString() : undefined;
-              await submitRegularizationRequest(regularizing.id, (() => {
-                const fd = new FormData();
-                if (inIso) fd.append("check_in", inIso);
-                if (outIso) fd.append("check_out", outIso);
-                if (adminNotes) fd.append("admin_notes", adminNotes);
-                fd.append("reason", "Admin direct regularize");
-                return fd;
-              })());
+              // No request from the employee: HR corrects the day directly (audited with the reason).
+              await regularizeAttendance(regularizing.id, {
+                check_in: adjustedCheckIn,
+                check_out: adjustedCheckOut,
+                reason: (adminNotes ?? "").trim(),
+              });
+              notify("Attendance corrected.");
             }
-            notify("Attendance regularized and approved.");
             setRegularizing(null);
             await refreshAll();
           }}
+          directEdit={isDirectEdit}
           onReject={async (rejectionReason) => {
             if (regularizing.active_regularization) {
               await approveRegularizationRequest(regularizing.active_regularization.id, {
@@ -538,6 +593,21 @@ export function AttendancePage() {
           }}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title="Delete attendance record"
+        message={
+          deleting
+            ? `Delete ${deleting.employee_name ?? "this employee"}'s attendance for ${formatDate(deleting.date)}? The day then counts as having no record. This is audited.`
+            : ""
+        }
+        confirmLabel="Delete"
+        danger
+        busy={deleteBusy}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleting(null)}
+      />
     </div>
   );
 }

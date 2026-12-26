@@ -9,6 +9,7 @@ import {
   type GroupListItem,
 } from "../../hr/api";
 import { listLocations } from "../../identity/api";
+import { AttendancePenaltiesCard } from "../../time_leave/components/AttendancePenaltiesCard";
 import {
   createAttendancePolicy,
   deleteAttendancePolicy,
@@ -463,6 +464,8 @@ export function AttendancePoliciesTab() {
         )}
       </section>
       )}
+
+      <AttendancePenaltiesCard refreshKey={settled} />
     </div>
   );
 }

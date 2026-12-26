@@ -888,6 +888,7 @@ def get_assigned_shift(
         return None
     emp_shift, shift = result
     return AssignedShiftDetailResponse(
+        assignment_id=emp_shift.id,
         shift=_to_shift_response(shift),
         effective_from=emp_shift.effective_from,
         effective_to=emp_shift.effective_to,
