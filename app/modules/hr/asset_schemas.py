@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class AssetCreate(BaseModel):
@@ -122,6 +122,13 @@ class AssetCategoryIn(BaseModel):
     useful_life_months: int | None = Field(default=None, ge=1, le=1200)
     is_active: bool = True
 
+    @model_validator(mode="after")
+    def _one_depreciation_basis(self) -> "AssetCategoryIn":
+        # Package 25 (finding 9): a yearly rate or a useful life, never both.
+        if self.depreciation_rate_percent is not None and self.useful_life_months is not None:
+            raise ValueError("Give a yearly depreciation rate or a useful life, not both.")
+        return self
+
 
 class AssetCategoryOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -141,6 +148,7 @@ class AssetValuation(BaseModel):
     purchase_amount: Decimal | None
     current_value: Decimal | None
     depreciation_rate_percent: Decimal | None
+    useful_life_months: int | None = None
     rate_set: bool
     months_elapsed: int | None
 

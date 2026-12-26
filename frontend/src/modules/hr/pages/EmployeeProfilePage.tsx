@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CareerHistoryCard } from "../components/CareerHistoryCard";
 import { ClearanceChecklistCard } from "../components/ClearanceChecklistCard";
 import { ClearanceAssetsCard } from "../components/ClearanceAssetsCard";
+import { FnfAssetRecoveryCard } from "../components/FnfAssetRecoveryCard";
 import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
@@ -4431,18 +4432,12 @@ function ResignationAndFnFCard({
                       </div>
                     </div>
 
-                    <div style={{ marginTop: "14px", paddingTop: "10px", borderTop: "1px dashed #86efac", display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "13px", color: "#14532d" }}>
-                      <span>Total Gross Credits</span>
-                      <span>
-                        {money((
-                          Number(fnfQuery.data.unpaid_salary_amount) +
-                          Number(fnfQuery.data.leave_encashment_amount) +
-                          Number(fnfQuery.data.severance_pay) +
-                          Number(fnfQuery.data.pending_reimbursements) +
-                          Number(fnfQuery.data.gratuity_bonus)
-                        ))}
-                      </span>
-                    </div>
+                    {fnfQuery.data.total_additions != null && (
+                      <div style={{ marginTop: "14px", paddingTop: "10px", borderTop: "1px dashed #86efac", display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "13px", color: "#14532d" }}>
+                        <span>Total Gross Credits</span>
+                        <span data-testid="fnf-total-additions">{money(Number(fnfQuery.data.total_additions))}</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Right Column: Debits / Deductions */}
@@ -4468,17 +4463,16 @@ function ResignationAndFnFCard({
                       </div>
                     </div>
 
-                    <div style={{ marginTop: "38px", paddingTop: "10px", borderTop: "1px dashed #fca5a5", display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "13px", color: "#7f1d1d" }}>
-                      <span>Total Recoveries / Deductions</span>
-                      <span>
-                        - {money((
-                          Number(fnfQuery.data.notice_recovery_amount) +
-                          Number(fnfQuery.data.asset_deductions)
-                        ))}
-                      </span>
-                    </div>
+                    {fnfQuery.data.total_deductions != null && (
+                      <div style={{ marginTop: "38px", paddingTop: "10px", borderTop: "1px dashed #fca5a5", display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "13px", color: "#7f1d1d" }}>
+                        <span>Total Recoveries / Deductions</span>
+                        <span data-testid="fnf-total-deductions">- {money(Number(fnfQuery.data.total_deductions))}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {!employee.fnf_settled_at && <FnfAssetRecoveryCard employeeId={employee.id} />}
 
                 {/* HR / Finance Adjustment inputs if not settled */}
                 {(isHr || isFinLead) && !employee.fnf_settled_at && (

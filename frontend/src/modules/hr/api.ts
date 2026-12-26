@@ -452,6 +452,9 @@ export interface FnFSettlement {
   resignation_status?: string;
   is_active?: boolean;
   total_settlement_amount: string | number;
+  /** Package 25: the two subtotals, worked out on the server (null on an old snapshot). */
+  total_additions?: string | number | null;
+  total_deductions?: string | number | null;
 }
 
 export async function submitResignation(employeeId: string, input: ResignationSubmitInput): Promise<Employee> {

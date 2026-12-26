@@ -2960,6 +2960,8 @@ class EmployeeService:
             else str(employee.resignation_status or "none"),
             is_active=employee.is_active,
             total_settlement_amount=total_settlement,
+            total_additions=total_additions.quantize(_CENT, rounding=ROUND_HALF_UP),
+            total_deductions=total_deductions.quantize(_CENT, rounding=ROUND_HALF_UP),
         )
 
     def calculate_fnf(self, company_id: uuid.UUID, employee_id: uuid.UUID, actor: User) -> Any:

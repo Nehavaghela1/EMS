@@ -131,6 +131,8 @@ export interface AssetValuation {
   purchase_amount: string | null;
   current_value: string | null;
   depreciation_rate_percent: string | null;
+  /** Package 25 (finding 9): straight line to nothing over this many months. */
+  useful_life_months?: number | null;
   rate_set: boolean;
   months_elapsed: number | null;
 }
