@@ -10,6 +10,7 @@ import { SessionsCard } from "../../identity/components/SessionsCard";
 import * as hr from "../api";
 import * as platform from "../../platform/api";
 import * as sessions from "../../identity/sessions";
+import * as AuthContextModule from "../../../app/auth-context";
 
 /** Package 1.10: org chart, employee documents, probation history, sessions. */
 
@@ -171,6 +172,14 @@ describe("1.10 Sessions", () => {
       { id: "s2", device_info: "Safari on iPhone", ip_address: "10.0.0.2", signed_in_at: "2026-12-09T10:00:00Z", expires_at: "2026-12-16T10:00:00Z", current: false },
     ]);
     const signOut = vi.spyOn(sessions, "signOutSession").mockResolvedValue(undefined);
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      status: "authenticated",
+      user: null,
+      login: vi.fn(),
+      establishSession: vi.fn(),
+      logout: vi.fn(),
+      sessionExpired: false,
+    });
     render(<SessionsCard />);
     const table = await screen.findByRole("table", { name: "Sessions" });
     const rows = within(table).getAllByRole("row");

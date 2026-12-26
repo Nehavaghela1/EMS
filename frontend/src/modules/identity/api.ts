@@ -26,7 +26,10 @@ export interface CompanyResponse {
   email: string;
   industry: string | null;
   country: string;
+  currency?: string | null;
   status: string;
+  /** False once the company is deactivated; sign-in and every request check this. */
+  is_active?: boolean;
   subdomain?: string | null;
   company_size?: string | null;
   phone?: string | null;
@@ -143,6 +146,15 @@ export interface TokenResponse {
 }
 
 /** Tokens, or (1.11) a set-up step when the company requires two-step sign-in. */
+/** Live check while choosing a username at activation (route 9); scoped to the invite's company. */
+export async function checkUsernameAvailable(username: string, token: string): Promise<boolean> {
+  const { data } = await apiClient.get<{ available: boolean }>(
+    `/auth/check-username/${encodeURIComponent(username)}`,
+    { params: { token } },
+  );
+  return data.available;
+}
+
 export async function activateAccount(input: ActivateAccountInput): Promise<LoginResult> {
   const { data } = await apiClient.post<LoginResult>("/auth/activate", input);
   return data;
@@ -185,7 +197,11 @@ export interface AdminCompanyUpdateInput {
   state?: string;
   pincode?: string;
   website?: string;
-  status?: string;
+  /** Corrections only the super admin may make. The status is never edited here:
+   * approve, reject, deactivate and reactivate are their own actions. */
+  country?: string;
+  pan_number?: string;
+  gst_number?: string;
 }
 
 export async function listCompanies(params?: {
@@ -242,6 +258,21 @@ export async function approveCompany(id: string): Promise<CompanyApproveResult> 
 export async function rejectCompany(id: string, reason: string): Promise<CompanyResponse> {
   const { data } = await apiClient.post<CompanyResponse>(`/companies/${id}/reject`, { reason });
   return data;
+}
+
+/** Super admin closes a company: every signed-in user of it is refused from the next request. */
+export async function deactivateCompanyByAdmin(id: string, reason: string): Promise<void> {
+  await apiClient.post(`/companies/${id}/deactivate`, { reason });
+}
+
+export async function reactivateCompanyByAdmin(id: string): Promise<CompanyResponse> {
+  const { data } = await apiClient.post<CompanyResponse>(`/companies/${id}/reactivate`);
+  return data;
+}
+
+/** The owner closes their own company; the password is asked again. */
+export async function deactivateMyCompany(reason: string, password: string): Promise<void> {
+  await apiClient.post("/companies/me/deactivate", { reason, password });
 }
 
 // --- Settings page (page 27) -----------------------------------------------

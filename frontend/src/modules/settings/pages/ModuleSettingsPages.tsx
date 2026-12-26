@@ -1,11 +1,19 @@
 import { CompanyLocalePage } from "./CompanyLocalePage";
+import { CloseCompanyCard } from "../../identity/components/CloseCompanyCard";
 
 /**
  * One page per module under Settings (10.1): each shows only its own settings, from the
  * same settings registry and the same Save. The sections are defined in CompanyLocalePage.
  */
 
-export const CompanyProfileSettings = () => <CompanyLocalePage sections={["locale"]} />;
+// The owner's "Close this company" sits under the profile it closes (package 25 phase 3);
+// the card hides itself from anyone without company.lifecycle.
+export const CompanyProfileSettings = () => (
+  <>
+    <CompanyLocalePage sections={["locale"]} />
+    <CloseCompanyCard />
+  </>
+);
 export const NoticePeriodSettings = () => (
   <CompanyLocalePage sections={["notice_period"]} showProfile={false} />
 );
