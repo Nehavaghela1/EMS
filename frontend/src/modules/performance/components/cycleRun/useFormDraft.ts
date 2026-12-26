@@ -9,6 +9,7 @@ export function useFormDraft(form: AppraisalForm, onSaved: (f: AppraisalForm) =>
   const [entries, setEntries] = useState<EntryMap>(() => entriesFrom(form.sections));
   const [overall, setOverall] = useState(form.overall_comment ?? "");
   const [documentUrl, setDocumentUrl] = useState(form.document_url ?? "");
+  const [finalBand, setFinalBand] = useState(form.final_band ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -18,6 +19,8 @@ export function useFormDraft(form: AppraisalForm, onSaved: (f: AppraisalForm) =>
     entries: entriesToSend(entries),
     overall_comment: overall.trim() === "" ? null : overall,
     document_url: documentUrl.trim() === "" ? null : documentUrl.trim(),
+    // Only the final reviewer of an unlocked cycle sends a band; blank keeps the calculated one.
+    ...(form.may_override_band ? { final_band: finalBand === "" ? null : finalBand } : {}),
   });
 
   const run = async (submit: boolean, isAnonymous = false) => {
@@ -47,6 +50,8 @@ export function useFormDraft(form: AppraisalForm, onSaved: (f: AppraisalForm) =>
     setOverall,
     documentUrl,
     setDocumentUrl,
+    finalBand,
+    setFinalBand,
     busy,
     error,
     notice,

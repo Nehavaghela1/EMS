@@ -29,3 +29,19 @@ def push_due_hikes_task() -> int:
         return pushed
     finally:
         db.close()
+
+
+@celery_app.task(name="app.workers.tasks.performance.publish_due_cycles_task")
+def publish_due_cycles_task() -> int:
+    """Package 25 (finding 21), hourly: a started cycle set to publish automatically is
+    published once its publish period has begun. Idempotent: a published cycle is
+    skipped."""
+    db = get_task_db_session()
+    try:
+        bind_tenant_to_session(db, company_id=None, is_platform_admin=True)
+        published = CycleRunService(db).publish_due_cycles()
+        if published:
+            logger.info("appraisal cycles published", extra={"count": published})
+        return published
+    finally:
+        db.close()

@@ -88,6 +88,9 @@ function form(over: Partial<api.AppraisalForm> = {}): api.AppraisalForm {
     locked: false,
     locked_reason: null,
     anonymity_allowed: false,
+    may_override_band: false,
+    band_names: [],
+    final_band: null,
     is_anonymous: false,
     guideline_document_url: null,
     document_url: null,
@@ -240,6 +243,35 @@ describe("Manager review (screen 33)", () => {
     expect(within(feedback).getByText(/^Bilal Khan/)).toBeInTheDocument();
     expect(screen.getByText(/^Level 1: Mona Shah/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit for approval" })).toBeInTheDocument();
+  });
+
+  it("the final reviewer of an unlocked cycle may pick the final rating, and it is sent", async () => {
+    signIn("manager");
+    vi.spyOn(api, "openForm").mockResolvedValue(
+      form({
+        form_type: "manager",
+        level_order: 1,
+        is_final_level: true,
+        may_override_band: true,
+        band_names: ["Low", "Good", "Top"],
+        summary: { score_hidden: true, modules: [] },
+      }),
+    );
+    const save = vi.spyOn(api, "saveForm").mockResolvedValue(form({ form_type: "manager", level_order: 1 }));
+    renderAt("/performance/form/cy1/manager/e1?level=1", "/performance/form/:cycleId/:formType/:employeeId", <AppraisalFormPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Final rating"), "Top");
+    await userEvent.click(screen.getByRole("button", { name: "Save as draft" }));
+    expect(save).toHaveBeenCalledWith("cy1", "manager", "e1", 1, expect.objectContaining({ final_band: "Top" }));
+  });
+
+  it("a locked cycle shows no final rating choice and says so", async () => {
+    signIn("manager");
+    vi.spyOn(api, "openForm").mockResolvedValue(
+      form({ form_type: "manager", level_order: 1, is_final_level: true, summary: { score_hidden: true, modules: [] } }),
+    );
+    renderAt("/performance/form/cy1/manager/e1?level=1", "/performance/form/:cycleId/:formType/:employeeId", <AppraisalFormPage />);
+    expect(await screen.findByText("The final rating is calculated from the score and locked for this cycle.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Final rating")).toBeNull();
   });
 
   it("a returned review shows why and can be submitted again", async () => {

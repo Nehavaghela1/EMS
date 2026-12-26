@@ -73,7 +73,6 @@ export const DEFAULT_SETTINGS: TemplateSettings = {
   restrict_editing_final_rating: false,
   normalization_distribution: null,
   publish_mode: "manual",
-  allow_employee_feedback: false,
   round_off_score: false,
   hide_score_from_appraisee: false,
   hide_score_from_multi_raters: false,
@@ -541,7 +540,6 @@ export function TemplateWizard({
             <option value="automatic">Automatically</option>
           </Select>,
         )}
-        <Toggle checked={settings.allow_employee_feedback} onChange={(v) => set("allow_employee_feedback", v)} label="Employee can give feedback on the appraisal afterwards" disabled={readOnly} />
       </div>
     ),
   };

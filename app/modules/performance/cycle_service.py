@@ -66,8 +66,11 @@ from app.modules.performance.models import (
     CycleMember,
     CycleReviewer,
     CycleStatus,
+    MultiRaterType,
     PerformanceCycle,
+    ReviewRater,
 )
+from app.modules.performance.template_service import DEFAULT_RATER_TYPES
 from app.modules.platform.service import AuditService
 
 METHODS = ("kra", "goals", "competency", "review_questions")
@@ -333,6 +336,7 @@ def snapshot_from_template(
             "can_view_self_appraisal": bool(t.multi_rater_can_view_self_appraisal),
             "mode": "360",
             "reach": "organization",
+            "add_reportees": bool(t.multi_rater_add_reportees_default),
         },
         "normalization_distribution": dict(t.normalization_distribution or {}),
         "publish": {"mode": t.publish_mode, "outcomes": dict(t.publish_outcomes or {})},
@@ -552,7 +556,17 @@ class CycleRunService:
             add(
                 "publish",
                 "Publish settings",
-                None if cfg.get("publish") else "Choose how to publish.",
+                None
+                if cfg.get("publish")
+                and not (
+                    cfg["publish"].get("mode") == "automatic"
+                    and not (cycle.periods or {}).get("publish")
+                )
+                else (
+                    "Automatic publishing needs a publish period."
+                    if cfg.get("publish")
+                    else "Choose how to publish."
+                ),
             )
         problems = period_problems(cycle.periods or {})
         if not problems and modules.get("hike") and cycle.hike_push_at is None:
@@ -710,6 +724,7 @@ class CycleRunService:
                     details={"field": "template_id"},
                 )
             config, source = hike_only_config(), "scratch"
+            rating_lock = True
         elif data.template_id is not None:
             t = self.repo.get_template(company_id, data.template_id)
             if t is None:
@@ -722,8 +737,12 @@ class CycleRunService:
                 self.repo.template_bands(company_id, t.id),
             )
             source = "template"
+            rating_lock = bool(t.restrict_editing_final_rating)
         else:
             config, source = scratch_config(), "scratch"
+            rating_lock = True
+        # Package 25 (finding 21): a template's "restrict editing the calculated final
+        # rating" becomes the cycle's rating lock; a scratch cycle starts locked (D7).
         cycle = PerformanceCycle(
             company_id=company_id,
             name=data.name.strip(),
@@ -737,6 +756,7 @@ class CycleRunService:
             config=config,
             periods={},
             applicability=[],
+            rating_lock=rating_lock,
         )
         self.repo.add(cycle)
         self.repo.flush()
@@ -1042,6 +1062,7 @@ class CycleRunService:
                 + ", ".join(sorted(missing))
                 + ". Set their reporting manager or department head, or remove them."
             )
+        self._add_reportee_raters(cycle, members)
         self._create_hikes(cycle, members, actor)
         cycle.started_at = utcnow()
         cycle.status = CycleStatus.active
@@ -1049,6 +1070,64 @@ class CycleRunService:
         self.db.commit()
         self.db.refresh(cycle)
         return self._out(cycle)
+
+    def _add_reportee_raters(self, cycle: PerformanceCycle, members: list[CycleMember]) -> None:
+        """Package 25 (finding 21): "add reportees as raters by default". At start, each
+        person's direct reports become their multi-raters, within the cycle's reach,
+        peer rule and maximum. Someone already chosen is not added twice."""
+        cfg = cycle.config or {}
+        mr = cfg.get("multi_rater", {})
+        if not (cfg.get("modules", {}).get("multi_rater") and mr.get("add_reportees")):
+            return
+        types = self.repo.multi_rater_types(cycle.company_id)
+        if not types:
+            # The same default types the multi-rater types screen creates on first use.
+            for idx, name in enumerate(DEFAULT_RATER_TYPES):
+                self.repo.add(
+                    MultiRaterType(company_id=cycle.company_id, name=name, display_order=idx)
+                )
+            self.repo.flush()
+            types = self.repo.multi_rater_types(cycle.company_id)
+        # A reportee rates their manager as a "Junior" (or a type the company named for it).
+        rtype = next(
+            (t for t in types if "report" in t.name.lower()),
+            next((t for t in types if t.name.lower() == "junior"), types[0]),
+        )
+        emps = self.repo.active_employees(cycle.company_id)
+        existing: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for r in self.repo.raters(cycle.company_id, cycle.id):
+            existing.setdefault(r.employee_id, set()).add(r.rater_id)
+        by_id = {e.id: e for e in emps}
+        most = int(mr.get("max", 0))
+        for m in members:
+            emp = by_id.get(m.employee_id)
+            if emp is None:
+                continue
+            chosen = existing.setdefault(emp.id, set())
+            for rep in sorted(
+                (e for e in emps if e.reporting_manager_id == emp.id), key=lambda e: _name(e)
+            ):
+                if len(chosen) >= most:
+                    break
+                if rep.id in chosen:
+                    continue
+                if mr.get("mode") == "peer" and (rep.level is None or rep.level != emp.level):
+                    continue
+                if mr.get("reach") == "department" and rep.department_id != emp.department_id:
+                    continue
+                self.repo.add(
+                    ReviewRater(
+                        company_id=cycle.company_id,
+                        cycle_id=cycle.id,
+                        employee_id=emp.id,
+                        rater_id=rep.id,
+                        rater_type_id=rtype.id,
+                        status="pending",
+                        selected_by="rule",
+                    )
+                )
+                chosen.add(rep.id)
+        self.repo.flush()
 
     def _resolve_reviewers(self, cycle: PerformanceCycle, members: list[CycleMember]) -> set[str]:
         """B3: each level becomes a named reviewer per employee, stored on the cycle."""
@@ -1660,6 +1739,7 @@ class CycleRunService:
                 # first reviewer until the employee has submitted their self-appraisal.
                 locked = "The employee has not submitted their self-appraisal yet."
         hidden = self._hidden(cycle, audience)
+        may_override = form_type == "manager" and final and not cycle.rating_lock
         return FormOut(
             id=form.id if form else uuid.UUID(int=0),
             cycle_id=cycle.id,
@@ -1675,6 +1755,9 @@ class CycleRunService:
             locked=locked is not None,
             locked_reason=locked,
             anonymity_allowed=form_type == "multi_rater" and self._anonymity(cycle),
+            may_override_band=may_override,
+            band_names=[b["name"] for b in rating.get("bands", [])] if may_override else [],
+            final_band=form.final_band if form and may_override else None,
             is_anonymous=bool(form.is_anonymous) if form else False,
             guideline_document_url=cycle.guideline_document_url,
             document_url=form.document_url if form else None,
@@ -1844,6 +1927,18 @@ class CycleRunService:
             raise ConflictError(current.locked_reason or "This form is locked.")
         sections = self._form_sections(cycle, employee_id, form_type)
         self._validate_entries(cycle, sections, data, strict=submit)
+        if data.final_band is not None:
+            # Package 25 (finding 21): the last reviewer may override the calculated
+            # final rating unless the cycle's rating lock is on.
+            if not current.may_override_band:
+                raise ValidationError(
+                    "The calculated final rating is locked for this review."
+                    if form_type == "manager" and final
+                    else "Only the final reviewer may choose the final rating.",
+                    details={"field": "final_band"},
+                )
+            if data.final_band not in current.band_names:
+                raise ValidationError("Unknown band.", details={"field": "final_band"})
         if form is None:
             form = AppraisalForm(
                 company_id=company_id,
@@ -1876,6 +1971,7 @@ class CycleRunService:
             order += 1
         form.overall_comment = data.overall_comment
         form.document_url = data.document_url
+        form.final_band = data.final_band
         form.score = self._score(cycle, sections, data)
         if submit:
             anonymous = bool(getattr(data, "is_anonymous", False))
@@ -1911,8 +2007,10 @@ class CycleRunService:
         if member is None:
             return
         member.final_score = form.score
-        member.band_name = band_for(
-            form.score, (cycle.config or {}).get("rating", {}).get("bands", [])
+        member.band_name = (
+            form.final_band
+            if form.final_band and not cycle.rating_lock
+            else band_for(form.score, (cycle.config or {}).get("rating", {}).get("bands", []))
         )
 
     def approval_queue(self, company_id: uuid.UUID, cycle_id: uuid.UUID) -> list[FormView]:
@@ -2313,6 +2411,31 @@ class CycleRunService:
         )
         self.db.commit()
         return self.normalization(company_id, cycle_id)
+
+    def publish_due_cycles(self) -> int:
+        """Package 25 (finding 21): run by the scheduler. A started cycle whose publish
+        mode is automatic is published once its publish period has begun (company
+        time). Without a publish period it waits (Submit refuses that case)."""
+        published = 0
+        now = utcnow()
+        for cycle in self.repo.cycles_unpublished_started():
+            cfg = cycle.config or {}
+            if cfg.get("publish", {}).get("mode") != "automatic":
+                continue
+            p = (cycle.periods or {}).get("publish")
+            if not p:
+                continue
+            today = local_date(now, company_timezone(self.db, cycle.company_id))
+            if date.fromisoformat(p["start"]) > today:
+                continue
+            locked = self.repo.get_cycle_for_update(cycle.company_id, cycle.id)
+            if locked is None or locked.published_at is not None:
+                continue
+            locked.published_at = now
+            self._audit(None, "APPRAISAL_CYCLE_PUBLISHED", locked, automatic=True)
+            self.db.commit()
+            published += 1
+        return published
 
     def publish(self, company_id: uuid.UUID, cycle_id: uuid.UUID, actor: User) -> CycleOut:
         cycle = self._cycle_for_update(company_id, cycle_id)

@@ -82,7 +82,8 @@ _HIDE_FLAG: dict[str, str] = {
 }
 
 # Product defaults offered to a company that has none yet; editable afterwards.
-_DEFAULT_RATER_TYPES = ("Peers", "Manager", "Junior", "Senior")
+DEFAULT_RATER_TYPES = ("Peers", "Manager", "Junior", "Senior")
+_DEFAULT_RATER_TYPES = DEFAULT_RATER_TYPES
 
 
 def _fmt(value: Decimal) -> str:

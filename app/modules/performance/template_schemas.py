@@ -27,7 +27,6 @@ class AppraisalTemplateCreate(BaseModel):
     normalization_distribution: dict | None = None
     publish_mode: Literal["manual", "automatic"] = "manual"
     publish_outcomes: dict | None = None
-    allow_employee_feedback: bool = False
     round_off_score: bool = False
     hide_score_from_appraisee: bool = False
     hide_score_from_multi_raters: bool = False
@@ -57,7 +56,6 @@ class AppraisalTemplateUpdate(BaseModel):
     normalization_distribution: dict | None = None
     publish_mode: Literal["manual", "automatic"] | None = None
     publish_outcomes: dict | None = None
-    allow_employee_feedback: bool | None = None
     round_off_score: bool | None = None
     hide_score_from_appraisee: bool | None = None
     hide_score_from_multi_raters: bool | None = None
@@ -91,7 +89,6 @@ class AppraisalTemplateResponse(BaseModel):
     normalization_distribution: dict | None = None
     publish_mode: str = "manual"
     publish_outcomes: dict | None = None
-    allow_employee_feedback: bool = False
     round_off_score: bool = False
     hide_score_from_appraisee: bool = False
     hide_score_from_multi_raters: bool = False

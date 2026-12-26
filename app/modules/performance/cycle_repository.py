@@ -23,6 +23,7 @@ from app.modules.performance.models import (
     CycleHike,
     CycleMember,
     CycleReviewer,
+    MultiRaterType,
     PerformanceCompetency,
     PerformanceCycle,
     PerformanceCycleQuestion,
@@ -95,6 +96,31 @@ class CycleRunRepository:
                     PerformanceCycle.hike_pushed_at.is_(None),
                     PerformanceCycle.started_at.is_not(None),
                 )
+            )
+        )
+
+    def cycles_unpublished_started(self) -> list[PerformanceCycle]:
+        """Package 25: candidates for automatic publishing (all companies; the
+        scheduler binds as platform)."""
+        return list(
+            self.db.scalars(
+                select(PerformanceCycle).where(
+                    PerformanceCycle.deleted_at.is_(None),
+                    PerformanceCycle.started_at.is_not(None),
+                    PerformanceCycle.published_at.is_(None),
+                )
+            )
+        )
+
+    def multi_rater_types(self, company_id: uuid.UUID) -> list[MultiRaterType]:
+        return list(
+            self.db.scalars(
+                select(MultiRaterType)
+                .where(
+                    MultiRaterType.company_id == company_id,
+                    MultiRaterType.deleted_at.is_(None),
+                )
+                .order_by(MultiRaterType.display_order.asc(), MultiRaterType.name.asc())
             )
         )
 
