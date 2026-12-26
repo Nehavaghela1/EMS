@@ -1050,3 +1050,128 @@ export async function getAttritionReport(dateFrom: string, dateTo: string): Prom
   });
   return data;
 }
+
+// --- Package 25 phase 3 (finding 23): screens for routes that had none ---
+
+export type ProbationOutcome = "confirmed" | "extended" | "not_confirmed";
+
+/** HR decides a probation once its end date has passed (409 before that). */
+export async function decideProbation(
+  employeeId: string,
+  input: { outcome: ProbationOutcome; new_end_date?: string; reason?: string },
+): Promise<ProbationDecision> {
+  const { data } = await apiClient.post<ProbationDecision>(
+    `/employees/${employeeId}/probation-decision`,
+    input,
+  );
+  return data;
+}
+
+/** The five profile-section tables (`/employees/{id}/{section}`). */
+export type ProfileSectionKey = "addresses" | "emergency-contacts" | "skills" | "education" | "experience";
+
+export type ProfileSectionEntry = Record<string, string | number | null> & {
+  id: string;
+  verification_status?: string;
+};
+
+export async function listSectionEntries(
+  employeeId: string,
+  section: ProfileSectionKey,
+): Promise<ProfileSectionEntry[]> {
+  const { data } = await apiClient.get<ProfileSectionEntry[]>(`/employees/${employeeId}/${section}`);
+  return data;
+}
+
+export async function createSectionEntry(
+  employeeId: string,
+  section: ProfileSectionKey,
+  body: Record<string, string | number | null>,
+): Promise<ProfileSectionEntry> {
+  const { data } = await apiClient.post<ProfileSectionEntry>(`/employees/${employeeId}/${section}`, body);
+  return data;
+}
+
+export async function updateSectionEntry(
+  employeeId: string,
+  section: ProfileSectionKey,
+  entryId: string,
+  body: Record<string, string | number | null>,
+): Promise<ProfileSectionEntry> {
+  const { data } = await apiClient.put<ProfileSectionEntry>(
+    `/employees/${employeeId}/${section}/${entryId}`,
+    body,
+  );
+  return data;
+}
+
+export async function deleteSectionEntry(
+  employeeId: string,
+  section: ProfileSectionKey,
+  entryId: string,
+): Promise<void> {
+  await apiClient.delete(`/employees/${employeeId}/${section}/${entryId}`);
+}
+
+/** HR marks an education or experience entry verified, or takes it back. */
+export async function setSectionVerified(
+  employeeId: string,
+  section: "education" | "experience",
+  entryId: string,
+  verified: boolean,
+): Promise<ProfileSectionEntry> {
+  const { data } = await apiClient.post<ProfileSectionEntry>(
+    `/employees/${employeeId}/${section}/${entryId}/${verified ? "verify" : "unverify"}`,
+  );
+  return data;
+}
+
+/** My extra personal emails and phones (`/me/contacts`). */
+export interface MyContact {
+  id: string;
+  kind: "email" | "phone";
+  value: string;
+  label: string;
+  is_primary: boolean;
+  verified_at: string | null;
+}
+
+export interface MyContacts {
+  emails: MyContact[];
+  phones: MyContact[];
+  self_edit_contacts: "off" | "direct" | "approval";
+  max_personal_emails: number;
+  max_phones: number;
+}
+
+export async function getMyContacts(): Promise<MyContacts> {
+  const { data } = await apiClient.get<MyContacts>("/me/contacts");
+  return data;
+}
+
+export async function addMyEmail(value: string, label: string): Promise<MyContact> {
+  const { data } = await apiClient.post<MyContact>("/me/contacts/emails", { value, label });
+  return data;
+}
+
+export async function verifyMyEmail(id: string, code: string): Promise<MyContact> {
+  const { data } = await apiClient.post<MyContact>(`/me/contacts/emails/${id}/verify`, { code });
+  return data;
+}
+
+export async function addMyPhone(value: string, label: string): Promise<MyContact> {
+  const { data } = await apiClient.post<MyContact>("/me/contacts/phones", { value, label });
+  return data;
+}
+
+export async function deleteMyContact(id: string): Promise<void> {
+  await apiClient.delete(`/me/contacts/${id}`);
+}
+
+/** Owner/admin renames, adds or reorders the profile field sections. */
+export async function writeFieldSections(
+  sections: { key?: string | null; name: string }[],
+): Promise<EmployeeFieldLayout> {
+  const { data } = await apiClient.put<EmployeeFieldLayout>("/employee-fields/sections", { sections });
+  return data;
+}

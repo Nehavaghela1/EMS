@@ -46,6 +46,7 @@ export const SAVED_VIEW_ENTITIES = [
   "profile_changes",
   "clearance_items",
   "clearance_queue",
+  "resignations",
   "projects",
   "tasks",
   "task_lists",

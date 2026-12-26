@@ -11,6 +11,7 @@ import {
   type EmployeeField,
   type EmployeeFieldLayout,
 } from "../../hr/api";
+import { FieldSectionsEditor } from "../components/FieldSectionsEditor";
 
 /**
  * Employee fields (work prompt 25): one row per field, grouped by section, with Shown
@@ -125,6 +126,7 @@ export function EmployeeFieldsPage() {
           Choose which fields your company uses and which are required. A hidden field is not
           sent to anyone. Who may see which field is not set here.
         </p>
+        {canEdit && layout && <FieldSectionsEditor sections={layout.sections} onSaved={reload} />}
         {layout === null
           ? !error && <p className="text-slate-400">Loading…</p>
           : layout.sections.map((s) => {

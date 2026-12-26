@@ -837,6 +837,7 @@ class EmployeeService:
         designation_id: uuid.UUID | None = None,
         grade_id: uuid.UUID | None = None,
         employment_type_id: uuid.UUID | None = None,
+        resigned_only: bool = False,
     ) -> tuple[list[Employee], int, int]:
         """Route 19. A manager sees only their own direct reports, no matter
         what `reporting_manager_id` the client sent — the server overrides
@@ -862,6 +863,7 @@ class EmployeeService:
             designation_id=designation_id,
             grade_id=grade_id,
             employment_type_id=employment_type_id,
+            resigned_only=resigned_only,
         )
 
     def _send_activation_email(

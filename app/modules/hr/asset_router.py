@@ -69,7 +69,7 @@ def update_asset(
     ),
     db: Session = Depends(get_tenant_db),
 ):
-    return AssetService(db).update_asset(user.company_id, asset_id, data)
+    return AssetService(db).update_asset(user.company_id, asset_id, data, actor=user)
 
 
 @router.post("/{asset_id}/issue", response_model=AssetAssignmentResponse, status_code=201)

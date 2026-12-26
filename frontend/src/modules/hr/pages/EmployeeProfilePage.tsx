@@ -66,6 +66,8 @@ import { AttendanceCalendar } from "../../time_leave/components/AttendanceCalend
 import { apiClient } from "../../../app/api-client";
 import { EmployeeDocumentsCard } from "../components/EmployeeDocumentsCard";
 import { ProbationHistoryCard } from "../components/ProbationHistoryCard";
+import { ProfileSectionsTab } from "../components/ProfileSectionsTab";
+import type { ProfileSectionKey } from "../api";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import { EmployeePayrollLettersCard, FinalSettlementDownloadButton } from "../../payroll/components/PayrollLetters";
 import { StatutoryIdsCard } from "../../payroll/components/StatutoryIdsCard";
@@ -83,6 +85,9 @@ interface InviteState {
  * WP-08 already ran by the time WP-13 does) — see the session report for
  * the full note. Only "details" has an API to render.
  */
+const PROFILE_TABS = ["overview", "salary", "payslips", "leave", "attendance", "exit", "documents", "probation", "background"] as const;
+type ProfileTab = (typeof PROFILE_TABS)[number];
+
 export function EmployeeProfilePage() {
   const { money, mark } = useMoney();
   const { id } = useParams<{ id: string }>();
@@ -98,7 +103,11 @@ export function EmployeeProfilePage() {
   const [busy, setBusy] = useState(false);
   const [resent, setResent] = useState<{ sent_to: string; expires_at: string } | null>(null);
   const [resendBusy, setResendBusy] = useState(false);
-  const [activeTab, setActiveTab] = useState<"overview" | "salary" | "payslips" | "leave" | "attendance" | "exit" | "documents" | "probation">("overview");
+  // ?tab=exit (and the other ids) opens a tab directly: the resignation queue links here.
+  const [activeTab, setActiveTab] = useState<ProfileTab>(() => {
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    return PROFILE_TABS.includes(wanted as ProfileTab) ? (wanted as ProfileTab) : "overview";
+  });
 
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -473,6 +482,21 @@ export function EmployeeProfilePage() {
   const editingSelf = !!e && user?.id === e.user_id;
   const canEditThis = canGrant(user, "hr.employee_edit", "operate", editingSelf ? "own" : "team");
   if (!e) return null;
+  // Skills and background (package 25 phase 3): the person and HR see and edit all five
+  // sections; a manager reads only a direct report's skills. Mirrors EmployeeSectionService.
+  const sectionsHr = canGrant(user, "hr.profile_sections", "operate", "company");
+  const sectionsManager =
+    !editingSelf &&
+    !sectionsHr &&
+    canGrant(user, "hr.employees", "view", "team") &&
+    !!user?.employee?.id &&
+    e.reporting_manager_id === user.employee.id;
+  const backgroundSections: ProfileSectionKey[] =
+    editingSelf || sectionsHr
+      ? ["skills", "education", "experience", "addresses", "emergency-contacts"]
+      : sectionsManager
+        ? ["skills"]
+        : [];
 
   return (
     <>
@@ -1075,6 +1099,20 @@ export function EmployeeProfilePage() {
                   </svg>
                 ),
               },
+              ...(backgroundSections.length > 0
+                ? [
+                    {
+                      id: "background",
+                      label: "Skills & background",
+                      svg: (
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M22 10 12 5 2 10l10 5 10-5z" />
+                          <path d="M6 12v5c3 2 9 2 12 0v-5" />
+                        </svg>
+                      ),
+                    },
+                  ]
+                : []),
               {
                 id: "documents",
                 label: "Documents",
@@ -1596,8 +1634,23 @@ export function EmployeeProfilePage() {
           />
         )}
 
+        {activeTab === "background" && backgroundSections.length > 0 && (
+          <ProfileSectionsTab
+            employeeId={e.id}
+            sections={backgroundSections}
+            canEdit={(editingSelf && e.is_active && canGrant(user, "hr.profile_sections", "operate", "own")) || sectionsHr}
+            canVerify={canGrant(user, "hr.profile_verification", "operate", "company")}
+          />
+        )}
+
         {activeTab === "probation" && (
-          <ProbationHistoryCard employeeId={e.id} probationEndDate={e.probation_end_date} probationStatus={e.probation_status} />
+          <ProbationHistoryCard
+            employeeId={e.id}
+            probationEndDate={e.probation_end_date}
+            probationStatus={e.probation_status}
+            canDecide={canGrant(user, "hr.employees", "operate", "company")}
+            onDecided={() => queryClient.invalidateQueries({ queryKey: ["employee", id] })}
+          />
         )}
 
         {/* TAB 6: RESIGNATION & FNF */}

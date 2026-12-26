@@ -88,6 +88,26 @@ def password_reset_otp_email(*, otp: str, expires_minutes: int) -> tuple[str, st
     return subject, text, html_body
 
 
+def contact_email_verification_email(*, otp: str, expires_minutes: int) -> tuple[str, str, str]:
+    """A personal email added under My contacts (package 25 phase 3): the code that proves
+    the person owns the address. Sent to that address only."""
+    subject = "Confirm your personal email for EMS"
+    ignore_line = "If you didn't add this address, you can safely ignore this email."
+    text = (
+        f"Your verification code is {otp}.\n\n"
+        f"Enter it in EMS under My contacts. It expires in {expires_minutes} minutes.\n\n"
+        f"{ignore_line}"
+    )
+    otp_style = "font-size:28px;font-weight:700;letter-spacing:0.08em"
+    safe_otp = html.escape(otp)
+    html_body = _wrap_html(
+        f'<p>Your verification code is:</p><p style="{otp_style}">{safe_otp}</p>'
+        f"<p>Enter it in EMS under My contacts. It expires in {expires_minutes} minutes.</p>"
+        f"<p>{ignore_line}</p>"
+    )
+    return subject, text, html_body
+
+
 def hr_admin_credentials_email(
     *, company_name: str, email: str, temporary_password: str | None = None, login_link: str
 ) -> tuple[str, str, str]:

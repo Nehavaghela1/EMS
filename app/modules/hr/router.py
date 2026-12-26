@@ -509,14 +509,13 @@ def list_resignations(
         employment_type=None,
         reporting_manager_id=None,
         sort=None,
-        page_params=PageParams(page=1, limit=100),
+        # Filtered in SQL: reading a first page of everyone and filtering it in Python
+        # dropped every resignation past that page (package 25 phase 3).
+        page_params=PageParams(page=1, limit=1000),
+        resigned_only=True,
     )
     privacy = PersonalFieldPrivacy(db, user)
-    return [
-        _to_employee_response(e, viewer_user=user, privacy=privacy)
-        for e in items
-        if str(e.resignation_status) not in ("none", "ResignationStatus.none")
-    ]
+    return [_to_employee_response(e, viewer_user=user, privacy=privacy) for e in items]
 
 
 def _build_full_employee_response(
