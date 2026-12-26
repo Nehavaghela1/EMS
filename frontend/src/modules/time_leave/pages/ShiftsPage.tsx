@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { WEEKDAYS } from "../../settings/engine/format";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../../../shared/components/PageHeader";
@@ -11,7 +12,7 @@ import { parseApiError } from "../../../shared/api/errors";
 import { useToast } from "../../../app/toast-context";
 import { useAuth } from "../../../app/auth-context";
 import { listDepartments, listEmployees, type Department } from "../../hr/api";
-import { assignShift, createShift, deleteShift, listShifts, updateShift, type Shift } from "../api";
+import { assignShift, assignShiftToDepartment, createShift, deleteShift, listShifts, updateShift, type Shift } from "../api";
 import { canGrant } from "../../../app/useCan";
 
 function formatTimeString(timeStr: string): string {
@@ -217,6 +218,13 @@ function ShiftForm({
   const [breakMinutes, setBreakMinutes] = useState(String(initial?.break_minutes ?? 60));
   const [nightAllowance, setNightAllowance] = useState(initial?.night_allowance ?? "0");
   const [shiftAllowance, setShiftAllowance] = useState(initial?.shift_allowance ?? "0");
+  // Per-shift rules (package 25 phase 3). Blank = the company's own value applies.
+  const minutes = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
+  const [marginBefore, setMarginBefore] = useState(minutes(initial?.margin_before_minutes));
+  const [marginAfter, setMarginAfter] = useState(minutes(initial?.margin_after_minutes));
+  const [autoCheckout, setAutoCheckout] = useState(minutes(initial?.auto_checkout_after_minutes));
+  const [ownWeekend, setOwnWeekend] = useState(Boolean(initial?.weekend_days));
+  const [weekend, setWeekend] = useState<number[]>(initial?.weekend_days ?? [6, 7]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -225,6 +233,10 @@ function ShiftForm({
     setError(null);
     if (!name.trim()) {
       setError("Name is required.");
+      return;
+    }
+    if (ownWeekend && (weekend.length === 0 || weekend.length === 7)) {
+      setError("Pick between one and six weekend days, or use the company weekend.");
       return;
     }
     setSubmitting(true);
@@ -236,6 +248,10 @@ function ShiftForm({
         break_minutes: Number(breakMinutes) || 0,
         night_allowance: nightAllowance || "0",
         shift_allowance: shiftAllowance || "0",
+        margin_before_minutes: marginBefore.trim() === "" ? null : Number(marginBefore),
+        margin_after_minutes: marginAfter.trim() === "" ? null : Number(marginAfter),
+        auto_checkout_after_minutes: autoCheckout.trim() === "" ? null : Number(autoCheckout),
+        weekend_days: ownWeekend ? weekend : null,
       };
       if (initial) {
         await updateShift(initial.id, payload);
@@ -281,7 +297,48 @@ function ShiftForm({
           <input id="shift-allowance" inputMode="decimal" value={shiftAllowance} onChange={(e) => setShiftAllowance(e.target.value)} />
           <p className="text-xs text-slate-500 mt-1">Paid for each day worked on this shift, on the payslip as shift pay.</p>
         </div>
+        <div className="field">
+          <label htmlFor="shift-margin-before">Early punch allowed (minutes)</label>
+          <input id="shift-margin-before" type="number" min={0} max={720} placeholder="Company default" value={marginBefore} onChange={(e) => setMarginBefore(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="shift-margin-after">Late punch-out allowed (minutes)</label>
+          <input id="shift-margin-after" type="number" min={0} max={720} placeholder="Company default" value={marginAfter} onChange={(e) => setMarginAfter(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="shift-auto-checkout">Auto check-out after shift end (minutes)</label>
+          <input id="shift-auto-checkout" type="number" min={0} max={720} placeholder="Company default" value={autoCheckout} onChange={(e) => setAutoCheckout(e.target.value)} />
+        </div>
       </div>
+      <p className="text-xs text-slate-500">Leave a minutes box empty to use the company's attendance setting.</p>
+      <fieldset className="field">
+        <legend>Weekend</legend>
+        <label className="row">
+          <input type="checkbox" checked={ownWeekend} onChange={(e) => setOwnWeekend(e.target.checked)} />
+          This shift has its own weekend
+        </label>
+        {ownWeekend ? (
+          <div className="row" role="group" aria-label="Weekend days">
+            {WEEKDAYS.map((label, i) => {
+              const day = i + 1;
+              return (
+                <label key={label} className="row">
+                  <input
+                    type="checkbox"
+                    checked={weekend.includes(day)}
+                    onChange={(e) =>
+                      setWeekend(e.target.checked ? [...weekend, day].sort() : weekend.filter((d) => d !== day))
+                    }
+                  />
+                  {label.slice(0, 3)}
+                </label>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500">The company weekend applies. A shift weekend changes working days, so it also changes loss-of-pay.</p>
+        )}
+      </fieldset>
       <div className="row">
         <button className="btn btn-primary" type="submit" disabled={submitting}>
           {submitting ? "Saving…" : initial ? "Save changes" : "Create shift"}
@@ -342,11 +399,28 @@ function AssignDialog({
         setError("Please select a department.");
         return;
       }
-      empList = employees.filter((e) => e.department_id === selectedDepartmentId).map((e) => e.id);
-      if (empList.length === 0) {
-        setError("No employees found in the selected department.");
-        return;
+      // The server picks the department's active people and skips anyone who already has a
+      // shift on those dates (package 25 phase 3). It used to be worked out here from a
+      // partly loaded employee list, one request per person.
+      setSubmitting(true);
+      try {
+        const result = await assignShiftToDepartment(shift.id, {
+          department_id: selectedDepartmentId,
+          effective_from: effectiveFrom,
+          effective_to: effectiveTo || undefined,
+        });
+        const skipped = result.skipped.length;
+        notify(
+          `Shift "${shift.name}" assigned to ${result.assigned.length} employee(s)` +
+            (skipped ? `; ${skipped} skipped because they already have a shift on those dates.` : "."),
+        );
+        onClose();
+      } catch (err) {
+        setError(parseApiError(err).message);
+      } finally {
+        setSubmitting(false);
       }
+      return;
     } else if (assignMode === "bulk") {
       if (selectedEmpIds.length === 0) {
         setError("Please select at least one employee.");

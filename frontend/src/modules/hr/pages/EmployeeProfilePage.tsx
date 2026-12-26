@@ -9,6 +9,7 @@ import { ConfirmDialog } from "../../../shared/components/ConfirmDialog";
 import { parseApiError } from "../../../shared/api/errors";
 import { useAuth } from "../../../app/auth-context";
 import { canGrant } from "../../../app/useCan";
+import { ShiftAssignmentField } from "../../time_leave/components/ShiftAssignmentField";
 import { useToast } from "../../../app/toast-context";
 import { formatDate, formatDateTime } from "../../../shared/utils/date";
 import {
@@ -1294,8 +1295,8 @@ export function EmployeeProfilePage() {
                 <Field label="Gender" value="Not Specified" isLocked />
                 <Field
                   label="Assigned Shift"
-                  value={assignedShiftQuery.data?.shift?.name ?? "General Shift (09:00 - 18:00)"}
-                  isLocked={!isHr}
+                  value={<ShiftAssignmentField employeeId={id as string} assigned={assignedShiftQuery.data} />}
+                  isLocked
                 />
               </div>
             </div>

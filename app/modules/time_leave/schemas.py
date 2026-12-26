@@ -80,7 +80,8 @@ class AttendanceRegularizeRequest(BaseModel):
     check_out: datetime | None = None
     status: AttendanceStatus | None = None
     notes: str | None = None
-    reason: str
+    # The reason is what the audit row keeps for this correction: never blank.
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
     @field_validator("check_in", "check_out")
     @classmethod
@@ -302,6 +303,7 @@ class EmployeeShiftResponse(BaseModel):
 
 
 class AssignedShiftDetailResponse(BaseModel):
+    assignment_id: uuid.UUID | None = None
     shift: ShiftResponse
     effective_from: date
     effective_to: date | None = None
@@ -708,6 +710,8 @@ class AttendancePenaltyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     employee_id: uuid.UUID
+    employee_name: str | None = None
+    employee_code: str | None = None
     policy_id: uuid.UUID | None
     kind: str
     marks: int
@@ -923,6 +927,8 @@ class RosterDay(BaseModel):
     crosses_midnight: bool = False
     source: Literal["override", "direct", "rotation"] | None
     day_off: bool
+    #: Set when a day override decided this day: the id a correction is cleared by.
+    override_id: uuid.UUID | None = None
     change: RosterChangeView | None = None
 
 

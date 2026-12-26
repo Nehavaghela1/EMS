@@ -10,6 +10,7 @@ import { defaultGrants } from "../../../test-utils/defaultGrants";
 vi.mock("../api");
 
 const mockAssignedShift: timeLeaveApi.AssignedShiftDetail = {
+  assignment_id: "asg-1",
   shift: {
     id: "shift-1",
     name: "General Day Shift",

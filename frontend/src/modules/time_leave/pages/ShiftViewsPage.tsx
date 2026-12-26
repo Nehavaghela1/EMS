@@ -6,13 +6,15 @@ import { ListHeader } from "../../../shared/components/ListHeader";
 import { useListView } from "../../../shared/components/useListView";
 import { gridCells, type GridSelection } from "../../../shared/components/gridLayout";
 import { parseApiError } from "../../../shared/api/errors";
-import { formatDate } from "../../../shared/utils/date";
+import { formatDate, todayIso } from "../../../shared/utils/date";
 import { useCan } from "../../../app/useCan";
 import { listDepartments } from "../../hr/api";
 import { listLocations } from "../../identity/api";
 import {
   createRosterChange,
   decideRosterChange,
+  deleteShiftOverride,
+  setShiftOverride,
   discardRosterChange,
   exportRoster,
   getRoster,
@@ -266,6 +268,7 @@ export function ShiftViewsPage() {
               from={filter.from}
               to={filter.to}
               canChange={canChange}
+              canCorrect={canFilterOrg}
               selected={selected}
               onToggle={toggle}
               act={act}
@@ -566,6 +569,7 @@ function RosterMode({
   from,
   to,
   canChange,
+  canCorrect,
   selected,
   onToggle,
   act,
@@ -575,6 +579,8 @@ function RosterMode({
   from: string;
   to: string;
   canChange: boolean;
+  /** HR (time_leave.shifts configure): correct a day that has passed, or clear a correction. */
+  canCorrect: boolean;
   selected: Set<string>;
   onToggle: (id: string) => void;
   act: (work: () => Promise<unknown>, done: string) => Promise<void>;
@@ -586,7 +592,14 @@ function RosterMode({
   const batch = data.change_mode === "batch";
   const verb = batch ? "Draft saved: publish to make it live." : "Roster changed.";
 
+  // Package 25 phase 3: a day that has passed is corrected (what the person really worked),
+  // not planned; coming days keep the roster's drafts and publish.
+  const today = todayIso();
   function assign(employeeId: string, date: string, shiftId: string | null) {
+    if (date < today) {
+      void act(() => setShiftOverride({ employee_id: employeeId, date, shift_id: shiftId }), "Day corrected.");
+      return;
+    }
     void act(() => createRosterChange({ kind: "assign", employee_id: employeeId, date, shift_id: shiftId }), verb);
   }
 
@@ -672,7 +685,8 @@ function RosterMode({
                     <RosterCell
                       row={row}
                       day={day}
-                      canChange={canChange}
+                      canChange={day.date < today ? canCorrect : canChange}
+                      canClear={canCorrect && Boolean(day.override_id) && day.date <= today}
                       editing={editing === `${row.employee_id}|${day.date}`}
                       onEdit={() => setEditing(`${row.employee_id}|${day.date}`)}
                       onDone={() => setEditing(null)}
@@ -701,10 +715,12 @@ function RosterCell({
   shifts,
   assign,
   act,
+  canClear = false,
 }: {
   row: RosterRow;
   day: RosterDay;
   canChange: boolean;
+  canClear?: boolean;
   editing: boolean;
   onEdit: () => void;
   onDone: () => void;
@@ -754,9 +770,20 @@ function RosterCell({
     body = <span className="block w-full rounded border border-border px-1 py-0.5 text-center">{label}</span>;
   }
   const change = day.change;
+  const overrideId = day.override_id;
   return (
     <div className="min-w-20 space-y-1">
       {body}
+      {canClear && overrideId && (
+        <button
+          type="button"
+          className="block w-full text-center underline"
+          aria-label={`Clear the correction for ${row.employee_name} on ${day.date}`}
+          onClick={() => void act(() => deleteShiftOverride(overrideId), "Correction cleared.")}
+        >
+          Clear correction
+        </button>
+      )}
       {change && (
         <div
           className={`rounded px-1 text-center ${change.status === "draft" ? "bg-sky-50 text-sky-800" : "bg-amber-50 text-amber-900"}`}
