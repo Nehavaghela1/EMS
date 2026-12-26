@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -46,12 +46,6 @@ const hrUser: AuthContextModule.CurrentUser = {
   employee: null,
   permissions: [],
 };
-
-const SERVER_LIST: HrApi.NationalityOption[] = [
-  { code: "IN", name: "India" },
-  { code: "PK", name: "Pakistan" },
-  { code: "AE", name: "United Arab Emirates" },
-];
 
 const existing: HrApi.Employee = {
   id: "emp-1",

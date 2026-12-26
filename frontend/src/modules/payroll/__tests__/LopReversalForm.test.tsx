@@ -6,7 +6,6 @@ import { PayrunSubStepRecords } from "../components/PayrunSubStepRecords";
 import * as stepsApi from "../api/payrunSteps";
 import * as hrApi from "../../hr/api";
 import { ToastProvider } from "../../../app/toast-context";
-import type { Employee, Page } from "../../hr/api";
 
 /* Package 25, finding 3: HR gives back loss of pay from an earlier month on the pay run's
    LOP reversal step. Only the network is mocked; the amount shown is the server's. */
@@ -35,7 +34,7 @@ beforeEach(() => {
     total: 1,
     page: 1,
     limit: 8,
-  } as unknown as Page<Employee>);
+  } as unknown as Awaited<ReturnType<typeof hrApi.listEmployees>>);
 });
 
 describe("LOP reversal on the pay run", () => {

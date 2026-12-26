@@ -65,6 +65,9 @@ const MATCH_LABELS: Record<string, string> = {
 const STATUTORY_EDITABLE = [
   "pf_enabled",
   "pf_restrict_to_ceiling",
+  "pf_employer_in_ctc",
+  "pf_edli_in_ctc",
+  "pf_prorate_ceiling",
   "esi_enabled",
   "pt_enabled",
   "pt_state",
@@ -75,6 +78,13 @@ const STATUTORY_EDITABLE = [
   "lwf_months",
   "tds_enabled",
   "default_tax_regime",
+] as const;
+
+/** Package 25 (finding 6): the three PF options the pay run reads (WP45). */
+const PF_OPTIONS = [
+  ["pf_employer_in_ctc", "Employer PF is part of the CTC"],
+  ["pf_edli_in_ctc", "Employer EDLI is part of the CTC"],
+  ["pf_prorate_ceiling", "Cut the PF ceiling for unpaid days"],
 ] as const;
 
 export function PayrollSetupPage() {
@@ -330,6 +340,7 @@ export function PayrollSetupPage() {
           is_statutory: c.is_statutory,
           display_order: c.display_order ?? idx + 1,
           in_pf_wage: c.in_pf_wage ?? false,
+          pf_below_ceiling_only: c.pf_below_ceiling_only ?? false,
           in_esi_wage: c.in_esi_wage ?? true,
           is_prorated: c.is_prorated ?? true,
           rounding: c.rounding ?? "cent",
@@ -489,6 +500,9 @@ export function PayrollSetupPage() {
   const SWITCH_SCHEME: Record<string, string> = {
     pf_enabled: "epf",
     pf_restrict_to_ceiling: "epf",
+    pf_employer_in_ctc: "epf",
+    pf_edli_in_ctc: "epf",
+    pf_prorate_ceiling: "epf",
     esi_enabled: "esi",
     pt_enabled: "professional_tax",
     pt_state: "professional_tax",
@@ -1008,18 +1022,24 @@ export function PayrollSetupPage() {
                             [
                               ["is_taxable", "Taxable (counts for income tax)", true],
                               ["in_pf_wage", "Counts toward the provident-fund wage", false],
+                              ["pf_below_ceiling_only", "Counts toward PF only below the ceiling", false],
                               ["in_esi_wage", "Counts toward the state-insurance wage", true],
                               ["is_prorated", "Cut for unpaid days", true],
                               ["hide_when_zero", "Hide on the payslip when zero", false],
                             ] as const
                           ).map(([field, label, fallback]) => {
-                            const locked = field === "is_prorated" && comp.calculation_type === "balance";
+                            // Package 25: the two PF choices exclude each other (the server
+                            // refuses both); the one not chosen is greyed out.
+                            const locked =
+                              (field === "is_prorated" && comp.calculation_type === "balance") ||
+                              (field === "pf_below_ceiling_only" && Boolean(comp.in_pf_wage)) ||
+                              (field === "in_pf_wage" && Boolean(comp.pf_below_ceiling_only));
                             return (
                               <label key={field} style={{ display: "flex", gap: "6px", alignItems: "center", color: locked ? "#94a3b8" : undefined }}>
                                 <input
                                   type="checkbox"
                                   disabled={locked}
-                                  checked={locked ? true : (comp[field] ?? fallback)}
+                                  checked={locked && field === "is_prorated" ? true : (comp[field] ?? fallback)}
                                   onChange={(e) => {
                                     const updated = [...components];
                                     updated[idx] = { ...updated[idx], [field]: e.target.checked };
@@ -1341,6 +1361,12 @@ export function PayrollSetupPage() {
                   <dt style={{ fontWeight: 600 }}>Restrict to statutory wage ceiling ({formatCeiling(statConfig.pf_wage_ceiling)}):</dt>
                   <dd style={{ margin: 0 }}>{statConfig.pf_restrict_to_ceiling ? "Yes" : "No"}</dd>
                 </div>
+                {PF_OPTIONS.map(([key, label]) => (
+                  <div key={key} style={{ display: "flex", gap: "8px" }}>
+                    <dt style={{ fontWeight: 600 }}>{label}:</dt>
+                    <dd style={{ margin: 0 }}>{statConfig[key] ? "Yes" : "No"}</dd>
+                  </div>
+                ))}
               </>)}
               {has("esi") && (
                 <div style={{ display: "flex", gap: "8px" }}>
@@ -1488,6 +1514,19 @@ export function PayrollSetupPage() {
                       statutory config, never from a number typed in here. */}
                   <span>Restrict to Statutory Wage Ceiling ({formatCeiling(statConfig.pf_wage_ceiling)})</span>
                 </label>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem 2rem", marginTop: "0.5rem" }}>
+                {PF_OPTIONS.map(([key, label]) => (
+                  <label key={key} style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.85rem", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(statConfig[key])}
+                      onChange={(e) => setStatConfig({ ...statConfig, [key]: e.target.checked })}
+                      style={{ accentColor: "#2563eb" }}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
               </div>
 
               </>)}

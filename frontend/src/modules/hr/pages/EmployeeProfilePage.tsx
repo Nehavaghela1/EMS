@@ -68,6 +68,7 @@ import { ProbationHistoryCard } from "../components/ProbationHistoryCard";
 import { useMoney } from "../../../shared/hooks/useMoney";
 import { EmployeePayrollLettersCard, FinalSettlementDownloadButton } from "../../payroll/components/PayrollLetters";
 import { StatutoryIdsCard } from "../../payroll/components/StatutoryIdsCard";
+import { EmployeePfSettingsCard } from "../../payroll/components/EmployeePfSettingsCard";
 
 
 interface InviteState {
@@ -5565,6 +5566,11 @@ function EmployeeSalaryTab({ employeeId, companyId, isHr }: { employeeId: string
             canEdit={canGrant(viewer, "payroll.structures", "configure", "company")}
           />
           <EmployeePayrollLettersCard employeeId={employeeId} />
+        </div>
+      )}
+      {isHr && (
+        <div style={{ marginTop: "24px" }}>
+          <EmployeePfSettingsCard employeeId={employeeId} canEdit={isHr} />
         </div>
       )}
     </div>
