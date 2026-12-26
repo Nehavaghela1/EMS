@@ -203,6 +203,7 @@ def approve_time_entry(
     entry_id: UUID,
     status_action: str = Query("approved", pattern="^(approved|rejected)$"),
     rejection_reason: str | None = Query(None),
+    overtime: bool | None = Query(None),
     db: Session = Depends(get_tenant_db),
     current_user: User = Depends(
         require_permission("projects.time_entries", PermissionLevel.operate, PermissionScope.team)
@@ -216,6 +217,7 @@ def approve_time_entry(
         current_user.id,
         actor=current_user,
         rejection_reason=rejection_reason,
+        overtime=overtime,
     )
 
 

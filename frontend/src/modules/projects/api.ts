@@ -134,9 +134,13 @@ export async function approveRejectTimeEntry(
   entryId: string,
   statusAction: "approved" | "rejected",
   rejectionReason?: string,
+  /** Package 25 (finding 8): with an approval only, whether payroll pays the hours as
+   * overtime. Left out, the entry keeps what it had. */
+  overtime?: boolean,
 ): Promise<TimeEntry> {
   const params = new URLSearchParams({ status_action: statusAction });
   if (rejectionReason) params.append("rejection_reason", rejectionReason);
+  if (overtime !== undefined && statusAction === "approved") params.append("overtime", String(overtime));
   const res = await apiClient.post<TimeEntry>(
     `/projects/time-entries/${entryId}/approve?${params.toString()}`,
     {},

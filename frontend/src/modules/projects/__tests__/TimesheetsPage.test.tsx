@@ -172,6 +172,32 @@ describe("TimesheetsPage (Module 7.5 Time Tracking & Approvals)", () => {
     });
   });
 
+  it("Package 25 (finding 8): the approver opens an entry and approves it as overtime", async () => {
+    vi.mocked(api.approveRejectTimeEntry).mockResolvedValue({
+      ...mockTimeEntries[0],
+      status: "approved",
+      is_overtime: true,
+    });
+    setupAuth("manager");
+    renderComponent();
+    fireEvent.click(await screen.findByText(/Approvals Queue/i));
+    fireEvent.click(await screen.findByText("Alice Smith"));
+    const box = await screen.findByRole("checkbox", { name: /Pay these hours as overtime/ });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: /✅ Approve/ }));
+    await waitFor(() => {
+      expect(api.approveRejectTimeEntry).toHaveBeenCalledWith("te-1", "approved", undefined, true);
+    });
+  });
+
+  it("Package 25 (finding 8): an employee sees no overtime choice", async () => {
+    setupAuth("employee");
+    renderComponent();
+    await waitFor(() => expect(api.fetchTimeEntries).toHaveBeenCalled());
+    expect(screen.queryByRole("checkbox", { name: /Pay these hours as overtime/ })).toBeNull();
+  });
+
   it("rejects pending timesheet entry with required reason", async () => {
     vi.mocked(api.approveRejectTimeEntry).mockResolvedValue({
       ...mockTimeEntries[0],
