@@ -345,7 +345,6 @@ class PayrunStepsService:
                 "period": f"{period_year}-{period_month:02d}",
                 "source_period": f"{source_period_year}-{source_period_month:02d}",
                 "reversed_days": str(days),
-                "amount": str(amount),
             },
         )
         self.db.commit()

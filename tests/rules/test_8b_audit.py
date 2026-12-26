@@ -19,6 +19,7 @@ from app.db.rls import bind_tenant_to_session
 from app.modules.hr.models import Employee
 from app.modules.identity.models import RolePermission, User, UserRole
 from app.modules.payroll.models import (
+    PayrollItem,
     PayrollRun,
     PayrollRunStatus,
     PayrollRunType,
@@ -139,7 +140,29 @@ def test_each_step_write_leaves_exactly_one_clean_audit_row(
         headers=hr,
     )
     assert res.status_code == 200, res.text
-    _run(db, company_a, PayrollRunStatus.approved, years_back=1)  # source period finalized
+    source_run = _run(db, company_a, PayrollRunStatus.approved, years_back=1)  # finalized
+    # Package 25: a reversal is priced from what the source month paid, so it needs a paid
+    # item there with at least the reversed day lost.
+    pay = Decimal("29000.00")
+    db.add(
+        PayrollItem(
+            company_id=company_a.company_id,
+            payroll_run_id=source_run,
+            employee_id=uuid.UUID(emp),
+            ctc_snapshot=pay * 12,
+            gross_salary=pay,
+            total_deductions=Decimal("0"),
+            net_salary=pay,
+            employer_cost=pay,
+            earnings_json=[{"code": "BASIC", "name": "Basic", "amount": str(pay)}],
+            deductions_json=[],
+            employer_contributions_json=[],
+            working_days=Decimal("30"),
+            present_days=Decimal("29"),
+            lop_days=Decimal("1"),
+        )
+    )
+    db.commit()
     res = client.post(
         f"{API}/lop-reversals",
         json={
