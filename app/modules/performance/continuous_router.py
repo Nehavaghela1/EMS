@@ -73,6 +73,7 @@ def list_checkins(
 ):
     return ContinuousReviewService(db).list_checkins(
         user.company_id,
+        user,
         program_id=program_id,
         employee_id=employee_id,
         reviewer_id=reviewer_id,
@@ -87,7 +88,7 @@ def get_checkin(
     ),
     db: Session = Depends(get_tenant_db),
 ):
-    return ContinuousReviewService(db).get_checkin(user.company_id, checkin_id)
+    return ContinuousReviewService(db).get_checkin(user.company_id, checkin_id, user)
 
 
 @router.post("/checkins/{checkin_id}/self-review", response_model=CheckInOut)

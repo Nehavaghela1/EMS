@@ -5,10 +5,12 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.permissions import effective_permission
+from app.core.roles import HR_LEVEL_ROLES
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
-from app.modules.identity.models import User
+from app.modules.identity.models import PermissionScope, User
 from app.modules.performance.continuous_repository import ContinuousReviewRepository
 from app.modules.performance.continuous_schemas import (
     CheckInGenerateIn,
@@ -29,6 +31,9 @@ from app.modules.performance.models import (
     ContinuousReviewProgram,
 )
 from app.modules.platform.service import AuditService
+
+_CHECKIN_NOT_FOUND = "Continuous review check-in not found."
+_CHAIN_DEPTH = 20
 
 
 def _emp_name(emp: Employee | None) -> str:
@@ -77,6 +82,74 @@ class ContinuousReviewService:
             entity_id=target_id,
             details=meta,
         )
+
+    # ---- whose check-ins the caller may reach (CC_PROMPT_25 phase 0) ----------------
+
+    def _read_scope(self, actor: User) -> PermissionScope:
+        return effective_permission(
+            self.db, company_id=actor.company_id, role=actor.role, key="performance.reviews"
+        ).scope
+
+    def _manages(self, company_id: uuid.UUID, me: Employee, employee: Employee) -> bool:
+        """True when ``me`` is an active manager anywhere up ``employee``'s reporting line."""
+        seen = {employee.id}
+        mgr_id = employee.reporting_manager_id
+        for _ in range(_CHAIN_DEPTH):
+            if mgr_id is None or mgr_id in seen:
+                return False
+            if mgr_id == me.id:
+                return me.is_active
+            seen.add(mgr_id)
+            mgr = self.repo.employee_by_id(company_id, mgr_id)
+            if mgr is None:
+                return False
+            mgr_id = mgr.reporting_manager_id
+        return False
+
+    def _can_see(
+        self,
+        company_id: uuid.UUID,
+        scope: PermissionScope,
+        me: Employee | None,
+        c: ContinuousReviewCheckIn,
+        cache: dict[uuid.UUID, bool] | None = None,
+    ) -> bool:
+        """own: my own check-in. team: also those I review or whose reporting line I am
+        in. department / location: also that unit's people. company: every check-in."""
+        if scope == PermissionScope.company:
+            return True
+        if me is None:
+            return False
+        if c.employee_id == me.id:
+            return True
+        if scope == PermissionScope.own:
+            return False
+        if c.reviewer_id == me.id:
+            return True
+        if cache is not None and c.employee_id in cache:
+            return cache[c.employee_id]
+        emp = self.repo.employee_by_id(company_id, c.employee_id)
+        ok = False
+        if emp is not None:
+            ok = self._manages(company_id, me, emp)
+            if not ok and scope == PermissionScope.department:
+                ok = emp.department_id is not None and emp.department_id == me.department_id
+            if not ok and scope == PermissionScope.location:
+                ok = emp.location_id is not None and emp.location_id == me.location_id
+        if cache is not None:
+            cache[c.employee_id] = ok
+        return ok
+
+    def _reachable_checkin(
+        self, company_id: uuid.UUID, checkin_id: uuid.UUID, actor: User
+    ) -> tuple[ContinuousReviewCheckIn, Employee | None]:
+        """The check-in, or 404 when it is missing or outside the caller's reach: another
+        person's record does not exist for them (rule 9)."""
+        c = self.repo.get_checkin(company_id, checkin_id)
+        me = self.repo.employee_for_user(company_id, actor.id)
+        if c is None or not self._can_see(company_id, self._read_scope(actor), me, c):
+            raise NotFoundError(_CHECKIN_NOT_FOUND)
+        return c, me
 
     def list_programs(self, company_id: uuid.UUID) -> list[ProgramOut]:
         return [ProgramOut.model_validate(p) for p in self.repo.list_programs(company_id)]
@@ -154,6 +227,7 @@ class ContinuousReviewService:
     def list_checkins(
         self,
         company_id: uuid.UUID,
+        actor: User,
         *,
         program_id: uuid.UUID | None = None,
         employee_id: uuid.UUID | None = None,
@@ -165,6 +239,10 @@ class ContinuousReviewService:
             employee_id=employee_id,
             reviewer_id=reviewer_id,
         )
+        scope = self._read_scope(actor)
+        me = self.repo.employee_for_user(company_id, actor.id)
+        cache: dict[uuid.UUID, bool] = {}
+        rows = [c for c in rows if self._can_see(company_id, scope, me, c, cache)]
         progs: dict[uuid.UUID, ContinuousReviewProgram] = {}
         out: list[CheckInOut] = []
         for c in rows:
@@ -174,10 +252,8 @@ class ContinuousReviewService:
                 out.append(self._checkin_out(company_id, c, prog))
         return out
 
-    def get_checkin(self, company_id: uuid.UUID, checkin_id: uuid.UUID) -> CheckInOut:
-        c = self.repo.get_checkin(company_id, checkin_id)
-        if c is None:
-            raise NotFoundError("Continuous review check-in not found.")
+    def get_checkin(self, company_id: uuid.UUID, checkin_id: uuid.UUID, actor: User) -> CheckInOut:
+        c, _ = self._reachable_checkin(company_id, checkin_id, actor)
         prog = self.repo.get_program(company_id, c.program_id)
         if prog is None:
             raise NotFoundError("Continuous review program not found.")
@@ -190,9 +266,9 @@ class ContinuousReviewService:
         data: SelfReviewSubmitIn,
         actor: User,
     ) -> CheckInOut:
-        c = self.repo.get_checkin(company_id, checkin_id)
-        if c is None:
-            raise NotFoundError("Continuous review check-in not found.")
+        c, me = self._reachable_checkin(company_id, checkin_id, actor)
+        if me is None or c.employee_id != me.id:
+            raise ForbiddenError("Only the employee can submit their own self review.")
         if c.status not in ("open", "self_submitted"):
             raise ConflictError("This check-in has already been reviewed.")
         c.self_entries = [e.model_dump(mode="json") for e in data.entries]
@@ -213,9 +289,10 @@ class ContinuousReviewService:
         data: ReviewerSubmitIn,
         actor: User,
     ) -> CheckInOut:
-        c = self.repo.get_checkin(company_id, checkin_id)
-        if c is None:
-            raise NotFoundError("Continuous review check-in not found.")
+        c, me = self._reachable_checkin(company_id, checkin_id, actor)
+        is_reviewer = me is not None and c.reviewer_id == me.id
+        if not is_reviewer and actor.role not in HR_LEVEL_ROLES:
+            raise ForbiddenError("Only the check-in's reviewer or HR can respond.")
         if c.status == "published":
             raise ConflictError("This check-in is already published.")
         c.reviewer_entries = [e.model_dump(mode="json") for e in data.entries]
@@ -235,7 +312,7 @@ class ContinuousReviewService:
     ) -> CheckInOut:
         c = self.repo.get_checkin(company_id, checkin_id)
         if c is None:
-            raise NotFoundError("Continuous review check-in not found.")
+            raise NotFoundError(_CHECKIN_NOT_FOUND)
         prog = self.repo.get_program(company_id, c.program_id)
         if prog is None:
             raise NotFoundError("Continuous review program not found.")
@@ -257,12 +334,12 @@ class ContinuousReviewService:
         data: ExtensionRequestIn,
         actor: User,
     ) -> ExtensionOut:
-        c = self.repo.get_checkin(company_id, checkin_id)
-        if c is None:
-            raise NotFoundError("Continuous review check-in not found.")
+        c, me = self._reachable_checkin(company_id, checkin_id, actor)
+        is_party = me is not None and me.id in (c.employee_id, c.reviewer_id)
+        if not is_party and actor.role not in HR_LEVEL_ROLES:
+            raise ForbiddenError("Only the employee, their reviewer or HR can ask for more time.")
         if data.requested_deadline <= c.deadline:
             raise ValidationError("Requested deadline must be after the current deadline.")
-        me = self.repo.employee_for_user(company_id, actor.id)
         requester_id = me.id if me is not None else c.employee_id
         ext = ContinuousReviewExtension(
             company_id=company_id,

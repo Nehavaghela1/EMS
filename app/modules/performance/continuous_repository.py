@@ -92,6 +92,12 @@ class ContinuousReviewRepository:
         ).all()
         return {e.id: e for e in rows}
 
+    def employee_by_id(self, company_id: uuid.UUID, employee_id: uuid.UUID) -> Employee | None:
+        """Any status: a check-in of someone who has since left still resolves."""
+        return self.db.scalar(
+            select(Employee).where(Employee.company_id == company_id, Employee.id == employee_id)
+        )
+
     def employee_for_user(self, company_id: uuid.UUID, user_id: uuid.UUID) -> Employee | None:
         return self.db.scalar(
             select(Employee).where(Employee.company_id == company_id, Employee.user_id == user_id)
