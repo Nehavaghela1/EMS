@@ -126,6 +126,8 @@ export interface EmployeeCreateInput {
   hire_date: string;
   probation_end_date?: string | null;
   notice_period_days?: number;
+  /** Package 25 (finding 5): null follows the company's attendance.pay_mode setting. */
+  attendance_pay_mode?: "fixed" | "hourly_prorata" | null;
   is_attendance_exempt?: boolean;
   company_id?: string | null;
   /** WP32: ISO 3166-1 alpha-2, chosen from `listNationalityOptions()`; null clears it. */
