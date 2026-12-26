@@ -3381,8 +3381,8 @@ class PayrollRunService:
         # so the month's pending overtime lines (never yet in a run) go too.
         if not SettingsService(self.db).value(company_id, "timesheet.overtime_from_timesheet"):
             if write:
-                for row in self.adjustment_repo.pending_autos(company_id, "overtime", start):
-                    row.deleted_at = utcnow()
+                for stale in self.adjustment_repo.pending_autos(company_id, "overtime", start):
+                    stale.deleted_at = utcnow()
                 self.db.flush()
             return []
         end = date(year, month, monthrange(year, month)[1])
