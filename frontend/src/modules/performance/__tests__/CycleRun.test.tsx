@@ -404,6 +404,60 @@ describe("Cycle wizard (screens 18, 19)", () => {
   });
 });
 
+describe("Hikes tab: approval against the budget (package 25, finding 12)", () => {
+  const RUNNING_HIKE: api.Cycle = {
+    ...CYCLE,
+    kind: "hike",
+    config: { ...CYCLE.config, modules: { ...CYCLE.config.modules, hike: true } },
+    salary_currency: "INR",
+    default_hike_percent: "10",
+    state: "running",
+    submitted_at: "2026-01-01T00:00:00Z",
+    started_at: "2026-01-02T00:00:00Z",
+  };
+  const HIKES: api.HikeRow[] = [
+    { employee_id: "e1", name: "Asha", current_ctc: "600000.00", hike_percent: "12.00", new_ctc: "672000.00", status: "proposed", push_error: null },
+    { employee_id: "e2", name: "Bilal", current_ctc: "400000.00", hike_percent: "8.00", new_ctc: "432000.00", status: "proposed", push_error: null },
+  ];
+
+  async function openHikes() {
+    renderAt("/performance/appraisal-cycles/cy1", "/performance/appraisal-cycles/:id", <AppraisalCycleDetailPage />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Hikes" }));
+  }
+
+  it("over the budget: shows by how much, and approves only with a reason, which it sends", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "getCycle").mockResolvedValue(RUNNING_HIKE);
+    vi.spyOn(api, "fetchHikes").mockResolvedValue(HIKES);
+    vi.spyOn(api, "fetchHikeBudgetStatus").mockResolvedValue({
+      budget_set: true, budget: "100000.00", allocated: "104000.00", over_by: "4000.00", currency: "INR",
+    });
+    const approve = vi.spyOn(api, "approveHikes").mockResolvedValue(HIKES.map((h) => ({ ...h, status: "approved" })));
+    await openHikes();
+    expect(await screen.findByText(/Budget INR 100000.00 · Hikes give 104000.00 · 4000.00 over the budget/)).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Approve 2 proposed over budget" });
+    expect(button).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Reason for approving over the budget"), "Retention");
+    await userEvent.click(button);
+    expect(approve).toHaveBeenCalledWith("cy1", "Retention");
+  });
+
+  it("within the budget: approves with no reason", async () => {
+    signIn("hr_admin");
+    vi.spyOn(api, "getCycle").mockResolvedValue(RUNNING_HIKE);
+    vi.spyOn(api, "fetchHikes").mockResolvedValue(HIKES);
+    vi.spyOn(api, "fetchHikeBudgetStatus").mockResolvedValue({
+      budget_set: true, budget: "110000.00", allocated: "104000.00", over_by: "0.00", currency: "INR",
+    });
+    const approve = vi.spyOn(api, "approveHikes").mockResolvedValue(HIKES);
+    await openHikes();
+    expect(await screen.findByText(/within the budget/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason for approving over the budget")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Approve 2 proposed" }));
+    expect(approve).toHaveBeenCalledWith("cy1", undefined);
+  });
+});
+
 describe("Cycle list (screen 17) and A0", () => {
   it("lists state and population, and creates a hike-only cycle", async () => {
     signIn("hr_admin");

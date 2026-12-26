@@ -710,6 +710,10 @@ class FnFSettlementResponse(BaseModel):
     resignation_status: str = "none"
     is_active: bool = True
     total_settlement_amount: Decimal
+    #: Package 25: the statement's own subtotals, so no screen adds money up. None on a
+    #: snapshot saved before they existed.
+    total_additions: Decimal | None = None
+    total_deductions: Decimal | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

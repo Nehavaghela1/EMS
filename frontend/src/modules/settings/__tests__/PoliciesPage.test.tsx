@@ -254,6 +254,43 @@ describe("Package 7.4: Policies screen", () => {
     expect(change).toHaveBeenCalledWith(1);
   });
 
+  it("Package 25 (finding 7): HR edits the days a year, paid and encashable; only changes travel", async () => {
+    const user = userEvent.setup();
+    const update = vi.spyOn(tl, "updateLeaveType").mockResolvedValue(LEAVE_TYPE);
+    renderPage("leave-types");
+    await user.selectOptions(await screen.findByLabelText("Leave type"), "lt1");
+    const days = screen.getByLabelText("Days a year");
+    await user.clear(days);
+    await user.type(days, "15");
+    await user.click(screen.getByLabelText(/Unused days are paid in the full and final/));
+    await user.click(screen.getByRole("button", { name: "Save leave policy" }));
+    // The paid flag did not change, so it is not sent (the server locks it once used).
+    expect(update).toHaveBeenCalledWith("lt1", { annual_allowance: "15", is_encashable: true });
+  });
+
+  it("Package 25 (finding 7): a company adds its own leave type", async () => {
+    const user = userEvent.setup();
+    const create = vi.spyOn(tl, "createLeaveType").mockResolvedValue({ ...LEAVE_TYPE, id: "lt2", name: "Study", code: "STU" });
+    renderPage("leave-types");
+    const add = await screen.findByRole("button", { name: "Add leave type" });
+    expect(add).toBeDisabled();
+    await user.type(screen.getByLabelText("Name"), " Study ");
+    await user.type(screen.getByLabelText("Code"), "STU");
+    const days = screen.getByLabelText("Days a year for the new type");
+    await user.clear(days);
+    await user.type(days, "5");
+    await user.click(screen.getByLabelText("Paid"));
+    await user.click(add);
+    expect(create).toHaveBeenCalledWith({
+      name: "Study",
+      code: "STU",
+      annual_allowance: "5",
+      is_paid: false,
+      is_encashable: false,
+    });
+    expect(await screen.findByText('Leave type "Study" added.')).toBeInTheDocument();
+  });
+
   it("work prompt 23: Policies no longer has a Leave tab; Leave types has its own screen", async () => {
     renderPage();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Attendance", "Calendar"]);

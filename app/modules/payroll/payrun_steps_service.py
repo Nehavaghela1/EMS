@@ -37,7 +37,11 @@ from app.modules.payroll.models import (
     StatutoryConfig,
 )
 from app.modules.payroll.payrun_steps_repository import PayrunStepsRepository
-from app.modules.payroll.repository import PaymentBatchRepository, PayslipReleaseRepository
+from app.modules.payroll.repository import (
+    PaymentBatchRepository,
+    PayrollAdjustmentRepository,
+    PayslipReleaseRepository,
+)
 from app.modules.platform.repository import AuditRepository
 from app.modules.platform.service import AuditService
 
@@ -53,6 +57,24 @@ STEP_KEYS = [
 
 def _q2(val: Decimal) -> Decimal:
     return val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def paid_day_rate(item: PayrollItem) -> Decimal | None:
+    """A day's pay as a paid month paid it: the salary earnings paid (one-off lines and
+    project hours left out) over the days paid. None when nothing was paid by the day.
+    Unrounded; the caller rounds the money figure it makes from it."""
+    paid_days = Decimal(item.working_days) - Decimal(item.lop_days)
+    salary_paid = sum(
+        (
+            Decimal(str(e["amount"]))
+            for e in item.earnings_json
+            if not str(e["code"]).startswith("ADJ_") and e["code"] != "PROJECT_HOURS"
+        ),
+        Decimal("0"),
+    )
+    if paid_days <= 0 or salary_paid <= 0:
+        return None
+    return salary_paid / paid_days
 
 
 def _next_month(d: date) -> date:
@@ -252,6 +274,33 @@ class PayrunStepsService:
             raise ConflictError(
                 f"Source period {source_period_year}-{source_period_month:02d} was never finalized."
             )
+        if self._is_period_finalized(company_id, period_year, period_month):
+            raise ConflictError(
+                f"The {period_year}-{period_month:02d} run is already approved; "
+                "give the days back in an open month."
+            )
+        if (period_year, period_month) <= (source_period_year, source_period_month):
+            raise ValidationError("Days are given back in a month after the one they were taken.")
+        item = self.repo.paid_item(company_id, employee_id, source_period_year, source_period_month)
+        rate = paid_day_rate(item) if item is not None else None
+        if item is None or rate is None:
+            raise ValidationError(
+                "This employee was not paid by the day in "
+                f"{source_period_year}-{source_period_month:02d}."
+            )
+        days = _q2(Decimal(reversed_days))
+        taken = Decimal(item.lop_days) + PayrollAdjustmentRepository(self.db).settled_lop_delta(
+            item.id
+        )
+        left = taken - self.repo.reversed_days(
+            company_id, employee_id, source_period_year, source_period_month
+        )
+        if days > left:
+            raise ValidationError(
+                f"Only {max(left, Decimal('0'))} loss-of-pay days of "
+                f"{source_period_year}-{source_period_month:02d} are left to give back."
+            )
+        amount = _q2(rate * days)
 
         row = PayrollLopReversal(
             company_id=company_id,
@@ -260,12 +309,31 @@ class PayrunStepsService:
             source_period_year=source_period_year,
             source_period_month=source_period_month,
             employee_id=employee_id,
-            reversed_days=_q2(Decimal(reversed_days)),
+            reversed_days=days,
             comment=comment.strip(),
             created_by=actor_id,
         )
         self.repo.add(row)
         self.repo.flush()
+        if amount > 0:
+            self.repo.add(
+                PayrollAdjustment(
+                    company_id=company_id,
+                    employee_id=employee_id,
+                    month=date(period_year, period_month, 1),
+                    kind="earning",
+                    category="arrears",
+                    label=(
+                        f"LOP reversal {source_period_month:02d}/{source_period_year}: {days} days"
+                    )[:100],
+                    amount=amount,
+                    taxable=True,
+                    status="pending",
+                    lop_reversal_id=row.id,
+                    created_by=actor_id,
+                )
+            )
+            self.repo.flush()
         self._audit(
             company_id,
             actor_id,
@@ -276,6 +344,7 @@ class PayrunStepsService:
                 "employee_id": str(employee_id),
                 "period": f"{period_year}-{period_month:02d}",
                 "source_period": f"{source_period_year}-{source_period_month:02d}",
+                "reversed_days": str(days),
             },
         )
         self.db.commit()
@@ -1071,9 +1140,11 @@ class PayrunStepsService:
                     "employee_id": str(row.employee_id),
                     "source_period": f"{row.source_period_year}-{row.source_period_month:02d}",
                     "reversed_days": str(row.reversed_days),
+                    "amount": str(line.amount) if line is not None else None,
                     "comment": row.comment,
                 }
                 for row in self.repo.list_lop_reversals(company_id, run.year, run.month)
+                for line in [self.repo.reversal_line(company_id, row.id)]
             ],
         }
 

@@ -116,6 +116,8 @@ from app.modules.payroll.models import (
     TaxSlab,
 )
 from app.modules.payroll.payment_files import PAYMENT_FILE_FORMATS, PaymentLine
+from app.modules.payroll.payrun_steps_repository import PayrunStepsRepository
+from app.modules.payroll.payrun_steps_service import paid_day_rate
 from app.modules.payroll.payslip_engine import (
     ROUNDING_CENT,
     TAX_LINE_CODE,
@@ -3477,7 +3479,15 @@ class PayrollRunService:
                 ):
                     continue  # paid by the hour, not by days
                 att = self._month_attendance(company_id, emp, m_start, m_end)
-                baseline = item.lop_days + self.adjustment_repo.settled_lop_delta(item.id)
+                # Days given back by an LOP reversal (package 25) are paid already: a
+                # later attendance fix for them must not pay them a second time.
+                baseline = (
+                    item.lop_days
+                    + self.adjustment_repo.settled_lop_delta(item.id)
+                    - PayrunStepsRepository(self.db).reversed_days(
+                        company_id, emp.id, m_year, m_month
+                    )
+                )
                 delta = att.lop_days - baseline
                 pending = self.adjustment_repo.pending_auto(
                     company_id, "lop_correction", source_item_id=item.id
@@ -3486,22 +3496,11 @@ class PayrollRunService:
                     if pending is not None and write:
                         self.adjustment_repo.delete(pending)
                     continue
-                # A day's pay as that month paid it: the salary earnings paid (one-off lines
-                # left out) over the days paid.
-                paid_days = item.working_days - item.lop_days
-                salary_paid = sum(
-                    (
-                        Decimal(str(e["amount"]))
-                        for e in item.earnings_json
-                        if not str(e["code"]).startswith("ADJ_") and e["code"] != "PROJECT_HOURS"
-                    ),
-                    _ZERO,
-                )
-                if paid_days <= 0 or salary_paid <= 0:
+                # A day's pay as that month paid it (shared with the LOP reversal).
+                rate = paid_day_rate(item)
+                if rate is None:
                     continue
-                amount = (abs(delta) * salary_paid / paid_days).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
-                )
+                amount = (abs(delta) * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 if amount <= 0:
                     continue
                 sign = "+" if delta > 0 else ""

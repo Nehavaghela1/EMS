@@ -116,6 +116,8 @@ export interface TimeEntry {
   hours: number;
   description?: string;
   is_billable: boolean;
+  /** Package 25 (finding 8): paid by payroll at the person's overtime policy. */
+  is_overtime?: boolean;
   status: TimeEntryStatus;
   approved_by?: string;
   approved_at?: string;

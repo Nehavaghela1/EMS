@@ -488,11 +488,21 @@ export function AssetCategoriesPage() {
               <FormRow label="Code" htmlFor="cat-code" required helpText="Letters, digits, - and _.">
                 <input id="cat-code" value={draft.code} maxLength={30} onChange={(e) => set({ code: e.target.value })} className={INPUT} />
               </FormRow>
-              <FormRow label="Depreciation % a year" htmlFor="cat-rate" helpText="Leave empty and assets show no current value.">
-                <input id="cat-rate" inputMode="decimal" value={draft.rate} onChange={(e) => set({ rate: e.target.value })} className={INPUT} />
+              {/* Package 25 (finding 9): one depreciation basis. The value, and the recovery
+                  proposed for damage, are worked out from whichever is filled in. */}
+              <FormRow
+                label="Depreciation % a year"
+                htmlFor="cat-rate"
+                helpText={draft.life.trim() ? "A useful life is set; clear it to use a yearly rate." : "Or give a useful life below, not both. With neither, assets keep their purchase value."}
+              >
+                <input id="cat-rate" inputMode="decimal" value={draft.rate} disabled={Boolean(draft.life.trim())} onChange={(e) => set({ rate: e.target.value })} className={INPUT} />
               </FormRow>
-              <FormRow label="Useful life (months)" htmlFor="cat-life">
-                <input id="cat-life" inputMode="numeric" value={draft.life} onChange={(e) => set({ life: e.target.value })} className={INPUT} />
+              <FormRow
+                label="Useful life (months)"
+                htmlFor="cat-life"
+                helpText={draft.rate.trim() ? "A yearly rate is set; clear it to use a useful life." : "Worth nothing after this many months, losing the same amount each month."}
+              >
+                <input id="cat-life" inputMode="numeric" value={draft.life} disabled={Boolean(draft.rate.trim())} onChange={(e) => set({ life: e.target.value })} className={INPUT} />
               </FormRow>
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />
@@ -677,8 +687,13 @@ export function AssetDepreciationPage() {
     { key: "purchase_amount", header: "Purchase amount", render: (a) => (a.purchase_amount != null ? money(a.purchase_amount) : "—") },
     {
       key: "rate",
-      header: "Rate a year",
-      render: (a) => (a.valuation?.rate_set ? `${a.valuation.depreciation_rate_percent}%` : "Not set"),
+      header: "Depreciation",
+      render: (a) =>
+        a.valuation?.useful_life_months
+          ? `Over ${a.valuation.useful_life_months} months`
+          : a.valuation?.rate_set
+            ? `${a.valuation.depreciation_rate_percent}% a year`
+            : "Not set",
     },
     { key: "months", header: "Months held", render: (a) => a.valuation?.months_elapsed ?? "—" },
     {

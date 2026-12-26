@@ -17,6 +17,9 @@ export interface SalaryComponentInput {
   display_order?: number;
   /** WP40: the component's own payroll settings. */
   in_pf_wage?: boolean;
+  /** WP45 / package 25 (finding 6): counts toward PF only while the PF wage is under the
+   * ceiling. Never together with in_pf_wage; earnings only (the server refuses both). */
+  pf_below_ceiling_only?: boolean;
   in_esi_wage?: boolean;
   is_prorated?: boolean;
   rounding?: ComponentRounding;
@@ -125,6 +128,11 @@ export interface StatutoryConfig {
   pf_employer_rate: string;
   pf_wage_ceiling: string;
   pf_restrict_to_ceiling: boolean;
+  /** WP45 / package 25 (finding 6): the employer's PF inside the CTC (the country's default
+   * when unset), the employer's EDLI inside the CTC, and a ceiling cut for unpaid days. */
+  pf_employer_in_ctc?: boolean;
+  pf_edli_in_ctc?: boolean;
+  pf_prorate_ceiling?: boolean;
   esi_enabled: boolean;
   esi_employee_rate: string;
   esi_employer_rate: string;
@@ -370,6 +378,27 @@ export async function assignEmployeeSalary(
 }
 
 // 2. Statutory Config & Slabs
+/** WP45 / package 25 (finding 6): one employee's own PF settings. A null wage rule follows
+ * the company's "restrict to ceiling". */
+export interface EmployeePfSettings {
+  employee_id: string;
+  pf_exempt: boolean;
+  pf_wage_rule: "actual" | "restricted" | null;
+}
+
+export async function getEmployeePfSettings(employeeId: string): Promise<EmployeePfSettings> {
+  const res = await apiClient.get<EmployeePfSettings>(`/payroll/employees/${employeeId}/pf-settings`);
+  return res.data;
+}
+
+export async function updateEmployeePfSettings(
+  employeeId: string,
+  body: { pf_exempt: boolean; pf_wage_rule: "actual" | "restricted" | null },
+): Promise<EmployeePfSettings> {
+  const res = await apiClient.put<EmployeePfSettings>(`/payroll/employees/${employeeId}/pf-settings`, body);
+  return res.data;
+}
+
 export async function getStatutoryConfig(): Promise<StatutoryConfig> {
   const res = await apiClient.get<StatutoryConfig>("/payroll/statutory-config");
   return res.data;

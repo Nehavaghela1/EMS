@@ -126,6 +126,8 @@ export interface EmployeeCreateInput {
   hire_date: string;
   probation_end_date?: string | null;
   notice_period_days?: number;
+  /** Package 25 (finding 5): null follows the company's attendance.pay_mode setting. */
+  attendance_pay_mode?: "fixed" | "hourly_prorata" | null;
   is_attendance_exempt?: boolean;
   company_id?: string | null;
   /** WP32: ISO 3166-1 alpha-2, chosen from `listNationalityOptions()`; null clears it. */
@@ -450,6 +452,9 @@ export interface FnFSettlement {
   resignation_status?: string;
   is_active?: boolean;
   total_settlement_amount: string | number;
+  /** Package 25: the two subtotals, worked out on the server (null on an old snapshot). */
+  total_additions?: string | number | null;
+  total_deductions?: string | number | null;
 }
 
 export async function submitResignation(employeeId: string, input: ResignationSubmitInput): Promise<Employee> {

@@ -882,6 +882,7 @@ class PayrollAdjustment(TenantBase):
         Index("ix_payroll_adjustments_employee", "employee_id"),
         Index("ix_payroll_adjustments_bonus", "bonus_id"),
         Index("ix_payroll_adjustments_recovery", "recovery_id"),
+        Index("ix_payroll_adjustments_lop_reversal", "lop_reversal_id"),
     )
 
     employee_id: Mapped[uuid.UUID] = mapped_column(
@@ -931,6 +932,16 @@ class PayrollAdjustment(TenantBase):
             "payroll_deduction_recoveries.id",
             ondelete="SET NULL",
             name="fk_payroll_adjustments_recovery_id",
+        ),
+        nullable=True,
+    )
+    # Package 25 (finding 3): the LOP reversal this arrears line pays back.
+    lop_reversal_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "payroll_lop_reversals.id",
+            ondelete="SET NULL",
+            name="fk_payroll_adjustments_lop_reversal_id",
         ),
         nullable=True,
     )

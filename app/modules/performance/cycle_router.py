@@ -20,8 +20,10 @@ from app.modules.performance.cycle_schemas import (
     FormSubmit,
     FormType,
     FormView,
+    HikeApproveIn,
     HikeBudgetIn,
     HikeBudgetOut,
+    HikeBudgetStatus,
     HikePropose,
     HikeRow,
     MonitorOut,
@@ -211,13 +213,25 @@ def propose_hike(
     )
 
 
-@router.post("/appraisal-cycles/{cycle_id}/hikes/approve", response_model=list[HikeRow])
-def approve_hikes(
+@router.get("/appraisal-cycles/{cycle_id}/hikes/budget-status", response_model=HikeBudgetStatus)
+def hike_budget_status(
     cycle_id: uuid.UUID,
     user: User = Depends(require_permission("performance.hike", _CONF, _C)),
     db: Session = Depends(get_tenant_db),
 ):
-    return CycleRunService(db).approve_hikes(user.company_id, cycle_id, user)
+    return CycleRunService(db).hike_budget_status(user.company_id, cycle_id)
+
+
+@router.post("/appraisal-cycles/{cycle_id}/hikes/approve", response_model=list[HikeRow])
+def approve_hikes(
+    cycle_id: uuid.UUID,
+    data: HikeApproveIn | None = None,
+    user: User = Depends(require_permission("performance.hike", _CONF, _C)),
+    db: Session = Depends(get_tenant_db),
+):
+    return CycleRunService(db).approve_hikes(
+        user.company_id, cycle_id, user, data.over_budget_reason if data else None
+    )
 
 
 # --- normalization and publish -----------------------------------------------------------

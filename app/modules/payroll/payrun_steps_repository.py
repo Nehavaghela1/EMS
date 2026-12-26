@@ -6,8 +6,9 @@ filters on company_id explicitly as well as relying on RLS.
 
 import uuid
 from datetime import date
+from decimal import Decimal
 
-from sqlalchemy import extract, select
+from sqlalchemy import extract, func, select
 from sqlalchemy.orm import Session
 
 from app.modules.hr.models import Employee
@@ -138,6 +139,51 @@ class PayrunStepsRepository:
             PayrollLopReversal.period_month == month,
         )
         return list(self.db.execute(stmt).scalars().all())
+
+    def paid_item(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, year: int, month: int
+    ) -> PayrollItem | None:
+        """The employee's item in the month's approved or paid regular run."""
+        return self.db.scalar(
+            select(PayrollItem)
+            .join(PayrollRun, PayrollRun.id == PayrollItem.payroll_run_id)
+            .where(
+                PayrollRun.company_id == company_id,
+                PayrollRun.year == year,
+                PayrollRun.month == month,
+                PayrollRun.run_type == PayrollRunType.regular,
+                PayrollRun.status.in_([PayrollRunStatus.approved, PayrollRunStatus.paid]),
+                PayrollRun.deleted_at.is_(None),
+                PayrollItem.employee_id == employee_id,
+            )
+        )
+
+    def reversal_line(
+        self, company_id: uuid.UUID, reversal_id: uuid.UUID
+    ) -> PayrollAdjustment | None:
+        """The arrears line an LOP reversal made."""
+        return self.db.scalar(
+            select(PayrollAdjustment).where(
+                PayrollAdjustment.company_id == company_id,
+                PayrollAdjustment.lop_reversal_id == reversal_id,
+                PayrollAdjustment.deleted_at.is_(None),
+            )
+        )
+
+    def reversed_days(
+        self, company_id: uuid.UUID, employee_id: uuid.UUID, source_year: int, source_month: int
+    ) -> Decimal:
+        """Loss-of-pay days of a source month already given back by reversals."""
+        total = self.db.scalar(
+            select(func.coalesce(func.sum(PayrollLopReversal.reversed_days), 0)).where(
+                PayrollLopReversal.company_id == company_id,
+                PayrollLopReversal.employee_id == employee_id,
+                PayrollLopReversal.source_period_year == source_year,
+                PayrollLopReversal.source_period_month == source_month,
+                PayrollLopReversal.deleted_at.is_(None),
+            )
+        )
+        return Decimal(total or 0)
 
     # Bonuses -----------------------------------------------------------------
 

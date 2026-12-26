@@ -508,6 +508,20 @@ export async function seedLeaveBalances(employeeId: string, year?: number): Prom
 
 // --- Policies (phase 7) ------------------------------------------------------
 
+/** Package 25 (finding 7): a company creates its own leave type (route 58). */
+export interface LeaveTypeCreateInput {
+  name: string;
+  code: string;
+  annual_allowance: string;
+  is_paid: boolean;
+  is_encashable: boolean;
+}
+
+export async function createLeaveType(input: LeaveTypeCreateInput): Promise<LeaveType> {
+  const { data } = await apiClient.post<LeaveType>("/leave-types", input);
+  return data;
+}
+
 export async function updateLeaveType(id: string, input: Partial<LeaveType>): Promise<LeaveType> {
   const { data } = await apiClient.put<LeaveType>(`/leave-types/${id}`, input);
   return data;

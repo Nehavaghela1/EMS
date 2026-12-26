@@ -14,6 +14,7 @@ import {
   approveForm,
   approveHikes,
   fetchApprovals,
+  fetchHikeBudgetStatus,
   fetchHikes,
   fetchMonitor,
   fetchNormalization,
@@ -31,6 +32,7 @@ import {
   type Cycle,
   type CycleUpdate,
   type FormView,
+  type HikeBudgetStatus,
   type HikeRow,
   type Monitor,
   type NormalizationRow,
@@ -499,9 +501,18 @@ function HikesTab({ cycle }: { cycle: Cycle }) {
   const [rows, setRows] = useState<HikeRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<Record<string, string>>({});
+  // Package 25 (finding 12): the budget line is for whoever approves (company-level).
+  const canApprove = useCan("performance.hike", "configure", "company");
+  const [budget, setBudget] = useState<HikeBudgetStatus | null>(null);
+  const [overReason, setOverReason] = useState("");
+  const loadBudget = useCallback(() => {
+    if (!canApprove) return;
+    fetchHikeBudgetStatus(cycle.id).then(setBudget, () => setBudget(null));
+  }, [canApprove, cycle.id]);
   useEffect(() => {
     fetchHikes(cycle.id).then(setRows, (err) => setError(parseApiError(err).message));
-  }, [cycle.id]);
+    loadBudget();
+  }, [cycle.id, loadBudget]);
   const run = async (fn: () => Promise<HikeRow[]>) => {
     try {
       setRows(await fn());
@@ -509,8 +520,10 @@ function HikesTab({ cycle }: { cycle: Cycle }) {
     } catch (err) {
       setError(parseApiError(err).message);
     }
+    loadBudget();
   };
   const proposed = rows.filter((r) => r.status === "proposed").length;
+  const over = budget !== null && Number(budget.over_by) > 0;
   return (
     <Card
       title="Hikes"
@@ -520,14 +533,38 @@ function HikesTab({ cycle }: { cycle: Cycle }) {
           : "Set the hike push date in Period configuration."
       }
       actions={
-        proposed > 0 ? (
-          <Button variant="primary" onClick={() => void run(() => approveHikes(cycle.id))}>
-            Approve {proposed} proposed
+        proposed > 0 && canApprove ? (
+          <Button
+            variant="primary"
+            disabled={over && !overReason.trim()}
+            title={over && !overReason.trim() ? "Over the budget: give a reason first" : undefined}
+            onClick={() =>
+              void run(() => approveHikes(cycle.id, over ? overReason.trim() : undefined)).then(() => setOverReason(""))
+            }
+          >
+            {over ? `Approve ${proposed} proposed over budget` : `Approve ${proposed} proposed`}
           </Button>
         ) : undefined
       }
     >
       {error && <p role="alert" className="m-0 text-body text-danger">{error}</p>}
+      {budget?.budget_set && (
+        <p role="status" className={`m-0 text-body ${over ? "text-warning" : "text-text-secondary"}`}>
+          Budget {budget.currency ?? ""} {budget.budget} · Hikes give {budget.allocated}
+          {over ? ` · ${budget.over_by} over the budget` : " · within the budget"}
+        </p>
+      )}
+      {over && proposed > 0 && canApprove && (
+        <label className="flex flex-col gap-1 text-body">
+          Reason for approving over the budget
+          <input
+            value={overReason}
+            maxLength={500}
+            onChange={(e) => setOverReason(e.target.value)}
+            className="rounded-control border border-border bg-surface px-2 py-1 text-body"
+          />
+        </label>
+      )}
       <DataTable
         rows={rows}
         rowKey={(r) => r.employee_id}

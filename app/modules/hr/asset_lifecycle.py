@@ -76,12 +76,18 @@ def valuation(
     purchase_date: date | None,
     rate_percent: Decimal | None,
     today: date,
+    useful_life_months: int | None = None,
 ) -> AssetValuation:
-    """Straight-line: purchase x (1 - rate x years), floored at zero, half-up to the cent.
-    With no rate, or no purchase date, the item is worth its purchase amount."""
+    """Straight-line, floored at zero, half-up to the cent: by a useful life, purchase x
+    (1 - months / life); otherwise by a yearly rate, purchase x (1 - rate x years). A
+    category holds one or the other (package 25, finding 9). With neither, or no
+    purchase date, the item is worth its purchase amount."""
     months = months_between(purchase_date, today) if purchase_date else None
     if purchase_amount is None:
         current = None
+    elif useful_life_months and months is not None:
+        factor = Decimal(1) - Decimal(months) / Decimal(useful_life_months)
+        current = _money(max(Decimal(purchase_amount) * factor, Decimal(0)))
     elif rate_percent is None or months is None:
         current = _money(Decimal(purchase_amount))
     else:
@@ -92,7 +98,8 @@ def valuation(
         purchase_amount=_money(Decimal(purchase_amount)) if purchase_amount is not None else None,
         current_value=current,
         depreciation_rate_percent=rate_percent,
-        rate_set=rate_percent is not None,
+        useful_life_months=useful_life_months,
+        rate_set=rate_percent is not None or bool(useful_life_months),
         months_elapsed=months,
     )
 
@@ -208,6 +215,7 @@ class AssetLifecycleService:
             asset.purchase_date,
             cat.depreciation_rate_percent if cat else None,
             company_today(self.db, company_id),
+            cat.useful_life_months if cat else None,
         )
 
     def values_of(
@@ -227,6 +235,7 @@ class AssetLifecycleService:
                     a.purchase_date,
                     cat.depreciation_rate_percent if cat else None,
                     today,
+                    cat.useful_life_months if cat else None,
                 ),
             )
         return out

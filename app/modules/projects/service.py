@@ -44,6 +44,7 @@ from app.modules.projects.schemas import (
     TimeEntryResponse,
     TimeEntryUpdate,
 )
+from app.modules.projects.time_service import compute_overtime_amount
 
 STANDARD_MONTHLY_HOURS = Decimal("176.00")
 
@@ -1571,12 +1572,11 @@ class ProjectService:
         if data.hours <= Decimal("0.00") or data.hours > Decimal("24.00"):
             raise ValidationError("Hours must be greater than 0 and at most 24.")
 
-        # Overtime and its multiplier change pay, so only HR, owner or a manager may
-        # set them; an employee's own entry is stored as regular time (BUG-079).
-        if not (is_admin_or_manager or is_hr_or_owner) and (
-            data.is_overtime or data.overtime_multiplier is not None
-        ):
-            raise ForbiddenError("Only HR or a manager can mark time as overtime.")
+        # Overtime and its multiplier change pay (BUG-079). Package 25 (finding 8): HR or
+        # the owner may log it directly; a manager marks it when approving, never on
+        # their own time or outside the approval, so no one flags pay unseen.
+        if not is_hr_or_owner and (data.is_overtime or data.overtime_multiplier is not None):
+            raise ForbiddenError("Overtime is marked by the approver when approving, or by HR.")
 
         if data.task_id:
             task = self.repo.get_task_by_id(company_id, data.task_id)
@@ -1758,13 +1758,12 @@ class ProjectService:
         if target_hours <= Decimal("0.00") or target_hours > Decimal("24.00"):
             raise ValidationError("Hours must be greater than 0 and at most 24.")
 
-        # The employee editing their own entry cannot turn it into overtime (BUG-079).
-        if (
-            user_employee_id
-            and (actor is None or actor.role not in (UserRole.owner, UserRole.hr_admin))
-            and (data.is_overtime or data.overtime_multiplier is not None)
+        # Only HR or the owner turn an entry into overtime by editing it (BUG-079); a
+        # manager does it when approving (package 25, finding 8).
+        if (actor is None or actor.role not in (UserRole.owner, UserRole.hr_admin)) and (
+            data.is_overtime or data.overtime_multiplier is not None
         ):
-            raise ForbiddenError("Only HR or a manager can mark time as overtime.")
+            raise ForbiddenError("Overtime is marked by the approver when approving, or by HR.")
 
         # Check daily 24h cap across all projects, excluding rejected entries and current entry
         existing_entries = self.repo.list_time_entries(
@@ -1832,12 +1831,19 @@ class ProjectService:
         approver_user_id: UUID,
         actor: User,
         rejection_reason: str | None = None,
+        overtime: bool | None = None,
     ) -> TimeEntryResponse:
+        """``overtime`` (package 25, finding 8): the approver says whether the hours are
+        paid as overtime. Payroll pays approved overtime hours at the employee's overtime
+        policy, so the flag is set by whoever may approve, with the approval, never by
+        the employee who logged the time."""
         if company_id is None:
             raise NotFoundError("Time entry not found.")
 
         if status not in ("approved", "rejected"):
             raise ValidationError("Status must be either 'approved' or 'rejected'.")
+        if overtime is not None and status != "approved":
+            raise ValidationError("Only an approval can mark time as overtime.")
         if status == "rejected" and not (rejection_reason and rejection_reason.strip()):
             raise ValidationError("A rejection reason is required when rejecting a time entry.")
 
@@ -1873,6 +1879,8 @@ class ProjectService:
         engine = ApprovalEngine(self.repo.db)
         if request is None or not engine.may_act(actor, request):
             raise refused
+        if overtime is not None:
+            entry.is_overtime = overtime
         outcome = engine.decide(
             actor, request, status == "approved", (rejection_reason or "").strip() or None
         )
@@ -1883,7 +1891,10 @@ class ProjectService:
                 action="time_entry_approval_advanced",
                 entity_type="time_entry",
                 entity_id=entry.id,
-                details={"level": request.current_level},
+                details={
+                    "level": request.current_level,
+                    **({"is_overtime": overtime} if overtime is not None else {}),
+                },
             )
             self.repo.db.commit()
             return TimeEntryResponse.model_validate(entry)
@@ -1902,7 +1913,9 @@ class ProjectService:
 
             if salary and salary.hourly_rate:
                 multiplier = entry.overtime_multiplier or Decimal("1.00")
-                entry.overtime_amount = entry.hours * salary.hourly_rate * multiplier
+                entry.overtime_amount = compute_overtime_amount(
+                    entry.hours, salary.hourly_rate, multiplier
+                )
 
         clean_reason = rejection_reason.strip() if rejection_reason else None
         updated = self.repo.approve_reject_time_entry(
@@ -1937,6 +1950,7 @@ class ProjectService:
                 "employee_id": str(entry.employee_id),
                 "fields": ["status", "approved_by", "approved_at"]
                 + (["rejection_reason"] if status == "rejected" else []),
+                "is_overtime": entry.is_overtime,
             },
         )
         self.repo.db.commit()

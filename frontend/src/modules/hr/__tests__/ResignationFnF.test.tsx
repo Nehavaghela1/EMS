@@ -295,6 +295,29 @@ describe("Sub-feature 2.6: Resignation, Termination & FnF Settlement Frontend", 
     expect(releaseBtn).toBeDisabled();
   });
 
+  it("25: the credit and deduction subtotals are the server's figures, not a sum made in the browser", async () => {
+    const user = userEvent.setup();
+    // The server's totals include lines the screen does not list (end of service), so a
+    // browser sum of the listed lines would differ: 100000 from the visible lines here.
+    renderProfile(hrUser, approvedEmployee, {
+      ...mockFnFData,
+      total_additions: "123456.78",
+      total_deductions: "2345.67",
+    });
+    await user.click(await screen.findByRole("button", { name: /Resignation & FnF/i }));
+    expect(await screen.findByTestId("fnf-total-additions")).toHaveTextContent("1,23,456.78");
+    expect(screen.getByTestId("fnf-total-deductions")).toHaveTextContent("2,345.67");
+  });
+
+  it("25: an old snapshot without server subtotals shows no subtotal lines", async () => {
+    const user = userEvent.setup();
+    renderProfile(hrUser, approvedEmployee);
+    await user.click(await screen.findByRole("button", { name: /Resignation & FnF/i }));
+    expect(await screen.findByText(/Total Net FnF Payout/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("fnf-total-additions")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("fnf-total-deductions")).not.toBeInTheDocument();
+  });
+
   it("Rule 5: enables settlement release when clearances are complete and prompts confirmation", async () => {
     const user = userEvent.setup();
     const readyFnFData: HrApi.FnFSettlement = {

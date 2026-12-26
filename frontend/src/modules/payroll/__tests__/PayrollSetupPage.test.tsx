@@ -671,4 +671,58 @@ describe("Sub-feature 5.1 & 5.2 & 5.3: PayrollSetupPage Frontend", () => {
       pt_state: null,
     });
   });
+
+  it("Package 25 (finding 6): HR switches the three PF options and the save sends them", async () => {
+    const user = userEvent.setup();
+    vi.mocked(payrollApi.getStatutoryConfig).mockResolvedValue({
+      ...mockStatutoryConfig,
+      country: "IN",
+      offered_schemes: ["epf", "esi", "income_tax", "lwf", "professional_tax"],
+      pf_employer_in_ctc: true,
+      pf_edli_in_ctc: false,
+      pf_prorate_ceiling: false,
+    });
+    vi.mocked(payrollApi.updateStatutoryConfig).mockResolvedValue(mockStatutoryConfig);
+    renderSetupPage("/payroll/setup?tab=statutory");
+    await user.click(await screen.findByRole("checkbox", { name: "Employer PF is part of the CTC" }));
+    await user.click(screen.getByRole("checkbox", { name: "Employer EDLI is part of the CTC" }));
+    await user.click(screen.getByRole("checkbox", { name: "Cut the PF ceiling for unpaid days" }));
+    await user.click(screen.getByRole("button", { name: /Save Statutory Config/i }));
+    await waitFor(() => expect(payrollApi.updateStatutoryConfig).toHaveBeenCalled());
+    expect(vi.mocked(payrollApi.updateStatutoryConfig).mock.calls[0][0]).toMatchObject({
+      pf_employer_in_ctc: false,
+      pf_edli_in_ctc: true,
+      pf_prorate_ceiling: true,
+    });
+  });
+
+  it("Package 25 (finding 6): a component counts toward PF below the ceiling only, never both ways", async () => {
+    const user = userEvent.setup();
+    vi.mocked(payrollApi.createStructure).mockResolvedValue({
+      id: "struct-9",
+      name: "Field sales",
+      country: "IN",
+      level: null,
+      is_active: true,
+      version: 1,
+      components: [],
+      created_at: "2026-03-01T00:00:00Z",
+      updated_at: "2026-03-01T00:00:00Z",
+      created_by_email: null,
+      updated_by_email: null,
+    });
+    renderSetupPage();
+    await user.click(await screen.findByRole("button", { name: /\+ Create Structure/i }));
+    await user.type(screen.getByPlaceholderText(/e\.g\. Standard Full-time India Structure/i), "Field sales");
+    await user.click(screen.getByText("Payroll settings for HRA"));
+    const hra = within(screen.getByText("Payroll settings for HRA").closest("details") as HTMLElement);
+    await user.click(hra.getByRole("checkbox", { name: "Counts toward PF only below the ceiling" }));
+    expect(hra.getByRole("checkbox", { name: "Counts toward the provident-fund wage" })).toBeDisabled();
+    await user.click(screen.getAllByRole("button", { name: /Save Salary Structure/i })[0]);
+    await waitFor(() => expect(payrollApi.createStructure).toHaveBeenCalled());
+    const sent = vi.mocked(payrollApi.createStructure).mock.calls[0][0];
+    const hraSent = sent.components.find((c) => c.code === "HRA");
+    expect(hraSent?.pf_below_ceiling_only).toBe(true);
+    expect(hraSent?.in_pf_wage).not.toBe(true);
+  });
 });

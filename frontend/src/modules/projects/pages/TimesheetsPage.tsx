@@ -43,6 +43,12 @@ export function TimesheetsPage() {
 
   // Approvals Queue: drawer + reject reason prompt + bulk selection
   const [drawerEntry, setDrawerEntry] = useState<TimeEntry | null>(null);
+  // Package 25 (finding 8): the approver's choice to pay the open entry as overtime.
+  const [payAsOvertime, setPayAsOvertime] = useState(false);
+  // Every way of opening an entry starts from what that entry already has.
+  useEffect(() => {
+    setPayAsOvertime(Boolean(drawerEntry?.is_overtime));
+  }, [drawerEntry?.id, drawerEntry?.is_overtime]);
   const [rejectTarget, setRejectTarget] = useState<TimeEntry | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [rejectBusy, setRejectBusy] = useState(false);
@@ -159,6 +165,7 @@ export function TimesheetsPage() {
     entryId: string,
     statusAction: "approved" | "rejected",
     rejectionReason?: string,
+    overtime?: boolean,
   ) {
     // Optimistic update: flip the badge immediately
     setEntries((prev) =>
@@ -166,7 +173,8 @@ export function TimesheetsPage() {
     );
     setActionBusy((prev) => ({ ...prev, [entryId]: true }));
     try {
-      await approveRejectTimeEntry(entryId, statusAction, rejectionReason);
+      if (overtime === undefined) await approveRejectTimeEntry(entryId, statusAction, rejectionReason);
+      else await approveRejectTimeEntry(entryId, statusAction, rejectionReason, overtime);
       notify(
         statusAction === "approved" ? "Time entry approved ✅" : "Time entry rejected.",
         statusAction === "approved" ? "success" : "info",
@@ -341,7 +349,12 @@ export function TimesheetsPage() {
     {
       key: "status",
       header: "Status",
-      render: (entry) => <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>{entry.status}</span>,
+      render: (entry) => (
+        <span className="row gap-1">
+          <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>{entry.status}</span>
+          {entry.is_overtime && <span className="badge badge-warning">Overtime</span>}
+        </span>
+      ),
     },
     {
       key: "actions",
@@ -468,7 +481,12 @@ export function TimesheetsPage() {
     {
       key: "status",
       header: "Status",
-      render: (entry) => <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>{entry.status}</span>,
+      render: (entry) => (
+        <span className="row gap-1">
+          <span className={`badge ${statusBadges[entry.status] || "badge-muted"}`}>{entry.status}</span>
+          {entry.is_overtime && <span className="badge badge-warning">Overtime</span>}
+        </span>
+      ),
     },
     {
       key: "actions",
@@ -1378,6 +1396,17 @@ export function TimesheetsPage() {
                 </dl>
               </div>
 
+              {/* Package 25 (finding 8): the approver decides whether payroll pays it as overtime. */}
+              {isManagerOrAdmin && isPending && (
+                <label style={{ display: "flex", gap: "8px", alignItems: "center", padding: "12px 20px 0", fontSize: "0.85rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={payAsOvertime}
+                    onChange={(e) => setPayAsOvertime(e.target.checked)}
+                  />
+                  Pay these hours as overtime (at the person&apos;s overtime policy)
+                </label>
+              )}
               {/* Drawer Footer: Docked Approve (Green) & Reject (Red) Action Buttons */}
               {isManagerOrAdmin && isPending && (
                 <div
@@ -1395,7 +1424,7 @@ export function TimesheetsPage() {
                     className="btn btn-success"
                     style={{ flex: 1, padding: "10px", fontWeight: 700 }}
                     disabled={actionBusy[drawerEntry.id]}
-                    onClick={() => handleApproveReject(drawerEntry.id, "approved")}
+                    onClick={() => handleApproveReject(drawerEntry.id, "approved", undefined, payAsOvertime)}
                   >
                     {actionBusy[drawerEntry.id] ? "⏳ Processing…" : "✅ Approve"}
                   </button>

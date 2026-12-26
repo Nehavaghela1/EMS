@@ -47,6 +47,8 @@ interface FormState {
   hire_date: string;
   probation_end_date: string;
   notice_period_days: string;
+  /** "" follows the company setting; otherwise this person's own pay mode. */
+  attendance_pay_mode: "" | "fixed" | "hourly_prorata";
 }
 
 const EMPTY: FormState = {
@@ -65,6 +67,7 @@ const EMPTY: FormState = {
   hire_date: new Date().toISOString().split("T")[0],
   probation_end_date: "",
   notice_period_days: "30",
+  attendance_pay_mode: "",
 };
 
 export function EmployeeFormPage() {
@@ -161,6 +164,10 @@ export function EmployeeFormPage() {
         hire_date: e.hire_date,
         probation_end_date: e.probation_end_date ?? "",
         notice_period_days: String(e.notice_period_days),
+        attendance_pay_mode:
+          e.attendance_pay_mode === "fixed" || e.attendance_pay_mode === "hourly_prorata"
+            ? e.attendance_pay_mode
+            : "",
       });
 
       // Synchronize position mode with department standard positions
@@ -307,6 +314,9 @@ export function EmployeeFormPage() {
           if (payload.hire_date !== existing?.hire_date) diffPayload.hire_date = payload.hire_date;
           if ((payload.probation_end_date ?? "") !== (existing?.probation_end_date ?? "")) diffPayload.probation_end_date = payload.probation_end_date ?? null;
           if (payload.notice_period_days !== existing?.notice_period_days) diffPayload.notice_period_days = payload.notice_period_days;
+          // Package 25 (finding 5): "" travels as null, which hands the person back to the
+          // company setting.
+          if (form.attendance_pay_mode !== (existing?.attendance_pay_mode ?? "")) diffPayload.attendance_pay_mode = form.attendance_pay_mode || null;
           if (nationality !== storedNationality) diffPayload.nationality = nationality || null;
         } else {
           // Non-HR caller: can only edit last_name, personal_email, phone
@@ -799,6 +809,23 @@ export function EmployeeFormPage() {
                 <span className="field-error">{fieldErrors.notice_period_days}</span>
               )}
               <span className="field-hint">Defaulted from band/probation policy; adjustable as needed.</span>
+            </div>
+            )}
+            {isEdit && isHRAdminOrOwner && (
+            <div className="field">
+              <label htmlFor="field-attendance-pay-mode">Pay by attendance</label>
+              <select
+                id="field-attendance-pay-mode"
+                value={form.attendance_pay_mode}
+                onChange={(e) => setField("attendance_pay_mode", e.target.value as FormState["attendance_pay_mode"])}
+              >
+                <option value="">Company setting (Settings, Attendance)</option>
+                <option value="fixed">Fixed: a present day is a full day</option>
+                <option value="hourly_prorata">Hourly: a short day costs part of a day</option>
+              </select>
+              <span className="field-hint">
+                A choice here applies to this person instead of the company setting.
+              </span>
             </div>
             )}
             {showHrFields && (
