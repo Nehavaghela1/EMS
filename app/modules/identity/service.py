@@ -1634,19 +1634,38 @@ class CompanyService:
         return registry.snapshot(company_id)
 
     def update_company_by_admin(
-        self, company_id: uuid.UUID, data: AdminCompanyUpdateRequest
+        self, company_id: uuid.UUID, data: AdminCompanyUpdateRequest, actor: User
     ) -> Company:
-        """Super Admin update for any company — can update profile details and status."""
+        """Super Admin update for any company: profile details, country, currency, PAN and
+        GSTIN. The status is not edited here: pending to active goes through approve (which
+        seeds the company) and closing goes through deactivate/reactivate (package 25, finding
+        10). The edit is audited with the changed field names only, never the values."""
         company = self.company_repo.get_by_id(company_id)
         if company is None:
             raise NotFoundError("Company not found.")
         updates = data.model_dump(exclude_unset=True)
+        new_status = updates.pop("status", None)
+        if new_status is not None and new_status != company.status:
+            raise ValidationError(
+                "The status cannot be edited here. Use approve or reject for a pending "
+                "company, and deactivate or reactivate to close or reopen one."
+            )
         _check_business_ids(
             updates.get("country") or company.country,
             {k: updates[k] for k in ("pan_number", "gst_number") if k in updates},
         )
-        self.company_repo.update(company, **updates)
-        self.db.commit()
+        changed = sorted(k for k, v in updates.items() if getattr(company, k) != v)
+        if changed:
+            self.company_repo.update(company, **{k: updates[k] for k in changed})
+            AuditService(self.db).record(
+                company_id=company.id,
+                actor=actor,
+                action="COMPANY_UPDATED_BY_ADMIN",
+                entity_type="company",
+                entity_id=company.id,
+                details={"fields": changed},
+            )
+            self.db.commit()
         return company
 
     def create_workspace(

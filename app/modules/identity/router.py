@@ -966,6 +966,8 @@ def get_company_detail(
             email=company.email,
             industry=company.industry,
             country=company.country,
+            currency=company.currency,
+            is_active=company.is_active,
             status=company.status,
             subdomain=company.subdomain,
             company_size=company.company_size,
@@ -992,6 +994,8 @@ def get_company_detail(
         email=company.email,
         industry=company.industry,
         country=company.country,
+        currency=company.currency,
+        is_active=company.is_active,
         status=company.status,
         subdomain=company.subdomain,
         company_size=company.company_size,
@@ -1019,9 +1023,9 @@ def update_company(
     company_id: uuid.UUID,
     data: AdminCompanyUpdateRequest,
     db: Session = Depends(get_tenant_db),
-    _admin: User = Depends(require_platform_role()),
+    admin: User = Depends(require_platform_role()),
 ):
-    return CompanyService(db).update_company_by_admin(company_id, data)
+    return CompanyService(db).update_company_by_admin(company_id, data, actor=admin)
 
 
 @companies_router.post("/{company_id}/approve", response_model=CompanyApproveResponse)

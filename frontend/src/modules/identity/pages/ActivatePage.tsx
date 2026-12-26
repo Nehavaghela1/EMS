@@ -5,7 +5,7 @@ import { useAuth } from "../../../app/auth-context";
 import { landingPathForRole } from "../../../app/role-landing";
 import { parseApiError, fieldErrorsFromDetails } from "../../../shared/api/errors";
 import { PasswordInput } from "../../../shared/components/PasswordInput";
-import { activateAccount, previewActivation } from "../api";
+import { activateAccount, checkUsernameAvailable, previewActivation } from "../api";
 import { MfaChallengeStep } from "../components/MfaParts";
 import { challengeFrom, type MfaChallenge } from "../mfa";
 import { activateAccountSchema } from "../schemas";
@@ -43,6 +43,22 @@ export function ActivatePage() {
   const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Tell the person a username is taken when they leave the field, not after submit
+  // (package 25 phase 3). A failed check stays silent: submit still decides.
+  async function checkUsername() {
+    const wanted = username.trim();
+    if (!token || !wanted) return;
+    try {
+      const available = await checkUsernameAvailable(wanted, token);
+      setFieldErrors((current) => {
+        const { username: _drop, ...rest } = current;
+        return available ? rest : { ...rest, username: "This username is already taken. Choose another." };
+      });
+    } catch {
+      // network or token problem: the submit reports it
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -150,6 +166,7 @@ export function ActivatePage() {
             autoComplete="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
+            onBlur={() => void checkUsername()}
           />
           {fieldErrors.username && <span className="field-error">{fieldErrors.username}</span>}
         </div>

@@ -158,6 +158,8 @@ describe("1.11 activation when the company requires it", () => {
 describe("1.11 Sign-in security page", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // The sessions card on this page reads the session for "Sign out everywhere".
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue(auth());
   });
 
   function renderPage() {

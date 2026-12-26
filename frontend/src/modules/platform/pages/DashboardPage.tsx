@@ -13,15 +13,12 @@ import { OwnerDashboard } from "../dashboards/OwnerDashboard";
 import { fetchDashboard, fetchAnnouncements } from "../api";
 import {
   listCompanies,
-  getCompanyDetail,
-  updateCompanyByAdmin,
   type CompanyResponse,
-  type CompanyDetailResponse,
-  type AdminCompanyUpdateInput,
 } from "../../identity/api";
 import { getActivePIP } from "../../performance/api";
 import { useAuth } from "../../../app/auth-context";
 import { formatDate } from "../../../shared/utils/date";
+import { CompanyDetailDialog } from "../../identity/components/CompanyDetailDialog";
 
 function Stat({ label, value, to, subtitle }: { label: string; value: React.ReactNode; to?: string; subtitle?: string }) {
   const content = (
@@ -237,65 +234,11 @@ function SuperAdminCompaniesSection() {
     placeholderData: (prev) => prev,
   });
 
-  // Modal edit state
-  const [editTargetId, setEditTargetId] = useState<string | null>(null);
-  const [editFormData, setEditFormData] = useState<AdminCompanyUpdateInput>({});
-  const [editLoading, setEditLoading] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [editSuccess, setEditSuccess] = useState<string | null>(null);
-  const [companyDetail, setCompanyDetail] = useState<CompanyDetailResponse | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [openCompanyId, setOpenCompanyId] = useState<string | null>(null);
 
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ["companies"] });
     await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-  }
-
-  async function openEdit(company: CompanyResponse) {
-    setEditTargetId(company.id);
-    setEditLoading(true);
-    setEditError(null);
-    setEditSuccess(null);
-    try {
-      const detail = await getCompanyDetail(company.id);
-      setCompanyDetail(detail);
-      setEditFormData({
-        name: detail.name || "",
-        phone: detail.phone || "",
-        industry: detail.industry || "",
-        status: detail.status || "active",
-        address: (detail as any).address || "",
-        city: (detail as any).city || "",
-        state: (detail as any).state || "",
-        pincode: (detail as any).pincode || "",
-        website: (detail as any).website || "",
-      });
-    } catch (err) {
-      setEditError(parseApiError(err).message);
-    } finally {
-      setEditLoading(false);
-    }
-  }
-
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editTargetId) return;
-    setBusy(true);
-    setEditError(null);
-    setEditSuccess(null);
-    try {
-      await updateCompanyByAdmin(editTargetId, editFormData);
-      setEditSuccess("Company updated successfully!");
-      await refresh();
-      setTimeout(() => {
-        setEditTargetId(null);
-        setEditSuccess(null);
-      }, 900);
-    } catch (err) {
-      setEditError(parseApiError(err).message);
-    } finally {
-      setBusy(false);
-    }
   }
 
   const columns: DataTableColumn<CompanyResponse>[] = [
@@ -326,7 +269,7 @@ function SuperAdminCompaniesSection() {
       render: (c) => (
         <button
           className="btn btn-sm btn-ghost"
-          onClick={() => openEdit(c)}
+          onClick={() => setOpenCompanyId(c.id)}
           title="View metrics or edit company profile"
         >
           View / Edit
@@ -409,174 +352,12 @@ function SuperAdminCompaniesSection() {
         rowKey={(c) => c.id}
       />
 
-      {/* Edit Modal */}
-      {editTargetId && (
-        <div className="modal-backdrop" onClick={() => setEditTargetId(null)}>
-          <div
-            className="modal stack"
-            style={{ maxWidth: "600px", width: "95%" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header" style={{ marginBottom: "var(--space-2)" }}>
-              <h3>🏢 Company Details & Edit Profile</h3>
-              <button
-                type="button"
-                className="modal-close-btn"
-                onClick={() => setEditTargetId(null)}
-                disabled={busy}
-                title="Close"
-              >
-                ✕
-              </button>
-            </div>
-
-            {editLoading ? (
-              <div className="row justify-center py-6">
-                <div className="spinner" />
-                <span className="ml-2 text-muted">Loading profile...</span>
-              </div>
-            ) : (
-              <form onSubmit={handleSave} className="stack">
-                {editError && <div className="alert alert-error">{editError}</div>}
-                {editSuccess && <div className="alert alert-success">{editSuccess}</div>}
-
-                {companyDetail && (
-                  <div className="card mb-3" style={{ background: "var(--color-bg-subtle)", padding: "var(--space-3)" }}>
-                    <div className="stat-grid" style={{ gridTemplateColumns: "repeat(3, 1fr)", gap: "var(--space-2)" }}>
-                      <div>
-                        <span className="text-xs text-muted block">Company Code</span>
-                        <code>{companyDetail.code}</code>
-                      </div>
-                      <div>
-                        <span className="text-xs text-muted block">Total Users</span>
-                        <strong>{companyDetail.counts?.users ?? 0}</strong>
-                      </div>
-                      <div>
-                        <span className="text-xs text-muted block">Departments</span>
-                        <strong>{companyDetail.counts?.departments ?? 0}</strong>
-                      </div>
-                      <div>
-                        <span className="text-xs text-muted block">Registered</span>
-                        <span>{formatDate(companyDetail.created_at)}</span>
-                      </div>
-                      <div>
-                        <span className="text-xs text-muted block">Approved Date</span>
-                        <span>{companyDetail.approved_at ? formatDate(companyDetail.approved_at) : "—"}</span>
-                      </div>
-                      <div>
-                        <span className="text-xs text-muted block">Registered Email</span>
-                        <span style={{ fontSize: "12px", wordBreak: "break-all" }}>{companyDetail.email}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="row" style={{ gap: "var(--space-3)" }}>
-                  <div className="field" style={{ flex: 2 }}>
-                    <label>Company Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={editFormData.name ?? ""}
-                      onChange={(e) => setEditFormData({ ...editFormData, name: e.target.value })}
-                    />
-                  </div>
-                  <div className="field" style={{ flex: 1 }}>
-                    <label>Status</label>
-                    <select
-                      value={editFormData.status ?? "active"}
-                      onChange={(e) => setEditFormData({ ...editFormData, status: e.target.value })}
-                    >
-                      <option value="active">Active</option>
-                      <option value="pending">Pending</option>
-                      <option value="suspended">Suspended</option>
-                      <option value="rejected">Rejected</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="row" style={{ gap: "var(--space-3)" }}>
-                  <div className="field" style={{ flex: 1 }}>
-                    <label>Industry</label>
-                    <input
-                      type="text"
-                      value={editFormData.industry ?? ""}
-                      onChange={(e) => setEditFormData({ ...editFormData, industry: e.target.value })}
-                    />
-                  </div>
-                  <div className="field" style={{ flex: 1 }}>
-                    <label>Phone</label>
-                    <input
-                      type="text"
-                      value={editFormData.phone ?? ""}
-                      onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
-                    />
-                  </div>
-                </div>
-
-                <div className="field">
-                  <label>Website</label>
-                  <input
-                    type="text"
-                    placeholder="https://..."
-                    value={editFormData.website ?? ""}
-                    onChange={(e) => setEditFormData({ ...editFormData, website: e.target.value })}
-                  />
-                </div>
-
-                <div className="field">
-                  <label>Address</label>
-                  <input
-                    type="text"
-                    value={editFormData.address ?? ""}
-                    onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
-                  />
-                </div>
-
-                <div className="row" style={{ gap: "var(--space-3)" }}>
-                  <div className="field" style={{ flex: 1 }}>
-                    <label>City</label>
-                    <input
-                      type="text"
-                      value={editFormData.city ?? ""}
-                      onChange={(e) => setEditFormData({ ...editFormData, city: e.target.value })}
-                    />
-                  </div>
-                  <div className="field" style={{ flex: 1 }}>
-                    <label>State</label>
-                    <input
-                      type="text"
-                      value={editFormData.state ?? ""}
-                      onChange={(e) => setEditFormData({ ...editFormData, state: e.target.value })}
-                    />
-                  </div>
-                  <div className="field" style={{ flex: 1 }}>
-                    <label>Pincode</label>
-                    <input
-                      type="text"
-                      value={editFormData.pincode ?? ""}
-                      onChange={(e) => setEditFormData({ ...editFormData, pincode: e.target.value })}
-                    />
-                  </div>
-                </div>
-
-                <div className="row-end" style={{ gap: "var(--space-2)", marginTop: "var(--space-3)" }}>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setEditTargetId(null)}
-                    disabled={busy}
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn btn-primary" disabled={busy}>
-                    {busy ? "Saving..." : "Save Changes"}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
+      {openCompanyId && (
+        <CompanyDetailDialog
+          companyId={openCompanyId}
+          onClose={() => setOpenCompanyId(null)}
+          onChanged={refresh}
+        />
       )}
     </div>
   );

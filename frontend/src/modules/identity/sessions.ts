@@ -18,3 +18,8 @@ export async function listSessions(): Promise<SignedInSession[]> {
 export async function signOutSession(id: string): Promise<void> {
   await apiClient.delete(`/auth/sessions/${id}`);
 }
+
+/** Ends every session of the signed-in person, this device included. */
+export async function signOutEverywhere(): Promise<void> {
+  await apiClient.post("/auth/logout-all");
+}

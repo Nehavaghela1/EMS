@@ -234,7 +234,11 @@ class CompanyBase(BaseModel):
     email: str
     industry: str | None
     country: str
+    currency: str | None = None
     status: CompanyStatus
+    # False once the company is deactivated (by its owner or the super admin); every
+    # request checks this, not `status` (package 25, finding 10).
+    is_active: bool = True
     subdomain: str | None = None
     company_size: str | None = None
     phone: str | None = None
