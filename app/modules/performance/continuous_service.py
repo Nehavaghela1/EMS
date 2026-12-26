@@ -11,6 +11,7 @@ from app.core.roles import HR_LEVEL_ROLES
 from app.core.time import utcnow
 from app.modules.hr.models import Employee
 from app.modules.identity.models import PermissionScope, User
+from app.modules.identity.service import SettingsService
 from app.modules.performance.continuous_repository import ContinuousReviewRepository
 from app.modules.performance.continuous_schemas import (
     CheckInGenerateIn,
@@ -155,14 +156,25 @@ class ContinuousReviewService:
         return [ProgramOut.model_validate(p) for p in self.repo.list_programs(company_id)]
 
     def create_program(self, company_id: uuid.UUID, data: ProgramCreate, actor: User) -> ProgramOut:
+        # Package 25, phase 2: what the form leaves out comes from the company's settings.
+        values = SettingsService(self.db).values(company_id)
+        frequency = data.frequency or values["performance.continuous_review_period"]
         prog = ContinuousReviewProgram(
             company_id=company_id,
             name=data.name.strip(),
-            frequency=data.frequency,
+            frequency=frequency,
             custom_interval_days=data.custom_interval_days,
             self_review_enabled=data.self_review_enabled,
-            publish_enabled=data.publish_enabled,
-            rating_scale_max=data.rating_scale_max,
+            publish_enabled=(
+                data.publish_enabled
+                if data.publish_enabled is not None
+                else bool(values["performance.continuous_review_publish"])
+            ),
+            rating_scale_max=(
+                data.rating_scale_max
+                if data.rating_scale_max is not None
+                else int(values["performance.rating_scale_max"])
+            ),
             is_active=True,
             created_by=actor.id,
         )

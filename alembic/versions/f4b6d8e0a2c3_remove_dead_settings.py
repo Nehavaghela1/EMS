@@ -22,6 +22,9 @@ REMOVED_KEYS = (
     "timesheet.approval_escalation_days",
     "timesheet.reminder_schedule",
     "timesheet.auto_lock_after_days",
+    "performance.employee_may_tag_kra",
+    "performance.calibration_by",
+    "performance.final_rating_visible",
 )
 
 

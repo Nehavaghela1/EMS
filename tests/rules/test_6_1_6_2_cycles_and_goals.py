@@ -1119,3 +1119,59 @@ def test_part_7e_goal_approval_flow_rules(
     assert r_leg.status_code == 200
     leg_found = next(g for g in r_leg.json() if g["id"] == str(legacy_goal.id))
     assert leg_found["approval_status"] == "approved"
+
+
+# ==============================================================================
+# PACKAGE 25 PHASE 2 (finding 16): performance.goal_approval decides
+# ==============================================================================
+
+
+def test_p25_goal_approval_none_makes_own_goal_active(
+    client: TestClient, p1_setup: dict[str, Any], active_cycle: str, db: Session
+):
+    from tests.settings_helpers import set_company_setting
+
+    set_company_setting(db, p1_setup["cid_a"], performance__goal_approval="none")
+    r = client.post(
+        "/api/v1/performance/goals",
+        json={
+            "cycle_id": active_cycle,
+            "employee_id": str(p1_setup["emp_a"].id),
+            "goals": [{"title": "Own goal", "weightage": 40}],
+        },
+        headers=_auth_headers(p1_setup["emp_user_a"]),
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()[0]["approval_status"] == "approved"
+
+
+def test_p25_goal_approval_hr_refuses_the_manager_and_lets_hr_approve(
+    client: TestClient, p1_setup: dict[str, Any], active_cycle: str, db: Session
+):
+    from tests.settings_helpers import set_company_setting
+
+    r = client.post(
+        "/api/v1/performance/goals",
+        json={
+            "cycle_id": active_cycle,
+            "employee_id": str(p1_setup["emp_a"].id),
+            "goals": [{"title": "Own goal", "weightage": 40}],
+        },
+        headers=_auth_headers(p1_setup["emp_user_a"]),
+    )
+    assert r.status_code == 201, r.text
+    goal = r.json()[0]
+    assert goal["approval_status"] == "pending_approval"
+
+    set_company_setting(db, p1_setup["cid_a"], performance__goal_approval="hr")
+    mgr = client.post(
+        f"/api/v1/performance/goals/{goal['id']}/approve",
+        headers=_auth_headers(p1_setup["mgr_user_a"]),
+    )
+    assert mgr.status_code == 403, mgr.text
+    hr = client.post(
+        f"/api/v1/performance/goals/{goal['id']}/approve",
+        headers=_auth_headers(p1_setup["hr_a"]),
+    )
+    assert hr.status_code == 200, hr.text
+    assert hr.json()["approval_status"] == "approved"

@@ -28,6 +28,7 @@ from app.core.time import utcnow
 from app.core.timezone import company_timezone, local_date
 from app.modules.hr.models import Employee
 from app.modules.identity.models import User, UserRole
+from app.modules.identity.service import SettingsService
 from app.modules.payroll.schemas import SalaryAssignRequest
 from app.modules.payroll.service import EmployeeSalaryService
 from app.modules.performance.cycle_repository import CycleRunRepository
@@ -185,9 +186,13 @@ def final_score(
     drops out and the remaining modules share the weight."""
     if weights is not None:
         if include_empty:
-            raw = sum(
-                (scores.get(m, ZERO) * w / HUNDRED for m, w in weights.items()),
-                ZERO,
+            # Over the weights' own total: the same as / 100 when they total 100, and still
+            # a mean when a company lets them total something else (package 25, phase 2).
+            total = sum(weights.values(), ZERO)
+            raw = (
+                sum((scores.get(m, ZERO) * w for m, w in weights.items()), ZERO) / total
+                if total
+                else ZERO
             )
         else:
             present = {m: w for m, w in weights.items() if m in scores}
@@ -513,12 +518,28 @@ class CycleRunService:
             else None,
         )
         if cycle.kind == "appraisal":
+            # Package 25, phase 2: the company's performance settings bound every cycle.
+            values = SettingsService(self.db).values(cycle.company_id)
             add("self", "Self appraisal", self._section_problem(cfg, "self"))
             add("multi_rater", "Multi-rater review", self._multi_rater_problem(cfg))
-            add("manager", "Manager's review", self._manager_problem(cfg))
-            add("ratings", "Ratings", self._ratings_problem(cfg))
+            add(
+                "manager",
+                "Manager's review",
+                self._manager_problem(cfg, int(values["performance.reviewer_levels_max"])),
+            )
+            add(
+                "ratings",
+                "Ratings",
+                self._ratings_problem(cfg, bool(values["performance.weights_must_total_100"])),
+            )
             if modules.get("normalization"):
-                add("normalization", "Normalization", self._normalization_problem(cfg))
+                add(
+                    "normalization",
+                    "Normalization",
+                    "Normalization is switched off for this company (Settings, Performance)."
+                    if not values["performance.normalization_on"]
+                    else self._normalization_problem(cfg),
+                )
         if modules.get("hike"):
             add(
                 "hike",
@@ -558,20 +579,22 @@ class CycleRunService:
             return "The minimum number of raters is above the maximum."
         return self._section_problem(cfg, "multi_rater")
 
-    def _manager_problem(self, cfg: dict[str, Any]) -> str | None:
+    def _manager_problem(self, cfg: dict[str, Any], most_levels: int) -> str | None:
         if not cfg.get("modules", {}).get("manager"):
             return None
         if not cfg.get("reviewer_levels"):
             return "Add at least one reviewer level."
+        if len(cfg["reviewer_levels"]) > most_levels:
+            return f"At most {most_levels} reviewer levels (company setting)."
         return self._section_problem(cfg, "manager")
 
     @staticmethod
-    def _ratings_problem(cfg: dict[str, Any]) -> str | None:
+    def _ratings_problem(cfg: dict[str, Any], must_total_100: bool = True) -> str | None:
         rating = cfg.get("rating", {})
         bands = rating.get("bands", [])
         if not bands:
             return "Add at least one rating band."
-        if cfg.get("weights_enabled"):
+        if cfg.get("weights_enabled") and must_total_100:
             total = sum((Decimal(str(v)) for v in cfg.get("weights", {}).values()), ZERO)
             if total != HUNDRED:
                 return f"Module weightages total {total}; they must total 100."
@@ -762,6 +785,11 @@ class CycleRunService:
             cycle.applicability = fields["applicability"] or []
         if "default_hike_percent" in fields:
             cycle.default_hike_percent = fields["default_hike_percent"]
+        if fields.get("anonymity_allowed") and not self._company_anonymity(company_id):
+            raise ValidationError(
+                "Anonymous feedback is turned off for this company.",
+                details={"field": "anonymity_allowed"},
+            )
         for key in ("anonymity_allowed", "rating_lock"):
             if fields.get(key) is not None:
                 setattr(cycle, key, fields[key])
@@ -1543,6 +1571,14 @@ class CycleRunService:
         )
         return self._form_out(cycle, me, employee_id, form_type, level_order, form, final, approval)
 
+    def _company_anonymity(self, company_id: uuid.UUID) -> bool:
+        return bool(SettingsService(self.db).value(company_id, "performance.anonymity_allowed"))
+
+    def _anonymity(self, cycle: PerformanceCycle) -> bool:
+        """Package 25, phase 2 (finding 16): a cycle may allow anonymous
+        multi-rater forms only while the company setting allows anonymity."""
+        return bool(cycle.anonymity_allowed) and self._company_anonymity(cycle.company_id)
+
     def _form_out(
         self,
         cycle: PerformanceCycle,
@@ -1607,6 +1643,22 @@ class CycleRunService:
                 ]
                 if not prev:
                     locked = f"Level {level_order - 1} has not submitted their review yet."
+            if (
+                form_type == "manager"
+                and locked is None
+                and level_order == 1
+                and cfg.get("modules", {}).get("self")
+                and SettingsService(self.db).value(
+                    cycle.company_id, "performance.self_review_mandatory"
+                )
+                and not (
+                    self_form is not None
+                    and self_form.status in ("submitted", "pending_approval", "approved")
+                )
+            ):
+                # Package 25, phase 2 (finding 16): the company setting holds the
+                # first reviewer until the employee has submitted their self-appraisal.
+                locked = "The employee has not submitted their self-appraisal yet."
         hidden = self._hidden(cycle, audience)
         return FormOut(
             id=form.id if form else uuid.UUID(int=0),
@@ -1622,7 +1674,7 @@ class CycleRunService:
             deadline=self._deadline(cycle, self._period_key(form_type)),
             locked=locked is not None,
             locked_reason=locked,
-            anonymity_allowed=cycle.anonymity_allowed and form_type == "multi_rater",
+            anonymity_allowed=form_type == "multi_rater" and self._anonymity(cycle),
             is_anonymous=bool(form.is_anonymous) if form else False,
             guideline_document_url=cycle.guideline_document_url,
             document_url=form.document_url if form else None,
@@ -1827,7 +1879,7 @@ class CycleRunService:
         form.score = self._score(cycle, sections, data)
         if submit:
             anonymous = bool(getattr(data, "is_anonymous", False))
-            if anonymous and not (form_type == "multi_rater" and cycle.anonymity_allowed):
+            if anonymous and not (form_type == "multi_rater" and self._anonymity(cycle)):
                 raise ValidationError(
                     "Anonymous feedback is not allowed here.", details={"field": "is_anonymous"}
                 )
@@ -2238,6 +2290,8 @@ class CycleRunService:
         cycle = self._cycle(company_id, cycle_id)
         if not (cycle.config or {}).get("modules", {}).get("normalization"):
             raise ConflictError("Normalization is not part of this cycle.")
+        if not SettingsService(self.db).value(company_id, "performance.normalization_on"):
+            raise ConflictError("Normalization is turned off for this company.")
         if cycle.published_at is not None:
             raise ConflictError("Results are published and can no longer change (D5).")
         member = self.repo.member(company_id, cycle_id, employee_id)

@@ -1397,9 +1397,12 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         box="performance",
         page="cycles",
         label="Self-review is mandatory",
-        description="Whether employees must submit their self-appraisal before manager review.",
+        description=(
+            "When on, the first reviewer cannot fill in the manager review until the "
+            "employee has submitted their self-appraisal (cycles that include one)."
+        ),
         type=SettingType.boolean,
-        default=True,
+        default=False,
         permission="performance.cycles",
     ),
     SettingSpec(
@@ -1484,17 +1487,6 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         permission="performance.goals",
     ),
     SettingSpec(
-        key="performance.employee_may_tag_kra",
-        section="performance_goals",
-        box="performance",
-        page="goals",
-        label="Employees may tag their own KRAs",
-        description="Allow employees to pick KRAs from the library in My Data.",
-        type=SettingType.boolean,
-        default=False,
-        permission="performance.goals",
-    ),
-    SettingSpec(
         key="performance.skill_upgrade_approval",
         section="performance_competencies",
         box="performance",
@@ -1559,50 +1551,6 @@ _SETTINGS: tuple[SettingSpec, ...] = (
         type=SettingType.boolean,
         default=False,
         permission="performance.normalization",
-    ),
-    SettingSpec(
-        key="performance.calibration_by",
-        section="performance_normalization",
-        box="performance",
-        page="normalization",
-        label="Calibration committee",
-        description="Who may adjust final ratings during calibration.",
-        type=SettingType.choice,
-        default="hr",
-        choices=("hr", "committee", "none"),
-        choice_labels={
-            "hr": "HR only",
-            "committee": "Calibration committee",
-            "none": "No calibration",
-        },
-        consequence={
-            "hr": "Only HR admins may adjust final ratings with an audited reason.",
-            "committee": "Designated calibration committee members may adjust ratings.",
-            "none": "Final ratings cannot be adjusted after manager approval.",
-        },
-        permission="performance.normalization",
-    ),
-    SettingSpec(
-        key="performance.final_rating_visible",
-        section="performance_normalization",
-        box="performance",
-        page="normalization",
-        label="Who sees the final rating",
-        description="When the final rating becomes visible to the employee.",
-        type=SettingType.choice,
-        default="on_publish",
-        choices=("on_publish", "after_manager", "never"),
-        choice_labels={
-            "on_publish": "On publish",
-            "after_manager": "After manager approval",
-            "never": "Never (HR only)",
-        },
-        consequence={
-            "on_publish": "Employees see their final rating once the cycle is published.",
-            "after_manager": "Employees see their rating as soon as the manager approves.",
-            "never": "Final ratings remain hidden from employees.",
-        },
-        permission="performance.publish",
     ),
     # ------------------------------------------------------------------
     # Box 8 — Timesheet (Package 14)

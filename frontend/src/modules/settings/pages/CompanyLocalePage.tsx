@@ -186,8 +186,8 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
   {
     id: "performance_goals",
     title: "Goals and KRA",
-    description: "Goal approval chain and employee KRA tagging.",
-    keys: ["performance.goal_approval", "performance.employee_may_tag_kra"],
+    description: "Who approves employee goals.",
+    keys: ["performance.goal_approval"],
   },
   {
     id: "performance_competencies",
@@ -207,13 +207,9 @@ const SECTIONS: { id: string; title: string; description: string; keys: string[]
   },
   {
     id: "performance_normalization",
-    title: "Normalization and calibration",
-    description: "Bell-curve normalization, calibration, and final rating visibility.",
-    keys: [
-      "performance.normalization_on",
-      "performance.calibration_by",
-      "performance.final_rating_visible",
-    ],
+    title: "Normalization",
+    description: "Bell-curve normalization for appraisal cycles.",
+    keys: ["performance.normalization_on"],
   },
 ];
 

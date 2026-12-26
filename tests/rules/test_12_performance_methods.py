@@ -160,9 +160,12 @@ def test_anonymous_feedback_omits_giver_and_reach_bounds_360(
     db.add(other)
     db.commit()
 
-    # 360 bounded by department reach -> 409 across departments
+    # 360 bounded by department reach -> 409 across departments (the company setting)
+    from tests.settings_helpers import set_company_setting
+
+    set_company_setting(db, cid, performance__feedback_reach="department")
     blocked = client.post(
-        "/api/v1/performance/feedback?reach_setting=department",
+        "/api/v1/performance/feedback",
         json={
             "recipient_id": str(other.id),
             "feedback_type": "360",
@@ -175,8 +178,9 @@ def test_anonymous_feedback_omits_giver_and_reach_bounds_360(
     assert blocked.status_code == 409
 
     # Anonymous feedback in same org: giver_id and giver_name MUST be absent from JSON
+    set_company_setting(db, cid, performance__feedback_reach="organization")
     ok = client.post(
-        "/api/v1/performance/feedback?reach_setting=organization&anonymity_allowed=true",
+        "/api/v1/performance/feedback",
         json={
             "recipient_id": str(other.id),
             "feedback_type": "360",

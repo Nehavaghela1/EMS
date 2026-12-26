@@ -21,6 +21,7 @@ from app.core.timezone import company_today
 from app.modules.hr.models import Employee
 from app.modules.hr.repository import EmployeeRepository
 from app.modules.identity.models import User, UserRole
+from app.modules.identity.service import SettingsService
 from app.modules.performance.models import (
     CycleStatus,
     GoalApproval,
@@ -497,7 +498,12 @@ class PerformanceService:
         # - employee creates for themselves -> pending_approval
         # - manager, hr_admin or owner creates -> approved immediately
         is_self = current_emp is not None and current_emp.id == emp.id and not is_hr
-        initial_approval = GoalApproval.pending_approval if is_self else GoalApproval.approved
+        # Package 25, phase 2: performance.goal_approval "none" lets a person's own goal
+        # stand without approval.
+        needs_approval = self._goal_approval(company_id) != "none"
+        initial_approval = (
+            GoalApproval.pending_approval if is_self and needs_approval else GoalApproval.approved
+        )
 
         # 7C: 100% weightage total sums APPROVED goals only; pending and rejected ones are excluded.
         # Validate the 100% cap at approval time for pending goals, but for immediately approved
@@ -797,6 +803,9 @@ class PerformanceService:
         goals = self.list_goals(company_id, employee_id, actor)
         return [self.goal_to_response(company_id, g) for g in goals]
 
+    def _goal_approval(self, company_id: uuid.UUID) -> str:
+        return str(SettingsService(self.db).value(company_id, "performance.goal_approval"))
+
     def _verify_goal_approval_authority(
         self, company_id: uuid.UUID, actor: User, target_employee: Employee
     ) -> None:
@@ -807,6 +816,10 @@ class PerformanceService:
         """
         if actor.role in (UserRole.hr_admin, UserRole.owner):
             return
+
+        # performance.goal_approval "hr": HR approves goals, not the manager.
+        if actor.role == UserRole.manager and self._goal_approval(company_id) == "hr":
+            raise ForbiddenError("Goals in this company are approved by HR.")
 
         if actor.role == UserRole.manager:
             caller_emp = self.employee_repo.get_by_user_id(company_id, actor.id)
@@ -828,6 +841,12 @@ class PerformanceService:
         from app.modules.platform.service import ApprovalEngine
         from app.modules.time_leave.service import approval_request_for
 
+        # Package 25, phase 2: performance.goal_approval "hr" narrows any flow to HR.
+        if (
+            actor.role not in (UserRole.hr_admin, UserRole.owner)
+            and self._goal_approval(company_id) == "hr"
+        ):
+            raise ForbiddenError("Goals in this company are approved by HR.")
         request = approval_request_for(
             self.db,
             company_id,
