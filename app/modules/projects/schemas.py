@@ -217,7 +217,8 @@ class TimeEntryCreate(BaseModel):
     # Two decimals at most: 1.255 is refused, not silently rounded (BUG-082).
     hours: Decimal = Field(..., gt=0, le=24, decimal_places=2)
     description: str | None = None
-    is_billable: bool = True
+    # None: the company's ``timesheet.billable_by_default`` (package 25, phase 2).
+    is_billable: bool | None = None
     status: str = Field(default="draft", pattern="^(draft|submitted)$")
     is_overtime: bool = False
     # 1x to 3x; who may set it is checked in the service (BUG-079).
